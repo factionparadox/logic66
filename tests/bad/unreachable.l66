@@ -1,0 +1,2 @@
+-- 2|never be reached
+'FUNCTION' F : 'NUMBER'; 'BEGIN' 'ANSWER' 1; PRINT("a"); 'END'

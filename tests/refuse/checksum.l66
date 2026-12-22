@@ -1,0 +1,5 @@
+'PROGRAM' P;
+'BEGIN'
+  PRINT("before");
+  'REFUSE' "Checksum. False";
+'END'

@@ -1,0 +1,5 @@
+-- 3|Expected ; but found PRINT
+'PROGRAM' P; 'BEGIN'
+  PRINT("a")
+  PRINT("b");
+'END'

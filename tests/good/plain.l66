@@ -1,0 +1,7 @@
+-- No quotes, no capitals. Must behave like the proper form.
+program plain;
+begin
+  let n := 2;
+  if n = 2 and not false then begin print("Привет, \"Mondas\" \\"); end
+  else print("wrong");
+end

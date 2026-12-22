@@ -1,0 +1,6 @@
+-- The first program.
+
+'PROGRAM' HELLO;
+'BEGIN'
+  PRINT("Hello, world.");
+'END'

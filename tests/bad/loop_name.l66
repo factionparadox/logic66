@@ -1,0 +1,2 @@
+-- 2|I can't be changed here
+'PROGRAM' P; 'BEGIN' 'FOR' I := 1 'TO' 2 'DO' I := 5; 'END'

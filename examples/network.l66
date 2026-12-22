@@ -1,0 +1,23 @@
+-- Logic, a function, and a procedure that may refuse.
+
+'FUNCTION' CONNECTED(WIFI : 'TRUTH', ADDRESS : 'TRUTH') : 'TRUTH';
+'BEGIN'
+  'ANSWER' WIFI 'AND' ADDRESS;
+'END'
+
+'PROCEDURE' REPORT(WIFI : 'TRUTH', ADDRESS : 'TRUTH');
+'BEGIN'
+  PRINT("Wifi.      " + TEXT_OF(WIFI));
+  PRINT("Address.   " + TEXT_OF(ADDRESS));
+  PRINT("Network.   " + TEXT_OF(CONNECTED(WIFI, ADDRESS)));
+  'IF' 'NOT' CONNECTED(WIFI, ADDRESS) 'THEN' 'REFUSE' "No address received";
+  PRINT("Analysis.  No action required");
+'END'
+
+'PROGRAM' NETWORK;
+'BEGIN'
+  REPORT('TRUE', 'TRUE');
+  PRINT("");
+  'ATTEMPT' REPORT('TRUE', 'FALSE')
+  'REFUSED' REASON 'DO' PRINT("Analysis.  " + REASON);
+'END'

@@ -1,0 +1,2 @@
+-- 2|must be a truth, but this is a number
+'PROGRAM' P; 'BEGIN' 'IF' 1 'THEN' PRINT("a"); 'END'

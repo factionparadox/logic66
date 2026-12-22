@@ -1,0 +1,2 @@
+-- 2|Use := to set a name
+'PROGRAM' P; 'BEGIN' A = 1; 'END'

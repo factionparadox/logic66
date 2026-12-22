@@ -1,0 +1,2 @@
+-- 2|no semicolon before 'ELSE'
+'PROGRAM' P; 'BEGIN' 'IF' 'TRUE' 'THEN' PRINT("a"); 'ELSE' PRINT("b"); 'END'

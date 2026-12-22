@@ -1,0 +1,9 @@
+Wifi.      True
+Address.   True
+Network.   True
+Analysis.  No action required
+
+Wifi.      True
+Address.   False
+Network.   False
+Analysis.  No address received

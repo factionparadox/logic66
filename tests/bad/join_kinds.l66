@@ -1,0 +1,2 @@
+-- 2|can't join a number and text
+'PROGRAM' P; 'BEGIN' 'LET' A := 1 + "a"; 'END'

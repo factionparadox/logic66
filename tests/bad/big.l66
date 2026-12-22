@@ -1,0 +1,2 @@
+-- 2|too large
+'PROGRAM' P; 'BEGIN' 'LET' A := 99999999999999999999; 'END'

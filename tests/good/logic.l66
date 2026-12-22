@@ -1,0 +1,13 @@
+'FUNCTION' SAID(WORD : 'TEXT', GIVES : 'TRUTH') : 'TRUTH';
+'BEGIN' PRINT(WORD); 'ANSWER' GIVES; 'END'
+'PROCEDURE' SHOW(T : 'TRUTH');
+'BEGIN' PRINT(TEXT_OF(T)); 'END'
+'PROGRAM' LOGIC;
+'BEGIN'
+  SHOW(SAID("a", 'FALSE') 'AND' SAID("never", 'TRUE'));
+  SHOW(SAID("b", 'TRUE') 'OR' SAID("never", 'TRUE'));
+  SHOW(('TRUE' 'AND' 'FALSE') 'OR' 'NOT' 'FALSE');
+  SHOW('NOT' 1 = 2);
+  SHOW("ab" + "c" = "abc"); SHOW("" = ""); SHOW("a" <> "b"); SHOW("a" = "ab");
+  SHOW('TRUE' = 'FALSE');
+'END'

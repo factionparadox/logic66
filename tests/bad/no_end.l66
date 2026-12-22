@@ -1,0 +1,2 @@
+-- 2|has no 'END'
+'PROGRAM' P; 'BEGIN' PRINT("a");

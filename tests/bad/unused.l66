@@ -1,0 +1,2 @@
+-- 2|answer from F is not used
+'FUNCTION' F : 'NUMBER'; 'BEGIN' 'ANSWER' 1; 'END' 'PROGRAM' P; 'BEGIN' F(); 'END'

@@ -1,6 +1,6 @@
 # LOGIC 66: the language
 
-Draft 1. Nothing here is built yet. Change anything you don't like now, while it costs nothing.
+Draft 2. The first part of stage 1 is built. Section 9 says exactly what works and what doesn't yet.
 
 LOGIC 66 does three jobs with one set of words:
 
@@ -27,11 +27,13 @@ It borrows its look from CORAL 66 (quoted capitals) and its attitude from Forth 
 ```
 
 - **Keywords** are capitals in single quotes: `'IF'`, `'RULE'`.
-- **Names** are capitals, digits and underscores, starting with a letter: `SCREEN_RATE`.
+- **You don't have to type it that way.** `if`, `If` and `'IF'` all mean `'IF'`, and `screen_rate` means `SCREEN_RATE`. `l66 tidy` puts the capitals and quotes in for you. The compiler accepts both forms.
+- **Keywords are reserved,** so `RULE` or `TEXT` can't be used as a name.
+- **Names** are capitals, digits and underscores, starting with a letter: `SCREEN_RATE`. One name means one thing: a name can't be reused while the first is still in sight.
 - **Text** goes in double quotes: `"foot"`. A backslash escapes: `\"`, `\\`, `\n`.
 - **Numbers** are plain: `66`. Underscores may split long ones: `1_000_000`.
 - **Assignment** is `:=`. **Comparison** is `=`, `<>`, `<`, `>`, `<=`, `>=`.
-- **Every statement ends with a semicolon.** Line breaks and spaces mean nothing.
+- **Every statement ends with a semicolon,** except that one isn't needed after `'END'`, and there must be none before `'ELSE'`. Line breaks and spaces mean nothing.
 - Files end in `.l66` and are UTF-8.
 
 ## 2. Kinds of value
@@ -118,6 +120,17 @@ How it behaves:
 
 ## 5. Programs
 
+A file that can be run has one `'PROGRAM'`, which is where it starts:
+
+```
+'PROGRAM' HELLO;
+'BEGIN'
+  PRINT("Hello, world.");
+'END'
+```
+
+Procedures do something. Functions give an answer. They can be written in any order:
+
 ```
 'PROCEDURE' INSTALL(WANTED : 'TEXT');
 'BEGIN'
@@ -137,6 +150,10 @@ How it behaves:
 - `'LET'` makes a new name. Its kind is worked out from the value.
 - `'WHILE' ... 'DO'`, `'FOR' 'EACH' ... 'IN' ... 'DO'` and `'FOR' I := 1 'TO' 10 'DO'` are the loops.
 - `'BEGIN' ... 'END'` groups several statements into one.
+- Sums use `+`, `-`, `*`, `/` and `'MOD'` (the remainder). Division drops the fraction, so `-7 / 2` is `-3`. Dividing by zero refuses.
+- `+` also joins two texts.
+- `PRINT(text)` prints a line. `TEXT_OF(value)` turns a number or a truth into text.
+- Every path through a function must reach an `'ANSWER'`, and an answer can't be ignored. The compiler checks both.
 - `'USE' "text.l66";` brings in another file.
 
 **Refusing.** `'REFUSE'` is how anything fails. It stops the procedure, and the one that called it, and so on upwards, until something handles it:
@@ -206,7 +223,7 @@ The compiler reports like the rest of Mondas:
     Line.      14
     Found.     WIFI 'AND' ADDRESS 'OR' CABLE
     Analysis.
-               'AND' and 'OR' need brackets
+               'AND' and 'OR' need brackets when they are mixed
 ```
 
 ## 8. The tool
@@ -218,8 +235,11 @@ One program, `l66`:
 | `l66 check FILE` | Finds mistakes without building anything |
 | `l66 build FILE` | Makes a program |
 | `l66 run FILE` | Builds it and runs it |
+| `l66 tidy FILE` | Puts in the capitals and quotes, and changes nothing else |
 
-Output is x86-64 assembly for Linux, turned into a program by an existing assembler at first.
+Output is x86-64 assembly for Linux, turned into a program by the usual `as` and `ld` at first. The programs use no C library.
+
+To build the tool itself you need a C compiler and `make`. Run `make`, then `make test`.
 
 ## 9. How it gets built
 
@@ -231,6 +251,16 @@ Output is x86-64 assembly for Linux, turned into a program by an existing assemb
 | 4 | The compiler rewritten in LOGIC 66, compiled by stage 1 |
 | 5 | That compiler compiles itself twice. The two results must match, byte for byte |
 
+**Where stage 1 has got to**
+
+| Works now | Still to come in stage 1 |
+|---|---|
+| Truths, numbers and text | Bytes, lists and records |
+| `'AND'`, `'OR'`, `'NOT'`, choices, sums | `'FOR' 'EACH'` |
+| Procedures, functions, loops | `'USE'` |
+| `'REFUSE'` and `'ATTEMPT'` | `'EXTERNAL'`, for calling C |
+| `check`, `build`, `run`, `tidy` | Handing memory back early: for now, joined text is kept until the program ends |
+
 The C compiler is then frozen and kept, so that LOGIC 66 can always be started from nothing.
 
 ## 10. Left out on purpose
@@ -239,7 +269,6 @@ Classes, inheritance, macros, operator overloading, threads, null, exceptions wi
 
 ## 11. Still to decide
 
-1. **Quotes on keywords.** `'IF'` looks right but is slow to type. Choices: keep the quotes always; or let you type plain `IF` and have the tool add the quotes when it saves the file.
-2. **Counting from 1 or 0.** This draft says 1, as people count.
-3. **Capitals only for names.** This draft says yes. Package names from nixpkgs are lower case and contain dashes, so they would be written `"gnome-themes"` in quotes where a capital name doesn't fit.
-4. **Licence for this repository.** None is set yet.
+1. **Counting from 1 or 0.** This draft says 1, as people count.
+2. **Capitals only for names.** This draft says yes. Package names from nixpkgs are lower case and contain dashes, so they would be written `"gnome-themes"` in quotes where a capital name doesn't fit.
+3. **Licence for this repository.** None is set yet.

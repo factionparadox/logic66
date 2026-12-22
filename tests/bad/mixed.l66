@@ -1,0 +1,2 @@
+-- 2|need brackets when they are mixed
+'PROGRAM' P; 'BEGIN' 'LET' A := 'TRUE' 'AND' 'TRUE' 'OR' 'FALSE'; 'END'

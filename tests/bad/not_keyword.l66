@@ -1,0 +1,2 @@
+-- 2|is not a LOGIC 66 keyword
+'PROGRAM' P; 'BEGIN' 'IFF'; 'END'

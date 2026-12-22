@@ -1,0 +1,2 @@
+-- 2|Nothing is called A
+'PROGRAM' P; 'BEGIN' PRINT(A); 'END'

@@ -1,0 +1,2 @@
+-- 2|without an 'ANSWER'
+'FUNCTION' F(N : 'NUMBER') : 'NUMBER'; 'BEGIN' 'IF' N = 1 'THEN' 'ANSWER' 1; 'END'

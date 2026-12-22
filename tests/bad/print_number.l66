@@ -1,0 +1,2 @@
+-- 2|PRINT needs text
+'PROGRAM' P; 'BEGIN' PRINT(5); 'END'
