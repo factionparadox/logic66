@@ -137,7 +137,7 @@ static const struct { const char *word; int stage, soft; } keywords[] = {
     {"BYTES",1,0},
     {"EXTERNAL",0,0},{"AS",0,0},
     {"FACT",2,0},{"RULE",2,0},{"WHEN",2,0},{"CHANGED",2,0},
-    {"SYSTEM",1,0},{"CONTAINS",1,1},
+    {"SYSTEM",1,0},{"CONTAINS",1,1},{"FILE",1,1},
     {"PACKAGE",3,0},{"ASSIMILATE",3,0},
     {"VERSION",3,1},{"SOURCE",3,1},{"CHECKSUM",3,1},{"NEEDS",3,1},
     {"BUILD",3,1},{"FROM",3,1},{"SERVICE",3,1},{"RUN",3,1},
@@ -232,6 +232,49 @@ static char *capitals(size_t from, size_t to)
     return w;
 }
 
+/* Text of several lines, between """ and """. Everything in it is taken exactly
+   as written, so nothing needs a backslash. The closing """ is on a line of its
+   own, and however far it is indented is taken off every line. */
+static char *lex_lines(size_t *place, int *line, size_t *size)
+{
+    const char *text = src->text;
+    size_t i = *place + 3, first, close, in, n = 0;
+    int opened = *line, at_line;
+
+    while (text[i] == ' ' || text[i] == '\t')
+        i++;
+    if (text[i] != '\n')
+        reject(opened, "Text that opens with \"\"\" begins on the next line");
+    first = i + 1;
+    for (close = first; ; ) {               /* find the line that closes it */
+        in = strspn(text + close, " \t");
+        if (!strncmp(text + close + in, "\"\"\"", 3))
+            break;
+        close += strcspn(text + close, "\n");
+        if (!text[close])
+            reject(opened, "This text has no closing \"\"\" on a line of its own");
+        close++;
+    }
+    char *s = need(close - first + 1);
+    at_line = opened;
+    for (i = first; i < close; ) {
+        size_t len = strcspn(text + i, "\n");
+        at_line++;
+        if (len >= in && !memcmp(text + i, text + close, in)) {
+            memcpy(s + n, text + i + in, len - in);
+            n += len - in;
+        } else if (strspn(text + i, " \t") < len) {
+            reject(at_line, "This line is indented less than the \"\"\" that closes the text");
+        }
+        s[n++] = '\n';
+        i += len + 1;
+    }
+    *place = close + in + 3;
+    *line = at_line + 1;
+    *size = n;
+    return s;
+}
+
 static Token *add_token(int kind, int line, size_t from, size_t to)
 {
     if (src->ntok == src->captok) {
@@ -303,6 +346,13 @@ static void lex(void)
             t = add_token(T_NUMBER, line, from, i);
             t->num = (int64_t)v;
             t->s = "a number";
+        } else if (!strncmp(src->text + i, "\"\"\"", 3)) {
+            int first = line;
+            size_t n;
+            char *s = lex_lines(&i, &line, &n);
+            t = add_token(T_TEXT, first, from, i);
+            t->s = s;
+            t->len = n;
         } else if (c == '"') {
             size_t cap = strcspn(src->text + i + 1, "\n") + 1, n = 0;
             char *s = need(cap);
@@ -312,9 +362,10 @@ static void lex(void)
                 if (src->text[i] != '\\') { s[n++] = src->text[i]; continue; }
                 switch (src->text[++i]) {
                 case 'n':  s[n++] = '\n'; break;
+                case 't':  s[n++] = '\t'; break;
                 case '"':  s[n++] = '"';  break;
                 case '\\': s[n++] = '\\'; break;
-                default:   reject(line, "Only \\n, \\\" and \\\\ may follow a backslash");
+                default:   reject(line, "Only \\n, \\t, \\\" and \\\\ may follow a backslash");
                 }
             }
             t = add_token(T_TEXT, line, from, ++i);
@@ -361,7 +412,7 @@ enum {
     N_FIELD, N_PLACE, N_LIST, N_EMPTY, N_MAKE,
     N_BLOCK, N_LET, N_SET, N_ADD, N_DO, N_IF,           /* statements  */
     N_WHILE, N_FOR, N_EACH, N_ANSWER, N_REFUSE, N_ATTEMPT,
-    N_CONTAINS, N_UNIT,
+    N_CONTAINS, N_UNIT, N_FILE,
 };
 
 typedef struct Node Node;
@@ -726,6 +777,16 @@ static Node *parse_value(void)
 }
 
 static Node *parse_block(void);
+static Node *parse_body(int opened, const char *opener);
+
+/* FIREFOX_BIN is the unit firefox-bin. */
+static char *unit_name(const char *s)
+{
+    char *u = need(strlen(s) + 1);
+    for (int i = 0; s[i]; i++)
+        u[i] = s[i] == '_' ? '-' : tolower((unsigned char)s[i]);
+    return u;
+}
 
 /* 'CONTAINS' unit, unit, ...: a bare name is a unit, unless it is the name of
    a value, which is only known later. Anything else is worked out. */
@@ -769,6 +830,59 @@ static int soft_contains(void)
  * One statement, without its semicolon. *semi is set if one must follow:
  * a statement that ends in a 'BEGIN' ... 'END' block doesn't need one.
  */
+/* The program whose files are being given, inside 'PROGRAM' ... 'END'. */
+static Token *files_of;
+
+/* 'PROGRAM' FOOT; ... 'END', as a statement: the settings of one program. It
+   is an ordinary block, except that 'FILE' can be used in it. */
+static Node *parse_settings(void)
+{
+    int opened = src->tok[at++].line;
+    Token *t = &now;
+    Node *n;
+
+    if (files_of)
+        reject(opened, "The settings of one program can't be inside another's");
+    if (t->kind != T_NAME && t->kind != T_TEXT)
+        reject(blame(), "Expected a program's name but found %s", say(t));
+    at++;
+    expect_sign(";");
+    files_of = t;
+    n = parse_body(opened, "PROGRAM");
+    files_of = NULL;
+    return n;
+}
+
+/* Is this FILE, typed without its quotes? As with CONTAINS, look at what
+   follows: nothing but the keyword can come straight before a name or text. */
+static int soft_file(void)
+{
+    Token *next = &src->tok[at + 1];
+    if (now.kind != T_NAME || strcmp(now.s, "FILE") || !files_of
+        || (next->kind != T_TEXT && next->kind != T_NAME))
+        return 0;
+    now.kind = T_KEY;
+    return 1;
+}
+
+/* 'FILE' name := text */
+static Node *parse_file_given(void)
+{
+    Node *n = node(N_FILE, src->tok[at++].line);
+    if (!files_of)
+        reject(n->line, "'FILE' belongs inside 'PROGRAM' ... 'END', which says whose file it is");
+    n->s = files_of->s;
+    n->len = files_of->len;
+    if (files_of->kind == T_NAME) {
+        n->s = unit_name(n->s);
+        n->len = strlen(n->s);
+    }
+    n->a = parse_value();
+    expect_sign(":=");
+    n->b = parse_value();
+    return n;
+}
+
 static Node *parse_statement(int *semi)
 {
     Token *t = &now;
@@ -781,6 +895,11 @@ static Node *parse_statement(int *semi)
         *semi = 0;
     } else if (soft_contains() || is_key("CONTAINS")) {
         n = parse_contains();
+    } else if (is_key("PROGRAM")) {
+        n = parse_settings();
+        *semi = 0;
+    } else if (soft_file() || is_key("FILE")) {
+        n = parse_file_given();
     } else if (take_key("LET")) {
         n = node(N_LET, t->line);
         n->s = expect_name("a name");
@@ -1838,25 +1957,38 @@ static int gen_value(Node *n)
     return 0;
 }
 
-/* The first 'CONTAINS', to be blamed if this turns out not to be a system. */
+/* The first 'CONTAINS' or 'FILE', to be blamed if this isn't a system. */
 static Source *contains_src;
 static int contains_line;
+static const char *contains_word;
 
-/* FIREFOX_BIN is the unit firefox-bin. */
-static char *unit_name(const char *s)
+static void needs_system(Node *n, const char *word)
 {
-    char *u = need(strlen(s) + 1);
-    for (int i = 0; s[i]; i++)
-        u[i] = s[i] == '_' ? '-' : tolower((unsigned char)s[i]);
-    return u;
+    if (contains_src)
+        return;
+    contains_src = src;
+    contains_line = n->line;
+    contains_word = word;
+}
+
+/* 'FILE' name := text, for the program in n->s. */
+static void gen_file_given(Node *n)
+{
+    needs_system(n, "FILE");
+    want(n->a->line, gen_value(n->a), K_TEXT, "A file's name");
+    int name = keep(K_TEXT);
+    want(n->b->line, gen_value(n->b), K_TEXT, "What a file holds");
+    int whole = keep(K_TEXT);
+    note(n->line);
+    emit("\tleaq T%d(%%rip), %%rax\n\tmovq %d(%%rbp), %%rcx\n\tmovq %d(%%rbp), %%rdx\n\tcall rt_file_given\n",
+         text_literal(n->s, n->len), offset(name), offset(whole));
+    let_go(whole);
+    let_go(name);
 }
 
 static void gen_contains(Node *n)
 {
-    if (!contains_src) {
-        contains_src = src;
-        contains_line = n->line;
-    }
+    needs_system(n, "CONTAINS");
     for (int i = 0; i < n->n; i++) {
         Node *u = n->list[i];
         if (u->what == N_UNIT) {
@@ -1928,6 +2060,10 @@ static int gen_statement(Node *n)
 
     case N_CONTAINS:
         gen_contains(n);
+        return 0;
+
+    case N_FILE:
+        gen_file_given(n);
         return 0;
 
     case N_DO:
@@ -2181,7 +2317,7 @@ static void gen_file(void)
         return;                 /* fine for check; build refuses it */
     if (program == 1 && contains_src) {
         src = contains_src;
-        reject(contains_line, "'CONTAINS' only means something as part of a 'SYSTEM'");
+        reject(contains_line, "'%s' only means something as part of a 'SYSTEM'", contains_word);
     }
 
     /* The shape of each record: see rt_release in runtime.s. */

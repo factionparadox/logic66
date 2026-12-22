@@ -1,0 +1,2 @@
+-- 2|'FILE' only means something as part of a 'SYSTEM'
+'PROGRAM' P; 'BEGIN' 'PROGRAM' FOOT; 'FILE' "a" := "b"; 'END' 'END'

@@ -23,15 +23,24 @@ Sections marked **Planned** are designed but not built. Section 9 lists the stat
 
 - **Keywords** are capitals in single quotes: `'IF'`, `'BEGIN'`.
 - **Names** are capitals, digits and underscores, starting with a letter: `SCREEN_RATE`.
-- **Text** goes in double quotes: `"foot"`. A backslash escapes: `\"`, `\\`, `\n`.
+- **Text** goes in double quotes: `"foot"`. A backslash escapes: `\"`, `\\`, `\n`, `\t`. Text of several lines goes between `"""` and `"""`.
 - **Numbers** are plain: `66`. Underscores may split long ones: `1_000_000`.
 - **Assignment** is `:=`. **Comparison** is `=`, `<>`, `<`, `>`, `<=`, `>=`.
 - **Statements end with a semicolon.** One is not needed after `'END'`, and there must be none before `'ELSE'`. Line breaks and spaces mean nothing.
 - Files end in `.l66` and are UTF-8.
 
+**Text of several lines** starts on the line after `"""`, and is taken exactly as written, with no escapes. The closing `"""` is on a line of its own. However far it is indented is taken off every line:
+
+```
+'LET' SETTINGS := """
+    [main]
+    font="Mondas Anchor"
+    """;
+```
+
 **The plain form.** Quotes and capitals are optional when typing. `if`, `If` and `'IF'` all mean `'IF'`, and `screen_rate` means `SCREEN_RATE`. `l66 tidy` rewrites a file in the proper form. The compiler accepts both.
 
-**Reserved words.** A keyword can't be used as a name. The exception is the words that only belong to packages and systems, such as `CONTAINS` and `VERSION`: without quotes, these are ordinary names.
+**Reserved words.** A keyword can't be used as a name. The exception is the words that only belong to packages and systems, such as `CONTAINS`, `FILE` and `VERSION`: without quotes, these are ordinary names.
 
 **One name, one value.** The name of a value can't be reused while the first is still in sight. It may match the name of a procedure, function or record, because only those are followed by brackets.
 
@@ -264,13 +273,40 @@ A **system** is a whole machine, described in one file and whatever that file us
 - **Any other name goes in double quotes**: `'CONTAINS' "hello-2.12.3";`
 - **`'CONTAINS'` can be in a procedure or function**, so one file can offer parts for another to call. A program that is not a system can't use it.
 
-Compiling and running the file prints its description, one unit on each line, with the file and line that asked for it. `PRINT` goes to the error output instead, so notes don't get mixed in.
+### Settings for programs
+
+`'PROGRAM' ... 'END'` inside a system holds the settings files of one program:
+
+```
+'SYSTEM' MONDAS;
+  'CONTAINS' FOOT;
+
+  'PROGRAM' FOOT;
+    'FILE' "foot.ini" := """
+        [main]
+        font=Mondas Anchor:size=12
+        """;
+    'IF' LAPTOP 'THEN' 'FILE' "extra/laptop.ini" := LAPTOP_SETTINGS();
+  'END'
+'END'
+```
+
+- The program's name is the folder its settings go in: `foot/foot.ini`. It follows the same rule as a unit's name, or can be given as text. It doesn't add the unit: `'CONTAINS'` does that.
+- What a file holds is any text, so it can be worked out, chosen, or come from a function.
+- Any statement can go in the block, and the block can go in a procedure.
+- Giving a file twice with the same text is not a mistake. Giving it twice with different text is refused, naming both lines.
+
+`cybrpk/README.md` says how programs find these files.
+
+### The description
+
+Compiling and running the file prints its description, one unit or file on each line, with the file and line that asked for it. `PRINT` goes to the error output instead, so notes don't get mixed in.
 
 **Descriptions are sealed.** cybrpk runs a description with no files, network, settings, keyboard or other programs. The same description therefore always means the same thing. Exact versions are kept beside it, in a lock: see `cybrpk/README.md`.
 
 ### Still to come
 
-**Planned.** Services, settings for programs, modules with options, and packages built from recipes:
+**Planned.** Services, modules with options, and packages built from recipes:
 
 ```
 'PACKAGE' EXAMPLE;
@@ -340,7 +376,7 @@ Building the tool needs a C compiler and `make`. `make` builds it and cybrpk, an
 |---|---|---|
 | 1 | A compiler written in C: sections 1 to 3, 5, 7 and 8 | Nearly done: `'EXTERNAL'` and comparing lists remain |
 | 2 | Facts, rules and events: section 4 | |
-| 3 | Packages and systems: section 6, with cybrpk written in LOGIC 66 | `'SYSTEM'` and `'CONTAINS'` work, and cybrpk builds systems from them: see `cybrpk/README.md` |
+| 3 | Packages and systems: section 6, with cybrpk written in LOGIC 66 | `'SYSTEM'`, `'CONTAINS'` and settings for programs work, and cybrpk builds systems from them: see `cybrpk/README.md` |
 | 4 | The compiler rewritten in LOGIC 66, compiled by stage 1 | |
 | 5 | That compiler compiles itself twice, and the two results match byte for byte | |
 

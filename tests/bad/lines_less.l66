@@ -1,0 +1,5 @@
+-- 4|indented less than
+'PROGRAM' P; 'BEGIN' PRINT("""
+    a
+  b
+    """); 'END'

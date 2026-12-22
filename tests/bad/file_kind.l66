@@ -1,0 +1,2 @@
+-- 2|What a file holds
+'SYSTEM' S; 'PROGRAM' FOOT; 'FILE' "a" := 5; 'END' 'END'

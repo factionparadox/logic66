@@ -11,7 +11,8 @@ It takes units from nixpkgs, proves them, and builds whole systems from a descri
 | `cybrpk update` | The same, with the newest version of everything |
 | `cybrpk back [NUMBER]` | Returns to the system before, or to that one |
 | `cybrpk systems` | Lists every system there is |
-| `cybrpk try NAME ...` | Runs something from the system, handing it any words that follow |
+| `cybrpk shell [NAME ...]` | Opens a shell with the system's programs, and any units named |
+| `cybrpk try NAME ...` | Runs one program shut off from everything, handing it any words that follow |
 | `cybrpk fetch NAME` | Gets one unit, outside any system |
 | `cybrpk names` | Gets the newest list of names |
 
@@ -33,7 +34,7 @@ Section 6 of `LANGUAGE.md` says what can go in the file. When it changes, `cybrp
 1. compiles it, and stops at any mistake, with its line;
 2. runs it sealed off, to learn what the system contains;
 3. settles which exact unit each name means;
-4. shows what would be added, changed and removed, and asks;
+4. shows which units and settings files would be added, changed and removed, and asks;
 5. fetches and proves whatever is missing;
 6. builds the new system beside the old one, then switches to it in a single step.
 
@@ -44,6 +45,24 @@ If any of this fails, the system in use stays exactly as it was.
 **Going back.** Every system is kept. `cybrpk back` returns to an earlier one without downloading anything. It doesn't change the system file, so the next `switch` follows the file again.
 
 If two units have a program of the same name, the one asked for first is used, and cybrpk says so.
+
+## Settings files
+
+Files given in a `'PROGRAM'` block are kept in the system itself, so they change and go back with it. In `cybrpk shell` and `cybrpk try` they are in `/system/config`, and `XDG_CONFIG_DIRS` leads programs there.
+
+- Programs that follow `XDG_CONFIG_DIRS` find their settings by themselves: foot, kitty and fastfetch, for example. Others have to be told, such as `-c /system/config/NAME/FILE`.
+- A program's own file in `~/.config` comes first, if there is one. cybrpk never changes anything there.
+
+## The shell
+
+`cybrpk shell` opens the usual shell (`SHELL`), with the system's programs ahead of the computer's own. `cybrpk shell git python3` adds those units for as long as it is open, without changing the system. They stay in the store, so the next time is quick.
+
+`cybrpk shell NAME ... -- COMMAND ...` runs one command instead, and ends with its exit code.
+
+Everything else works as usual: files, the network and the screen. So a program run here can do anything the user can; `cybrpk try` is the one that shuts a program off. Two things differ:
+
+- `sudo` doesn't work inside, because `bwrap` doesn't let programs gain rights.
+- Programs that draw with the graphics card may be slow or refuse to start, because units from nixpkgs look for its drivers where NixOS keeps them.
 
 ## What it needs
 
@@ -68,14 +87,14 @@ The system file and its lock are in `~/mondas`. Everything else is in `~/cybrpk`
 | Folder | What it holds |
 |---|---|
 | `nix/store` | The units |
-| `systems` | Every system, by number: its units, and a link to each program |
+| `systems` | Every system, by number: its units, its settings files, and a link to each program |
 | `current` | A link to the system in use |
 | `complete` | Which units have everything they need |
 | `units` | Which store name each fetched name led to |
 | `names` | The list of names |
 | `work` | Files in use while fetching |
 
-## Running a unit
+## Shutting a program off
 
 Units from nixpkgs expect to live in `/nix/store`. `cybrpk try` uses `bwrap` to give the program a private view of the computer with that folder in place. The program can't see the user's files, the network or other programs.
 
@@ -91,12 +110,12 @@ Units from nixpkgs expect to live in `/nix/store`. `cybrpk try` uses `bwrap` to 
 
 ## Tests
 
-`cybrpk/tests/run.sh` makes a small signed cache, with a real program in it, and fetches and runs that. It then offers units that are forged, spoiled, cut short or built to escape their folder, and checks that each is refused for the right reason. It also builds, changes, updates and goes back through a series of systems, and checks that a description can't see outside itself. Nothing is downloaded.
+`cybrpk/tests/run.sh` makes a small signed cache, with a real program in it, and fetches and runs that. It then offers units that are forged, spoiled, cut short or built to escape their folder, and checks that each is refused for the right reason. It also builds, changes, updates and goes back through a series of systems, and checks that a description can't see outside itself, that settings files can't be put anywhere else, and that the shell holds what it should. Nothing is downloaded.
 
 ## Still to come
 
-- Settings for programs, and modules with options.
-- A temporary shell holding chosen units.
+- Modules with options.
+- Graphics drivers for programs run in the shell.
 - Building units from recipes, and changing how they are built.
 - Removing systems and units that are no longer wanted.
 - Users, services and starting the machine, which wait for Mondas to have its own init.

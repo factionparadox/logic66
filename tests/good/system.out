@@ -8,6 +8,10 @@ contains	system.l66	14	a
 contains	system.l66	14	liba
 contains	system.l66	14	b
 contains	system.l66	14	libb
-contains	desk.l66	8	foot
-contains	desk.l66	8	mondas-wc
-contains	desk.l66	9	wide
+contains	desk.l66	17	foot
+contains	desk.l66	17	mondas-wc
+contains	desk.l66	18	wide
+file	system.l66	18	foot/foot.ini	font=Anchor:size=12\n[colors]\n\ta\\b\n
+file	system.l66	19	foot/deep/er	
+file	desk.l66	8	Odd Name/bright.conf	bright
+file	desk.l66	10	Odd Name/b	a value may still be called FILE

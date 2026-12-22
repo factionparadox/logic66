@@ -1,0 +1,10 @@
+[main]
+font="Anchor"  -- not a comment
+
+  indented \ kept
+
+a	b
+	  tab kept
+begin 'QUOTED' "marks" \n stay
+0
+after

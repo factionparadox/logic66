@@ -13,5 +13,12 @@
   'IF' LAPTOP 'THEN' 'CONTAINS' POWERTOP;
   'FOR' 'EACH' N 'IN' ["a", "b"] 'DO' 'CONTAINS' N, "lib" + N;
   DESK(6);
+  'PROGRAM' FOOT;
+    'LET' SIZE := 12;
+    'FILE' "foot.ini" := "font=Anchor:size=" + TEXT_OF(SIZE) + "\n[colors]\n\ta\\b\n";
+    'IF' LAPTOP 'THEN' 'FILE' "deep/" + "er" := "";
+  'END'
+  'IF' 'NOT' LAPTOP 'THEN' 'PROGRAM' "Odd Name"; 'FILE' "x" := "never"; 'END'
+  'ELSE' SETTINGS("bright");
   PRINT("This goes to the other output, " + TEXT_OF(TOTAL));
 'END'

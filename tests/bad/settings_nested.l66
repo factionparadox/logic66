@@ -1,0 +1,2 @@
+-- 2|can't be inside another's
+'SYSTEM' S; 'PROGRAM' A; 'PROGRAM' B; 'END' 'END' 'END'

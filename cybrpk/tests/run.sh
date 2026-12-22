@@ -139,13 +139,56 @@ says "to a number"      0 "System 2 in use"             "$cybrpk" back 2
 says "unknown number"   1 "System 9. Unknown"           "$cybrpk" back 9
 says "not a number"     1 "System ../1. Unknown"        "$cybrpk" back ../1
 
+# Settings files: given, changed, taken away, and brought back.
+describe "'CONTAINS' HELLO, LATER;" "'PROGRAM' HELLO; 'FILE' \"deep/a.ini\" := \"one\\\\\\ttwo\\n\"; 'FILE' \"b\" := \"\"; 'END'"
+says "add files"        0 "Add.       file hello/deep/a.ini" "$cybrpk" switch yes
+printf 'one\\\ttwo\n' > "$work/want"
+if cmp -s "$work/want" "$root/current/config/hello/deep/a.ini"; then pass; else fail "a file is exactly as written"; fi
+says "files match"      0 "already matches"             "$cybrpk" switch
+describe "'CONTAINS' HELLO, LATER;" "'PROGRAM' HELLO; 'FILE' \"deep/a.ini\" := \"new\"; 'END'"
+says "change a file"    0 "Change.    file hello/deep/a.ini" "$cybrpk" switch yes
+says "back to a file"   0 "Add.       file hello/b"     "$cybrpk" back
+"$cybrpk" switch yes > /dev/null
+describe "'CONTAINS' HELLO, LATER;"
+says "remove a file"    0 "Remove.    file hello/deep/a.ini" "$cybrpk" switch yes
+describe "'PROGRAM' A; 'FILE' \"x\" := \"1\";" "'FILE' \"x\" := \"1\";" "'FILE' \"x\" := \"2\"; 'END'"
+says "files at odds"    1 "line 4. a/x is given differently in system.l66, line 2" "$cybrpk" switch yes
+describe "'PROGRAM' A; 'FILE' \"x\" := \"1\";" "'FILE' \"x/y\" := \"1\"; 'END'"
+says "file and folder"  1 "a/x/y can't go with a/x"     "$cybrpk" switch yes
+for name in ../x /x x//y . "" 'x\ny'; do
+    describe "'PROGRAM' A; 'FILE' \"$name\" := \"1\"; 'END'"
+    says "file called '$name'" 1 "Not a file's name"    "$cybrpk" switch yes
+done
+describe "'PROGRAM' \"..\"; 'FILE' \"x\" := \"1\"; 'END'"
+says "program called .." 1 "Not a file's name"          "$cybrpk" switch yes
+
+# The shell: the computer as it was, with the system and other units added.
+describe "'CONTAINS' HELLO;" "'PROGRAM' HELLO; 'FILE' \"a.ini\" := \"from the system\"; 'END'"
+"$cybrpk" switch yes > /dev/null
+echo "the user's own" > "$work/mine"
+says "shell runs units"     0 "Hello, world."           "$cybrpk" shell -- hello
+says "shell sees files"     0 "the user's own"          "$cybrpk" shell -- cat "$work/mine"
+says "shell stays put"      0 "$(pwd)"                  "$cybrpk" shell -- pwd
+says "shell finds settings" 0 "from the system"         "$cybrpk" shell -- sh -c 'cat "${XDG_CONFIG_DIRS%%:*}/hello/a.ini"'
+says "shell passes failure" 7 ""                        "$cybrpk" shell -- sh -c 'echo; exit 7'
+says "shell adds a unit"    0 "/nix/store/"             "$cybrpk" shell clash -- sh -c 'command -v hi'
+says "and it comes first"   0 "-clash-1/bin/hi"         "$cybrpk" shell clash -- sh -c 'command -v hi'
+says "and is remembered"    0 "-clash-1/bin/hi"         env CYBRPK_CACHE=file:///nowhere "$cybrpk" shell clash -- sh -c 'command -v hi'
+says "and isn't added"      0 "/system/bin/hi"          "$cybrpk" shell -- sh -c 'command -v hi'
+says "shell inside a shell" 0 "Hello, world."           "$cybrpk" shell clash -- "$cybrpk" shell -- hello
+says "shell, unknown unit"  1 "nothing. Unknown"        "$cybrpk" shell nothing
+says "shell, bad name"      1 "Not a unit's name"       "$cybrpk" shell ../x
+says "shell itself"         0 "SHELL"                   env SHELL=/bin/sh "$cybrpk" shell < /dev/null
+describe "'CONTAINS' HELLO, LATER;"
+"$cybrpk" switch yes > /dev/null
+
 # The lock holds versions still until they are asked to move.
 CYBRPK_NAMES="file://$work/cache/newer.xz"; export CYBRPK_NAMES
 "$cybrpk" names > /dev/null
 says "locked"           0 "already matches"             "$cybrpk" switch
 says "update, n"        0 "Change.    later-1 to later-2" press n "$cybrpk" update
 holds "n keeps the lock" "$lock"                        "-later-1"
-says "update"           0 "System 3 in use"             "$cybrpk" update yes
+says "update"           0 "Change.    later-1 to later-2"             "$cybrpk" update yes
 holds "update moves it" "$lock"                         "-later-2"
 describe "'CONTAINS' HELLO;"
 says "remove"           0 "Remove.    later-2"          "$cybrpk" switch yes

@@ -1,0 +1,3 @@
+-- 2|begins on the next line
+'PROGRAM' P; 'BEGIN' PRINT("""a
+"""); 'END'

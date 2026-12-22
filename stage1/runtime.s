@@ -67,6 +67,11 @@
 	TEXT rt_output_bytes, ". Printed something that is not UTF-8"
 	TEXT rt_ended, ". Ended with "
 	TEXT rt_contains_is, "contains\t"
+	TEXT rt_file_is, "file\t"
+	TEXT rt_slash, "/"
+	TEXT rt_safe_slash, "\\\\"
+	TEXT rt_safe_tab, "\\t"
+	TEXT rt_safe_line, "\\n"
 	TEXT rt_tab, "\t"
 	TEXT rt_newline, "\n"
 	TEXT rt_head, "\n REFUSED\n -------             "
@@ -347,6 +352,7 @@ rt_complain:
 rt_write:
 	movq (%rax), %rdx
 	leaq 8(%rax), %rsi
+rt_write_bytes:				# %rdx bytes from %rsi
 1:	testq %rdx, %rdx
 	je 3f
 	movl $1, %eax
@@ -385,6 +391,44 @@ rt_contains:
 	pushq %rbx
 	movq %rax, %rbx
 	leaq rt_contains_is(%rip), %rax
+	call rt_tell_where
+	movq %rbx, %rax
+	call rt_tell_safely
+	leaq rt_newline(%rip), %rax
+	call rt_tell
+	popq %rbx
+	ret
+
+# 'FILE': %rax holds the program's name, %rcx the file's, %rdx what is in it.
+# The line is "file", the file and line it is from, "program/name", the text.
+rt_file_given:
+	pushq %rbx
+	pushq %r12
+	pushq %r13
+	movq %rax, %rbx
+	movq %rcx, %r12
+	movq %rdx, %r13
+	leaq rt_file_is(%rip), %rax
+	call rt_tell_where
+	movq %rbx, %rax
+	call rt_tell_safely
+	leaq rt_slash(%rip), %rax
+	call rt_tell
+	movq %r12, %rax
+	call rt_tell_safely
+	leaq rt_tab(%rip), %rax
+	call rt_tell
+	movq %r13, %rax
+	call rt_tell_safely
+	leaq rt_newline(%rip), %rax
+	call rt_tell
+	popq %r13
+	popq %r12
+	popq %rbx
+	ret
+
+# Begin a line of the description with the text in %rax and where we are.
+rt_tell_where:
 	call rt_tell
 	movq rt_where(%rip), %rax
 	shrq $20, %rax
@@ -400,13 +444,55 @@ rt_contains:
 	leaq rt_digits(%rip), %rax
 	call rt_tell
 	leaq rt_tab(%rip), %rax
+	jmp rt_tell
+
+# Tell the text in %rax with every \, tab and new line in it written as \\, \t
+# and \n, so that it can't be mistaken for another part of the description.
+rt_tell_safely:
+	pushq %rbx
+	pushq %r12
+	pushq %r13
+	pushq %r14
+	movq (%rax), %r12
+	leaq 8(%rax), %rbx		# %rbx: the first byte not told yet
+	addq %rbx, %r12			# %r12: the end
+	movq %rbx, %r13			# %r13: the byte being looked at
+1:	cmpq %r12, %r13
+	jae 3f
+	movzbl (%r13), %eax
+	leaq rt_safe_slash(%rip), %r14
+	cmpb $92, %al
+	je 2f
+	leaq rt_safe_tab(%rip), %r14
+	cmpb $9, %al
+	je 2f
+	leaq rt_safe_line(%rip), %r14
+	cmpb $10, %al
+	je 2f
+	incq %r13
+	jmp 1b
+2:	call 4f
+	movq %r14, %rax
 	call rt_tell
-	movq %rbx, %rax
-	call rt_tell
-	leaq rt_newline(%rip), %rax
-	call rt_tell
+	incq %r13
+	movq %r13, %rbx
+	jmp 1b
+3:	call 4f
+	popq %r14
+	popq %r13
+	popq %r12
 	popq %rbx
 	ret
+4:	movq %rbx, %rsi			# tell what lies between the two
+	movq %r13, %rdx
+	subq %rbx, %rdx
+	movl $1, %edi
+	call rt_write_bytes
+	testl %eax, %eax
+	jne 5f
+	ret
+5:	leaq rt_output(%rip), %rax
+	jmp rt_refuse
 
 # The same for every text in the list in %rax.
 rt_contains_list:

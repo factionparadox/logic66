@@ -2,6 +2,15 @@
 -- its own that matches one of the system's is no trouble.
 'LET' TERMINAL := "foot";
 
+'PROCEDURE' SETTINGS(FILE : 'TEXT');
+'BEGIN'
+  program "Odd Name";
+    file file + ".conf" := file;
+    FILE := "a value may still be called FILE";
+    'FILE' ("b") := FILE;
+  end
+'END'
+
 'PROCEDURE' DESK(COLUMNS : 'NUMBER');
 'BEGIN'
   'LET' FONTS := COLUMNS;

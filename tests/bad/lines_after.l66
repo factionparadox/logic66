@@ -1,0 +1,6 @@
+-- 6|Expected
+'PROGRAM' P; 'BEGIN' PRINT("""
+    a
+    """);
+
+ PRINT(; 'END'

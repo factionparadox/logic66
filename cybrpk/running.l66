@@ -1,0 +1,146 @@
+-- Fetching single units, and running what is in the store.
+--
+--   try      runs one program shut off from the person's files and the network
+--   shell    opens a shell where everything works as usual, with units added
+
+'USE' "systems.l66";
+
+'PROCEDURE' FETCH(P : PLACES, WANTED : 'TEXT');
+'BEGIN'
+  HEADING("ASSIMILATION");
+  READING("Unit", WANTED);
+  READING("Source", P.CACHE);
+  'IF' 'NOT' IS_UNIT_NAME(WANTED) 'THEN' 'REFUSE' WANTED + ". Not a unit's name";
+  'LET' U := SETTLE(P, WANTED);
+  READING("Found", PLAIN_NAME(U.STORE_NAME));
+  'LET' MISSING := WHAT_IS_MISSING(P, [U]);
+  READING("Signed", "True");
+  READING("Units", TEXT_OF(COUNT(MISSING)));
+  READING("Download", SIZE_TEXT(WEIGHT_OF(MISSING)));
+  PRINT("");
+  GET_UNITS(P, MISSING);
+  -- Written last: a unit is only known once all of it is here.
+  MARK_COMPLETE(P, U.STORE_NAME);
+  WRITE_FILE(P.ROOT + "/units/" + ('IF' IS_STORE_NAME(WANTED) 'THEN' PLAIN_NAME(WANTED) 'ELSE' WANTED),
+             U.STORE_NAME + "\n");
+  READING("Checksum", "True");
+  READING("Stored", P.ROOT + "/nix/store");
+  ANALYSIS("Assimilation complete");
+'END'
+
+-- ---- Running what was fetched ----
+
+-- Units expect to live in /nix/store. bwrap gives the program a private view
+-- of the computer with that folder in place, and with nothing of the user's
+-- own files or the network in it.
+'PROCEDURE' TRY(P : PLACES, NAME : 'TEXT', WORDS : 'LIST' 'OF' 'TEXT');
+'BEGIN'
+  -- The system in use comes first, then anything fetched by itself.
+  'IF' FIND(NAME, "/", 1) = 0 'AND' EXISTS(P.ROOT + "/current/bin/" + NAME) 'THEN'
+    ENTER(P, NAME, "/system/bin/" + NAME, WORDS)
+  'ELSE' TRY_FETCHED(P, NAME, WORDS);
+'END'
+
+'PROCEDURE' TRY_FETCHED(P : PLACES, NAME : 'TEXT', WORDS : 'LIST' 'OF' 'TEXT');
+'BEGIN'
+  'IF' FIND(NAME, "/", 1) > 0 'OR' 'NOT' EXISTS(P.ROOT + "/units/" + NAME) 'THEN'
+    'REFUSE' NAME + ". Not in the system, and not fetched";
+  'LET' STORE_NAME := TRIM(READ_FILE(P.ROOT + "/units/" + NAME));
+  'IF' 'NOT' IS_STORE_NAME(STORE_NAME) 'THEN' 'REFUSE' NAME + ". Its record is damaged";
+  'LET' BIN := "/nix/store/" + STORE_NAME + "/bin/";
+  -- "hello-2.12.2" holds a program called hello.
+  'LET' PROGRAM_NAME := NAME;
+  'WHILE' 'NOT' EXISTS(P.ROOT + BIN + PROGRAM_NAME) 'DO' 'BEGIN'
+    'LET' PIECES := SPLIT(PROGRAM_NAME, "-");
+    'IF' COUNT(PIECES) = 1 'THEN' 'REFUSE' NAME + ". Holds no program of that name";
+    PROGRAM_NAME := SLICE(PROGRAM_NAME, 1, LENGTH(PROGRAM_NAME) - LENGTH(PIECES[COUNT(PIECES)]) - 1);
+  'END'
+  ENTER(P, NAME, BIN + PROGRAM_NAME, WORDS);
+'END'
+
+-- Run PROGRAM_NAME in that private view. The system in use is there too, as
+-- /system, so that its programs can find one another and their settings.
+'PROCEDURE' ENTER(P : PLACES, NAME : 'TEXT', PROGRAM_NAME : 'TEXT', WORDS : 'LIST' 'OF' 'TEXT');
+'BEGIN'
+  'LET' LINE := ["bwrap", "--unshare-all", "--die-with-parent", "--ro-bind", P.ROOT + "/nix", "/nix",
+               "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--chdir", "/tmp",
+               "--clearenv", "--setenv", "HOME", "/tmp", "--setenv", "TERM", SETTING_OR("TERM", "dumb"),
+               "--setenv", "PATH", "/system/bin", "--setenv", "XDG_CONFIG_DIRS", "/system/config"];
+  'IF' EXISTS(P.ROOT + "/current") 'THEN'
+    'FOR' 'EACH' W 'IN' ["--ro-bind", P.ROOT + "/current", "/system"] 'DO' 'ADD' W 'TO' LINE;
+  'ADD' "--" 'TO' LINE;
+  'ADD' PROGRAM_NAME 'TO' LINE;
+  'FOR' 'EACH' WORD_GIVEN 'IN' WORDS 'DO' 'ADD' WORD_GIVEN 'TO' LINE;
+  'LET' CODE := COMMAND(LINE);
+  'IF' CODE <> 0 'THEN' 'REFUSE' NAME + ". Ended with " + TEXT_OF(CODE);
+'END'
+
+-- ---- A shell ----
+
+-- The store name of a unit that is here already, or nothing: "". The lock is
+-- asked first, so that a name means the same here as it does in the system.
+'FUNCTION' AT_HAND(P : PLACES, NAME : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' STORE_NAME := CHOSEN(READ_CHOICES(LOCK_FILE()), NAME);
+  'IF' STORE_NAME = "" 'AND' EXISTS(P.ROOT + "/units/" + NAME) 'THEN'
+    STORE_NAME := TRIM(READ_FILE(P.ROOT + "/units/" + NAME));
+  'IF' IS_STORE_NAME(NAME) 'THEN' STORE_NAME := NAME;
+  'IF' 'NOT' IS_STORE_NAME(STORE_NAME) 'THEN' 'ANSWER' "";
+  'ANSWER' 'IF' COMPLETE(P, STORE_NAME) 'THEN' STORE_NAME 'ELSE' "";
+'END'
+
+-- Open a shell that has the units in NAMES and the system in use, ahead of the
+-- computer's own programs. ORDER is a command to run instead of the shell.
+--
+-- This is a convenience, not a cell: everything else on the computer is there
+-- as usual. Only /nix and /system are added, and only inside the shell.
+'PROCEDURE' OPEN_SHELL(P : PLACES, NAMES : 'LIST' 'OF' 'TEXT', ORDER : 'LIST' 'OF' 'TEXT');
+'BEGIN'
+  'LET' PATH := "";
+  'FOR' 'EACH' NAME 'IN' NAMES 'DO' 'BEGIN'
+    'IF' 'NOT' IS_UNIT_NAME(NAME) 'THEN' 'REFUSE' NAME + ". Not a unit's name";
+    'IF' AT_HAND(P, NAME) = "" 'THEN' FETCH(P, NAME);
+    'LET' HERE := AT_HAND(P, NAME);
+    'IF' HERE = "" 'THEN' 'REFUSE' NAME + ". Not in the store";
+    PATH := PATH + "/nix/store/" + HERE + "/bin:";
+  'END'
+
+  -- The new root is empty, so put back everything the real one has. Things that
+  -- can't be put there, such as links that lead nowhere, are passed over.
+  'LET' LINE := ["bwrap", "--die-with-parent"];
+  'FOR' 'EACH' NAME 'IN' NAMES_IN("/") 'DO' 'BEGIN'
+    'LET' ROOT_NAME := "";
+    'ATTEMPT' ROOT_NAME := "/" + TEXT_OF(NAME) 'REFUSED' WHY 'DO' ROOT_NAME := "";
+    'IF' ROOT_NAME <> "" 'AND' ROOT_NAME <> "/nix" 'AND' ROOT_NAME <> "/system" 'THEN'
+      'FOR' 'EACH' W 'IN' ["--dev-bind-try", ROOT_NAME, ROOT_NAME] 'DO' 'ADD' W 'TO' LINE;
+  'END'
+  'FOR' 'EACH' W 'IN' ["--ro-bind", P.ROOT + "/nix", "/nix"] 'DO' 'ADD' W 'TO' LINE;
+  'IF' EXISTS(P.ROOT + "/current") 'THEN' 'BEGIN'
+    'FOR' 'EACH' W 'IN' ["--ro-bind", P.ROOT + "/current", "/system",
+                       "--setenv", "XDG_CONFIG_DIRS", "/system/config:" + SETTING_OR("XDG_CONFIG_DIRS", "/etc/xdg")]
+      'DO' 'ADD' W 'TO' LINE;
+    PATH := PATH + "/system/bin:";
+  'END'
+  -- Units from nixpkgs look for the languages of the computer by this name.
+  'LET' LANGUAGES := "/usr/lib/locale/locale-archive";
+  'IF' EXISTS(LANGUAGES) 'AND' SETTING_OR("LOCALE_ARCHIVE", "") = "" 'THEN'
+    'FOR' 'EACH' W 'IN' ["--setenv", "LOCALE_ARCHIVE", LANGUAGES] 'DO' 'ADD' W 'TO' LINE;
+  'FOR' 'EACH' W 'IN' ["--setenv", "PATH", PATH + SETTING_OR("PATH", "/usr/local/bin:/usr/bin:/bin"), "--"]
+    'DO' 'ADD' W 'TO' LINE;
+
+  'IF' COUNT(ORDER) > 0 'THEN' 'BEGIN'
+    'FOR' 'EACH' W 'IN' ORDER 'DO' 'ADD' W 'TO' LINE;
+    'LET' CODE := COMMAND(LINE);
+    'IF' CODE <> 0 'THEN' STOP(CODE);
+  'END'
+  'ELSE' 'BEGIN'
+    'ADD' SETTING_OR("SHELL", "/bin/sh") 'TO' LINE;
+    HEADING("SHELL");
+    'FOR' 'EACH' NAME 'IN' NAMES 'DO' READING("Unit", PLAIN_NAME(AT_HAND(P, NAME)));
+    'LET' NOW := CURRENT(P);
+    READING("System", 'IF' NOW > 0 'THEN' TEXT_OF(NOW) 'ELSE' "none");
+    ANALYSIS("Open; exit closes it");
+    -- A shell ends with whatever its last command did: that isn't a failure.
+    'LET' CODE := COMMAND(LINE);
+  'END'
+'END'

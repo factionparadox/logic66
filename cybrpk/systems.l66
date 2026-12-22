@@ -6,6 +6,8 @@
 --
 --   systems/3/units      what system 3 was asked to contain, and what it got
 --   systems/3/bin        a link to every program in it
+--   systems/3/files      the name of every settings file it gives
+--   systems/3/config     those files
 --   current              a link to the system in use
 
 'USE' "names.l66";
@@ -14,6 +16,19 @@
 'RECORD' WISH;
   NAME  : 'TEXT';
   WHERE : 'TEXT';       -- such as "system.l66, line 12"
+'END'
+
+-- One settings file, and where it is given.
+'RECORD' GIVEN;
+  NAME  : 'TEXT';       -- such as "foot/foot.ini"
+  WHOLE : 'TEXT';
+  WHERE : 'TEXT';
+'END'
+
+-- All that a description says.
+'RECORD' DESCRIPTION;
+  WISHES : 'LIST' 'OF' WISH;
+  FILES  : 'LIST' 'OF' GIVEN;
 'END'
 
 -- A name, and the unit it stands for.
@@ -55,7 +70,46 @@
 
 -- ---- Reading a description ----
 
-'FUNCTION' READ_SYSTEM(P : PLACES) : 'LIST' 'OF' WISH;
+-- Undo the marks that keep a description's lines and parts separate.
+'FUNCTION' UNMARKED(MARKED : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' WHOLE := "";
+  'LET' AT := 1;
+  'LET' MARK := FIND(MARKED, "\\", 1);
+  'WHILE' MARK > 0 'DO' 'BEGIN'
+    'LET' LETTER := SLICE(MARKED, MARK + 1, 1);
+    WHOLE := WHOLE + SLICE(MARKED, AT, MARK - AT)
+      + ('IF' LETTER = "n" 'THEN' "\n" 'ELSE' 'IF' LETTER = "t" 'THEN' CHARACTER(9) 'ELSE' LETTER);
+    AT := MARK + 2;
+    MARK := FIND(MARKED, "\\", AT);
+  'END'
+  'ANSWER' WHOLE + SLICE(MARKED, AT, LENGTH(MARKED) - AT + 1);
+'END'
+
+-- May a settings file have this name? It must stay in the folder it is given.
+'FUNCTION' IS_SAFE_PATH(NAME : 'TEXT') : 'TRUTH';
+'BEGIN'
+  'IF' LENGTH(NAME) > 1000 'THEN' 'ANSWER' 'FALSE';
+  'FOR' I := 1 'TO' LENGTH(NAME) 'DO' 'IF' BYTE_AT(NAME, I) < 32 'THEN' 'ANSWER' 'FALSE';
+  'FOR' 'EACH' PART 'IN' SPLIT(NAME, "/") 'DO'
+    'IF' PART = "" 'OR' PART = "." 'OR' PART = ".." 'OR' LENGTH(PART) > 255 'THEN' 'ANSWER' 'FALSE';
+  'ANSWER' 'TRUE';
+'END'
+
+-- Is F at odds with a file already given? The same thing twice is no mistake.
+'FUNCTION' ALREADY_GIVEN(FILES : 'LIST' 'OF' GIVEN, F : GIVEN) : 'TRUTH';
+'BEGIN'
+  'FOR' 'EACH' OTHER 'IN' FILES 'DO' 'BEGIN'
+    'IF' OTHER.NAME = F.NAME 'AND' OTHER.WHOLE = F.WHOLE 'THEN' 'ANSWER' 'TRUE';
+    'IF' OTHER.NAME = F.NAME 'THEN'
+      'REFUSE' F.WHERE + ". " + F.NAME + " is given differently in " + OTHER.WHERE;
+    'IF' STARTS(F.NAME, OTHER.NAME + "/") 'OR' STARTS(OTHER.NAME, F.NAME + "/") 'THEN'
+      'REFUSE' F.WHERE + ". " + F.NAME + " can't go with " + OTHER.NAME + ", from " + OTHER.WHERE;
+  'END'
+  'ANSWER' 'FALSE';
+'END'
+
+'FUNCTION' READ_SYSTEM(P : PLACES) : DESCRIPTION;
 'BEGIN'
   'LET' FILE := SYSTEM_FILE();
   'IF' 'NOT' EXISTS(FILE) 'THEN' 'REFUSE' FILE + ". Not found; cybrpk begin makes one";
@@ -74,17 +128,26 @@
   CLEAR(PROGRAM_FILE);
 
   'LET' WISHES := 'LIST' 'OF' WISH;
+  'LET' FILES := 'LIST' 'OF' GIVEN;
   'FOR' 'EACH' LINE 'IN' SPLIT(SAID, "\n") 'DO'
     'IF' LINE <> "" 'THEN' 'BEGIN'
       'LET' PARTS := SPLIT(LINE, CHARACTER(9));
-      'IF' COUNT(PARTS) <> 4 'THEN' 'REFUSE' FILE + ". Is a 'PROGRAM', not a 'SYSTEM'";
-      'LET' W := WISH(NAME := PARTS[4], WHERE := PARTS[2] + ", line " + PARTS[3]);
-      'IF' 'NOT' IS_UNIT_NAME(W.NAME) 'THEN' 'REFUSE' W.WHERE + ". Not a unit's name: " + W.NAME;
-      'LET' KNOWN := 'FALSE';           -- asking twice is no mistake
-      'FOR' 'EACH' OTHER 'IN' WISHES 'DO' 'IF' OTHER.NAME = W.NAME 'THEN' KNOWN := 'TRUE';
-      'IF' 'NOT' KNOWN 'THEN' 'ADD' W 'TO' WISHES;
+      'IF' COUNT(PARTS) = 4 'AND' PARTS[1] = "contains" 'THEN' 'BEGIN'
+        'LET' W := WISH(NAME := PARTS[4], WHERE := PARTS[2] + ", line " + PARTS[3]);
+        'IF' 'NOT' IS_UNIT_NAME(W.NAME) 'THEN' 'REFUSE' W.WHERE + ". Not a unit's name: " + W.NAME;
+        'LET' KNOWN := 'FALSE';           -- asking twice is no mistake
+        'FOR' 'EACH' OTHER 'IN' WISHES 'DO' 'IF' OTHER.NAME = W.NAME 'THEN' KNOWN := 'TRUE';
+        'IF' 'NOT' KNOWN 'THEN' 'ADD' W 'TO' WISHES;
+      'END'
+      'ELSE' 'IF' COUNT(PARTS) = 5 'AND' PARTS[1] = "file" 'THEN' 'BEGIN'
+        'LET' F := GIVEN(NAME := UNMARKED(PARTS[4]), WHOLE := UNMARKED(PARTS[5]),
+                       WHERE := PARTS[2] + ", line " + PARTS[3]);
+        'IF' 'NOT' IS_SAFE_PATH(F.NAME) 'THEN' 'REFUSE' F.WHERE + ". Not a file's name: " + PARTS[4];
+        'IF' 'NOT' ALREADY_GIVEN(FILES, F) 'THEN' 'ADD' F 'TO' FILES;
+      'END'
+      'ELSE' 'REFUSE' FILE + ". Is a 'PROGRAM', not a 'SYSTEM'";
     'END'
-  'ANSWER' WISHES;
+  'ANSWER' DESCRIPTION(WISHES := WISHES, FILES := FILES);
 'END'
 
 -- ---- The lock ----
@@ -113,6 +176,35 @@
   'FOR' 'EACH' C 'IN' CHOICES 'DO' WHOLE := WHOLE + C.NAME + " " + C.STORE_NAME + "\n";
   WRITE_FILE(FILE + ".new", WHOLE);
   MOVE(FILE + ".new", FILE);
+'END'
+
+-- The settings files of the system in FOLDER. One made before systems had any
+-- has no list of them.
+'FUNCTION' READ_FILES(FOLDER : 'TEXT') : 'LIST' 'OF' GIVEN;
+'BEGIN'
+  'LET' FILES := 'LIST' 'OF' GIVEN;
+  'IF' 'NOT' EXISTS(FOLDER + "/files") 'THEN' 'ANSWER' FILES;
+  'FOR' 'EACH' LINE 'IN' SPLIT(READ_FILE(FOLDER + "/files"), "\n") 'DO'
+    'IF' LINE <> "" 'THEN'
+      'ADD' GIVEN(NAME := LINE, WHOLE := READ_FILE(FOLDER + "/config/" + LINE), WHERE := "") 'TO' FILES;
+  'ANSWER' FILES;
+'END'
+
+'PROCEDURE' WRITE_FILES(FOLDER : 'TEXT', FILES : 'LIST' 'OF' GIVEN);
+'BEGIN'
+  'LET' NAMES := "";
+  MAKE_FOLDER(FOLDER + "/config");
+  'FOR' 'EACH' F 'IN' FILES 'DO' 'BEGIN'
+    'LET' INSIDE := FOLDER + "/config";
+    'LET' PARTS := SPLIT(F.NAME, "/");
+    'FOR' I := 1 'TO' COUNT(PARTS) - 1 'DO' 'BEGIN'
+      INSIDE := INSIDE + "/" + PARTS[I];
+      'IF' 'NOT' EXISTS(INSIDE) 'THEN' MAKE_FOLDER(INSIDE);
+    'END'
+    WRITE_FILE(FOLDER + "/config/" + F.NAME, F.WHOLE);
+    NAMES := NAMES + F.NAME + "\n";
+  'END'
+  WRITE_FILE(FOLDER + "/files", NAMES);
 'END'
 
 -- The store name chosen for NAME, or nothing: "".
@@ -199,7 +291,7 @@
 
 -- Put a system together and give its number. It is made to one side, so a
 -- number always means a finished system.
-'FUNCTION' BUILD_SYSTEM(P : PLACES, CHOICES : 'LIST' 'OF' CHOICE) : 'NUMBER';
+'FUNCTION' BUILD_SYSTEM(P : PLACES, CHOICES : 'LIST' 'OF' CHOICE, FILES : 'LIST' 'OF' GIVEN) : 'NUMBER';
 'BEGIN'
   'LET' ALL := SYSTEMS(P);
   'LET' N := 'IF' COUNT(ALL) = 0 'THEN' 1 'ELSE' ALL[COUNT(ALL)] + 1;
@@ -208,6 +300,7 @@
   MAKE_FOLDER(ASIDE);
   WRITE_FILE(ASIDE + "/number", TEXT_OF(N) + "\n");
   WRITE_CHOICES(ASIDE + "/units", CHOICES);
+  WRITE_FILES(ASIDE, FILES);
   LINK_PROGRAMS(P, CHOICES, ASIDE);
   MOVE(ASIDE, SYSTEM_FOLDER(P, N));
   'ANSWER' N;
@@ -244,13 +337,37 @@
   'ANSWER' CHANGES;
 'END'
 
+-- The same for settings files.
+'FUNCTION' SHOW_FILE_CHANGES(OLD : 'LIST' 'OF' GIVEN, NEW : 'LIST' 'OF' GIVEN) : 'NUMBER';
+'BEGIN'
+  'LET' CHANGES := 0;
+  'FOR' 'EACH' F 'IN' NEW 'DO' 'BEGIN'
+    'LET' SORT := "Add";
+    'FOR' 'EACH' OTHER 'IN' OLD 'DO'
+      'IF' OTHER.NAME = F.NAME 'THEN' SORT := 'IF' OTHER.WHOLE = F.WHOLE 'THEN' "" 'ELSE' "Change";
+    'IF' SORT <> "" 'THEN' 'BEGIN'
+      READING(SORT, "file " + F.NAME);
+      CHANGES := CHANGES + 1;
+    'END'
+  'END'
+  'FOR' 'EACH' F 'IN' OLD 'DO' 'BEGIN'
+    'LET' KEPT := 'FALSE';
+    'FOR' 'EACH' OTHER 'IN' NEW 'DO' 'IF' OTHER.NAME = F.NAME 'THEN' KEPT := 'TRUE';
+    'IF' 'NOT' KEPT 'THEN' 'BEGIN'
+      READING("Remove", "file " + F.NAME);
+      CHANGES := CHANGES + 1;
+    'END'
+  'END'
+  'ANSWER' CHANGES;
+'END'
+
 -- Make the machine match its description. With FRESH, the lock is set aside and
 -- everything is looked up again. With SURE, nothing is asked.
 'PROCEDURE' SWITCH(P : PLACES, FRESH : 'TRUTH', SURE : 'TRUTH');
 'BEGIN'
   HEADING('IF' FRESH 'THEN' "UPDATE" 'ELSE' "SYSTEM");
   READING("File", SYSTEM_FILE());
-  'LET' WISHES := READ_SYSTEM(P);
+  'LET' SAID := READ_SYSTEM(P);
   'LET' LOCKED := 'LIST' 'OF' CHOICE;
   'IF' 'NOT' FRESH 'THEN' LOCKED := READ_CHOICES(LOCK_FILE());
   'IF' FRESH 'THEN' GET_NAMES(P);
@@ -258,7 +375,7 @@
   -- Settle what each name stands for.
   'LET' CHOICES := 'LIST' 'OF' CHOICE;
   'LET' FIRST := 'LIST' 'OF' UNIT;
-  'FOR' 'EACH' W 'IN' WISHES 'DO' 'BEGIN'
+  'FOR' 'EACH' W 'IN' SAID.WISHES 'DO' 'BEGIN'
     'LET' STORE_NAME := CHOSEN(LOCKED, W.NAME);
     'IF' STORE_NAME = "" 'THEN' 'BEGIN'
       'ATTEMPT' 'BEGIN'
@@ -276,7 +393,10 @@
   'LET' OLD := 'LIST' 'OF' CHOICE;
   'IF' NOW > 0 'THEN' OLD := READ_CHOICES(P.ROOT + "/current/units");
   READING("Units", TEXT_OF(COUNT(CHOICES)));
-  'IF' SHOW_CHANGES(OLD, CHOICES) = 0 'AND' NOW > 0 'THEN' 'BEGIN'
+  'IF' COUNT(SAID.FILES) > 0 'THEN' READING("Files", TEXT_OF(COUNT(SAID.FILES)));
+  'LET' CHANGES := SHOW_CHANGES(OLD, CHOICES);
+  CHANGES := CHANGES + SHOW_FILE_CHANGES(READ_FILES(P.ROOT + "/current"), SAID.FILES);
+  'IF' CHANGES = 0 'AND' NOW > 0 'THEN' 'BEGIN'
     WRITE_CHOICES(LOCK_FILE(), CHOICES);
     ANALYSIS("Nothing to change; system " + TEXT_OF(NOW) + " already matches");
   'END'
@@ -290,7 +410,7 @@
     'ELSE' 'BEGIN'
       GET_UNITS(P, MISSING);
       'FOR' 'EACH' U 'IN' FIRST 'DO' MARK_COMPLETE(P, U.STORE_NAME);
-      'LET' N := BUILD_SYSTEM(P, CHOICES);
+      'LET' N := BUILD_SYSTEM(P, CHOICES, SAID.FILES);
       -- The lock comes before the switch: if this stops between the two,
       -- running it again carries on to the same system.
       WRITE_CHOICES(LOCK_FILE(), CHOICES);
@@ -312,6 +432,7 @@
   -- READ_CHOICES gives nothing for system 0, which is right: there is none.
   'LET' CHANGES := SHOW_CHANGES(READ_CHOICES(SYSTEM_FOLDER(P, NOW) + "/units"),
                               READ_CHOICES(SYSTEM_FOLDER(P, TARGET) + "/units"));
+  CHANGES := CHANGES + SHOW_FILE_CHANGES(READ_FILES(SYSTEM_FOLDER(P, NOW)), READ_FILES(SYSTEM_FOLDER(P, TARGET)));
   USE_SYSTEM(P, TARGET);
   ANALYSIS("System " + TEXT_OF(TARGET) + " in use");
 'END'

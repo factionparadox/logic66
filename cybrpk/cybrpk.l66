@@ -4,77 +4,7 @@
 -- on the computer. It can fetch units from nixpkgs, build whole systems from a
 -- description, go back to earlier ones, and run what is in them.
 
-'USE' "systems.l66";
-
-'PROCEDURE' FETCH(P : PLACES, WANTED : 'TEXT');
-'BEGIN'
-  HEADING("ASSIMILATION");
-  READING("Unit", WANTED);
-  READING("Source", P.CACHE);
-  'IF' 'NOT' IS_UNIT_NAME(WANTED) 'THEN' 'REFUSE' WANTED + ". Not a unit's name";
-  'LET' U := SETTLE(P, WANTED);
-  READING("Found", PLAIN_NAME(U.STORE_NAME));
-  'LET' MISSING := WHAT_IS_MISSING(P, [U]);
-  READING("Signed", "True");
-  READING("Units", TEXT_OF(COUNT(MISSING)));
-  READING("Download", SIZE_TEXT(WEIGHT_OF(MISSING)));
-  PRINT("");
-  GET_UNITS(P, MISSING);
-  -- Written last: a unit is only known once all of it is here.
-  MARK_COMPLETE(P, U.STORE_NAME);
-  WRITE_FILE(P.ROOT + "/units/" + ('IF' IS_STORE_NAME(WANTED) 'THEN' PLAIN_NAME(WANTED) 'ELSE' WANTED),
-             U.STORE_NAME + "\n");
-  READING("Checksum", "True");
-  READING("Stored", P.ROOT + "/nix/store");
-  ANALYSIS("Assimilation complete");
-'END'
-
--- ---- Running what was fetched ----
-
--- Units expect to live in /nix/store. bwrap gives the program a private view
--- of the computer with that folder in place, and with nothing of the user's
--- own files or the network in it.
-'PROCEDURE' TRY(P : PLACES, NAME : 'TEXT', WORDS : 'LIST' 'OF' 'TEXT');
-'BEGIN'
-  -- The system in use comes first, then anything fetched by itself.
-  'IF' FIND(NAME, "/", 1) = 0 'AND' EXISTS(P.ROOT + "/current/bin/" + NAME) 'THEN'
-    ENTER(P, NAME, "/system/bin/" + NAME, WORDS)
-  'ELSE' TRY_FETCHED(P, NAME, WORDS);
-'END'
-
-'PROCEDURE' TRY_FETCHED(P : PLACES, NAME : 'TEXT', WORDS : 'LIST' 'OF' 'TEXT');
-'BEGIN'
-  'IF' FIND(NAME, "/", 1) > 0 'OR' 'NOT' EXISTS(P.ROOT + "/units/" + NAME) 'THEN'
-    'REFUSE' NAME + ". Not in the system, and not fetched";
-  'LET' STORE_NAME := TRIM(READ_FILE(P.ROOT + "/units/" + NAME));
-  'IF' 'NOT' IS_STORE_NAME(STORE_NAME) 'THEN' 'REFUSE' NAME + ". Its record is damaged";
-  'LET' BIN := "/nix/store/" + STORE_NAME + "/bin/";
-  -- "hello-2.12.2" holds a program called hello.
-  'LET' PROGRAM_NAME := NAME;
-  'WHILE' 'NOT' EXISTS(P.ROOT + BIN + PROGRAM_NAME) 'DO' 'BEGIN'
-    'LET' PIECES := SPLIT(PROGRAM_NAME, "-");
-    'IF' COUNT(PIECES) = 1 'THEN' 'REFUSE' NAME + ". Holds no program of that name";
-    PROGRAM_NAME := SLICE(PROGRAM_NAME, 1, LENGTH(PROGRAM_NAME) - LENGTH(PIECES[COUNT(PIECES)]) - 1);
-  'END'
-  ENTER(P, NAME, BIN + PROGRAM_NAME, WORDS);
-'END'
-
--- Run PROGRAM_NAME in that private view. The programs of the system in use are
--- there too, in /system/bin, so that they can find one another.
-'PROCEDURE' ENTER(P : PLACES, NAME : 'TEXT', PROGRAM_NAME : 'TEXT', WORDS : 'LIST' 'OF' 'TEXT');
-'BEGIN'
-  'LET' LINE := ["bwrap", "--unshare-all", "--die-with-parent", "--ro-bind", P.ROOT + "/nix", "/nix",
-               "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--chdir", "/tmp",
-               "--clearenv", "--setenv", "HOME", "/tmp", "--setenv", "TERM", SETTING_OR("TERM", "dumb"),
-               "--setenv", "PATH", "/system/bin"];
-  'IF' EXISTS(P.ROOT + "/current") 'THEN'
-    'FOR' 'EACH' W 'IN' ["--ro-bind", P.ROOT + "/current/bin", "/system/bin"] 'DO' 'ADD' W 'TO' LINE;
-  'ADD' "--" 'TO' LINE;
-  'ADD' PROGRAM_NAME 'TO' LINE;
-  'FOR' 'EACH' WORD_GIVEN 'IN' WORDS 'DO' 'ADD' WORD_GIVEN 'TO' LINE;
-  'LET' CODE := COMMAND(LINE);
-  'IF' CODE <> 0 'THEN' 'REFUSE' NAME + ". Ended with " + TEXT_OF(CODE);
-'END'
+'USE' "running.l66";
 
 -- ---- The commands ----
 
@@ -86,8 +16,9 @@
   PRINT("cybrpk back [NUMBER]     return to the system before, or to that one");
   PRINT("cybrpk systems           list every system there is");
   PRINT("");
+  PRINT("cybrpk shell [NAME ...]  open a shell with the system's programs, and these units");
   PRINT("cybrpk fetch NAME        get a unit and everything it needs from nixpkgs");
-  PRINT("cybrpk try NAME ...      run something from the system, or a fetched unit");
+  PRINT("cybrpk try NAME ...      run something shut off from your files and the network");
   PRINT("cybrpk names             get the newest list of names");
 'END'
 
@@ -104,6 +35,17 @@
   'ELSE' 'IF' SORT = "back" 'AND' COUNT(WORDS) <= 2 'THEN'
     BACK(FIND_PLACES(), 'IF' ALONE 'THEN' "" 'ELSE' WORDS[2])
   'ELSE' 'IF' SORT = "systems" 'AND' ALONE 'THEN' LIST_SYSTEMS(FIND_PLACES())
+  'ELSE' 'IF' SORT = "shell" 'THEN' 'BEGIN'
+    -- Names come first, then -- and a command to run in place of the shell.
+    'LET' NAMES := 'LIST' 'OF' 'TEXT';
+    'LET' ORDER := 'LIST' 'OF' 'TEXT';
+    'LET' ORDERED := 'FALSE';
+    'FOR' I := 2 'TO' COUNT(WORDS) 'DO'
+      'IF' ORDERED 'THEN' 'ADD' WORDS[I] 'TO' ORDER
+      'ELSE' 'IF' WORDS[I] = "--" 'THEN' ORDERED := 'TRUE'
+      'ELSE' 'ADD' WORDS[I] 'TO' NAMES;
+    OPEN_SHELL(FIND_PLACES(), NAMES, ORDER);
+  'END'
   'ELSE' 'IF' SORT = "fetch" 'AND' COUNT(WORDS) = 2 'THEN' FETCH(FIND_PLACES(), WORDS[2])
   'ELSE' 'IF' SORT = "try" 'AND' COUNT(WORDS) >= 2 'THEN' 'BEGIN'
     'LET' REST := 'LIST' 'OF' 'TEXT';

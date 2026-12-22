@@ -1,0 +1,21 @@
+-- Text of several lines.
+'LET' SHARED := """
+    begin 'QUOTED' "marks" \n stay
+    """;
+'PROGRAM' LINES;
+'BEGIN'
+  'LET' T := """
+      [main]
+      font="Anchor"  -- not a comment
+
+        indented \ kept
+  	
+      """;
+  SAY(T);
+  SAY("a\tb\n" + """
+	  tab kept
+""" + SHARED);
+  PRINT(TEXT_OF(LENGTH("""
+    """)));
+  PRINT("after");
+'END'

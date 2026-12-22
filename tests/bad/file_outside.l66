@@ -1,0 +1,2 @@
+-- 2|'FILE' belongs inside 'PROGRAM'
+'SYSTEM' S; 'FILE' "a" := "b"; 'END'
