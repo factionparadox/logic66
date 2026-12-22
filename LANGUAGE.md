@@ -208,6 +208,7 @@ The name is taken from where the file that says it is. Each file is brought in o
 | `PRINT(text)` | Prints a line |
 | `SAY(text)` | Prints without ending the line |
 | `KEY()` | Waits for one key, without Enter, and gives its number |
+| `FORGET_KEYS()` | Throws away keys typed before now, so that the next `KEY` is a fresh one |
 | `TEXT_OF(value)` | Turns a number or a truth into text. Bytes become text too, if they are UTF-8, and refuse if not |
 | `BYTES_OF(text)` | The bytes that make up a text |
 | `COUNT(list)` | How many items a list holds |

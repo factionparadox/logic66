@@ -308,14 +308,18 @@
 
 -- ---- The commands ----
 
--- Ask a question that one key answers. Nothing but y means yes.
+-- Ask a question that one key answers. Keys typed before it was asked don't
+-- count, and only y and n are answers. Escape and Ctrl-C mean no.
 'FUNCTION' AGREED(QUESTION : 'TEXT') : 'TRUTH';
 'BEGIN'
   SAY(" " + QUESTION + "  Y..N  ");
-  'LET' K := KEY();
-  'LET' YES := K = 121 'OR' K = 89;
-  PRINT('IF' YES 'THEN' "Y" 'ELSE' "N");
-  'ANSWER' YES;
+  FORGET_KEYS();
+  'WHILE' 'TRUE' 'DO' 'BEGIN'
+    'LET' K := KEY();
+    'IF' K = 121 'OR' K = 89 'THEN' 'BEGIN' PRINT("Y"); 'ANSWER' 'TRUE'; 'END'
+    'IF' K = 110 'OR' K = 78 'OR' K = 27 'OR' K = 3 'THEN' 'BEGIN' PRINT("N"); 'ANSWER' 'FALSE'; 'END'
+  'END'
+  'ANSWER' 'FALSE';
 'END'
 
 -- What would change between two systems. Gives how many things.
@@ -401,6 +405,7 @@
     ANALYSIS("Nothing to change; system " + TEXT_OF(NOW) + " already matches");
   'END'
   'ELSE' 'BEGIN'
+    'IF' COUNT(FIRST) > 0 'THEN' READING("Needs", "being looked up");
     'LET' MISSING := WHAT_IS_MISSING(P, FIRST);
     READING("Download", SIZE_TEXT(WEIGHT_OF(MISSING)));
     PRINT("");

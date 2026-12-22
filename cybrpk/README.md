@@ -16,7 +16,7 @@ It takes units from nixpkgs, proves them, and builds whole systems from a descri
 | `cybrpk fetch NAME` | Gets one unit, outside any system |
 | `cybrpk names` | Gets the newest list of names |
 
-`switch` and `update` ask one question, answered with a single key. Only `y` means yes. `cybrpk switch yes` doesn't ask.
+`switch` and `update` ask one question, answered with a single key. Only `y` and `n` are answers, and keys typed before the question don't count. `cybrpk switch yes` doesn't ask.
 
 A unit's name can be given as a name (`hello`), a name and version (`hello-2.12.3`), or a full store name. If a name has more than one version, cybrpk lists them and stops.
 

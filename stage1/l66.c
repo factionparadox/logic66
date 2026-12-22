@@ -1044,6 +1044,7 @@ static const struct {
     {"PRINT",         1, {K_TEXT},                       K_NONE,   "rt_print"},
     {"SAY",           1, {K_TEXT},                       K_NONE,   "rt_say"},
     {"KEY",           0, {0},                            K_NUMBER, "rt_key"},
+    {"FORGET_KEYS",   0, {0},                            K_NONE,   "rt_forget_keys"},
     {"STOP",          1, {K_NUMBER},                     K_NONE,   "rt_stop"},
     {"TEXT_OF",       1, {K_NONE},                       K_TEXT,   NULL},
     {"COUNT",         1, {K_NONE},                       K_NUMBER, NULL},

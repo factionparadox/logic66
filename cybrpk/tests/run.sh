@@ -85,14 +85,16 @@ describe() { { echo "'SYSTEM' TEST;"; printf '%s\n' "$@"; echo "'END'"; } > "$CY
 # holds WHAT FILE TEXT, lacks WHAT NAME
 holds() { if grep -qF -- "$3" "$2" 2> /dev/null; then pass; else echo "$2" > "$work/out"; fail "$1"; fi; }
 lacks() { if [ -e "$2" ] || [ -h "$2" ]; then echo "$2" > "$work/out"; fail "$1"; else pass; fi; }
-# press KEY command...: run it on a terminal of its own, and press one key
-press() {
-    python3 - "$@" <<'PRESS'
+# press KEYS command...: run it on a terminal of its own, and press KEYS once it
+# asks. AHEAD is typed before that, while it is still busy.
+cat > "$work/press" <<'PRESS'
+#!/usr/bin/env python3
 import os, pty, sys
 pid, screen = pty.fork()
 if pid == 0:
     os.execvp(sys.argv[2], sys.argv[2:])
 seen, pressed = b"", False
+os.write(screen, os.environ.get("AHEAD", "").encode())
 while True:
     try:
         more = os.read(screen, 4096)
@@ -107,7 +109,8 @@ while True:
 print(seen.decode().replace("\r", ""))
 sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))
 PRESS
-}
+chmod +x "$work/press"
+press() { "$work/press" "$@"; }
 
 says "no file"          1 "cybrpk begin makes one"      "$cybrpk" switch
 says "begin"            0 "Made."                       "$cybrpk" begin
@@ -119,11 +122,13 @@ says "nowhere to go"    1 "No earlier system"           "$cybrpk" back
 describe "'CONTAINS' HELLO, LATER;" "PRINT(\"a note\");"
 says "nobody to ask"    1 "Keyboard. Not there"         "$cybrpk" switch < /dev/null
 says "press n"          0 "Nothing was changed"         press n "$cybrpk" switch
-says "press Enter"      0 "Nothing was changed"         press "
-" "$cybrpk" switch
+says "press Escape"     0 "Nothing was changed"         press "$(printf '\033')" "$cybrpk" switch
+says "y before asking"  0 "Nothing was changed"         env AHEAD=yyy "$work/press" n "$cybrpk" switch
 lacks "n makes no system" "$root/current"
 lacks "n makes no lock"   "$lock"
-says "press y"          0 "System 1 in use"             press y "$cybrpk" switch
+says "press y"          0 "System 1 in use"             env AHEAD="fastfetch
+n" "$work/press" "
+fxy" "$cybrpk" switch
 holds "the lock"        "$lock"                         "-later-1"
 says "try system"       0 "Hello, world."               "$cybrpk" try hello
 says "nothing to do"    0 "system 1 already matches"    "$cybrpk" switch

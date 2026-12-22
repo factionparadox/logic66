@@ -519,6 +519,16 @@ rt_tell:
 1:	leaq rt_output(%rip), %rax
 	jmp rt_refuse
 
+# FORGET_KEYS(): throw away anything typed that nothing has read yet. If there
+# is no keyboard, there is nothing to throw away.
+rt_forget_keys:
+	xorl %edi, %edi
+	movl $0x540B, %esi		# TCFLSH
+	xorl %edx, %edx			# what has come in
+	movl $16, %eax			# ioctl
+	syscall
+	ret
+
 # KEY(): wait for one key and give its number, without Enter and without
 # showing it. The keyboard is put back as it was, whatever the key.
 rt_key:
