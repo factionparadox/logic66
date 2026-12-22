@@ -110,17 +110,31 @@
                   "-sigfile", WORK + "signature", "-out", "/dev/null"]) = 0;
 'END'
 
--- The value of NAME on a page of "Name: value" lines. Refuses unless it is
--- there exactly once.
-'FUNCTION' PAGE_ENTRY(LINES : 'LIST' 'OF' 'TEXT', NAME : 'TEXT') : 'TEXT';
+-- Every value given for NAME on a page of "Name: value" lines.
+'FUNCTION' PAGE_ENTRIES(LINES : 'LIST' 'OF' 'TEXT', NAME : 'TEXT') : 'LIST' 'OF' 'TEXT';
 'BEGIN'
   'LET' FOUND := 'LIST' 'OF' 'TEXT';
   'LET' BEGINS := NAME + ":";
   'FOR' 'EACH' LINE 'IN' LINES 'DO'
     'IF' STARTS(LINE, BEGINS) 'THEN'
       'ADD' TRIM(SLICE(LINE, LENGTH(BEGINS) + 1, LENGTH(LINE) - LENGTH(BEGINS))) 'TO' FOUND;
-  'IF' COUNT(FOUND) <> 1 'THEN' 'REFUSE' "Page. " + NAME + " missing or repeated";
+  'ANSWER' FOUND;
+'END'
+
+-- The value of NAME, which must be there exactly once.
+'FUNCTION' PAGE_ENTRY(LINES : 'LIST' 'OF' 'TEXT', NAME : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' FOUND := PAGE_ENTRIES(LINES, NAME);
+  'IF' COUNT(FOUND) = 0 'THEN' 'REFUSE' "Page. " + NAME + " missing";
+  'IF' COUNT(FOUND) > 1 'THEN' 'REFUSE' "Page. " + NAME + " repeated";
   'ANSWER' FOUND[1];
+'END'
+
+-- The value of NAME, or USUAL if the page leaves it out.
+'FUNCTION' PAGE_ENTRY_OR(LINES : 'LIST' 'OF' 'TEXT', NAME : 'TEXT', USUAL : 'TEXT') : 'TEXT';
+'BEGIN'
+  'IF' COUNT(PAGE_ENTRIES(LINES, NAME)) = 0 'THEN' 'ANSWER' USUAL;
+  'ANSWER' PAGE_ENTRY(LINES, NAME);
 'END'
 
 -- Get the page about a unit, prove it, and read it.
@@ -139,7 +153,9 @@
 
   'LET' NEEDS := 'LIST' 'OF' 'TEXT';
   'LET' LISTED := "";
-  'FOR' 'EACH' NAME 'IN' SPLIT(PAGE_ENTRY(LINES, "References"), " ") 'DO'
+  -- A unit that needs nothing may have no such line. That can't hide anything:
+  -- what a unit needs is signed, so a page with the line removed is refused.
+  'FOR' 'EACH' NAME 'IN' SPLIT(PAGE_ENTRY_OR(LINES, "References", ""), " ") 'DO'
     'IF' NAME <> "" 'THEN' 'BEGIN'
       'IF' 'NOT' IS_STORE_NAME(NAME) 'THEN' 'REFUSE' STORE_NAME + ". Needs something unreadable";
       LISTED := LISTED + ('IF' LISTED = "" 'THEN' "" 'ELSE' ",") + "/nix/store/" + NAME;
@@ -161,9 +177,9 @@
   'IF' STARTS(ADDRESS, "/") 'OR' FIND(ADDRESS, "..", 1) > 0 'OR' FIND(ADDRESS, ":", 1) > 0 'THEN'
     'REFUSE' STORE_NAME + ". Unsafe address";
   'LET' WEIGHT := NUMBER_OF(SIZE);
-  'ATTEMPT' WEIGHT := NUMBER_OF(PAGE_ENTRY(LINES, "FileSize")) 'REFUSED' WHY 'DO' WEIGHT := WEIGHT;
+  'IF' COUNT(PAGE_ENTRIES(LINES, "FileSize")) = 1 'THEN' WEIGHT := NUMBER_OF(PAGE_ENTRY(LINES, "FileSize"));
   'ANSWER' UNIT(STORE_NAME := STORE_NAME, ADDRESS := ADDRESS,
-              COMPRESSION := PAGE_ENTRY(LINES, "Compression"),
+              COMPRESSION := PAGE_ENTRY_OR(LINES, "Compression", "bzip2"),
               CHECKSUM := HEX_OF_NIX32(SLICE(CHECKSUM, 8, LENGTH(CHECKSUM) - 7)),
               SIZE := NUMBER_OF(SIZE), DOWNLOAD := WEIGHT, NEEDS := NEEDS);
 'END'

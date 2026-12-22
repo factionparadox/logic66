@@ -121,7 +121,9 @@ program = read(work + "/hello")
 publish(glibc, {"lib": {"libc.so.6": ("file", read(libc), True), "ld.so": ("link", "ld-real.so"),
                         "ld-real.so": ("file", read(loader), True)}, b"bokm\xe5l": ("file", b"", False)},
         needs=[glibc], press="zstd")
-publish(data, ("dir",) and {"words": ("file", b"world.\n", False), "empty": {}}, press="none")
+# It needs nothing, and like some real pages, its page doesn't say so.
+publish(data, {"words": ("file", b"world.\n", False), "empty": {}}, press="none",
+        change=lambda p: re.sub(r"References: .*\n", "", p))
 # The same name for another processor comes first, as it may in the real list.
 arm = bytearray(program)
 arm[18:20] = b"\xb7\0"
@@ -140,6 +142,8 @@ publish(store_name("forged-1"), plain, key=other_key)
 publish(store_name("unsigned-1"), plain, change=lambda p: re.sub(r"Sig: .*\n", "", p))
 publish(store_name("resized-1"), plain, change=lambda p: re.sub(r"NarSize: .*", "NarSize: 7", p))
 publish(store_name("needy-1"), plain, change=lambda p: p.replace("References: ", "References: " + hello))
+publish(store_name("hidden-1"), plain, needs=[data], change=lambda p: re.sub(r"References: .*\n", "", p))
+publish(store_name("repeated-1"), plain, change=lambda p: p + "References: \n")
 publish(store_name("spoiled-1"), plain, spoil=lambda d: d.replace(b"plain", b"PLAIN"))
 publish(store_name("cut-1"), plain, spoil=lambda d: d[:-8])
 publish(store_name("address-1"), plain, change=lambda p: p.replace("URL: nar/", "URL: ../nar/"))

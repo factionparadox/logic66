@@ -54,6 +54,8 @@ forged|Signature. False
 unsigned|Signature. False
 resized|Signature. False
 needy|Signature. False
+hidden|Signature. False
+repeated|References repeated
 spoiled|Checksum. False
 cut|Checksum. False
 address|Unsafe address
