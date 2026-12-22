@@ -1,0 +1,3 @@
+-- 3|ROOM.COUNT_OF is a number
+'USE' "../parts/rooms.l66";
+'SYSTEM' S; 'ADD' 1 'TO' ROOM.COUNT_OF; 'END'

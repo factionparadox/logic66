@@ -1,0 +1,3 @@
+-- 3|ROOM has no option called NAME. It has COUNT_OF, NAMES
+'USE' "../parts/rooms.l66";
+'SYSTEM' S; ROOM.NAME := 1; 'END'

@@ -1,0 +1,44 @@
+-- A readout of the machine, printed by fastfetch.
+--
+-- Use it with:  'USE' "mondas/readout.l66";
+
+'MODULE' READOUT;
+  -- Whether to have it at all.
+  'OPTION' ENABLE := 'FALSE';
+  -- What to show, in order. fastfetch --list-modules gives every name.
+  'OPTION' PARTS := ["os", "kernel", "cpu", "memory", "battery", "uptime"];
+  -- What goes between a name and its value.
+  'OPTION' SEPARATOR := ".  ";
+  -- Whether to draw the computer's logo beside it.
+  'OPTION' LOGO := 'FALSE';
+
+  'IF' ENABLE 'THEN' 'BEGIN'
+    'CONTAINS' FASTFETCH;
+    'LET' SHOWN := "";
+    'FOR' 'EACH' PART 'IN' PARTS 'DO'
+      SHOWN := SHOWN + ('IF' SHOWN = "" 'THEN' "" 'ELSE' ", ") + READOUT_QUOTED(PART);
+    'PROGRAM' FASTFETCH;
+      'FILE' "config.jsonc" := "{\n"
+        + ('IF' LOGO 'THEN' "" 'ELSE' "  \"logo\": { \"type\": \"none\" },\n")
+        + "  \"display\": { \"separator\": " + READOUT_QUOTED(SEPARATOR) + " },\n"
+        + "  \"modules\": [" + SHOWN + "]\n}\n";
+    'END'
+  'END'
+'END'
+
+-- Text as fastfetch's settings write it: in quotes, with a backslash before
+-- anything that would end them.
+'FUNCTION' READOUT_QUOTED(PLAIN : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' QUOTED := "\"";
+  'LET' FROM_HERE := 1;
+  'FOR' I := 1 'TO' LENGTH(PLAIN) 'DO' 'BEGIN'
+    'LET' B := BYTE_AT(PLAIN, I);
+    'IF' B < 32 'THEN' 'REFUSE' "READOUT. New lines and tabs can't be shown";
+    'IF' B = 34 'OR' B = 92 'THEN' 'BEGIN'
+      QUOTED := QUOTED + SLICE(PLAIN, FROM_HERE, I - FROM_HERE) + "\\";
+      FROM_HERE := I;
+    'END'
+  'END'
+  'ANSWER' QUOTED + SLICE(PLAIN, FROM_HERE, LENGTH(PLAIN) - FROM_HERE + 1) + "\"";
+'END'

@@ -1,0 +1,3 @@
+-- 3|Set the whole of ROOM.SHAPE
+'USE' "../parts/rooms.l66";
+'SYSTEM' S; ROOM.SHAPE.WIDE := 5; 'END'

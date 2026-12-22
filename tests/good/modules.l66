@@ -1,0 +1,16 @@
+-- Modules: options set, added to and overridden, from several places.
+'USE' "../parts/rooms.l66";
+'SYSTEM' HOME;
+  'LET' TITLE := "ti" + "tle";
+  ROOM.TITLE := TITLE;
+  ROOM.TITLE := "title";                    -- the same again is no mistake
+  house.grand := true;
+  'OVERRIDE' ROOM.COUNT_OF := 7;
+  ROOM.COUNT_OF := 8;                       -- counts for nothing
+  'ADD' "attic" 'TO' ROOM.NAMES;
+  'ADD' 1 'TO' ROOM.NUMBERS;
+  ROOM.SHAPE := SIZE(WIDE := 10, HIGH := 10);
+  'OVERRIDE' ROOM.DATA := BYTES_OF("e");
+  'ATTEMPT' ROOM.TITLE := "other" 'REFUSED' WHY 'DO' 'CONTAINS' WHY;
+  'FOR' I := 1 'TO' 2000 'DO' ROOM.TITLE := "tit" + "le";
+'END'

@@ -1,0 +1,2 @@
+-- 2|in a circle: 
+'MODULE' A; 'OPTION' X := 1; B.X := 2; 'END' 'MODULE' B; 'OPTION' X := 1; 'IF' X = 1 'THEN' C.X := 2; 'END' 'MODULE' C; 'OPTION' X := 1; A.X := 2; 'END' 'SYSTEM' S; 'END'

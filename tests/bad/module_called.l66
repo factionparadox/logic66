@@ -1,0 +1,3 @@
+-- 3|HOUSE is a module
+'USE' "../parts/rooms.l66";
+'SYSTEM' S; HOUSE(); 'END'

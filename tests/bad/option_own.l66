@@ -1,0 +1,2 @@
+-- 2|own option
+'MODULE' M; 'OPTION' A := 1; A := 2; 'END' 'SYSTEM' S; 'END'

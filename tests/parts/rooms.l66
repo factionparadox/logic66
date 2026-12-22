@@ -1,0 +1,30 @@
+-- Two modules that are written in the wrong order: HOUSE sets an option that
+-- ROOM uses, so it has to run first.
+'RECORD' SIZE; WIDE : 'NUMBER'; HIGH : 'NUMBER'; 'END'
+'LET' USUAL := 3;
+
+'MODULE' ROOM;
+  -- How many.
+  'OPTION' COUNT_OF := USUAL * 2;
+  'OPTION' NAMES := ["hall"];
+  'OPTION' SHAPE := SIZE(WIDE := 4, HIGH := 3);
+  'OPTION' TITLE : 'TEXT';
+  'OPTION' DATA := BYTES_OF("d");
+  'OPTION' NUMBERS := 'LIST' 'OF' 'NUMBER';
+  'LET' TOTAL := 0;
+  'FOR' 'EACH' N 'IN' NAMES 'DO' 'CONTAINS' N;
+  'FOR' 'EACH' N 'IN' NUMBERS 'DO' TOTAL := TOTAL + N;
+  'CONTAINS' NAMES, TITLE, TEXT_OF(COUNT_OF), TEXT_OF(SHAPE.WIDE * ROOM.SHAPE.HIGH), TEXT_OF(DATA), TEXT_OF(TOTAL), "n" + NAMES[1];
+'END'
+
+'MODULE' HOUSE;
+  'OPTION' GRAND := 'FALSE';
+  'IF' GRAND 'THEN' FURNISH();
+'END'
+
+'PROCEDURE' FURNISH;
+'BEGIN'
+  'ADD' "ballroom" 'TO' ROOM.NAMES;
+  'ADD' 5 'TO' ROOM.NUMBERS;
+  ROOM.COUNT_OF := 60;
+'END'

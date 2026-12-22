@@ -1,0 +1,5 @@
+'USE' "../parts/rooms.l66";
+'SYSTEM' S;
+  'OVERRIDE' ROOM.COUNT_OF := 1;
+  'OVERRIDE' ROOM.COUNT_OF := 2;
+'END'

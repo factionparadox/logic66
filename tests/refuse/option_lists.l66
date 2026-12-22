@@ -1,0 +1,5 @@
+'USE' "../parts/rooms.l66";
+'SYSTEM' S;
+  ROOM.NAMES := ["a"];
+  ROOM.NAMES := ["a"];
+'END'

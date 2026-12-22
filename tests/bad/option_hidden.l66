@@ -1,0 +1,2 @@
+-- 2|A is already defined
+'MODULE' M; 'OPTION' A := 1; 'LET' A := 2; 'END' 'SYSTEM' S; 'END'

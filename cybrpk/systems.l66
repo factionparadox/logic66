@@ -455,6 +455,14 @@
   'IF' COUNT(ALL) = 0 'THEN' ANALYSIS("None yet; cybrpk switch makes one") 'ELSE' PRINT("");
 'END'
 
+-- List what can be set in the modules that the description uses. The compiler
+-- knows them, so it does the work.
+'PROCEDURE' LIST_OPTIONS;
+'BEGIN'
+  'IF' 'NOT' EXISTS(SYSTEM_FILE()) 'THEN' 'REFUSE' SYSTEM_FILE() + ". Not found; cybrpk begin makes one";
+  'IF' COMMAND([COMPILER(), "options", SYSTEM_FILE()]) <> 0 'THEN' 'REFUSE' SYSTEM_FILE() + ". Rejected";
+'END'
+
 -- Write a first description, if there isn't one.
 'PROCEDURE' BEGIN_SYSTEM;
 'BEGIN'

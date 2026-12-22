@@ -1,0 +1,3 @@
+-- 3|ROOM.COUNT_OF must be a number, but this is text
+'USE' "../parts/rooms.l66";
+'SYSTEM' S; ROOM.COUNT_OF := "5"; 'END'

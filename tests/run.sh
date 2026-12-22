@@ -28,7 +28,7 @@ for f in tests/good/*.l66 examples/*.l66; do
     cp "$f" "$t"
     "$l66" tidy "$t" && cp "$t" "$u" &&
         "$l66" tidy "$u" && cmp -s "$t" "$u" &&
-        "$l66" run "$t" 2> /dev/null < /dev/null | sed 's/tidy-1/'"$(basename "$f" .l66)"'/' > "$work/out" && cmp -s "$work/out" "$want" &&
+        "$l66" run "$t" 2> /dev/null < /dev/null | sed 's/tidy-1/'"$(basename "$f" .l66)"'/g' > "$work/out" && cmp -s "$work/out" "$want" &&
         pass || fail "$f after tidy"
 done
 

@@ -1,0 +1,7 @@
+
+ REFUSED
+ -------             option_lists.l66
+
+    Line.      4
+    Reason.    ROOM.NAMES is given differently in option_lists.l66, line 3. 'OVERRIDE' would settle it
+

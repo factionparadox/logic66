@@ -1,0 +1,3 @@
+-- 3|Name one of its options
+'USE' "../parts/rooms.l66";
+'SYSTEM' S; 'LET' X := HOUSE; 'END'

@@ -63,6 +63,11 @@
 	TEXT rt_e_utf8, ". Not UTF-8"
 	TEXT rt_e_other, ". Failed"
 	TEXT rt_early, "Name. Used before it is made"
+	TEXT rt_not_given, " has to be given"
+	TEXT rt_given_twice, " is given differently in "
+	TEXT rt_given_late, " can't change once it has been used, as it was in "
+	TEXT rt_say_override, ". 'OVERRIDE' would settle it"
+	TEXT rt_comma_line, ", line "
 	TEXT rt_no_keyboard, "Keyboard. Not there"
 	TEXT rt_output_bytes, ". Printed something that is not UTF-8"
 	TEXT rt_ended, ". Ended with "
@@ -947,6 +952,164 @@ rt_add:
 	incq (%rax)
 	popq %rbx
 	ret
+
+# ---------------------------------------------------------------------------
+# Options
+# ---------------------------------------------------------------------------
+#
+# An option is seven numbers:
+#
+#    0	what it is now
+#    8	how it came to be so: 0 its usual value, 1 set, 2 overridden, 3 added to
+#   16	the file and line that did that, as in rt_where
+#   24	the file and line that first used it, or 0
+#   32	its name, as text
+#   40	whether it is a held value
+#   48	whether it has a value at all
+#
+# Two things keep a description honest. An option can't be set in two ways, and
+# it can't change once it has been used: either way, what it means would depend
+# on which came first.
+
+# The address of the option in %rax, about to be used.
+rt_option_read:
+	cmpq $0, 48(%rax)
+	je 2f
+	cmpq $0, 24(%rax)
+	jne 1f
+	movq rt_where(%rip), %rcx
+	movq %rcx, 24(%rax)
+1:	ret
+2:	movq 32(%rax), %rax
+	leaq rt_not_given(%rip), %rcx
+	call rt_join
+	jmp rt_refuse
+
+# Give the option at %rcx the value in %rax. %edx says how to compare values:
+# 0 as numbers, 1 as text, 2 not at all.
+rt_option_set:
+	movl $1, %esi
+	jmp 1f
+rt_option_override:
+	movl $2, %esi
+1:	pushq %rbx
+	pushq %r12
+	pushq %r13
+	movq %rcx, %rbx			# %rbx: the option
+	movq %rax, %r12			# %r12: the value
+	movl %esi, %r13d		# %r13: 1 to set, 2 to override
+	xorl %eax, %eax			# is it what the option holds already?
+	cmpq $0, 48(%rbx)
+	je 3f
+	cmpl $1, %edx
+	ja 3f
+	je 2f
+	cmpq (%rbx), %r12
+	sete %al
+	jmp 3f
+2:	movq (%rbx), %rax
+	movq %r12, %rcx
+	call rt_same
+3:	movq 8(%rbx), %rcx
+	cmpq %r13, %rcx			# overridden, and this doesn't override:
+	jbe 4f				# then this counts for nothing
+	cmpq $2, %rcx
+	je 7f
+4:	testq %rcx, %rcx		# still as usual, or overriding what isn't?
+	je 5f
+	cmpq $3, %rcx
+	jne 40f
+	cmpq $1, %r13
+	je 9f
+	jmp 5f
+40:	cmpq %r13, %rcx
+	jb 5f
+	testl %eax, %eax		# set twice: the two must agree
+	je 9f
+	jmp 7f
+5:	testl %eax, %eax
+	jne 6f
+	cmpq $0, 24(%rbx)
+	jne 8f
+6:	movq %r13, 8(%rbx)
+	movq rt_where(%rip), %rcx
+	movq %rcx, 16(%rbx)
+	movq $1, 48(%rbx)
+	xchgq %r12, (%rbx)		# leaves the old value to be released
+7:	cmpq $0, 40(%rbx)
+	je 71f
+	movq %r12, %rax
+	call rt_release
+71:	popq %r13
+	popq %r12
+	popq %rbx
+	ret
+8:	leaq rt_given_late(%rip), %rcx
+	movq 24(%rbx), %rdx
+	leaq rt_empty(%rip), %rsi
+	jmp rt_option_refuse
+9:	leaq rt_given_twice(%rip), %rcx
+	movq 16(%rbx), %rdx
+	leaq rt_say_override(%rip), %rsi
+	cmpq $2, %r13			# two overrides: no use suggesting that
+	jne rt_option_refuse
+	leaq rt_empty(%rip), %rsi
+	jmp rt_option_refuse
+
+# Add the value at the address in %rcx to the list that is the option at %rax.
+# %edx says whether it is a held value.
+rt_option_add:
+	cmpq $2, 8(%rax)		# overridden: this counts for nothing
+	je 3f
+	pushq %rbx
+	movq %rax, %rbx
+	cmpq $0, 48(%rbx)
+	je 4f
+	cmpq $0, 24(%rbx)
+	jne 5f
+	cmpq $0, 8(%rbx)
+	jne 2f
+	movq $3, 8(%rbx)
+	movq rt_where(%rip), %rdx
+	movq %rdx, 16(%rbx)
+2:	call rt_add
+	popq %rbx
+	ret
+3:	testl %edx, %edx
+	je 6f
+	movq (%rcx), %rax
+	jmp rt_release
+4:	movq %rbx, %rax
+	call rt_option_read		# refuses, since it has no value
+5:	leaq rt_given_late(%rip), %rcx
+	movq 24(%rbx), %rdx
+	leaq rt_empty(%rip), %rsi
+	jmp rt_option_refuse
+6:	ret
+
+# Refuse with: the name of the option at %rbx, the text in %rcx, the file and
+# line in %rdx, and the text in %rsi.
+rt_option_refuse:
+	pushq %rsi
+	pushq %rdx
+	movq 32(%rbx), %rax
+	call rt_join
+	movq (%rsp), %rcx
+	shrq $20, %rcx
+	leaq rt_files(%rip), %rdx
+	movq (%rdx,%rcx,8), %rcx
+	call rt_join
+	leaq rt_comma_line(%rip), %rcx
+	call rt_join
+	xchgq %rax, (%rsp)
+	andl $1048575, %eax
+	call rt_number_text
+	movq %rax, %rcx
+	popq %rax
+	call rt_join
+	popq %rcx
+	call rt_join
+	jmp rt_refuse
 
 # ---------------------------------------------------------------------------
 # Files

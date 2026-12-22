@@ -299,6 +299,57 @@ A **system** is a whole machine, described in one file and whatever that file us
 
 `cybrpk/README.md` says how programs find these files.
 
+### Modules
+
+A **module** is a part of a system that can be adjusted without being read. It declares options, then does what they ask:
+
+```
+'MODULE' DESK;
+  -- Whether to have a desktop.
+  'OPTION' ENABLE  := 'FALSE';
+  -- How many columns the board has.
+  'OPTION' COLUMNS := 6;
+  -- Programs to open at the start.
+  'OPTION' OPENS   := ["foot"];
+  -- The name to show.
+  'OPTION' TITLE   : 'TEXT';
+
+  'IF' ENABLE 'THEN' 'BEGIN'
+    'CONTAINS' MONDAS_WC, OPENS;
+    ...
+  'END'
+'END'
+```
+
+A system sets them:
+
+```
+'USE' "desk.l66";
+
+'SYSTEM' MONDAS;
+  DESK.ENABLE := 'TRUE';
+  DESK.TITLE  := "Mondas";
+  'ADD' "firefox" 'TO' DESK.OPENS;
+'END'
+```
+
+- **An option has a usual value or a kind.** One with only a kind has to be given before anything uses it.
+- **Options come first** in a module. Inside it, they go by their own names. Everywhere else, the module's name comes first.
+- **Mistakes are found before anything runs:** an option that doesn't exist, or a value of the wrong kind.
+- **Setting an option twice** is refused unless both values are the same, and the report names both lines. Lists always count as different, so use `'ADD'` to build one from several places.
+- **`'OVERRIDE'` settles it.** `'OVERRIDE' DESK.COLUMNS := 8;` wins over every ordinary setting and `'ADD'`, wherever they are. Two overrides that differ are refused.
+- **An option can't change once it has been used,** so the order of a file never changes what it means.
+
+A module can set another's options. The system runs first, then the modules, with any that sets an option ahead of those that use it. Modules that set each other's options in a circle are rejected.
+
+`l66 options FILE` lists every option a file can set, with the comment above each as its explanation.
+
+**Modules that come with LOGIC 66** are in its `modules` folder. A name that begins with `mondas/` is looked for there: `'USE' "mondas/readout.l66";`.
+
+| Module | What it gives |
+|---|---|
+| `mondas/readout.l66` | A readout of the machine, printed by fastfetch |
+
 ### The description
 
 Compiling and running the file prints its description, one unit or file on each line, with the file and line that asked for it. `PRINT` goes to the error output instead, so notes don't get mixed in.
@@ -307,7 +358,7 @@ Compiling and running the file prints its description, one unit or file on each 
 
 ### Still to come
 
-**Planned.** Services, modules with options, and packages built from recipes:
+**Planned.** Services, and packages built from recipes:
 
 ```
 'PACKAGE' EXAMPLE;
@@ -365,6 +416,7 @@ A refusal that nothing handled:
 | `l66 check FILE` | Finds mistakes without building anything |
 | `l66 build FILE [AS]` | Makes a program, called `AS` if that is given |
 | `l66 run FILE ...` | Builds it and runs it, handing it any words that follow |
+| `l66 options FILE` | Lists what can be set in the modules it uses |
 | `l66 tidy FILE` | Puts in the capitals and quotes, and changes nothing else |
 
 The compiler writes x86-64 assembly for Linux, which `as` and `ld` turn into a program. The programs use no C library.
@@ -377,7 +429,7 @@ Building the tool needs a C compiler and `make`. `make` builds it and cybrpk, an
 |---|---|---|
 | 1 | A compiler written in C: sections 1 to 3, 5, 7 and 8 | Nearly done: `'EXTERNAL'` and comparing lists remain |
 | 2 | Facts, rules and events: section 4 | |
-| 3 | Packages and systems: section 6, with cybrpk written in LOGIC 66 | `'SYSTEM'`, `'CONTAINS'` and settings for programs work, and cybrpk builds systems from them: see `cybrpk/README.md` |
+| 3 | Packages and systems: section 6, with cybrpk written in LOGIC 66 | `'SYSTEM'`, `'CONTAINS'`, settings for programs and modules work, and cybrpk builds systems from them: see `cybrpk/README.md` |
 | 4 | The compiler rewritten in LOGIC 66, compiled by stage 1 | |
 | 5 | That compiler compiles itself twice, and the two results match byte for byte | |
 

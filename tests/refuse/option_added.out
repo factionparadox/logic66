@@ -1,0 +1,7 @@
+
+ REFUSED
+ -------             option_added.l66
+
+    Line.      4
+    Reason.    ROOM.NAMES can't change once it has been used, as it was in option_added.l66, line 3
+

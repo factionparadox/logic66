@@ -14,6 +14,7 @@
   PRINT("cybrpk switch            make the system match its file, after asking");
   PRINT("cybrpk update            the same, with the newest version of everything");
   PRINT("cybrpk back [NUMBER]     return to the system before, or to that one");
+  PRINT("cybrpk options           list what can be set in the modules the file uses");
   PRINT("cybrpk systems           list every system there is");
   PRINT("");
   PRINT("cybrpk shell [NAME ...]  open a shell with the system's programs, and these units");
@@ -34,6 +35,7 @@
   'ELSE' 'IF' SORT = "update" 'AND' (ALONE 'OR' SURE) 'THEN' SWITCH(FIND_PLACES(), 'TRUE', SURE)
   'ELSE' 'IF' SORT = "back" 'AND' COUNT(WORDS) <= 2 'THEN'
     BACK(FIND_PLACES(), 'IF' ALONE 'THEN' "" 'ELSE' WORDS[2])
+  'ELSE' 'IF' SORT = "options" 'AND' ALONE 'THEN' LIST_OPTIONS()
   'ELSE' 'IF' SORT = "systems" 'AND' ALONE 'THEN' LIST_SYSTEMS(FIND_PLACES())
   'ELSE' 'IF' SORT = "shell" 'THEN' 'BEGIN'
     -- Names come first, then -- and a command to run in place of the shell.

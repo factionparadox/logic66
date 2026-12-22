@@ -1,0 +1,13 @@
+contains	modules.l66	14	ROOM.TITLE is given differently in modules.l66, line 5. 'OVERRIDE' would settle it
+contains	rooms.l66	15	hall
+contains	rooms.l66	15	attic
+contains	rooms.l66	15	ballroom
+contains	rooms.l66	17	hall
+contains	rooms.l66	17	attic
+contains	rooms.l66	17	ballroom
+contains	rooms.l66	17	title
+contains	rooms.l66	17	7
+contains	rooms.l66	17	100
+contains	rooms.l66	17	e
+contains	rooms.l66	17	6
+contains	rooms.l66	17	nhall

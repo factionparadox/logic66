@@ -1,2 +1,2 @@
--- 2|nothing.l66: No such file
-'USE' "nothing.l66";
+-- 2|modules/nothing.l66
+'USE' "mondas/nothing.l66"; 'SYSTEM' S; 'END'

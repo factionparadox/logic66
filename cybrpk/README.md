@@ -10,6 +10,7 @@ It takes units from nixpkgs, proves them, and builds whole systems from a descri
 | `cybrpk switch` | Makes the system match its file, after asking |
 | `cybrpk update` | The same, with the newest version of everything |
 | `cybrpk back [NUMBER]` | Returns to the system before, or to that one |
+| `cybrpk options` | Lists what can be set in the modules the file uses |
 | `cybrpk systems` | Lists every system there is |
 | `cybrpk shell [NAME ...]` | Opens a shell with the system's programs, and any units named |
 | `cybrpk try NAME ...` | Runs one program shut off from everything, handing it any words that follow |
@@ -29,7 +30,7 @@ A unit's name can be given as a name (`hello`), a name and version (`hello-2.12.
 'END'
 ```
 
-Section 6 of `LANGUAGE.md` says what can go in the file. When it changes, `cybrpk switch`:
+Section 6 of `LANGUAGE.md` says what can go in the file, including settings for programs and modules with options. When it changes, `cybrpk switch`:
 
 1. compiles it, and stops at any mistake, with its line;
 2. runs it sealed off, to learn what the system contains;
@@ -114,7 +115,6 @@ Units from nixpkgs expect to live in `/nix/store`. `cybrpk try` uses `bwrap` to 
 
 ## Still to come
 
-- Modules with options.
 - Graphics drivers for programs run in the shell.
 - Building units from recipes, and changing how they are built.
 - Removing systems and units that are no longer wanted.

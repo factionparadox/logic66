@@ -1,0 +1,7 @@
+
+ REFUSED
+ -------             option_differs.l66
+
+    Line.      4
+    Reason.    ROOM.COUNT_OF is given differently in option_differs.l66, line 3. 'OVERRIDE' would settle it
+

@@ -1,0 +1,2 @@
+-- 2|options come first
+'MODULE' M; 'CONTAINS' X; 'OPTION' A := 1; 'END' 'SYSTEM' S; 'END'

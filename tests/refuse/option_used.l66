@@ -1,0 +1,5 @@
+'USE' "../parts/rooms.l66";
+'SYSTEM' S;
+  'IF' ROOM.COUNT_OF = 6 'THEN'
+  ROOM.COUNT_OF := 2;
+'END'

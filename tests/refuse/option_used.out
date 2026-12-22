@@ -1,0 +1,7 @@
+
+ REFUSED
+ -------             option_used.l66
+
+    Line.      4
+    Reason.    ROOM.COUNT_OF can't change once it has been used, as it was in option_used.l66, line 3
+

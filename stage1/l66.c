@@ -137,7 +137,7 @@ static const struct { const char *word; int stage, soft; } keywords[] = {
     {"BYTES",1,0},
     {"EXTERNAL",0,0},{"AS",0,0},
     {"FACT",2,0},{"RULE",2,0},{"WHEN",2,0},{"CHANGED",2,0},
-    {"SYSTEM",1,0},{"CONTAINS",1,1},{"FILE",1,1},
+    {"SYSTEM",1,0},{"MODULE",1,0},{"OPTION",1,0},{"OVERRIDE",1,0},{"CONTAINS",1,1},{"FILE",1,1},
     {"PACKAGE",3,0},{"ASSIMILATE",3,0},
     {"VERSION",3,1},{"SOURCE",3,1},{"CHECKSUM",3,1},{"NEEDS",3,1},
     {"BUILD",3,1},{"FROM",3,1},{"SERVICE",3,1},{"RUN",3,1},
@@ -433,6 +433,8 @@ typedef struct {                /* a program, procedure or function          */
     Source *src;
     int line, is_program, is_function;
     int is_system;              /* a program that gives a description        */
+    int is_module;              /* a part of a system, with options          */
+    int visited, placed;        /* used to put modules in order              */
     char **arg;
     Written *arg_of, answer_of;
     int *arg_kind, nargs;
@@ -463,6 +465,22 @@ typedef struct {                /* a 'LET' outside everything else           */
 
 static Shared *shared;
 static int nshared;
+
+typedef struct {                /* something about a module that can be set  */
+    char *name, *module;        /* its own name, and whose it is             */
+    char *full;                 /* both: "DESK.COLUMNS"                      */
+    Source *src;
+    Written of;                 /* its kind, if that is all that is given    */
+    Node *usual;                /* or what it is unless it is set            */
+    size_t from, to;            /* where that is in the file                 */
+    int line, kind;
+} Option;
+
+static Option *option;
+static int noption;
+
+static Source **file_order;     /* the files, with any a file uses before it */
+static int nfile_order;
 static Routine *routine;
 static int nroutine;
 
@@ -900,6 +918,16 @@ static Node *parse_statement(int *semi)
         *semi = 0;
     } else if (soft_file() || is_key("FILE")) {
         n = parse_file_given();
+    } else if (is_key("OPTION")) {
+        reject(t->line, "A module's options come first, before anything it does");
+    } else if (take_key("OVERRIDE")) {
+        n = node(N_SET, t->line);
+        n->num = 1;
+        n->a = node(N_NAME, now.line);
+        n->a->s = expect_name("a module's name");
+        n->a = parse_path(n->a);
+        expect_sign(":=");
+        n->b = parse_value();
     } else if (take_key("LET")) {
         n = node(N_LET, t->line);
         n->s = expect_name("a name");
@@ -1079,6 +1107,21 @@ static int is_builtin(const char *name)
     return 0;
 }
 
+/* The option called NAME of MODULE. */
+static Option *find_option(const char *module, const char *name)
+{
+    for (int i = 0; i < noption; i++)
+        if (!strcmp(option[i].module, module) && !strcmp(option[i].name, name))
+            return &option[i];
+    return NULL;
+}
+
+static int is_module(const char *name)
+{
+    Routine *r = find_routine(name);
+    return r && r->is_module;
+}
+
 static Shared *find_shared(const char *name)
 {
     for (int i = 0; i < nshared; i++)
@@ -1136,7 +1179,34 @@ static void parse_record(void)
     record[nrecord++] = r;
 }
 
+static char *join(const char *a, const char *b)
+{
+    char *p = need(strlen(a) + strlen(b) + 1);
+    return strcat(strcpy(p, a), b);
+}
+
+/* The folder this compiler is in, with a / at the end. Its modules are there. */
+static char *own_folder(void)
+{
+    static char name[4096];
+    ssize_t n = readlink("/proc/self/exe", name, sizeof name - 1);
+    if (n <= 0)
+        trouble("can't tell where l66 is: %s", strerror(errno));
+    name[n] = 0;
+    strrchr(name, '/')[1] = 0;
+    return name;
+}
+
 /* 'USE' "file.l66"; the name is taken from where this file is. */
+static void ask_for(char *path)
+{
+    used = realloc(used, (nused + 1) * sizeof *used);
+    if (!used)
+        trouble("out of memory");
+    used[nused++] = (Use){path, src};
+    expect_sign(";");
+}
+
 static void parse_use(void)
 {
     int line = src->tok[at++].line;
@@ -1148,17 +1218,20 @@ static void parse_use(void)
     at++;
     if (t->len < 5 || strcmp(t->s + t->len - 4, ".l66"))
         reject(line, "LOGIC 66 files end in .l66");
+    if (!strncmp(t->s, "mondas/", 7)) {         /* one that comes with LOGIC 66 */
+        char *path = join(join(own_folder(), "modules/"), t->s + 7);
+        if (access(path, R_OK))
+            reject(line, "%s: %s", path, strerror(errno));
+        ask_for(path);
+        return;
+    }
     size_t folder = slash && *t->s != '/' ? (size_t)(slash + 1 - src->name) : 0;
     char *path = need(folder + t->len + 1);
     memcpy(path, src->name, folder);
     strcpy(path + folder, t->s);
     if (access(path, R_OK))
         reject(line, "%s: %s", path, strerror(errno));
-    used = realloc(used, (nused + 1) * sizeof *used);
-    if (!used)
-        trouble("out of memory");
-    used[nused++] = (Use){path, src};
-    expect_sign(";");
+    ask_for(path);
 }
 
 /* 'LET' NAME := value; outside everything else. The whole program can use the
@@ -1180,6 +1253,36 @@ static void parse_shared(void)
     shared[nshared++] = x;
 }
 
+/* 'OPTION' NAME := usual value;   or, if it has to be given,
+   'OPTION' NAME : kind; */
+static void parse_option(char *module)
+{
+    Option o = {0};
+    o.src = src;
+    o.module = module;
+    o.line = src->tok[at++].line;
+    o.name = expect_name("a name");
+    if (find_option(module, o.name))
+        reject(o.line, "%s is already defined", o.name);
+    o.full = need(strlen(module) + strlen(o.name) + 2);
+    sprintf(o.full, "%s.%s", module, o.name);
+    if (take_sign(":")) {
+        o.of = parse_kind();
+    } else {
+        if (!is_sign(":="))
+            reject(blame(), "An option needs its usual value, after :=, or its kind, after :");
+        at++;
+        o.from = now.from;
+        o.usual = parse_value();
+        o.to = src->tok[at - 1].to;
+    }
+    expect_sign(";");
+    option = realloc(option, (noption + 1) * sizeof *option);
+    if (!option)
+        trouble("out of memory");
+    option[noption++] = o;
+}
+
 /* One file: records, programs, procedures and functions, in any order. */
 static void parse_file(void)
 {
@@ -1195,8 +1298,9 @@ static void parse_file(void)
         r.is_function = is_key("FUNCTION");
         r.is_system = is_key("SYSTEM");
         r.is_program = is_key("PROGRAM") || r.is_system;
-        if (!r.is_function && !r.is_program && !is_key("PROCEDURE"))
-            reject(now.line, "Expected 'PROGRAM', 'SYSTEM', 'PROCEDURE', 'FUNCTION', 'RECORD', 'LET' or 'USE' "
+        r.is_module = is_key("MODULE");
+        if (!r.is_function && !r.is_program && !r.is_module && !is_key("PROCEDURE"))
+            reject(now.line, "Expected 'PROGRAM', 'SYSTEM', 'MODULE', 'PROCEDURE', 'FUNCTION', 'RECORD', 'LET' or 'USE' "
                    "but found %s", say(&now));
         at++;
         r.name = define_name();
@@ -1206,7 +1310,7 @@ static void parse_file(void)
             if (routine[i].is_program)
                 reject(r.line, "A file can hold only one 'PROGRAM' or 'SYSTEM'");
 
-        if (!r.is_program && take_sign("(")) {
+        if (!r.is_program && !r.is_module && take_sign("(")) {
             do
                 parse_named_kind(&r.arg, &r.arg_of, &r.nargs);
             while (take_sign(","));
@@ -1217,7 +1321,10 @@ static void parse_file(void)
             r.answer_of = parse_kind();
         }
         expect_sign(";");
-        r.body = r.is_system ? parse_body(r.line, "SYSTEM") : parse_block();
+        while (r.is_module && is_key("OPTION"))
+            parse_option(r.name);
+        r.body = r.is_system ? parse_body(r.line, "SYSTEM")
+               : r.is_module ? parse_body(r.line, "MODULE") : parse_block();
         take_sign(";");
 
         routine = realloc(routine, (nroutine + 1) * sizeof *routine);
@@ -1485,7 +1592,8 @@ static Local *find_local(const char *name)
 static int new_local(char *name, int k, int fixed, int line)
 {
     Shared *x = find_shared(name);
-    if (find_local(name) || (x && x->src == src))
+    if (find_local(name) || (x && x->src == src)
+        || (here->is_module && find_option(here->name, name)))
         reject(line, "%s is already defined", name);
     if (nlocal == caplocal) {
         caplocal = caplocal ? caplocal * 2 : 32;
@@ -1614,6 +1722,30 @@ static int gen_list(Node *n)
     return k;
 }
 
+/* The option that N names, as in DESK.COLUMNS, or NULL if N is anything else. */
+static Option *named_option(Node *n)
+{
+    if (n->what != N_FIELD || n->a->what != N_NAME || find_local(n->a->s)
+        || find_shared(n->a->s) || !is_module(n->a->s))
+        return NULL;
+    Option *o = find_option(n->a->s, n->s);
+    if (o)
+        return o;
+    char list[400] = "";                /* say what there is instead */
+    for (int i = 0; i < noption; i++)
+        if (!strcmp(option[i].module, n->a->s) && strlen(list) + strlen(option[i].name) < 390)
+            sprintf(list + strlen(list), "%s%s", *list ? ", " : "", option[i].name);
+    reject(n->line, "%s has no option called %s. It has %s", n->a->s, n->s, *list ? list : "none");
+    return NULL;
+}
+
+/* How the runtime can tell whether two values of kind K are the same: 0 for
+   comparing them as numbers, 1 as text, and 2 if it can't. */
+static int how_compared(int k)
+{
+    return k == K_TRUTH || k == K_NUMBER ? 0 : k == K_TEXT || k == K_BYTES ? 1 : 2;
+}
+
 /*
  * Places inside values: NAME, NAME.FIELD, NAME[3].FIELD and so on.
  *
@@ -1627,6 +1759,8 @@ typedef struct {
     Node *step[512];            /* the fields and places, first to last      */
     int number[512];            /* where each [number] is kept               */
     int n, root, kind;          /* the first value's place and kind          */
+    Option *option;             /* or one of these, used at this line        */
+    int line;
     int root_kept;              /* it was an answer, kept only for this      */
     Shared *shared;             /* or the root is one of these               */
 } Path;
@@ -1642,6 +1776,23 @@ static Path *start_path(Node *n, int change)
 
     if (n->what == N_NAME) {
         Local *v = find_local(n->s);
+        Option *o = v || !here->is_module ? NULL : find_option(here->name, n->s);
+        int own = o != NULL;
+        if (!o && p->n)
+            o = named_option(p->step[0]);
+        if (o) {
+            if (change)
+                reject(n->line, own ? "%s is this module's own option, which is for others to set"
+                                    : "Set the whole of %s, not a part of it", own ? o->name : o->full);
+            if (!o->kind)
+                reject(n->line, "%s is used before it is made", o->full);
+            p->option = o;
+            p->kind = o->kind;
+            p->line = n->line;
+            if (!own)                   /* its name was the first step */
+                memmove(p->step, p->step + 1, --p->n * sizeof *p->step);
+            goto steps;
+        }
         Shared *x = v ? NULL : find_shared(n->s);
         if (x) {
             if (change)
@@ -1652,6 +1803,8 @@ static Path *start_path(Node *n, int change)
             p->kind = x->kind;
             goto steps;
         }
+        if (!v && is_module(n->s))
+            reject(n->line, "%s is a module. Name one of its options, as in %s.NAME", n->s, n->s);
         if (!v)
             reject(n->line, find_routine(n->s) || is_builtin(n->s) || find_record(n->s)
                    ? "%s needs brackets after it to be used"
@@ -1695,7 +1848,10 @@ steps:
 
 static void finish_path(Path *p, int change)
 {
-    if (p->shared) {
+    if (p->option) {
+        note(p->line);
+        emit("\tleaq O_%s(%%rip), %%rax\n\tcall rt_option_read\n", p->option->full);
+    } else if (p->shared) {
         /* A function may run, while the shared values are being made, before
            the one it wants is ready. */
         emit("\tcmpq $0, S_%s+8(%%rip)\n\tjne 1f\n", p->shared->name);
@@ -1794,6 +1950,8 @@ static int gen_call(Node *n)
     if (!r)
         reject(n->line, find_local(n->s) ? "%s is not a procedure or function"
                                          : "Nothing is called %s", n->s);
+    if (r->is_module)
+        reject(n->line, "%s is a module. It is used by setting its options", n->s);
     if (r->is_program)
         reject(n->line, "%s is the program itself, so it can't be called", n->s);
     if (n->n != r->nargs)
@@ -1993,7 +2151,8 @@ static void gen_contains(Node *n)
     for (int i = 0; i < n->n; i++) {
         Node *u = n->list[i];
         if (u->what == N_UNIT) {
-            u->what = find_local(u->s) || find_shared(u->s) ? N_NAME : N_TEXT;
+            u->what = find_local(u->s) || find_shared(u->s)
+                      || (here->is_module && find_option(here->name, u->s)) ? N_NAME : N_TEXT;
             if (u->what == N_TEXT) {
                 u->s = unit_name(u->s);
                 u->len = strlen(u->s);
@@ -2012,6 +2171,7 @@ static void gen_contains(Node *n)
 /* Write a statement. Gives 1 if nothing after it can be reached. */
 static int gen_statement(Node *n)
 {
+    Option *o;
     int l, k, p, q, a, b, seen = nlocal;
     Path *path;
 
@@ -2033,6 +2193,15 @@ static int gen_statement(Node *n)
         return 0;
 
     case N_SET:
+        if ((o = named_option(n->a))) {
+            want(n->line, gen_value(n->b), o->kind, o->full);
+            note(n->line);
+            emit("\tleaq O_%s(%%rip), %%rcx\n\tmovl $%d, %%edx\n\tcall %s\n", o->full,
+                 how_compared(o->kind), n->num ? "rt_option_override" : "rt_option_set");
+            return 0;
+        }
+        if (n->num)
+            reject(n->line, "'OVERRIDE' is only for the options of a module");
         path = start_path(n->a, 1);
         want(n->line, gen_value(n->b), path->kind, "What is put here");
         if (!path->n) {
@@ -2047,6 +2216,18 @@ static int gen_statement(Node *n)
         return 0;
 
     case N_ADD:                         /* 'ADD' value 'TO' list */
+        if ((o = named_option(n->a))) {
+            if (!kind[o->kind].list_of)
+                reject(n->line, "'ADD' puts something in a list, but %s is %s", o->full, kind[o->kind].say);
+            k = kind[o->kind].list_of;
+            want(n->line, gen_value(n->b), k, "What is added");
+            p = keep(k);
+            note(n->line);
+            emit("\tleaq O_%s(%%rip), %%rax\n\tleaq %d(%%rbp), %%rcx\n\tmovl $%d, %%edx\n\tcall rt_option_add\n",
+                 o->full, offset(p), is_held(k));
+            take_back(p, "%rax");
+            return 0;
+        }
         path = start_path(n->a, 1);
         if (!kind[path->kind].list_of)
             reject(n->line, "'ADD' puts something in a list, but this is %s", kind[path->kind].say);
@@ -2239,17 +2420,16 @@ static void order_files(Source *s, Source **order, int *n)
 static void gen_shared(void)
 {
     static Routine making = {.name = "making"};
-    Source **order = need(nsource * sizeof *order);
-    int n = 0;
+    Source **order = file_order;
+    int n = nfile_order;
 
     /* If one is worked out by a function that uses another, only running it
        can tell whether that one is ready. */
-    order_files(all[0], order, &n);
     here = &making;
     making.src = src = all[0];
     nlocal = nplace = nspare = nguard = 0;
     open_frame("making");
-    for (int f = 0; f < n; f++)
+    for (int f = 0; f < n; f++) {
         for (int i = 0; i < nshared; i++) {
             Shared *x = &shared[i];
             if (x->src != order[f])
@@ -2261,12 +2441,118 @@ static void gen_shared(void)
             x->kind = k;
             emit("\tmovq %%rax, S_%s(%%rip)\n\tmovq $1, S_%s+8(%%rip)\n", x->name, x->name);
         }
+        for (int i = 0; i < noption; i++) {     /* then its options */
+            Option *o = &option[i];
+            if (o->src != order[f])
+                continue;
+            making.src = src = o->src;
+            making.line = o->line;
+            if (!o->usual) {
+                o->kind = find_kind(&o->of);
+                continue;
+            }
+            o->kind = gen_value(o->usual);
+            emit("\tmovq %%rax, O_%s(%%rip)\n\tmovq $1, O_%s+48(%%rip)\n", o->full, o->full);
+        }
+    }
     emit("\tcall rt_leave\n\tleave\n\tret\n");
     close_frame("making");
     emit("\t.bss\n\t.balign 8\n");
     for (int i = 0; i < nshared; i++)
         emit("S_%s:\t.skip 16\n", shared[i].name);
+
+    /* What is in an option's place: see "Options" in runtime.s. */
+    int *l = need(noption * sizeof(int));
+    for (int i = 0; i < noption; i++)
+        l[i] = text_literal(option[i].full, strlen(option[i].full));
+    emit("\t.data\n\t.balign 8\n");
+    for (int i = 0; i < noption; i++)
+        emit("O_%s:\t.quad 0, 0, 0, 0, T%d, %d, 0\n", option[i].full, l[i], is_held(option[i].kind));
     emit("\t.text\n");
+}
+
+/* What a routine does with options: bits of `uses`, for each module. */
+enum { SETS = 1, READS = 2 };
+
+/* Look through N, and everything it calls, for modules whose options are set
+   or read. A value that happens to share a module's name may count as well;
+   that can only make the order stricter. */
+static void look_for_options(Node *n, char *uses)
+{
+    if (!n)
+        return;
+    if (n->what == N_CALL) {
+        Routine *r = find_routine(n->s);
+        if (r && !r->visited) {
+            r->visited = 1;
+            look_for_options(r->body, uses);
+        }
+    }
+    if (n->what == N_FIELD && n->a->what == N_NAME && is_module(n->a->s)) {
+        uses[find_routine(n->a->s) - routine] |= READS;
+        return;
+    }
+    if ((n->what == N_SET || n->what == N_ADD) && n->a->what == N_FIELD
+        && n->a->a->what == N_NAME && is_module(n->a->a->s))
+        uses[find_routine(n->a->a->s) - routine] |= SETS;
+    else
+        look_for_options(n->a, uses);
+    look_for_options(n->b, uses);
+    look_for_options(n->c, uses);
+    for (int i = 0; i < n->n; i++)
+        look_for_options(n->list[i], uses);
+}
+
+/* Run every module. One that sets an option comes before all those that use
+   it, and otherwise they go in the order of their files. */
+static void gen_modules(void)
+{
+    char **uses = need(nroutine * sizeof *uses);
+    int *blocker = need(nroutine * sizeof *blocker), left = 0;
+
+    for (int i = 0; i < nroutine; i++) {
+        if (!routine[i].is_module)
+            continue;
+        left++;
+        for (int j = 0; j < nroutine; j++)
+            routine[j].visited = 0;
+        uses[i] = need(nroutine);
+        look_for_options(routine[i].body, uses[i]);
+        uses[i][i] |= READS;            /* its own */
+    }
+    while (left) {
+        int found = -1, stuck = -1;
+        for (int f = 0; f < nfile_order && found < 0; f++)
+            for (int i = 0; i < nroutine && found < 0; i++) {
+                if (!routine[i].is_module || routine[i].placed || routine[i].src != file_order[f])
+                    continue;
+                blocker[i] = -1;
+                for (int s = 0; s < nroutine; s++)      /* who must go first? */
+                    for (int m = 0; m < nroutine && routine[s].is_module && !routine[s].placed && s != i; m++)
+                        if (uses[s][m] & SETS && uses[i][m] & READS)
+                            blocker[i] = s;
+                if (blocker[i] < 0)
+                    found = i;
+                stuck = i;
+            }
+        if (found < 0) {                /* follow them round to find the circle */
+            char list[400];
+            for (int i = 0; i < nroutine; i++)
+                stuck = blocker[stuck];
+            strcpy(list, "");
+            int m = stuck;
+            do {
+                if (strlen(list) + strlen(routine[m].name) < 380)
+                    sprintf(list + strlen(list), "%s%s", *list ? ", " : "", routine[m].name);
+                m = blocker[m];
+            } while (m != stuck);
+            src = routine[stuck].src;
+            reject(routine[stuck].line, "These modules set each other's options, in a circle: %s", list);
+        }
+        emit("\tcall u_%s\n", routine[found].name);
+        routine[found].placed = 1;
+        left--;
+    }
 }
 
 /* A program, procedure or function. */
@@ -2285,6 +2571,10 @@ static void gen_routine(Routine *r)
     emit("\tcmpq rt_floor(%%rip), %%rsp\n");
     refuse_unless("ja", "rt_deep", r->line);
 
+    if (r->is_module) {
+        Node n = {.line = r->line};
+        needs_system(&n, "MODULE");
+    }
     if (r->is_program) {
         if (r->is_system)
             emit("\tmovq $2, rt_print_to(%%rip)\n");
@@ -2293,6 +2583,10 @@ static void gen_routine(Routine *r)
     int ended = gen_statement(r->body);
     if (r->answers && !ended)
         reject(r->line, "%s can reach its end without an 'ANSWER'", r->name);
+    if (r->is_system) {
+        gen_modules();                  /* once the system has had its say */
+        src = r->src;
+    }
     if (!ended)
         emit("\tcall rt_leave\n\tleave\n\tret\n");
 
@@ -2306,6 +2600,8 @@ static void gen_file(void)
 
     find_kinds();
     emit("# Made by l66, stage 1.\n\t.text\n");
+    file_order = need(nsource * sizeof *file_order);
+    order_files(all[0], file_order, &nfile_order);
     gen_shared();
     for (int i = 0; i < nroutine; i++) {
         gen_routine(&routine[i]);
@@ -2364,12 +2660,6 @@ static int run_program(char **argv)
         if (errno != EINTR)
             trouble("lost track of %s", argv[0]);
     return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
-}
-
-static char *join(const char *a, const char *b)
-{
-    char *p = need(strlen(a) + strlen(b) + 1);
-    return strcat(strcpy(p, a), b);
 }
 
 /* runtime.s, held inside this program so that l66 is a single file. */
@@ -2442,11 +2732,68 @@ static void tidy(const char *path)
     }
 }
 
+/* List the options of every module, with the note beside each. */
+static void show_options(void)
+{
+    int shown = 0;
+    for (int f = 0; f < nfile_order; f++)
+        for (int m = 0; m < nroutine; m++) {
+            Routine *r = &routine[m];
+            if (!r->is_module || r->src != file_order[f])
+                continue;
+            const char *base = strrchr(r->src->name, '/');
+            printf("\n %s\n ", r->name);
+            for (size_t i = 0; r->name[i]; i++)
+                putchar('-');
+            printf("%*s%s\n\n", (int)(strlen(r->name) < 18 ? 19 - strlen(r->name) : 1), "",
+                   base ? base + 1 : r->src->name);
+            for (int i = 0; i < noption; i++) {
+                Option *o = &option[i];
+                if (strcmp(o->module, r->name))
+                    continue;
+                printf("    %s.%*s", o->name, (int)(strlen(o->name) < 13 ? 14 - strlen(o->name) : 1), "");
+                size_t size = o->to - o->from, in_line = strcspn(r->src->text + o->from, "\n");
+                if (o->usual)           /* the first line of it, if it has several */
+                    printf("%s, usually %.*s\n", kind[o->kind].say, (int)(in_line < size ? in_line : size),
+                           r->src->text + o->from);
+                else
+                    printf("%s, which has to be given\n", kind[o->kind].say);
+                /* the comment on the lines just above it */
+                const char *text = r->src->text;
+                size_t line = 0;
+                for (int k = 0; k < r->src->ntok && !line; k++)
+                    if (r->src->tok[k].line == o->line)
+                        line = r->src->tok[k].from;
+                while (line && text[line - 1] != '\n')
+                    line--;
+                size_t first = line;
+                while (first) {
+                    size_t up = first - 1;
+                    while (up && text[up - 1] != '\n')
+                        up--;
+                    if (strncmp(text + up + strspn(text + up, " \t"), "--", 2))
+                        break;
+                    first = up;
+                }
+                while (first < line) {
+                    size_t in = first + strspn(text + first, " \t") + 2, len;
+                    in += strspn(text + in, " ");
+                    len = strcspn(text + in, "\n");
+                    printf("%19s%.*s\n", "", (int)len, text + in);
+                    first = in + len + 1;
+                }
+                shown++;
+            }
+        }
+    puts(shown ? "" : "There are no options here.");
+}
+
 static int usage(void)
 {
     fputs("l66 check FILE.l66      find mistakes\n"
           "l66 build FILE.l66 [AS] make a program, called AS if that is given\n"
           "l66 run   FILE.l66 ...  make it and run it, handing it the rest\n"
+          "l66 options FILE.l66    list what can be set in the modules it uses\n"
           "l66 tidy  FILE.l66      put in the capitals and quotes\n", stderr);
     return 2;
 }
@@ -2457,7 +2804,8 @@ int main(int argc, char **argv)
         return usage();
     char *cmd = argv[1], *path = argv[2];
     size_t n = strlen(path);
-    if (strcmp(cmd, "check") && strcmp(cmd, "build") && strcmp(cmd, "run") && strcmp(cmd, "tidy"))
+    if (strcmp(cmd, "check") && strcmp(cmd, "build") && strcmp(cmd, "run") && strcmp(cmd, "tidy")
+        && strcmp(cmd, "options"))
         return usage();
     if (n < 5 || strcmp(path + n - 4, ".l66"))
         trouble("%s: LOGIC 66 files end in .l66", path);
@@ -2467,6 +2815,10 @@ int main(int argc, char **argv)
 
     if (!strcmp(cmd, "check"))
         return 0;
+    if (!strcmp(cmd, "options")) {
+        show_options();
+        return 0;
+    }
     if (!strcmp(cmd, "tidy")) {
         tidy(path);
         return 0;

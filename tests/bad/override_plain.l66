@@ -1,0 +1,2 @@
+-- 2|only for the options of a module
+'SYSTEM' S; 'LET' A := 1; 'OVERRIDE' A := 2; 'END'

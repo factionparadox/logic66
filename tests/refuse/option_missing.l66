@@ -1,0 +1,4 @@
+'USE' "../parts/rooms.l66";
+'SYSTEM' S;
+  PRINT(ROOM.TITLE);
+'END'

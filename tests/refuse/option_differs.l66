@@ -1,0 +1,5 @@
+'USE' "../parts/rooms.l66";
+'SYSTEM' S;
+  ROOM.COUNT_OF := 1;
+  ROOM.COUNT_OF := 2;
+'END'

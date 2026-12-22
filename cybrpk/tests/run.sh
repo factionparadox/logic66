@@ -167,6 +167,19 @@ done
 describe "'PROGRAM' \"..\"; 'FILE' \"x\" := \"1\"; 'END'"
 says "program called .." 1 "Not a file's name"          "$cybrpk" switch yes
 
+# Modules, including the ones that come with Mondas.
+{ echo "'USE' \"mondas/readout.l66\";"; echo "'SYSTEM' TEST; READOUT.PARTS := [\"os\"]; 'END'"; } > "$CYBRPK_SYSTEM"
+says "options"          0 "Whether to have it at all."  "$cybrpk" options
+says "module left off"  0 "Units.     0"                "$cybrpk" switch yes
+if [ -e "$root/current/config/fastfetch" ]; then echo > "$work/out"; fail "a module that is off gives nothing"; else pass; fi
+{ echo "'MODULE' GREET;"; echo "'OPTION' ENABLE := 'FALSE'; 'OPTION' TO_WHOM := \"nobody\";"
+  echo "'IF' ENABLE 'THEN' 'BEGIN' 'CONTAINS' HELLO; 'PROGRAM' HELLO; 'FILE' \"a.ini\" := TO_WHOM; 'END' 'END'"; echo "'END'"; } > "$work/my machine/greet.l66"
+{ echo "'USE' \"greet.l66\";"; echo "'SYSTEM' TEST; GREET.ENABLE := 'TRUE';"; echo "GREET.TO_WHOM := \"the user\"; 'END'"; } > "$CYBRPK_SYSTEM"
+says "module"           0 "Add.       hello-2.12.2"     "$cybrpk" switch yes
+holds "its settings"    "$root/current/config/hello/a.ini" "the user"
+echo "GREET.TO_WHOM := \"x\"; 'END'" | cat "$CYBRPK_SYSTEM" - | sed "s/the user\"; 'END'/the user\";/" > "$work/two" && cp "$work/two" "$CYBRPK_SYSTEM"
+says "set twice"        1 "GREET.TO_WHOM is given differently in system.l66, line 3" "$cybrpk" switch yes
+
 # The shell: the computer as it was, with the system and other units added.
 describe "'CONTAINS' HELLO;" "'PROGRAM' HELLO; 'FILE' \"a.ini\" := \"from the system\"; 'END'"
 "$cybrpk" switch yes > /dev/null

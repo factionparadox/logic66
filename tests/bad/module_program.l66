@@ -1,0 +1,4 @@
+-- 4|'MODULE' only means something
+-- a program can't have one
+
+'MODULE' M; 'END' 'PROGRAM' P; 'BEGIN' 'END'
