@@ -1,0 +1,2 @@
+-- 2|Only a record has fields
+'PROGRAM' P; 'BEGIN' 'LET' X := 1; PRINT(X.A); 'END'

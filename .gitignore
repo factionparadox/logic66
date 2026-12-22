@@ -3,3 +3,5 @@
 /examples/hello
 /examples/network
 *.tidy
+/examples/units
+tidy-?.l66

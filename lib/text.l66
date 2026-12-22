@@ -1,0 +1,97 @@
+-- Working with text. Bring it in with 'USE' "text.l66";
+--
+-- Places in text are counted in bytes, from 1.
+
+-- The first place at or after BEGINS where WANTED appears in WHOLE, or 0.
+'FUNCTION' FIND(WHOLE : 'TEXT', WANTED : 'TEXT', BEGINS : 'NUMBER') : 'NUMBER';
+'BEGIN'
+  'LET' SIZE := LENGTH(WANTED);
+  'IF' SIZE = 0 'THEN' 'REFUSE' "Find. Nothing to look for";
+  'LET' FIRST := BYTE_AT(WANTED, 1);
+  'FOR' PLACE := BEGINS 'TO' LENGTH(WHOLE) - SIZE + 1 'DO'
+    'IF' BYTE_AT(WHOLE, PLACE) = FIRST 'THEN' 'BEGIN'
+      'LET' SAME := 1;
+      'WHILE' SAME < SIZE 'AND' BYTE_AT(WHOLE, PLACE + SAME) = BYTE_AT(WANTED, SAME + 1) 'DO'
+        SAME := SAME + 1;
+      'IF' SAME = SIZE 'THEN' 'ANSWER' PLACE;
+    'END'
+  'ANSWER' 0;
+'END'
+
+'FUNCTION' STARTS(WHOLE : 'TEXT', WANTED : 'TEXT') : 'TRUTH';
+'BEGIN'
+  'LET' SIZE := LENGTH(WANTED);
+  'IF' SIZE > LENGTH(WHOLE) 'THEN' 'ANSWER' 'FALSE';
+  'FOR' I := 1 'TO' SIZE 'DO'
+    'IF' BYTE_AT(WHOLE, I) <> BYTE_AT(WANTED, I) 'THEN' 'ANSWER' 'FALSE';
+  'ANSWER' 'TRUE';
+'END'
+
+'FUNCTION' ENDS(WHOLE : 'TEXT', WANTED : 'TEXT') : 'TRUTH';
+'BEGIN'
+  'LET' SIZE := LENGTH(WANTED);
+  'LET' BEFORE := LENGTH(WHOLE) - SIZE;
+  'IF' BEFORE < 0 'THEN' 'ANSWER' 'FALSE';
+  'FOR' I := 1 'TO' SIZE 'DO'
+    'IF' BYTE_AT(WHOLE, BEFORE + I) <> BYTE_AT(WANTED, I) 'THEN' 'ANSWER' 'FALSE';
+  'ANSWER' 'TRUE';
+'END'
+
+-- Cut WHOLE at every SEPARATOR. Two in a row leave an empty piece between.
+'FUNCTION' SPLIT(WHOLE : 'TEXT', SEPARATOR : 'TEXT') : 'LIST' 'OF' 'TEXT';
+'BEGIN'
+  'LET' PIECES := 'LIST' 'OF' 'TEXT';
+  'LET' BEGINS := 1;
+  'LET' FOUND := FIND(WHOLE, SEPARATOR, 1);
+  'WHILE' FOUND > 0 'DO' 'BEGIN'
+    'ADD' SLICE(WHOLE, BEGINS, FOUND - BEGINS) 'TO' PIECES;
+    BEGINS := FOUND + LENGTH(SEPARATOR);
+    FOUND := FIND(WHOLE, SEPARATOR, BEGINS);
+  'END'
+  'ADD' SLICE(WHOLE, BEGINS, LENGTH(WHOLE) - BEGINS + 1) 'TO' PIECES;
+  'ANSWER' PIECES;
+'END'
+
+-- The opposite: every piece, with SEPARATOR between them.
+'FUNCTION' JOINED(PIECES : 'LIST' 'OF' 'TEXT', SEPARATOR : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' WHOLE := "";
+  'LET' FIRST := 'TRUE';
+  'FOR' 'EACH' PIECE 'IN' PIECES 'DO' 'BEGIN'
+    'IF' FIRST 'THEN' WHOLE := PIECE 'ELSE' WHOLE := WHOLE + SEPARATOR + PIECE;
+    FIRST := 'FALSE';
+  'END'
+  'ANSWER' WHOLE;
+'END'
+
+-- Is this byte a space, a tab or the end of a line?
+'FUNCTION' BLANK(BYTE : 'NUMBER') : 'TRUTH';
+'BEGIN'
+  'ANSWER' BYTE = 32 'OR' BYTE = 9 'OR' BYTE = 10 'OR' BYTE = 13;
+'END'
+
+-- Take the blanks off both ends.
+'FUNCTION' TRIM(WHOLE : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' LOW := 1;
+  'LET' HIGH := LENGTH(WHOLE);
+  'WHILE' LOW <= HIGH 'AND' BLANK(BYTE_AT(WHOLE, LOW)) 'DO' LOW := LOW + 1;
+  'WHILE' HIGH > LOW 'AND' BLANK(BYTE_AT(WHOLE, HIGH)) 'DO' HIGH := HIGH - 1;
+  'ANSWER' SLICE(WHOLE, LOW, HIGH - LOW + 1);
+'END'
+
+-- The number written in WORDS, such as "66" or "-7". Refuses anything else.
+'FUNCTION' NUMBER_OF(WORDS : 'TEXT') : 'NUMBER';
+'BEGIN'
+  'LET' NEGATIVE := STARTS(WORDS, "-");
+  'LET' BEGINS := 'IF' NEGATIVE 'THEN' 2 'ELSE' 1;
+  'IF' LENGTH(WORDS) < BEGINS 'THEN' 'REFUSE' "Number. Not a number";
+  -- Counted downwards, because the lowest number has no positive twin.
+  'LET' TOTAL := 0;
+  'FOR' I := BEGINS 'TO' LENGTH(WORDS) 'DO' 'BEGIN'
+    'LET' DIGIT := BYTE_AT(WORDS, I) - 48;
+    'IF' DIGIT < 0 'OR' DIGIT > 9 'THEN' 'REFUSE' "Number. Not a number";
+    TOTAL := TOTAL * 10 - DIGIT;
+  'END'
+  'ANSWER' 'IF' NEGATIVE 'THEN' TOTAL 'ELSE' -TOTAL;
+'END'

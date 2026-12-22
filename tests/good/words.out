@@ -1,0 +1,19 @@
+a|b||c
+1
+[two words][][]
+TrueTrueFalse
+303
+66
+-9223372036854775808
+Number. Too large
+Number. Not a number
+Number. Not a number
+Number. Not a number
+[Кр]
+Text. Cut inside a character
+Text. Cut inside a character
+[]
+Text. No such place
+Text. No such place
+Text. No such place
+10A

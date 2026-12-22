@@ -1,0 +1,2 @@
+-- 2|must be a number, but this is text
+'PROGRAM' P; 'BEGIN' 'LET' X := [1]; X["a"] := 2; 'END'

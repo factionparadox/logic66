@@ -1,0 +1,35 @@
+-- Copies must behave like copies, however deep.
+'RECORD' POINT; X : 'NUMBER'; Y : 'NUMBER'; 'END'
+'RECORD' SHAPE; NAME : 'TEXT'; AT : 'LIST' 'OF' POINT; INSIDE : 'LIST' 'OF' SHAPE; 'END'
+'FUNCTION' MOVED(S : SHAPE) : SHAPE;
+'BEGIN' S.AT[1].X := 99; S.NAME := S.NAME + "!"; 'ANSWER' S; 'END'
+'PROCEDURE' SHOW(S : SHAPE);
+'BEGIN'
+  'LET' LINE := S.NAME;
+  'FOR' 'EACH' P 'IN' S.AT 'DO' LINE := LINE + " " + TEXT_OF(P.X) + "," + TEXT_OF(P.Y);
+  PRINT(LINE + " holds " + TEXT_OF(COUNT(S.INSIDE)));
+'END'
+'PROGRAM' VALUES;
+'BEGIN'
+  'LET' A := SHAPE(NAME := "a", AT := [POINT(X := 1, Y := 2), POINT(Y := 4, X := 3)],
+                 INSIDE := 'LIST' 'OF' SHAPE);
+  'LET' B := A;
+  B.AT[2].Y := 40; B.NAME := "b";
+  SHOW(A); SHOW(B); SHOW(MOVED(A)); SHOW(A);
+  'ADD' A 'TO' A.INSIDE; 'ADD' A 'TO' A.INSIDE;     -- a list of itself, by copy
+  A.INSIDE[2].INSIDE[1].NAME := "deep";
+  SHOW(A); SHOW(A.INSIDE[1]); SHOW(A.INSIDE[2]);
+  PRINT(A.INSIDE[2].INSIDE[1].NAME + " " + A.INSIDE[1].NAME);
+  'LET' N := [1, 2, 3];
+  'FOR' 'EACH' I 'IN' N 'DO' 'ADD' I * 10 'TO' N;   -- goes through the list as it was
+  'LET' SUM := 0;
+  'FOR' 'EACH' I 'IN' N 'DO' SUM := SUM + I;
+  PRINT(TEXT_OF(COUNT(N)) + " " + TEXT_OF(SUM));
+  'LET' GRID := [[1, 2], [3, 4]];
+  'LET' OLD := GRID;
+  GRID[2][1] := 30; GRID[1] := GRID[2];  GRID[1][2] := 7;
+  PRINT(TEXT_OF(GRID[1][1] + GRID[1][2]) + " " + TEXT_OF(GRID[2][2]) + " " + TEXT_OF(OLD[2][1]));
+  'ATTEMPT' PRINT(TEXT_OF(N[7])) 'REFUSED' R 'DO' PRINT(R);
+  'ATTEMPT' N[0] := 1 'REFUSED' R 'DO' PRINT(R);
+  'ATTEMPT' PRINT([A.NAME, "x"][3]) 'REFUSED' R 'DO' PRINT(R);
+'END'

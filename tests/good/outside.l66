@@ -1,0 +1,22 @@
+-- Files and other programs.
+'PROCEDURE' TRY(WORDS : 'LIST' 'OF' 'TEXT');
+'BEGIN' 'ATTEMPT' PRINT(TEXT_OF(COMMAND(WORDS))) 'REFUSED' R 'DO' PRINT(R); 'END'
+'PROCEDURE' READ(NAME : 'TEXT');
+'BEGIN' 'ATTEMPT' PRINT(TEXT_OF(LENGTH(READ_FILE(NAME)))) 'REFUSED' R 'DO' PRINT(R); 'END'
+'PROGRAM' OUTSIDE;
+'BEGIN'
+  'LET' NAME := "outside.tmp";
+  'LET' WHOLE := "0123456789";
+  'FOR' I := 1 'TO' 14 'DO' WHOLE := WHOLE + WHOLE;   -- 163840 bytes
+  WRITE_FILE(NAME, WHOLE);
+  PRINT(TEXT_OF(READ_FILE(NAME) = WHOLE));
+  WRITE_FILE(NAME, "short\n"); PRINT(READ_FILE(NAME));
+  WRITE_FILE(NAME, ""); READ(NAME);
+  TRY(["rm", NAME]); READ(NAME); READ("/"); READ("a" + CHARACTER(0) + "b");
+  TRY(["sh", "-c", "printf '\\377' > outside.tmp"]); READ(NAME); TRY(["rm", NAME]);
+  TRY(["echo", "one  two", ""]); TRY(["/bin/sh", "-c", "exit 7"]); TRY(["sh", "-c", "kill -9 $$"]);
+  TRY(["sh", "-c", "exit 127"]);
+  TRY(["no-such-command"]); TRY(["./no/such"]); TRY(["/etc/passwd"]);
+  TRY('LIST' 'OF' 'TEXT'); TRY([""]);
+  'ATTEMPT' WRITE_FILE("/no/such/place", "x") 'REFUSED' R 'DO' PRINT(R);
+'END'

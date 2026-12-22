@@ -1,0 +1,2 @@
+-- 2|would hold itself without end
+'RECORD' R; A : S; 'END' 'RECORD' S; B : R; 'END'

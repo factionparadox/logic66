@@ -1,0 +1,70 @@
+-- Records, lists and a small piece of what cybrpk will do: install what a
+-- unit needs before the unit itself, once each, and refuse a circle.
+
+'USE' "../lib/text.l66";
+
+'RECORD' UNIT;
+  NAME    : 'TEXT';
+  VERSION : 'TEXT';
+  NEEDS   : 'LIST' 'OF' 'TEXT';
+'END'
+
+'FUNCTION' KNOWN : 'LIST' 'OF' UNIT;
+'BEGIN'
+  'ANSWER' [
+    UNIT(NAME := "foot",    VERSION := "1.24", NEEDS := ["wayland", "fcft"]),
+    UNIT(NAME := "fcft",    VERSION := "3.3",  NEEDS := ["pixman"]),
+    UNIT(NAME := "wayland", VERSION := "1.24", NEEDS := 'LIST' 'OF' 'TEXT'),
+    UNIT(NAME := "pixman",  VERSION := "0.46", NEEDS := 'LIST' 'OF' 'TEXT'),
+    UNIT(NAME := "egg",     VERSION := "1",    NEEDS := ["chicken"]),
+    UNIT(NAME := "chicken", VERSION := "1",    NEEDS := ["egg"])
+  ];
+'END'
+
+'FUNCTION' FIND_UNIT(NAME : 'TEXT') : UNIT;
+'BEGIN'
+  'FOR' 'EACH' U 'IN' KNOWN() 'DO'
+    'IF' U.NAME = NAME 'THEN' 'ANSWER' U;
+  'REFUSE' NAME + ". Unknown";
+'END'
+
+'FUNCTION' HOLDS(NAMES : 'LIST' 'OF' 'TEXT', WANTED : 'TEXT') : 'TRUTH';
+'BEGIN'
+  'FOR' 'EACH' NAME 'IN' NAMES 'DO'
+    'IF' NAME = WANTED 'THEN' 'ANSWER' 'TRUE';
+  'ANSWER' 'FALSE';
+'END'
+
+-- DONE with everything NAME needs added to the end, then NAME itself.
+-- ABOVE holds the units still waiting for this one.
+'FUNCTION' INSTALLED(NAME : 'TEXT', DONE : 'LIST' 'OF' 'TEXT', ABOVE : 'LIST' 'OF' 'TEXT')
+  : 'LIST' 'OF' 'TEXT';
+'BEGIN'
+  'IF' HOLDS(DONE, NAME) 'THEN' 'ANSWER' DONE;
+  'ADD' NAME 'TO' ABOVE;
+  'IF' HOLDS(SLICE_OFF(ABOVE), NAME) 'THEN' 'REFUSE' "Circle. " + JOINED(ABOVE, " > ");
+  'LET' U := FIND_UNIT(NAME);
+  'FOR' 'EACH' PART 'IN' U.NEEDS 'DO' DONE := INSTALLED(PART, DONE, ABOVE);
+  PRINT("    Unit.      " + U.NAME + " " + U.VERSION);
+  'ADD' NAME 'TO' DONE;
+  'ANSWER' DONE;
+'END'
+
+-- Everything in NAMES but the last.
+'FUNCTION' SLICE_OFF(NAMES : 'LIST' 'OF' 'TEXT') : 'LIST' 'OF' 'TEXT';
+'BEGIN'
+  'LET' REST := 'LIST' 'OF' 'TEXT';
+  'FOR' I := 1 'TO' COUNT(NAMES) - 1 'DO' 'ADD' NAMES[I] 'TO' REST;
+  'ANSWER' REST;
+'END'
+
+'PROGRAM' UNITS;
+'BEGIN'
+  'LET' WANTED := ARGUMENTS();
+  'IF' COUNT(WANTED) = 0 'THEN' WANTED := ["foot", "egg", "gnome"];
+  'LET' DONE := 'LIST' 'OF' 'TEXT';
+  'FOR' 'EACH' NAME 'IN' WANTED 'DO'
+    'ATTEMPT' DONE := INSTALLED(NAME, DONE, 'LIST' 'OF' 'TEXT')
+    'REFUSED' REASON 'DO' PRINT("    Refused.   " + REASON);
+  PRINT("    Installed. " + TEXT_OF(COUNT(DONE)));
+'END'

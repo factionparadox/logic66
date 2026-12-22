@@ -9,11 +9,11 @@
  *
  *     source text -> tokens -> tree -> x86-64 assembly -> as + ld -> program
  *
- *     read_source    loads the file and checks that it is UTF-8
+ *     read_source    loads a file and checks that it is UTF-8
  *     lex            cuts it into tokens (words, numbers, text, signs)
  *     parse_*        builds a tree of nodes from the tokens
  *     gen_*          checks the kinds of value and writes the assembly
- *     RUNTIME        the few helpers every program carries with it
+ *     runtime.s      the helpers every program carries with it
  *
  * The programs it makes use no C library. They talk to the kernel directly.
  *
@@ -37,9 +37,21 @@
 /* Memory and reports                                                       */
 /* ------------------------------------------------------------------------ */
 
-static const char *file_name = "";      /* the file, as the user typed it    */
-static char *source;                    /* its whole contents, NUL at end    */
-static size_t source_len;
+typedef struct Token Token;
+typedef struct {
+    char *name;                 /* the file, as the user typed it            */
+    char *text;                 /* its whole contents, with a 0 after them   */
+    size_t len;
+    Token *tok;                 /* its tokens, ending with T_END             */
+    int ntok, captok;
+    int number;                 /* its place in all[]                        */
+    dev_t dev;                  /* which file it really is, so that 'USE'    */
+    ino_t ino;                  /* brings each one in only once              */
+} Source;
+
+static Source **all;            /* every file of the program                 */
+static int nsource;
+static Source *src;             /* the one being worked on                   */
 
 /* Memory that is never freed; running out ends the compiler. */
 static void *need(size_t n)
@@ -67,7 +79,7 @@ static void trouble(const char *fmt, ...)
 /* Reject the program: say where, show the line, and say what is wrong. */
 static void reject(int line, const char *fmt, ...)
 {
-    const char *p = source, *e;
+    const char *p = src->text, *e;
     va_list ap;
     int n;
 
@@ -78,7 +90,7 @@ static void reject(int line, const char *fmt, ...)
         p++;
     e = p + strcspn(p, "\r\n");
 
-    fprintf(stderr, "\n REJECTED\n --------            %s\n\n", file_name);
+    fprintf(stderr, "\n REJECTED\n --------            %s\n\n", src->name);
     fprintf(stderr, "    Line.      %d\n    Found.     %.*s\n    Analysis.\n"
                     "               ", line, (int)(e - p), p);
     va_start(ap, fmt);
@@ -94,32 +106,36 @@ static void reject(int line, const char *fmt, ...)
 
 enum { T_END, T_KEY, T_NAME, T_NUMBER, T_TEXT, T_SIGN };
 
-typedef struct {
+struct Token {
     int kind, line;
     size_t from, to;            /* where it sits in the source, for tidy     */
     char *s;                    /* word, sign or decoded text                */
     size_t len;                 /* length of s: text may hold any byte but 0 */
     int64_t num;
-} Token;
+};
 
-static Token *tok;              /* every token, ending with T_END            */
-static int ntok, at;            /* how many, and the parser's place          */
+static int at;                  /* the parser's place in src->tok            */
+#define now (src->tok[at])
 
 /* The words the language keeps for itself. The number is the stage that
-   brings the word in: anything above 1 is recognised but not built yet. */
-static const struct { const char *word; int stage; } keywords[] = {
-    {"PROGRAM",1},{"PROCEDURE",1},{"FUNCTION",1},{"BEGIN",1},{"END",1},
-    {"LET",1},{"IF",1},{"THEN",1},{"ELSE",1},{"WHILE",1},{"DO",1},{"FOR",1},
-    {"TO",1},{"ANSWER",1},{"REFUSE",1},{"ATTEMPT",1},{"REFUSED",1},
-    {"NOT",1},{"AND",1},{"OR",1},{"MOD",1},{"TRUE",1},{"FALSE",1},
-    {"TRUTH",1},{"NUMBER",1},{"TEXT",1},
-    /* still stage 1 of the plan, but not written yet */
-    {"BYTES",0},{"LIST",0},{"OF",0},{"RECORD",0},{"EACH",0},{"IN",0},
-    {"USE",0},{"EXTERNAL",0},{"AS",0},
-    {"FACT",2},{"RULE",2},{"WHEN",2},{"CHANGED",2},
-    {"PACKAGE",3},{"VERSION",3},{"SOURCE",3},{"CHECKSUM",3},{"NEEDS",3},
-    {"BUILD",3},{"ASSIMILATE",3},{"FROM",3},{"SYSTEM",3},{"CONTAINS",3},
-    {"SERVICE",3},{"RUN",3},
+   brings the word in: anything above 1 is recognised but not built yet, and
+   0 is part of stage 1 that is still to come.
+
+   The words marked soft only mean something inside a 'PACKAGE' or 'SYSTEM'.
+   Without quotes they are ordinary names. */
+static const struct { const char *word; int stage, soft; } keywords[] = {
+    {"PROGRAM",1,0},{"PROCEDURE",1,0},{"FUNCTION",1,0},{"BEGIN",1,0},
+    {"END",1,0},{"LET",1,0},{"IF",1,0},{"THEN",1,0},{"ELSE",1,0},
+    {"WHILE",1,0},{"DO",1,0},{"FOR",1,0},{"EACH",1,0},{"IN",1,0},{"TO",1,0},
+    {"ADD",1,0},{"ANSWER",1,0},{"REFUSE",1,0},{"ATTEMPT",1,0},{"REFUSED",1,0},
+    {"NOT",1,0},{"AND",1,0},{"OR",1,0},{"MOD",1,0},{"TRUE",1,0},{"FALSE",1,0},
+    {"TRUTH",1,0},{"NUMBER",1,0},{"TEXT",1,0},{"LIST",1,0},{"OF",1,0},
+    {"RECORD",1,0},{"USE",1,0},
+    {"BYTES",0,0},{"EXTERNAL",0,0},{"AS",0,0},
+    {"FACT",2,0},{"RULE",2,0},{"WHEN",2,0},{"CHANGED",2,0},
+    {"PACKAGE",3,0},{"SYSTEM",3,0},{"ASSIMILATE",3,0},
+    {"VERSION",3,1},{"SOURCE",3,1},{"CHECKSUM",3,1},{"NEEDS",3,1},
+    {"BUILD",3,1},{"FROM",3,1},{"CONTAINS",3,1},{"SERVICE",3,1},{"RUN",3,1},
 };
 #define NKEY ((int)(sizeof keywords / sizeof *keywords))
 
@@ -131,53 +147,70 @@ static int find_keyword(const char *w)
     return -1;
 }
 
-/* Load the file. Refuse anything that is not plain UTF-8 text. */
-static void read_source(const char *path)
+/* Load a file into `src`. Refuse anything that is not plain UTF-8 text.
+   Gives 0 if this file is already part of the program. */
+static int read_source(char *path)
 {
     FILE *f = fopen(path, "rb");
     struct stat st;
     size_t cap = 65536, n;
 
-    file_name = path;
-    if (!f)
+    if (!f || fstat(fileno(f), &st))
         trouble("%s: %s", path, strerror(errno));
-    if (fstat(fileno(f), &st) == 0 && S_ISDIR(st.st_mode))
+    if (S_ISDIR(st.st_mode))
         trouble("%s: is a directory", path);
-    source = need(cap);
-    while ((n = fread(source + source_len, 1, cap - source_len - 1, f)) > 0) {
-        source_len += n;
-        if (cap - source_len < 2) {
+    for (int i = 0; i < nsource; i++)
+        if (all[i]->dev == st.st_dev && all[i]->ino == st.st_ino) {
+            fclose(f);
+            return 0;
+        }
+    if (nsource == 2000)
+        trouble("too many files");
+
+    all = realloc(all, (nsource + 1) * sizeof *all);
+    if (!all)
+        trouble("out of memory");
+    src = all[nsource] = need(sizeof *src);
+    src->number = nsource++;
+    src->name = path;
+    src->dev = st.st_dev;
+    src->ino = st.st_ino;
+    src->text = need(cap);
+    while ((n = fread(src->text + src->len, 1, cap - src->len - 1, f)) > 0) {
+        src->len += n;
+        if (cap - src->len < 2) {
             if (cap > 32u << 20)
                 trouble("%s: too large", path);
-            source = realloc(source, cap *= 2);
-            if (!source)
+            src->text = realloc(src->text, cap *= 2);
+            if (!src->text)
                 trouble("out of memory");
         }
     }
     if (ferror(f))
         trouble("%s: %s", path, strerror(errno));
     fclose(f);
-    source[source_len] = 0;
+    src->text[src->len] = 0;
 
     /* Walk the bytes, checking each UTF-8 sequence. */
     int line = 1;
-    for (size_t i = 0; i < source_len; ) {
-        unsigned char c = source[i];
+    for (size_t i = 0; i < src->len; ) {
+        unsigned char c = src->text[i];
         int more = c < 0x80 ? 0 : c >= 0xC2 && c <= 0xDF ? 1 :
                    (c & 0xF0) == 0xE0 ? 2 : c >= 0xF0 && c <= 0xF4 ? 3 : -1;
         if (c == 0 || more < 0)
             reject(line, "This byte is not UTF-8 text");
         for (int k = 1; k <= more; k++) {
-            unsigned char d = source[i + k];    /* the final NUL stops this */
+            unsigned char d = src->text[i + k];    /* the final NUL stops this */
             if ((d & 0xC0) != 0x80 ||
                 (k == 1 && ((c == 0xE0 && d < 0xA0) || (c == 0xED && d > 0x9F) ||
                             (c == 0xF0 && d < 0x90) || (c == 0xF4 && d > 0x8F))))
                 reject(line, "This byte is not UTF-8 text");
         }
-        if (c == '\n')
-            line++;
+        if (c == '\n' && ++line > 1000000)
+            trouble("%s: too many lines", path);
         i += 1 + more;
     }
+    return 1;
 }
 
 static int word_start(int c) { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'); }
@@ -189,20 +222,19 @@ static char *capitals(size_t from, size_t to)
 {
     char *w = need(to - from + 1);
     for (size_t i = from; i < to; i++)
-        w[i - from] = source[i] >= 'a' && source[i] <= 'z' ? source[i] - 32 : source[i];
+        w[i - from] = src->text[i] >= 'a' && src->text[i] <= 'z' ? src->text[i] - 32 : src->text[i];
     return w;
 }
 
 static Token *add_token(int kind, int line, size_t from, size_t to)
 {
-    static int cap;
-    if (ntok == cap) {
-        cap = cap ? cap * 2 : 256;
-        tok = realloc(tok, cap * sizeof *tok);
-        if (!tok)
+    if (src->ntok == src->captok) {
+        src->captok = src->captok ? src->captok * 2 : 256;
+        src->tok = realloc(src->tok, src->captok * sizeof *src->tok);
+        if (!src->tok)
             trouble("out of memory");
     }
-    Token *t = &tok[ntok++];
+    Token *t = &src->tok[src->ntok++];
     memset(t, 0, sizeof *t);
     t->kind = kind; t->line = line; t->from = from; t->to = to;
     return t;
@@ -216,12 +248,12 @@ static void lex(void)
     for (;;) {
         size_t from;
         Token *t;
-        char c = source[i];
+        char c = src->text[i];
 
         if (c == '\n') { line++; i++; continue; }
         if (c == ' ' || c == '\t' || c == '\r') { i++; continue; }
-        if (c == '-' && source[i + 1] == '-') {         /* comment */
-            while (source[i] && source[i] != '\n')
+        if (c == '-' && src->text[i + 1] == '-') {         /* comment */
+            while (src->text[i] && src->text[i] != '\n')
                 i++;
             continue;
         }
@@ -233,9 +265,9 @@ static void lex(void)
 
         if (c == '\'') {                                /* 'KEYWORD' */
             size_t w = ++i;
-            while (word_char(source[i]))
+            while (word_char(src->text[i]))
                 i++;
-            if (i == w || source[i] != '\'')
+            if (i == w || src->text[i] != '\'')
                 reject(line, "A keyword needs a quote on both sides, like 'IF'");
             char *s = capitals(w, i++);
             if (find_keyword(s) < 0)
@@ -243,35 +275,36 @@ static void lex(void)
             t = add_token(T_KEY, line, from, i);
             t->s = s;
         } else if (word_start(c)) {     /* a name, or a keyword without quotes */
-            while (word_char(source[i]))
+            while (word_char(src->text[i]))
                 i++;
             char *s = capitals(from, i);
-            t = add_token(find_keyword(s) >= 0 ? T_KEY : T_NAME, line, from, i);
+            int k = find_keyword(s);
+            t = add_token(k >= 0 && !keywords[k].soft ? T_KEY : T_NAME, line, from, i);
             t->s = s;
         } else if (digit(c)) {
             uint64_t v = 0;
-            while (digit(source[i]) || source[i] == '_') {
-                if (source[i] != '_') {
-                    unsigned d = source[i] - '0';
+            while (digit(src->text[i]) || src->text[i] == '_') {
+                if (src->text[i] != '_') {
+                    unsigned d = src->text[i] - '0';
                     if (v > ((uint64_t)INT64_MAX - d) / 10)
                         reject(line, "This number is too large");
                     v = v * 10 + d;
                 }
                 i++;
             }
-            if (source[i - 1] == '_' || word_start(source[i]))
+            if (src->text[i - 1] == '_' || word_start(src->text[i]))
                 reject(line, "This is neither a number nor a name");
             t = add_token(T_NUMBER, line, from, i);
             t->num = (int64_t)v;
             t->s = "a number";
         } else if (c == '"') {
-            size_t cap = strcspn(source + i + 1, "\n") + 1, n = 0;
+            size_t cap = strcspn(src->text + i + 1, "\n") + 1, n = 0;
             char *s = need(cap);
-            for (i++; source[i] != '"'; i++) {
-                if (!source[i] || source[i] == '\n')
+            for (i++; src->text[i] != '"'; i++) {
+                if (!src->text[i] || src->text[i] == '\n')
                     reject(line, "This text has no closing \"");
-                if (source[i] != '\\') { s[n++] = source[i]; continue; }
-                switch (source[++i]) {
+                if (src->text[i] != '\\') { s[n++] = src->text[i]; continue; }
+                switch (src->text[++i]) {
                 case 'n':  s[n++] = '\n'; break;
                 case '"':  s[n++] = '"';  break;
                 case '\\': s[n++] = '\\'; break;
@@ -285,9 +318,9 @@ static void lex(void)
             static const char *two[] = {":=", "<>", "<=", ">="};
             int n = 0;
             for (int k = 0; k < 4; k++)
-                if (!strncmp(source + i, two[k], 2))
+                if (!strncmp(src->text + i, two[k], 2))
                     n = 2;
-            if (!n && strchr("+-*/=<>():;,", c))
+            if (!n && strchr("+-*/=<>():;,.[]", c))
                 n = 1;
             if (!n)
                 reject(line, "This sign has no meaning in LOGIC 66");
@@ -302,14 +335,23 @@ static void lex(void)
 /* The tree                                                                 */
 /* ------------------------------------------------------------------------ */
 
-enum { K_NONE, K_TRUTH, K_NUMBER, K_TEXT };             /* kinds of value */
-static const char *kind_name[] = {"nothing", "a truth", "a number", "text"};
+/* A kind of value as it is written: 'LIST' 'OF' UNIT and so on. Records can be
+   used before they are defined, so names are only looked up at the end. */
+typedef struct {
+    int lists;                  /* how many times 'LIST' 'OF' comes first    */
+    int plain;                  /* K_TRUTH and so on, or K_NONE for a record */
+    char *name;                 /* the record's name                         */
+    int line;
+} Written;
+
+enum { K_NONE, K_TRUTH, K_NUMBER, K_TEXT };     /* the kinds always there    */
 
 enum {
     N_TRUTH, N_NUMBER, N_TEXT, N_NAME, N_CALL,          /* values      */
     N_NOT, N_NEGATE, N_AND, N_OR, N_BINARY, N_CHOICE,
-    N_BLOCK, N_LET, N_SET, N_DO, N_IF, N_WHILE, N_FOR,  /* statements  */
-    N_ANSWER, N_REFUSE, N_ATTEMPT,
+    N_FIELD, N_PLACE, N_LIST, N_EMPTY, N_MAKE,
+    N_BLOCK, N_LET, N_SET, N_ADD, N_DO, N_IF,           /* statements  */
+    N_WHILE, N_FOR, N_EACH, N_ANSWER, N_REFUSE, N_ATTEMPT,
 };
 
 typedef struct Node Node;
@@ -320,18 +362,35 @@ struct Node {
     int64_t num;
     Node *a, *b, *c;            /* the parts, in the order they are written  */
     Node **list;                /* statements of a block, values of a call   */
+    char **names;               /* N_MAKE: the field each value is for       */
     int n;
+    Written of;                 /* N_EMPTY: the kind of the list             */
 };
 
 typedef struct {                /* a program, procedure or function          */
     char *name;
-    int line, answers;          /* answers: kind given back, K_NONE if none  */
-    int is_program;
+    Source *src;
+    int line, is_program, is_function;
     char **arg;
+    Written *arg_of, answer_of;
     int *arg_kind, nargs;
+    int answers;                /* the kind given back, or K_NONE            */
     Node *body;
 } Routine;
 
+typedef struct {
+    char *name;
+    Source *src;
+    int line;
+    char **field;
+    Written *field_of;
+    int *field_kind, nfields;
+    int kind;                   /* its own kind                              */
+    int looking;                /* used to find records inside themselves    */
+} Record;
+
+static Record **record;
+static int nrecord;
 static Routine *routine;
 static int nroutine;
 
@@ -355,12 +414,14 @@ static void add_to(Node *n, Node *child)
 /* The parser                                                               */
 /* ------------------------------------------------------------------------ */
 
+static char **used;             /* files asked for by 'USE', still to read   */
+static int nused;
 static int depth;               /* how far nested, so it can't run away      */
 
 static void deeper(void)
 {
     if (++depth > 500)
-        reject(tok[at].line, "This is nested too deeply");
+        reject(now.line, "This is nested too deeply");
 }
 
 /* How a token is named in a report. */
@@ -374,80 +435,126 @@ static const char *say(const Token *t)
     return b;
 }
 
-static int is_key(const char *w)  { return tok[at].kind == T_KEY  && !strcmp(tok[at].s, w); }
-static int is_sign(const char *w) { return tok[at].kind == T_SIGN && !strcmp(tok[at].s, w); }
+static int is_key(const char *w)  { return now.kind == T_KEY  && !strcmp(now.s, w); }
+static int is_sign(const char *w) { return now.kind == T_SIGN && !strcmp(now.s, w); }
 static int take_key(const char *w)  { return is_key(w)  ? ++at : 0; }
 static int take_sign(const char *w) { return is_sign(w) ? ++at : 0; }
 
 /* A missing sign is reported on the line it should have ended. */
 static int blame(void)
 {
-    return at && tok[at - 1].line < tok[at].line ? tok[at - 1].line : tok[at].line;
+    return at && src->tok[at - 1].line < now.line ? src->tok[at - 1].line : now.line;
 }
 
 static void expect_key(const char *w)
 {
     if (!take_key(w))
-        reject(blame(), "Expected '%s' but found %s", w, say(&tok[at]));
+        reject(blame(), "Expected '%s' but found %s", w, say(&now));
 }
 
 static void expect_sign(const char *w)
 {
     if (!take_sign(w))
-        reject(blame(), "Expected %s but found %s", w, say(&tok[at]));
+        reject(blame(), "Expected %s but found %s", w, say(&now));
 }
 
 /* If this is a word whose stage hasn't been built, say so plainly. */
 static void check_built(void)
 {
-    if (tok[at].kind != T_KEY)
+    if (now.kind != T_KEY)
         return;
-    int k = find_keyword(tok[at].s);
+    int k = find_keyword(now.s);
     if (keywords[k].stage == 0)
-        reject(tok[at].line, "'%s' is planned but not built yet", tok[at].s);
+        reject(now.line, "'%s' is planned but not built yet", now.s);
     if (keywords[k].stage > 1)
-        reject(tok[at].line, "'%s' arrives in stage %d", tok[at].s, keywords[k].stage);
+        reject(now.line, "'%s' arrives in stage %d", now.s, keywords[k].stage);
 }
 
 static char *expect_name(const char *what)
 {
-    if (tok[at].kind == T_KEY)
-        reject(tok[at].line, "'%s' is a keyword, so it can't be %s", tok[at].s, what);
-    if (tok[at].kind != T_NAME)
-        reject(blame(), "Expected %s but found %s", what, say(&tok[at]));
-    return tok[at++].s;
+    if (now.kind == T_KEY)
+        reject(now.line, "'%s' is a keyword, so it can't be %s", now.s, what);
+    if (now.kind != T_NAME)
+        reject(blame(), "Expected %s but found %s", what, say(&now));
+    return src->tok[at++].s;
 }
 
-static int expect_kind(void)
+static Written parse_kind(void)
 {
+    Written w = {0};
+    w.line = now.line;
+    while (take_key("LIST")) {
+        expect_key("OF");
+        if (++w.lists > 100)
+            reject(now.line, "This is nested too deeply");
+    }
     check_built();
-    if (take_key("TRUTH"))  return K_TRUTH;
-    if (take_key("NUMBER")) return K_NUMBER;
-    if (take_key("TEXT"))   return K_TEXT;
-    reject(blame(), "Expected 'TRUTH', 'NUMBER' or 'TEXT' but found %s", say(&tok[at]));
-    return 0;
+    if (take_key("TRUTH"))       w.plain = K_TRUTH;
+    else if (take_key("NUMBER")) w.plain = K_NUMBER;
+    else if (take_key("TEXT"))   w.plain = K_TEXT;
+    else if (now.kind == T_NAME) w.name = src->tok[at++].s;
+    else
+        reject(blame(), "Expected a kind of value but found %s", say(&now));
+    return w;
 }
 
 static Node *parse_value(void);
 
-/* NAME(value, value, ...): the name has been read already. */
+/* NAME(value, value, ...): the name has been read already. If the first thing
+   inside is FIELD := value, this makes a record. */
 static Node *parse_call(char *name, int line)
 {
     Node *n = node(N_CALL, line);
     n->s = name;
     expect_sign("(");
-    if (!is_sign(")"))
+    if (now.kind == T_NAME && src->tok[at + 1].kind == T_SIGN &&
+        !strcmp(src->tok[at + 1].s, ":=")) {
+        n->what = N_MAKE;
+        do {
+            n->names = realloc(n->names, (n->n + 1) * sizeof *n->names);
+            if (!n->names)
+                trouble("out of memory");
+            n->names[n->n] = expect_name("the name of a field");
+            expect_sign(":=");
+            add_to(n, parse_value());
+        } while (take_sign(","));
+    } else if (!is_sign(")")) {
         do
             add_to(n, parse_value());
         while (take_sign(","));
+    }
     expect_sign(")");
     return n;
+}
+
+/* What may follow a value: .FIELD and [place], any number of times. */
+static Node *parse_path(Node *n)
+{
+    int steps = 0;
+    for (;;) {
+        Node *m;
+        if (is_sign(".") || is_sign("["))
+            if (++steps > 500)
+                reject(now.line, "This is nested too deeply");
+        if (is_sign(".")) {
+            m = node(N_FIELD, src->tok[at++].line);
+            m->s = expect_name("the name of a field");
+        } else if (is_sign("[")) {
+            m = node(N_PLACE, src->tok[at++].line);
+            m->b = parse_value();
+            expect_sign("]");
+        } else {
+            return n;
+        }
+        m->a = n;
+        n = m;
+    }
 }
 
 /* The smallest parts of a value. */
 static Node *parse_part(void)
 {
-    Token *t = &tok[at];
+    Token *t = &now;
     Node *n;
 
     deeper();
@@ -457,6 +564,19 @@ static Node *parse_part(void)
     } else if (take_sign("-")) {
         n = node(N_NEGATE, t->line);
         n->a = parse_part();
+        depth--;
+        return n;
+    } else if (take_sign("[")) {                /* [value, value, ...] */
+        n = node(N_LIST, t->line);
+        if (is_sign("]"))
+            reject(t->line, "An empty list needs its kind, like 'LIST' 'OF' 'TEXT'");
+        do
+            add_to(n, parse_value());
+        while (take_sign(","));
+        expect_sign("]");
+    } else if (is_key("LIST")) {                /* an empty list */
+        n = node(N_EMPTY, t->line);
+        n->of = parse_kind();
     } else if (t->kind == T_NUMBER) {
         n = node(N_NUMBER, t->line);
         n->num = t->num;
@@ -483,6 +603,7 @@ static Node *parse_part(void)
         reject(blame(), "Expected a value but found %s", say(t));
         return NULL;
     }
+    n = parse_path(n);
     depth--;
     return n;
 }
@@ -501,7 +622,7 @@ static Node *parse_product(void)
 {
     Node *n = parse_part();
     while (is_sign("*") || is_sign("/") || is_key("MOD")) {
-        Token *t = &tok[at++];
+        Token *t = &src->tok[at++];
         n = pair(n, t, parse_part());
     }
     return n;
@@ -511,7 +632,7 @@ static Node *parse_sum(void)
 {
     Node *n = parse_product();
     while (is_sign("+") || is_sign("-")) {
-        Token *t = &tok[at++];
+        Token *t = &src->tok[at++];
         n = pair(n, t, parse_product());
     }
     return n;
@@ -526,7 +647,7 @@ static int is_comparison(void)
 static Node *parse_comparison(void)
 {
     if (is_key("NOT")) {
-        Node *n = node(N_NOT, tok[at++].line);
+        Node *n = node(N_NOT, src->tok[at++].line);
         deeper();
         n->a = parse_comparison();
         depth--;
@@ -534,10 +655,10 @@ static Node *parse_comparison(void)
     }
     Node *n = parse_sum();
     if (is_comparison()) {
-        Token *t = &tok[at++];
+        Token *t = &src->tok[at++];
         n = pair(n, t, parse_sum());
         if (is_comparison())
-            reject(tok[at].line, "Compare two values at a time, and join them with 'AND'");
+            reject(now.line, "Compare two values at a time, and join them with 'AND'");
     }
     return n;
 }
@@ -550,8 +671,8 @@ static Node *parse_logic(void)
 
     while (is_key("AND") || is_key("OR")) {
         if ((is_key("AND") ? N_AND : N_OR) != what)
-            reject(tok[at].line, "'AND' and 'OR' need brackets when they are mixed");
-        Node *m = node(what, tok[at++].line);
+            reject(now.line, "'AND' and 'OR' need brackets when they are mixed");
+        Node *m = node(what, src->tok[at++].line);
         m->a = n;
         m->b = parse_comparison();
         n = m;
@@ -564,7 +685,7 @@ static Node *parse_value(void)
     Node *n;
     deeper();
     if (is_key("IF")) {                         /* a choice of two values */
-        n = node(N_CHOICE, tok[at++].line);
+        n = node(N_CHOICE, src->tok[at++].line);
         n->a = parse_value();
         expect_key("THEN");
         n->b = parse_value();
@@ -585,7 +706,7 @@ static Node *parse_block(void);
  */
 static Node *parse_statement(int *semi)
 {
-    Token *t = &tok[at];
+    Token *t = &now;
     Node *n;
 
     deeper();
@@ -603,8 +724,8 @@ static Node *parse_statement(int *semi)
         n->a = parse_value();
         expect_key("THEN");
         n->b = parse_statement(semi);
-        if (is_sign(";") && tok[at + 1].kind == T_KEY && !strcmp(tok[at + 1].s, "ELSE"))
-            reject(tok[at].line, "There must be no semicolon before 'ELSE'");
+        if (is_sign(";") && src->tok[at + 1].kind == T_KEY && !strcmp(src->tok[at + 1].s, "ELSE"))
+            reject(now.line, "There must be no semicolon before 'ELSE'");
         if (take_key("ELSE"))
             n->c = parse_statement(semi);
     } else if (take_key("WHILE")) {
@@ -614,7 +735,16 @@ static Node *parse_statement(int *semi)
         n->b = parse_statement(semi);
     } else if (take_key("FOR")) {
         n = node(N_FOR, t->line);
-        check_built();                          /* 'EACH' isn't built yet */
+        if (take_key("EACH")) {
+            n->what = N_EACH;
+            n->s = expect_name("a name");
+            expect_key("IN");
+            n->a = parse_value();
+            expect_key("DO");
+            n->c = parse_statement(semi);
+            depth--;
+            return n;
+        }
         n->s = expect_name("a name");
         expect_sign(":=");
         n->a = parse_value();
@@ -622,6 +752,13 @@ static Node *parse_statement(int *semi)
         n->b = parse_value();
         expect_key("DO");
         n->c = parse_statement(semi);
+    } else if (take_key("ADD")) {
+        n = node(N_ADD, t->line);
+        n->b = parse_value();
+        expect_key("TO");
+        n->a = node(N_NAME, now.line);
+        n->a->s = expect_name("the name of a list");
+        n->a = parse_path(n->a);
     } else if (take_key("ANSWER")) {
         n = node(N_ANSWER, t->line);
         n->a = parse_value();
@@ -640,13 +777,19 @@ static Node *parse_statement(int *semi)
         if (is_sign("(")) {
             n = node(N_DO, t->line);
             n->a = parse_call(t->s, t->line);
+            if (n->a->what == N_MAKE)
+                reject(t->line, "This record is made but not used");
+            if (is_sign(".") || is_sign("[") || is_sign(":="))
+                reject(t->line, "An answer can't be changed; use 'LET' to name it first");
         } else {
             n = node(N_SET, t->line);
-            n->s = t->s;
+            n->a = node(N_NAME, t->line);
+            n->a->s = t->s;
+            n->a = parse_path(n->a);
             if (is_sign("="))
                 reject(t->line, "Use := to set a name; = only compares");
             expect_sign(":=");
-            n->a = parse_value();
+            n->b = parse_value();
         }
     } else {
         check_built();
@@ -659,12 +802,12 @@ static Node *parse_statement(int *semi)
 
 static Node *parse_block(void)
 {
-    Node *n = node(N_BLOCK, tok[at].line);
-    int semi, opened = tok[at].line;
+    Node *n = node(N_BLOCK, now.line);
+    int semi, opened = now.line;
 
     expect_key("BEGIN");
     while (!take_key("END")) {
-        if (tok[at].kind == T_END)
+        if (now.kind == T_END)
             reject(opened, "This 'BEGIN' has no 'END'");
         Node *s = parse_statement(&semi);
         add_to(n, s);
@@ -684,46 +827,151 @@ static Routine *find_routine(const char *name)
     return NULL;
 }
 
-static int is_builtin(const char *name)
+static Record *find_record(const char *name)
 {
-    return !strcmp(name, "PRINT") || !strcmp(name, "TEXT_OF");
+    for (int i = 0; i < nrecord; i++)
+        if (!strcmp(record[i]->name, name))
+            return record[i];
+    return NULL;
 }
 
-/* The whole file: programs, procedures and functions, in any order. */
+/* Procedures and functions that are part of the language. Each is a helper
+   in runtime.s. PRINT's kinds are checked by hand, to give better advice, and
+   TEXT_OF and COUNT take more than one kind, so gen_call deals with those. */
+static const struct {
+    const char *name;
+    int nargs, arg[3];          /* the kinds it takes                        */
+    int answers;                /* the kind it gives                         */
+    const char *helper;
+} builtin[] = {
+    {"PRINT",      1, {K_TEXT},                     K_NONE,   "rt_print"},
+    {"TEXT_OF",    1, {K_NONE},                     K_TEXT,   NULL},
+    {"COUNT",      1, {K_NONE},                     K_NUMBER, NULL},
+    {"LENGTH",     1, {K_TEXT},                     K_NUMBER, NULL},
+    {"SLICE",      3, {K_TEXT, K_NUMBER, K_NUMBER}, K_TEXT,   "rt_slice"},
+    {"BYTE_AT",    2, {K_TEXT, K_NUMBER},           K_NUMBER, "rt_byte_at"},
+    {"CHARACTER",  1, {K_NUMBER},                   K_TEXT,   "rt_character"},
+    {"READ_FILE",  1, {K_TEXT},                     K_TEXT,   "rt_read_file"},
+    {"WRITE_FILE", 2, {K_TEXT, K_TEXT},             K_NONE,   "rt_write_file"},
+};
+#define NBUILTIN ((int)(sizeof builtin / sizeof *builtin))
+
+/* ARGUMENTS and COMMAND use lists of text, which have no fixed number. */
+static int is_builtin(const char *name)
+{
+    for (int i = 0; i < NBUILTIN; i++)
+        if (!strcmp(builtin[i].name, name))
+            return 1;
+    return !strcmp(name, "ARGUMENTS") || !strcmp(name, "COMMAND");
+}
+
+/* A new name for the whole program may be used only once. */
+static char *define_name(void)
+{
+    int line = now.line;
+    char *name = expect_name("a name");
+    if (find_routine(name) || find_record(name) || is_builtin(name))
+        reject(line, "%s is already defined", name);
+    return name;
+}
+
+/* NAME : kind, added to a growing pair of lists. */
+static void parse_named_kind(char ***name, Written **of, int *n)
+{
+    *name = realloc(*name, (*n + 1) * sizeof **name);
+    *of = realloc(*of, (*n + 1) * sizeof **of);
+    if (!*name || !*of)
+        trouble("out of memory");
+    int line = now.line;
+    char *s = expect_name("a name");
+    for (int i = 0; i < *n; i++)
+        if (!strcmp((*name)[i], s))
+            reject(line, "%s is already defined", s);
+    (*name)[*n] = s;
+    expect_sign(":");
+    (*of)[(*n)++] = parse_kind();
+}
+
+static void parse_record(void)
+{
+    Record *r = need(sizeof *r);
+    r->src = src;
+    r->line = src->tok[at++].line;
+    r->name = define_name();
+    expect_sign(";");
+    while (!take_key("END")) {
+        if (now.kind == T_END)
+            reject(r->line, "This 'RECORD' has no 'END'");
+        parse_named_kind(&r->field, &r->field_of, &r->nfields);
+        expect_sign(";");
+    }
+    if (!r->nfields)
+        reject(r->line, "A record needs at least one field");
+    take_sign(";");
+    record = realloc(record, (nrecord + 1) * sizeof *record);
+    if (!record)
+        trouble("out of memory");
+    record[nrecord++] = r;
+}
+
+/* 'USE' "file.l66"; the name is taken from where this file is. */
+static void parse_use(void)
+{
+    int line = src->tok[at++].line;
+    char *slash = strrchr(src->name, '/');
+    Token *t = &now;
+
+    if (t->kind != T_TEXT)
+        reject(blame(), "Expected the name of a file but found %s", say(t));
+    at++;
+    if (t->len < 5 || strcmp(t->s + t->len - 4, ".l66"))
+        reject(line, "LOGIC 66 files end in .l66");
+    size_t folder = slash && *t->s != '/' ? (size_t)(slash + 1 - src->name) : 0;
+    char *path = need(folder + t->len + 1);
+    memcpy(path, src->name, folder);
+    strcpy(path + folder, t->s);
+    if (access(path, R_OK))
+        reject(line, "%s: %s", path, strerror(errno));
+    used = realloc(used, (nused + 1) * sizeof *used);
+    if (!used)
+        trouble("out of memory");
+    used[nused++] = path;
+    expect_sign(";");
+}
+
+/* One file: records, programs, procedures and functions, in any order. */
 static void parse_file(void)
 {
-    while (tok[at].kind != T_END) {
+    at = 0;
+    while (now.kind != T_END) {
         Routine r = {0};
-        r.line = tok[at].line;
+        r.src = src;
+        r.line = now.line;
         check_built();
-        int function = is_key("FUNCTION");
+        if (is_key("USE")) { parse_use(); continue; }
+        if (is_key("RECORD")) { parse_record(); continue; }
+        r.is_function = is_key("FUNCTION");
         r.is_program = is_key("PROGRAM");
-        if (!function && !r.is_program && !is_key("PROCEDURE"))
-            reject(tok[at].line, "Expected 'PROGRAM', 'PROCEDURE' or 'FUNCTION' but found %s",
-                   say(&tok[at]));
+        if (!r.is_function && !r.is_program && !is_key("PROCEDURE"))
+            reject(now.line, "Expected 'PROGRAM', 'PROCEDURE', 'FUNCTION', 'RECORD' or 'USE' "
+                   "but found %s", say(&now));
         at++;
-        r.name = expect_name("a name");
-        if (find_routine(r.name) || is_builtin(r.name))
-            reject(r.line, "%s is already defined", r.name);
+        r.name = define_name();
+        if (r.is_program && src->number)
+            reject(r.line, "A file brought in by 'USE' can't hold a 'PROGRAM'");
         for (int i = 0; r.is_program && i < nroutine; i++)
             if (routine[i].is_program)
                 reject(r.line, "A file can hold only one 'PROGRAM'");
 
         if (!r.is_program && take_sign("(")) {
-            do {
-                r.arg = realloc(r.arg, (r.nargs + 1) * sizeof *r.arg);
-                r.arg_kind = realloc(r.arg_kind, (r.nargs + 1) * sizeof *r.arg_kind);
-                if (!r.arg || !r.arg_kind)
-                    trouble("out of memory");
-                r.arg[r.nargs] = expect_name("a name");
-                expect_sign(":");
-                r.arg_kind[r.nargs++] = expect_kind();
-            } while (take_sign(","));
+            do
+                parse_named_kind(&r.arg, &r.arg_of, &r.nargs);
+            while (take_sign(","));
             expect_sign(")");
         }
-        if (function) {
+        if (r.is_function) {
             expect_sign(":");
-            r.answers = expect_kind();
+            r.answer_of = parse_kind();
         }
         expect_sign(";");
         r.body = parse_block();
@@ -736,12 +984,137 @@ static void parse_file(void)
     }
 }
 
+/* The file asked for, then every file it uses, and every file those use. */
+static void parse_everything(char *path)
+{
+    read_source(path);
+    lex();
+    parse_file();
+    for (int i = 0; i < nused; i++)
+        if (read_source(used[i])) {
+            lex();
+            parse_file();
+        }
+}
+
+/* ------------------------------------------------------------------------ */
+/* Kinds of value                                                           */
+/*                                                                          */
+/* Every kind has a number: the plain ones first, then each record and each */
+/* sort of list as it turns up. The same kind always has the same number.   */
+/* ------------------------------------------------------------------------ */
+
+typedef struct {
+    int list_of;                /* what a list holds, or K_NONE              */
+    Record *record;
+    char *say;                  /* how it is named in a report               */
+} Kind;
+
+static Kind *kind;
+static int nkind;
+
+static int add_kind(int list_of, Record *r, char *say_it)
+{
+    kind = realloc(kind, (nkind + 1) * sizeof *kind);
+    if (!kind)
+        trouble("out of memory");
+    kind[nkind] = (Kind){list_of, r, say_it};
+    return nkind++;
+}
+
+/* Text, lists and records are held: see runtime.s. */
+static int is_held(int k) { return k >= K_TEXT; }
+
+static int list_of(int k)
+{
+    static const char *many[] = {"nothing", "truths", "numbers", "text"};
+    for (int i = 0; i < nkind; i++)
+        if (kind[i].list_of == k)
+            return i;
+    const char *what = k <= K_TEXT ? many[k] : kind[k].say;
+    char *s = need(strlen(what) + 16);
+    sprintf(s, "a list of %s", what);
+    return add_kind(k, NULL, s);
+}
+
+/* Look up a kind as it was written. */
+static int find_kind(const Written *w)
+{
+    int k = w->plain;
+    if (w->name) {
+        Record *r = find_record(w->name);
+        if (!r)
+            reject(w->line, find_routine(w->name) || is_builtin(w->name)
+                   ? "%s is not a kind of value" : "Nothing is called %s", w->name);
+        k = r->kind;
+    }
+    for (int i = 0; i < w->lists; i++)
+        k = list_of(k);
+    return k;
+}
+
+/* A record can't hold itself, since it would never end. Holding a list of
+   itself is fine: the list can be empty. */
+static void check_endless(Record *r, Record *first)
+{
+    if (r->looking)
+        return;
+    r->looking = 1;
+    for (int i = 0; i < r->nfields; i++) {
+        Record *inner = kind[r->field_kind[i]].record;
+        if (inner == first) {
+            src = first->src;
+            reject(first->line, "%s would hold itself without end; use a 'LIST' of it", first->name);
+        }
+        if (inner)
+            check_endless(inner, first);
+    }
+}
+
+/* Work out every kind used in a definition. */
+static void find_kinds(void)
+{
+    static char *plain[] = {"nothing", "a truth", "a number", "text"};
+    for (int i = 0; i <= K_TEXT; i++)
+        add_kind(K_NONE, NULL, plain[i]);
+    for (int i = 0; i < nrecord; i++) {
+        char *s = need(strlen(record[i]->name) + 10);
+        sprintf(s, "a record %s", record[i]->name);
+        record[i]->kind = add_kind(K_NONE, record[i], s);
+    }
+    for (int i = 0; i < nrecord; i++) {
+        Record *r = record[i];
+        src = r->src;
+        r->field_kind = need(r->nfields * sizeof(int));
+        for (int f = 0; f < r->nfields; f++)
+            r->field_kind[f] = find_kind(&r->field_of[f]);
+    }
+    for (int i = 0; i < nrecord; i++) {
+        for (int j = 0; j < nrecord; j++)
+            record[j]->looking = 0;
+        check_endless(record[i], record[i]);
+    }
+    for (int i = 0; i < nroutine; i++) {
+        Routine *r = &routine[i];
+        src = r->src;
+        r->arg_kind = need(r->nargs * sizeof(int));
+        for (int a = 0; a < r->nargs; a++)
+            r->arg_kind[a] = find_kind(&r->arg_of[a]);
+        if (r->is_function)
+            r->answers = find_kind(&r->answer_of);
+    }
+}
+
 /* ------------------------------------------------------------------------ */
 /* Checking and code                                                        */
 /*                                                                          */
-/* Every value ends up in %rax. A truth is 0 or 1, a number is itself, and  */
-/* text is the address of an 8-byte length followed by the bytes.           */
-/* Names live in 8-byte slots below %rbp.                                   */
+/* gen_value leaves a value in %rax. If it is held, it belongs to whoever   */
+/* asked for it, who must put it somewhere or release it.                   */
+/*                                                                          */
+/* Names, and values in the middle of being worked out, live in 8-byte      */
+/* places below %rbp. A place for a held value is 0 when it is empty. Each  */
+/* routine carries a list of such places, so that if something refuses, the */
+/* runtime can empty them all and nothing is lost.                          */
 /* ------------------------------------------------------------------------ */
 
 static char *code;              /* the assembly so far                       */
@@ -767,15 +1140,85 @@ static void emit(const char *fmt, ...)
     }
 }
 
-typedef struct { char *name; int kind, slot, fixed; } Local;
+typedef struct { char *name; int kind, place, fixed; } Local;
 static Local *local;            /* the names that can be seen right now      */
-static int nlocal, caplocal, nslot;
+static int nlocal, caplocal;
 static Routine *here;           /* the routine being written                 */
 static int nlabel;
 
 static int guard[512], nguard;  /* open 'ATTEMPT's: where each record sits   */
 
-static int slot_at(int slot) { return -8 * (slot + 1); }
+/* The places of this routine: which are for held values, and which of the
+   ones for passing values are free to be used again. */
+static char *place_held;
+static int nplace, capplace;
+static int *spare, nspare, capspare;
+
+/* A place's offset from %rbp. The first 8 bytes are the list of places. */
+static int offset(int place) { return -8 * (place + 2); }
+
+static int new_place(int held)
+{
+    if (nplace == capplace) {
+        capplace = capplace ? capplace * 2 : 64;
+        place_held = realloc(place_held, capplace);
+        if (!place_held)
+            trouble("out of memory");
+    }
+    if (nplace > 1000000)
+        reject(here->line, "%s is too large", here->name);
+    place_held[nplace] = held;
+    return nplace++;
+}
+
+/* Keep the value in %rax for a moment. let_go gives the place back, and
+   empties it if it is for a held value; %rax is left alone. */
+static int keep(int k)
+{
+    int p = -1;
+    for (int i = nspare - 1; i >= 0; i--)
+        if (place_held[spare[i]] == is_held(k)) {
+            p = spare[i];
+            spare[i] = spare[--nspare];
+            break;
+        }
+    if (p < 0)
+        p = new_place(is_held(k));
+    emit("\tmovq %%rax, %d(%%rbp)\n", offset(p));
+    return p;
+}
+
+static void give_up(int p)              /* the place only, not what is in it */
+{
+    if (nspare == capspare) {
+        capspare = capspare ? capspare * 2 : 64;
+        spare = realloc(spare, capspare * sizeof *spare);
+        if (!spare)
+            trouble("out of memory");
+    }
+    spare[nspare++] = p;
+}
+
+static void empty(int p)
+{
+    emit("\tleaq %d(%%rbp), %%rcx\n\tcall rt_drop\n", offset(p));
+}
+
+static void let_go(int p)
+{
+    if (place_held[p])
+        empty(p);
+    give_up(p);
+}
+
+/* Take the value back out of a place, leaving the place empty. */
+static void take_back(int p, const char *reg)
+{
+    emit("\tmovq %d(%%rbp), %s\n", offset(p), reg);
+    if (place_held[p])
+        emit("\tmovq $0, %d(%%rbp)\n", offset(p));
+    give_up(p);
+}
 
 static Local *find_local(const char *name)
 {
@@ -786,9 +1229,9 @@ static Local *find_local(const char *name)
 }
 
 /* Bring in a new name. One name means one thing: hiding is not allowed. */
-static int new_local(char *name, int kind, int fixed, int line)
+static int new_local(char *name, int k, int fixed, int line)
 {
-    if (find_local(name) || find_routine(name) || is_builtin(name))
+    if (find_local(name) || find_routine(name) || find_record(name) || is_builtin(name))
         reject(line, "%s is already defined", name);
     if (nlocal == caplocal) {
         caplocal = caplocal ? caplocal * 2 : 32;
@@ -796,18 +1239,37 @@ static int new_local(char *name, int kind, int fixed, int line)
         if (!local)
             trouble("out of memory");
     }
-    local[nlocal++] = (Local){name, kind, nslot, fixed};
-    return nslot++;
+    int p = new_place(is_held(k));
+    local[nlocal++] = (Local){name, k, p, fixed};
+    return p;
 }
 
-/* Put some text in the read-only part of the program; gives its label. */
+/* Put the value in %rax into a name's place. */
+static void set_place(int p)
+{
+    if (place_held[p])
+        emit("\tleaq %d(%%rbp), %%rcx\n\tcall rt_put\n", offset(p));
+    else
+        emit("\tmovq %%rax, %d(%%rbp)\n", offset(p));
+}
+
+/* Names after the first `seen` are finished with. */
+static void forget(int seen)
+{
+    while (nlocal > seen)
+        if (is_held(local[--nlocal].kind))
+            empty(local[nlocal].place);
+}
+
+/* Put some text in the read-only part of the program; gives its label. It
+   has the header of a held value, marked as never to be handed back. */
 static int text_literal(const char *s, size_t len)
 {
     int l = nlabel++;
-    emit("\t.section .rodata\n\t.balign 8\nT%d:\t.quad %zu\n", l, len);
-    for (size_t i = 0; i < len; i++)
-        emit("%s%u%s", i % 16 ? "," : "\t.byte ", (unsigned char)s[i],
-             i % 16 == 15 || i + 1 == len ? "\n" : "");
+    emit("\t.section .rodata\n\t.balign 8\n\t.quad 0, 0, -1\nT%d:\t.quad %zu\n", l, len);
+    for (size_t i = 0; i <= len; i++)
+        emit("%s%u%s", i % 16 ? "," : "\t.byte ", i < len ? (unsigned char)s[i] : 0,
+             i % 16 == 15 || i == len ? "\n" : "");
     emit("\t.text\n");
     return l;
 }
@@ -815,46 +1277,247 @@ static int text_literal(const char *s, size_t len)
 static void want(int line, int got, int wanted, const char *where)
 {
     if (got != wanted)
-        reject(line, "%s must be %s, but this is %s", where, kind_name[wanted], kind_name[got]);
+        reject(line, "%s must be %s, but this is %s", where, kind[wanted].say, kind[got].say);
 }
 
-/* Refuse with one of the runtime's own reasons unless the flag jump is taken. */
+/* Before anything that may refuse: note where it is, for the report. */
+static void note(int line)
+{
+    emit("\tmovq $%d, rt_where(%%rip)\n", src->number << 20 | line);
+}
+
+/* Refuse with one of the runtime's own reasons unless the jump is taken. */
 static void refuse_unless(const char *jump, const char *reason, int line)
 {
-    emit("\t%s 1f\n\tleaq %s(%%rip), %%rax\n\tmovl $%d, %%edi\n\tjmp rt_refuse\n1:\n",
-         jump, reason, line);
+    emit("\t%s 1f\n", jump);
+    note(line);
+    emit("\tleaq %s(%%rip), %%rax\n\tjmp rt_refuse\n1:\n", reason);
 }
 
 static int gen_value(Node *n);
 
+/* The shape of a value, for the runtime. Lists: 1 for held items, 2 if not. */
+static void shape_of(int k, const char *reg)
+{
+    if (kind[k].record)
+        emit("\tleaq R_%s(%%rip), %s\n", kind[k].record->name, reg);
+    else
+        emit("\tmovq $%d, %s\n", is_held(kind[k].list_of) ? 1 : 2, reg);
+}
+
+/* UNIT(NAME := "foot", ...): every field, once, in any order. */
+static int gen_make(Node *n)
+{
+    Record *r = find_record(n->s);
+    if (!r)
+        reject(n->line, "There is no record called %s", n->s);
+
+    int *from = need(r->nfields * sizeof(int));         /* field -> place + 1 */
+    for (int i = 0; i < n->n; i++) {
+        int f = 0;
+        while (f < r->nfields && strcmp(r->field[f], n->names[i]))
+            f++;
+        if (f == r->nfields)
+            reject(n->list[i]->line, "%s has no field called %s", r->name, n->names[i]);
+        if (from[f])
+            reject(n->list[i]->line, "%s is given twice", n->names[i]);
+        want(n->list[i]->line, gen_value(n->list[i]), r->field_kind[f], n->names[i]);
+        from[f] = keep(r->field_kind[f]) + 1;
+    }
+    for (int f = 0; f < r->nfields; f++)
+        if (!from[f])
+            reject(n->line, "%s needs a value for %s", r->name, r->field[f]);
+    note(n->line);
+    shape_of(r->kind, "%rcx");
+    emit("\tmovq $%d, %%rax\n\tcall rt_alloc\n", 8 * r->nfields);
+    for (int f = 0; f < r->nfields; f++) {
+        take_back(from[f] - 1, "%rdx");
+        emit("\tmovq %%rdx, %d(%%rax)\n", 8 * f);
+    }
+    return r->kind;
+}
+
+/* [value, value, ...] */
+static int gen_list(Node *n)
+{
+    int k = K_NONE, *p = need(n->n * sizeof(int));
+    for (int i = 0; i < n->n; i++) {
+        int got = gen_value(n->list[i]);
+        if (i && got != k)
+            reject(n->list[i]->line, "Everything in a list must be the same kind; this is %s, "
+                   "but the first is %s", kind[got].say, kind[k].say);
+        k = got;
+        p[i] = keep(k);
+    }
+    k = list_of(k);
+    note(n->line);
+    shape_of(k, "%rcx");
+    emit("\tmovq $%d, %%rax\n\tcall rt_new_list\n\tmovq $%d, (%%rax)\n", n->n, n->n);
+    for (int i = 0; i < n->n; i++) {
+        take_back(p[i], "%rdx");
+        emit("\tmovq %%rdx, %d(%%rax)\n", 16 + 8 * i);
+    }
+    return k;
+}
+
+/*
+ * Places inside values: NAME, NAME.FIELD, NAME[3].FIELD and so on.
+ *
+ * This happens in two halves, because the value being put there is worked out
+ * in between. start_path works out every [number] and keeps them; finish_path
+ * then walks to the place and leaves its address in %rax. When something is
+ * to be changed, each value on the way is first made this path's own, so that
+ * no copy of it changes too.
+ */
+typedef struct {
+    Node *step[512];            /* the fields and places, first to last      */
+    int number[512];            /* where each [number] is kept               */
+    int n, root, kind;          /* the first value's place and kind          */
+    int root_kept;              /* it was an answer, kept only for this      */
+} Path;
+
+static Path *start_path(Node *n, int change)
+{
+    Path *p = need(sizeof *p);
+    for (Node *m = n; m->what == N_FIELD || m->what == N_PLACE; m = m->a)
+        if (++p->n > 512)
+            reject(n->line, "This is nested too deeply");
+    for (int i = p->n; i > 0; n = n->a)
+        p->step[--i] = n;
+
+    if (n->what == N_NAME) {
+        Local *v = find_local(n->s);
+        if (!v)
+            reject(n->line, find_routine(n->s) || is_builtin(n->s) || find_record(n->s)
+                   ? "%s needs brackets after it to be used"
+                   : change ? "Nothing is called %s; use 'LET' to make it"
+                            : "Nothing is called %s", n->s);
+        if (change && v->fixed)
+            reject(n->line, "%s can't be changed here", n->s);
+        p->root = v->place;
+        p->kind = v->kind;
+    } else {
+        p->kind = gen_value(n);
+        p->root = keep(p->kind);
+        p->root_kept = 1;
+    }
+
+    /* Check each step, working out the numbers on the way. */
+    for (int i = 0; i < p->n; i++) {
+        Node *s = p->step[i];
+        Record *r = kind[p->kind].record;
+        if (s->what == N_FIELD) {
+            int f = 0;
+            if (!r)
+                reject(s->line, "Only a record has fields, but this is %s", kind[p->kind].say);
+            while (f < r->nfields && strcmp(r->field[f], s->s))
+                f++;
+            if (f == r->nfields)
+                reject(s->line, "%s has no field called %s", r->name, s->s);
+            p->number[i] = f;
+            p->kind = r->field_kind[f];
+        } else {
+            if (!kind[p->kind].list_of)
+                reject(s->line, "Only a list has places, but this is %s", kind[p->kind].say);
+            want(s->line, gen_value(s->b), K_NUMBER, "A place in a list");
+            p->number[i] = keep(K_NUMBER);
+            p->kind = kind[p->kind].list_of;
+        }
+    }
+    return p;
+}
+
+static void finish_path(Path *p, int change)
+{
+    emit("\tleaq %d(%%rbp), %%rax\n", offset(p->root));
+    for (int i = 0; i < p->n; i++) {
+        Node *s = p->step[i];
+        if (change || s->what == N_PLACE)
+            note(s->line);
+        emit(change ? "\tcall rt_own\n" : "\tmovq (%%rax), %%rax\n");
+        if (s->what == N_FIELD) {
+            if (p->number[i])
+                emit("\taddq $%d, %%rax\n", 8 * p->number[i]);
+        } else {
+            take_back(p->number[i], "%rcx");
+            emit("\tcall rt_item\n");
+        }
+    }
+}
+
+/* A call to something that is part of the language. */
+static int gen_builtin(Node *n, int b)
+{
+    static const char *reg[] = {"%rax", "%rcx", "%rdx"};
+    const char *name = n->s;
+    int p[3], k = K_NONE, nargs, answers;
+    const char *helper;
+    int arg[3] = {0};
+
+    if (b >= 0) {
+        nargs = builtin[b].nargs;
+        answers = builtin[b].answers;
+        helper = builtin[b].helper;
+        memcpy(arg, builtin[b].arg, sizeof arg);
+    } else if (!strcmp(name, "ARGUMENTS")) {
+        nargs = 0;
+        answers = list_of(K_TEXT);
+        helper = "rt_arguments";
+    } else {
+        nargs = 1;
+        arg[0] = list_of(K_TEXT);
+        answers = K_NUMBER;
+        helper = "rt_command";
+    }
+    if (n->n != nargs)
+        reject(n->line, "%s takes %d value%s, but %d %s given", name, nargs,
+               nargs == 1 ? "" : "s", n->n, n->n == 1 ? "was" : "were");
+
+    for (int i = 0; i < nargs; i++) {
+        k = gen_value(n->list[i]);
+        if (!strcmp(name, "PRINT") && (k == K_NUMBER || k == K_TRUTH))
+            reject(n->line, "PRINT needs text; use TEXT_OF to turn %s into text", kind[k].say);
+        if (!strcmp(name, "TEXT_OF") && k != K_NUMBER && k != K_TRUTH)
+            reject(n->line, "TEXT_OF takes a number or a truth, but this is %s", kind[k].say);
+        if (!strcmp(name, "COUNT") && !kind[k].list_of)
+            reject(n->line, "COUNT takes a list, but this is %s", kind[k].say);
+        if (arg[i])
+            want(n->list[i]->line, k, arg[i], name);
+        p[i] = keep(k);
+    }
+    for (int i = 0; i < nargs; i++)
+        emit("\tmovq %d(%%rbp), %s\n", offset(p[i]), reg[i]);
+
+    if (helper) {
+        note(n->line);
+        emit("\tcall %s\n", helper);
+    } else if (strcmp(name, "TEXT_OF")) {       /* COUNT and LENGTH */
+        emit("\tmovq (%%rax), %%rax\n");
+    } else if (k == K_NUMBER) {
+        note(n->line);
+        emit("\tcall rt_number_text\n");
+    } else {
+        emit("\ttestq %%rax, %%rax\n\tleaq rt_false(%%rip), %%rax\n"
+             "\tleaq rt_true(%%rip), %%rcx\n\tcmovneq %%rcx, %%rax\n");
+    }
+    for (int i = 0; i < nargs; i++)
+        let_go(p[i]);
+    return answers;
+}
+
 /* A call. Gives the kind answered, K_NONE for a procedure. */
 static int gen_call(Node *n)
 {
-    if (!strcmp(n->s, "PRINT")) {
-        if (n->n != 1)
-            reject(n->line, "PRINT takes one piece of text");
-        int k = gen_value(n->list[0]);
-        if (k == K_NUMBER || k == K_TRUTH)
-            reject(n->line, "PRINT needs text; use TEXT_OF to turn %s into text", kind_name[k]);
-        want(n->line, k, K_TEXT, "What is printed");
-        emit("\tmovl $%d, %%edi\n\tcall rt_print\n", n->line);
-        return K_NONE;
-    }
-    if (!strcmp(n->s, "TEXT_OF")) {
-        if (n->n != 1)
-            reject(n->line, "TEXT_OF takes one number or truth");
-        int k = gen_value(n->list[0]);
-        if (k == K_NUMBER)
-            emit("\tmovl $%d, %%edi\n\tcall rt_number_text\n", n->line);
-        else if (k == K_TRUTH)
-            emit("\ttestq %%rax, %%rax\n\tleaq rt_false(%%rip), %%rax\n"
-                 "\tleaq rt_true(%%rip), %%rcx\n\tcmovneq %%rcx, %%rax\n");
-        else
-            reject(n->line, "TEXT_OF takes a number or a truth, but this is %s", kind_name[k]);
-        return K_TEXT;
-    }
+    for (int i = 0; i < NBUILTIN; i++)
+        if (!strcmp(builtin[i].name, n->s))
+            return gen_builtin(n, i);
+    if (is_builtin(n->s))
+        return gen_builtin(n, -1);
 
     Routine *r = find_routine(n->s);
+    if (!r && find_record(n->s))
+        reject(n->line, "To make a record, name each field: %s(%s := ...)", n->s,
+               find_record(n->s)->field[0]);
     if (!r)
         reject(n->line, find_local(n->s) ? "%s is not a procedure or function"
                                          : "Nothing is called %s", n->s);
@@ -863,8 +1526,16 @@ static int gen_call(Node *n)
     if (n->n != r->nargs)
         reject(n->line, "%s takes %d value%s, but %d %s given", n->s, r->nargs,
                r->nargs == 1 ? "" : "s", n->n, n->n == 1 ? "was" : "were");
+
+    /* Work them all out first, then hand them over together: from then on
+       held values belong to the routine being called. */
+    int *p = need(n->n * sizeof(int));
     for (int i = 0; i < n->n; i++) {
         want(n->list[i]->line, gen_value(n->list[i]), r->arg_kind[i], r->arg[i]);
+        p[i] = keep(r->arg_kind[i]);
+    }
+    for (int i = 0; i < n->n; i++) {
+        take_back(p[i], "%rax");
         emit("\tpushq %%rax\n");
     }
     emit("\tcall u_%s\n", r->name);
@@ -877,28 +1548,38 @@ static int gen_call(Node *n)
 static int gen_binary(Node *n)
 {
     char *s = n->s;
-    int ka = gen_value(n->a);
-    emit("\tpushq %%rax\n");
+    int ka = gen_value(n->a), a = keep(ka);
     int kb = gen_value(n->b);
-    emit("\tmovq %%rax, %%rcx\n\tpopq %%rax\n");        /* a in %rax, b in %rcx */
 
     if (ka != kb)
-        reject(n->line, "%s can't join %s and %s", s, kind_name[ka], kind_name[kb]);
+        reject(n->line, "%s can't join %s and %s", s, kind[ka].say, kind[kb].say);
 
+    if (ka == K_TEXT && (!strcmp(s, "+") || !strcmp(s, "=") || !strcmp(s, "<>"))) {
+        int b = keep(kb);
+        emit("\tmovq %%rax, %%rcx\n\tmovq %d(%%rbp), %%rax\n", offset(a));
+        if (*s == '+') {
+            note(n->line);
+            emit("\tcall rt_join\n");
+        } else {
+            emit("\tcall rt_same\n%s", *s == '=' ? "" : "\txorq $1, %rax\n");
+        }
+        let_go(b);
+        let_go(a);
+        return *s == '+' ? K_TEXT : K_TRUTH;
+    }
+    if (is_held(ka))
+        reject(n->line, ka == K_TEXT ? "%s works on numbers, but this is %s"
+                                     : "%s can't be used on %s yet", s, kind[ka].say);
+
+    emit("\tmovq %%rax, %%rcx\n");
+    take_back(a, "%rax");                       /* a in %rax, b in %rcx */
     if (!strcmp(s, "=") || !strcmp(s, "<>")) {
-        if (ka == K_TEXT)
-            emit("\tcall rt_same\n\tcmpq $1, %%rax\n");
-        else
-            emit("\tcmpq %%rcx, %%rax\n");
-        emit("\t%s %%al\n\tmovzbl %%al, %%eax\n", *s == '=' ? "sete" : "setne");
+        emit("\tcmpq %%rcx, %%rax\n\t%s %%al\n\tmovzbl %%al, %%eax\n",
+             *s == '=' ? "sete" : "setne");
         return K_TRUTH;
     }
-    if (!strcmp(s, "+") && ka == K_TEXT) {
-        emit("\tmovl $%d, %%edi\n\tcall rt_join\n", n->line);
-        return K_TEXT;
-    }
     if (ka != K_NUMBER)
-        reject(n->line, "%s works on numbers, but this is %s", s, kind_name[ka]);
+        reject(n->line, "%s works on numbers, but this is %s", s, kind[ka].say);
 
     if (strchr("<>", *s)) {
         const char *set = !strcmp(s, "<") ? "setl" : !strcmp(s, ">") ? "setg" :
@@ -933,7 +1614,7 @@ static int gen_binary(Node *n)
 static int gen_value(Node *n)
 {
     int k, l;
-    Local *v;
+    Path *p;
 
     switch (n->what) {
     case N_TRUTH:
@@ -945,14 +1626,29 @@ static int gen_value(Node *n)
         emit("\tleaq T%d(%%rip), %%rax\n", l);
         return K_TEXT;
     case N_NAME:
-        if (!(v = find_local(n->s)))
-            reject(n->line, find_routine(n->s) || is_builtin(n->s)
-                   ? "%s needs brackets after it to be used" : "Nothing is called %s", n->s);
-        emit("\tmovq %d(%%rbp), %%rax\n", slot_at(v->slot));
-        return v->kind;
+    case N_FIELD:
+    case N_PLACE:
+        p = start_path(n, 0);
+        finish_path(p, 0);
+        emit("\tmovq (%%rax), %%rax\n");
+        if (is_held(p->kind))
+            emit("\tcall rt_retain\n");
+        if (p->root_kept)
+            let_go(p->root);
+        return p->kind;
     case N_CALL:
         if (!(k = gen_call(n)))
             reject(n->line, "%s is a procedure, so it gives no answer", n->s);
+        return k;
+    case N_MAKE:
+        return gen_make(n);
+    case N_LIST:
+        return gen_list(n);
+    case N_EMPTY:
+        k = find_kind(&n->of);
+        note(n->line);
+        shape_of(k, "%rcx");
+        emit("\txorl %%eax, %%eax\n\tcall rt_new_list\n");
         return k;
     case N_NOT:
         want(n->line, gen_value(n->a), K_TRUTH, "What follows 'NOT'");
@@ -992,8 +1688,8 @@ static int gen_value(Node *n)
 /* Write a statement. Gives 1 if nothing after it can be reached. */
 static int gen_statement(Node *n)
 {
-    int l, k, slot, a, b, seen = nlocal;
-    Local *v;
+    int l, k, p, q, a, b, seen = nlocal;
+    Path *path;
 
     switch (n->what) {
     case N_BLOCK:
@@ -1004,24 +1700,39 @@ static int gen_statement(Node *n)
                 nlocal = seen;
                 return 1;
             }
-        nlocal = seen;                  /* the block's names end with it */
+        forget(seen);                   /* the block's names end with it */
         return 0;
 
     case N_LET:
         k = gen_value(n->a);            /* first, so it can't mention itself */
-        slot = new_local(n->s, k, 0, n->line);
-        emit("\tmovq %%rax, %d(%%rbp)\n", slot_at(slot));
+        set_place(new_local(n->s, k, 0, n->line));
         return 0;
 
     case N_SET:
-        if (!(v = find_local(n->s)))
-            reject(n->line, "Nothing is called %s; use 'LET' to make it", n->s);
-        if (v->fixed)
-            reject(n->line, "%s can't be changed here", n->s);
-        k = v->kind;
-        slot = v->slot;
-        want(n->line, gen_value(n->a), k, n->s);
-        emit("\tmovq %%rax, %d(%%rbp)\n", slot_at(slot));
+        path = start_path(n->a, 1);
+        want(n->line, gen_value(n->b), path->kind, "What is put here");
+        if (!path->n) {
+            set_place(path->root);
+            return 0;
+        }
+        p = keep(path->kind);
+        finish_path(path, 1);
+        emit("\tmovq %%rax, %%rcx\n");
+        take_back(p, "%rax");
+        emit(is_held(path->kind) ? "\tcall rt_put\n" : "\tmovq %%rax, (%%rcx)\n");
+        return 0;
+
+    case N_ADD:                         /* 'ADD' value 'TO' list */
+        path = start_path(n->a, 1);
+        if (!kind[path->kind].list_of)
+            reject(n->line, "'ADD' puts something in a list, but this is %s", kind[path->kind].say);
+        k = kind[path->kind].list_of;
+        want(n->line, gen_value(n->b), k, "What is added");
+        p = keep(k);
+        finish_path(path, 1);
+        note(n->line);
+        emit("\tleaq %d(%%rbp), %%rcx\n\tcall rt_add\n", offset(p));
+        take_back(p, "%rax");           /* the list holds it now */
         return 0;
 
     case N_DO:
@@ -1035,9 +1746,11 @@ static int gen_statement(Node *n)
         want(n->line, gen_value(n->a), K_TRUTH, "What follows 'IF'");
         emit("\ttestq %%rax, %%rax\n\tje L%d\n", l);
         a = gen_statement(n->b);
+        if (!a) forget(seen);
         nlocal = seen;
         emit("\tjmp L%d\nL%d:\n", l + 1, l);
         b = n->c ? gen_statement(n->c) : 0;
+        if (!b) forget(seen);
         nlocal = seen;
         emit("L%d:\n", l + 1);
         return a && b;
@@ -1048,7 +1761,7 @@ static int gen_statement(Node *n)
         emit("L%d:\n", l);
         want(n->line, gen_value(n->a), K_TRUTH, "What follows 'WHILE'");
         emit("\ttestq %%rax, %%rax\n\tje L%d\n", l + 1);
-        gen_statement(n->b);
+        if (!gen_statement(n->b)) forget(seen);
         nlocal = seen;
         emit("\tjmp L%d\nL%d:\n", l, l + 1);
         return 0;
@@ -1057,19 +1770,45 @@ static int gen_statement(Node *n)
         l = nlabel;
         nlabel += 2;
         want(n->line, gen_value(n->a), K_NUMBER, "Where 'FOR' starts");
-        emit("\tpushq %%rax\n");
+        a = keep(K_NUMBER);
         want(n->line, gen_value(n->b), K_NUMBER, "Where 'FOR' stops");
-        emit("\tpopq %%rcx\n");
-        slot = new_local(n->s, K_NUMBER, 1, n->line);
-        k = nslot++;                    /* a nameless slot for the far end */
+        take_back(a, "%rcx");
+        p = new_local(n->s, K_NUMBER, 1, n->line);
+        q = new_place(0);               /* a nameless place for the far end */
         emit("\tmovq %%rcx, %d(%%rbp)\n\tmovq %%rax, %d(%%rbp)\n"
-             "\tcmpq %%rax, %%rcx\n\tjg L%d\nL%d:\n", slot_at(slot), slot_at(k), l + 1, l);
-        gen_statement(n->c);
+             "\tcmpq %%rax, %%rcx\n\tjg L%d\nL%d:\n", offset(p), offset(q), l + 1, l);
+        if (!gen_statement(n->c)) forget(seen + 1);
         nlocal = seen;
         /* Test before adding, so the largest number can't overflow. */
         emit("\tmovq %d(%%rbp), %%rax\n\tcmpq %d(%%rbp), %%rax\n\tjge L%d\n"
              "\tincq %d(%%rbp)\n\tjmp L%d\nL%d:\n",
-             slot_at(slot), slot_at(k), l + 1, slot_at(slot), l, l + 1);
+             offset(p), offset(q), l + 1, offset(p), l, l + 1);
+        return 0;
+
+    case N_EACH:                        /* the list is held, so it can't change */
+        l = nlabel;
+        nlabel += 2;
+        k = gen_value(n->a);
+        if (!kind[k].list_of)
+            reject(n->line, "'EACH' goes through a list, but this is %s", kind[k].say);
+        a = new_place(1);
+        q = new_place(0);
+        set_place(a);
+        k = kind[k].list_of;
+        p = new_local(n->s, k, 1, n->line);
+        emit("\tmovq $0, %d(%%rbp)\nL%d:\n"
+             "\tmovq %d(%%rbp), %%rcx\n\tmovq %d(%%rbp), %%rdx\n"
+             "\tcmpq (%%rcx), %%rdx\n\tjge L%d\n"
+             "\tmovq 16(%%rcx,%%rdx,8), %%rax\n\tincq %d(%%rbp)\n",
+             offset(q), l, offset(a), offset(q), l + 1, offset(q));
+        if (is_held(k))
+            emit("\tcall rt_retain\n");
+        set_place(p);
+        if (!gen_statement(n->c)) forget(seen + 1);
+        nlocal = seen + 1;
+        emit("\tjmp L%d\nL%d:\n", l, l + 1);
+        forget(seen);
+        empty(a);
         return 0;
 
     case N_ANSWER:
@@ -1078,12 +1817,13 @@ static int gen_statement(Node *n)
         want(n->line, gen_value(n->a), here->answers, "The answer");
         if (nguard)                     /* leave every open 'ATTEMPT' */
             emit("\tmovq %d(%%rbp), %%rcx\n\tmovq %%rcx, rt_guard(%%rip)\n", guard[0]);
-        emit("\tleave\n\tret\n");
+        emit("\tcall rt_leave\n\tleave\n\tret\n");
         return 1;
 
     case N_REFUSE:
         want(n->line, gen_value(n->a), K_TEXT, "The reason");
-        emit("\tmovl $%d, %%edi\n\tjmp rt_refuse\n", n->line);
+        note(n->line);
+        emit("\tjmp rt_refuse\n");
         return 1;
 
     case N_ATTEMPT: {
@@ -1091,8 +1831,9 @@ static int gen_statement(Node *n)
            this routine's frame, and the address to jump to. */
         l = nlabel;
         nlabel += 2;
-        nslot += 3;
-        int rec = slot_at(nslot - 1);   /* the lowest of the three slots */
+        new_place(0);
+        new_place(0);
+        int rec = offset(new_place(0)); /* the lowest of the three */
         if (nguard == 512)
             reject(n->line, "This is nested too deeply");
         emit("\tmovq rt_guard(%%rip), %%rax\n\tmovq %%rax, %d(%%rbp)\n"
@@ -1100,15 +1841,26 @@ static int gen_statement(Node *n)
              "\tleaq %d(%%rbp), %%rax\n\tmovq %%rax, rt_guard(%%rip)\n",
              rec, rec + 8, l, rec + 16, rec);
         guard[nguard++] = rec;
+        int first = nplace;
         a = gen_statement(n->a);
+        if (!a) forget(seen);
         nlocal = seen;
         nguard--;
         emit("\tmovq %d(%%rbp), %%rax\n\tmovq %%rax, rt_guard(%%rip)\n\tjmp L%d\n", rec, l + 1);
-        slot = new_local(n->s, K_TEXT, 1, n->line);
-        /* rt_refuse has already put the earlier record back. */
-        emit("L%d:\n\tleaq -frame_%s(%%rbp), %%rsp\n\tmovq rt_reason(%%rip), %%rax\n"
-             "\tmovq %%rax, %d(%%rbp)\n", l, here->name, slot_at(slot));
+
+        /* It refused. rt_refuse has already put the earlier record back. Any
+           value left half-way in this routine is let go of. */
+        emit("L%d:\n\tleaq -frame_%s(%%rbp), %%rsp\n", l, here->name);
+        for (int i = first; i < nplace; i++)
+            if (place_held[i])
+                empty(i);
+        for (int i = 0; i < nspare; i++)
+            if (spare[i] < first && place_held[spare[i]])
+                empty(spare[i]);
+        emit("\tmovq rt_reason(%%rip), %%rax\n");
+        set_place(new_local(n->s, K_TEXT, 1, n->line));
         b = gen_statement(n->b);
+        if (!b) forget(seen);
         nlocal = seen;
         emit("L%d:\n", l + 1);
         return a && b;
@@ -1122,264 +1874,43 @@ static int gen_statement(Node *n)
 static void gen_routine(Routine *r)
 {
     here = r;
-    nlocal = nslot = nguard = 0;
+    src = r->src;
+    nlocal = nplace = nspare = nguard = 0;
 
-    /* The frame's size is only known at the end, so it goes in as a name. */
-    emit("\nu_%s:\n\tpushq %%rbp\n\tmovq %%rsp, %%rbp\n\tsubq $frame_%s, %%rsp\n",
-         r->name, r->name);
+    /* The frame's size is only known at the end, so it goes in as a name.
+       Every place starts at 0, and the list of held places goes on top. */
+    emit("\nu_%s:\n\tpushq %%rbp\n\tmovq %%rsp, %%rbp\n\tsubq $frame_%s, %%rsp\n"
+         "\tmovq %%rsp, %%rdi\n\tmovl $frame_%s / 8, %%ecx\n\txorl %%eax, %%eax\n\trep stosq\n"
+         "\tleaq P_%s(%%rip), %%rax\n\tmovq %%rax, -8(%%rbp)\n",
+         r->name, r->name, r->name, r->name);
+    for (int i = 0; i < r->nargs; i++) {        /* take in the values given */
+        int p = new_local(r->arg[i], r->arg_kind[i], 0, r->line);
+        emit("\tmovq %d(%%rbp), %%rax\n\tmovq %%rax, %d(%%rbp)\n",
+             16 + 8 * (r->nargs - 1 - i), offset(p));
+    }
     emit("\tcmpq rt_floor(%%rip), %%rsp\n");
     refuse_unless("ja", "rt_deep", r->line);
 
-    for (int i = 0; i < r->nargs; i++) {        /* copy the values given */
-        int slot = new_local(r->arg[i], r->arg_kind[i], 0, r->line);
-        emit("\tmovq %d(%%rbp), %%rax\n\tmovq %%rax, %d(%%rbp)\n",
-             16 + 8 * (r->nargs - 1 - i), slot_at(slot));
-    }
     int ended = gen_statement(r->body);
     if (r->answers && !ended)
         reject(r->line, "%s can reach its end without an 'ANSWER'", r->name);
     if (!ended)
-        emit("\tleave\n\tret\n");
-    emit("\t.set frame_%s, %d\n", r->name, 8 * nslot);
-}
+        emit("\tcall rt_leave\n\tleave\n\tret\n");
 
-/*
- * What every program carries with it. Text goes in and out in %rax, and the
- * line number for a refusal comes in %edi.
- */
-static const char RUNTIME[] =
-"# ---- the LOGIC 66 runtime ----\n"
-"\t.macro TEXT name, words\n"
-"\t.balign 8\n"
-"\\name:\t.quad 9f - 8f\n"
-"8:\t.ascii \"\\words\"\n"
-"9:\n"
-"\t.endm\n"
-"\t.section .rodata\n"
-"\tTEXT rt_true, \"True\"\n"
-"\tTEXT rt_false, \"False\"\n"
-"\tTEXT rt_overflow, \"Number. Too large\"\n"
-"\tTEXT rt_zero, \"Division. By zero\"\n"
-"\tTEXT rt_deep, \"Calls. Too deep\"\n"
-"\tTEXT rt_memory, \"Memory. Exhausted\"\n"
-"\tTEXT rt_output, \"Output. Failed\"\n"
-"\tTEXT rt_newline, \"\\n\"\n"
-"\tTEXT rt_head, \"\\n REFUSED\\n -------             \"\n"
-"\tTEXT rt_line_is, \"\\n\\n    Line.      \"\n"
-"\tTEXT rt_reason_is, \"\\n    Reason.    \"\n"
-"\tTEXT rt_tail, \"\\n\\n\"\n"
-"\t.bss\n"
-"\t.balign 8\n"
-"rt_guard:\t.skip 8\t# the innermost open 'ATTEMPT', or 0\n"
-"rt_reason:\t.skip 8\t# why the last refusal happened\n"
-"rt_floor:\t.skip 8\t# the stack may not go below this\n"
-"rt_free:\t.skip 8\t# the next unused byte of memory\n"
-"rt_limit:\t.skip 8\t# the end of that memory\n"
-"rt_digits:\t.skip 40\t# room for one number, used by the last report\n"
-"\t.text\n"
-"\n"
-"\t.globl _start\n"
-"_start:\n"
-"\tleaq -7340032(%rsp), %rax\t# 7 MiB: inside Linux's usual 8 MiB stack\n"
-"\tmovq %rax, rt_floor(%rip)\n"
-"\tcall rt_main\n"
-"\tmovl $60, %eax\t\t# exit(0)\n"
-"\txorl %edi, %edi\n"
-"\tsyscall\n"
-"\n"
-"# Write the text in %rax to the file in %edi. Gives 0 in %rax if it worked.\n"
-"rt_write:\n"
-"\tmovq (%rax), %rdx\n"
-"\tleaq 8(%rax), %rsi\n"
-"1:\ttestq %rdx, %rdx\n"
-"\tje 3f\n"
-"\tmovl $1, %eax\n"
-"\tsyscall\n"
-"\tcmpq $-4, %rax\t\t# interrupted: ask again\n"
-"\tje 1b\n"
-"\ttestq %rax, %rax\n"
-"\tjle 4f\n"
-"\taddq %rax, %rsi\t\t# the kernel may take only part of it\n"
-"\tsubq %rax, %rdx\n"
-"\tjmp 1b\n"
-"3:\txorl %eax, %eax\n"
-"\tret\n"
-"4:\tmovl $1, %eax\n"
-"\tret\n"
-"\n"
-"# Print the text in %rax and end the line.\n"
-"rt_print:\n"
-"\tpushq %rdi\n"
-"\tmovl $1, %edi\n"
-"\tcall rt_write\n"
-"\ttestl %eax, %eax\n"
-"\tjne 1f\n"
-"\tleaq rt_newline(%rip), %rax\n"
-"\tcall rt_write\n"
-"\ttestl %eax, %eax\n"
-"\tjne 1f\n"
-"\tpopq %rdi\n"
-"\tret\n"
-"1:\tpopq %rdi\n"
-"\tleaq rt_output(%rip), %rax\n"
-"\tjmp rt_refuse\n"
-"\n"
-"# Refuse: the reason is in %rax, the line in %edi. Goes to the innermost\n"
-"# 'ATTEMPT', or ends the program with a report if there is none.\n"
-"rt_refuse:\n"
-"\tmovq rt_guard(%rip), %rcx\n"
-"\ttestq %rcx, %rcx\n"
-"\tje 1f\n"
-"\tmovq %rax, rt_reason(%rip)\n"
-"\tmovq (%rcx), %rdx\n"
-"\tmovq %rdx, rt_guard(%rip)\n"
-"\tmovq 8(%rcx), %rbp\n"
-"\tjmp *16(%rcx)\n"
-"1:\tpushq %rax\n"
-"\tpushq %rdi\n"
-"\tmovl $2, %edi\n"
-"\tleaq rt_head(%rip), %rax\n"
-"\tcall rt_write\n"
-"\tleaq rt_file(%rip), %rax\n"
-"\tcall rt_write\n"
-"\tleaq rt_line_is(%rip), %rax\n"
-"\tcall rt_write\n"
-"\tpopq %rax\n"
-"\tleaq rt_digits(%rip), %rdi\n"
-"\tcall rt_format\n"
-"\tleaq rt_digits(%rip), %rax\n"
-"\tmovl $2, %edi\n"
-"\tcall rt_write\n"
-"\tleaq rt_reason_is(%rip), %rax\n"
-"\tcall rt_write\n"
-"\tpopq %rax\n"
-"\tcall rt_write\n"
-"\tleaq rt_tail(%rip), %rax\n"
-"\tcall rt_write\n"
-"\tmovl $60, %eax\t\t# exit(1)\n"
-"\tmovl $1, %edi\n"
-"\tsyscall\n"
-"\n"
-"# Find %rax bytes of memory; gives the address. Memory is not handed back\n"
-"# until the program ends: counting who still uses it comes later.\n"
-"rt_alloc:\n"
-"\taddq $7, %rax\n"
-"\tandq $-8, %rax\n"
-"\tmovq rt_free(%rip), %rcx\n"
-"\tmovq rt_limit(%rip), %rdx\n"
-"\tsubq %rcx, %rdx\n"
-"\tcmpq %rdx, %rax\n"
-"\tja 1f\n"
-"\taddq %rcx, %rax\n"
-"\tmovq %rax, rt_free(%rip)\n"
-"\tmovq %rcx, %rax\n"
-"\tret\n"
-"1:\tpushq %rdi\t\t# ask the kernel for at least another megabyte\n"
-"\tpushq %rax\n"
-"\tleaq 1048576(%rax), %rsi\n"
-"\txorl %edi, %edi\n"
-"\tmovl $3, %edx\t\t# read and write\n"
-"\tmovl $0x22, %r10d\t# private, not from a file\n"
-"\tmovq $-1, %r8\n"
-"\txorl %r9d, %r9d\n"
-"\tmovl $9, %eax\t\t# mmap\n"
-"\tpushq %rsi\n"
-"\tsyscall\n"
-"\tpopq %rsi\n"
-"\tcmpq $-4096, %rax\n"
-"\tja 2f\n"
-"\tmovq %rax, rt_free(%rip)\n"
-"\taddq %rsi, %rax\n"
-"\tmovq %rax, rt_limit(%rip)\n"
-"\tpopq %rax\n"
-"\tpopq %rdi\n"
-"\tjmp rt_alloc\n"
-"2:\tpopq %rax\n"
-"\tpopq %rdi\n"
-"\tleaq rt_memory(%rip), %rax\n"
-"\tjmp rt_refuse\n"
-"\n"
-"# Join the texts in %rax and %rcx into a new one.\n"
-"rt_join:\n"
-"\tpushq %rax\n"
-"\tpushq %rcx\n"
-"\tmovq (%rax), %rax\n"
-"\taddq (%rcx), %rax\n"
-"\taddq $8, %rax\n"
-"\tcall rt_alloc\n"
-"\tpopq %r9\n"
-"\tpopq %r8\n"
-"\tmovq (%r8), %rcx\n"
-"\tmovq (%r9), %rdx\n"
-"\tleaq (%rcx,%rdx), %rsi\n"
-"\tmovq %rsi, (%rax)\n"
-"\tleaq 8(%rax), %rdi\n"
-"\tleaq 8(%r8), %rsi\n"
-"\trep movsb\n"
-"\tmovq %rdx, %rcx\n"
-"\tleaq 8(%r9), %rsi\n"
-"\trep movsb\n"
-"\tret\n"
-"\n"
-"# Are the texts in %rax and %rcx the same? Gives 1 or 0.\n"
-"rt_same:\n"
-"\tleaq 8(%rax), %rsi\n"
-"\tleaq 8(%rcx), %rdi\n"
-"\tmovq (%rax), %rdx\n"
-"\txorl %eax, %eax\n"
-"\tcmpq (%rcx), %rdx\n"
-"\tjne 1f\n"
-"\tmovq %rdx, %rcx\n"
-"\tcmpq %rax, %rax\t\t# so that two empty texts count as equal\n"
-"\trepe cmpsb\n"
-"\tsete %al\n"
-"1:\tret\n"
-"\n"
-"# Turn the number in %rax into new text.\n"
-"rt_number_text:\n"
-"\tpushq %rax\n"
-"\tmovl $32, %eax\n"
-"\tcall rt_alloc\n"
-"\tmovq %rax, %rdi\n"
-"\tpopq %rax\n"
-"\tpushq %rdi\n"
-"\tcall rt_format\n"
-"\tpopq %rax\n"
-"\tret\n"
-"\n"
-"# Write the number in %rax as text at %rdi, which has 32 bytes of room.\n"
-"rt_format:\n"
-"\tmovq %rax, %r8\n"
-"\ttestq %rax, %rax\n"
-"\tjns 1f\n"
-"\tnegq %rax\t\t# read as unsigned from here, so the lowest is safe\n"
-"1:\tmovl $10, %ecx\n"
-"\tleaq -24(%rsp), %rsi\t# digits are made last first, below the stack\n"
-"\tmovq %rsi, %r9\n"
-"2:\txorl %edx, %edx\n"
-"\tdivq %rcx\n"
-"\taddb $48, %dl\n"
-"\tdecq %rsi\n"
-"\tmovb %dl, (%rsi)\n"
-"\ttestq %rax, %rax\n"
-"\tjne 2b\n"
-"\ttestq %r8, %r8\n"
-"\tjns 3f\n"
-"\tdecq %rsi\n"
-"\tmovb $45, (%rsi)\t# the minus sign\n"
-"3:\tmovq %r9, %rcx\n"
-"\tsubq %rsi, %rcx\n"
-"\tmovq %rcx, (%rdi)\n"
-"\taddq $8, %rdi\n"
-"\trep movsb\n"
-"\tret\n"
-"\t.section .note.GNU-stack,\"\",@progbits\n";
+    emit("\t.set frame_%s, %d\n\t.section .rodata\n\t.balign 4\nP_%s:\n",
+         r->name, 8 * (nplace + 1), r->name);
+    for (int i = 0; i < nplace; i++)
+        if (place_held[i])
+            emit("\t.long %d\n", offset(i));
+    emit("\t.long 0\n\t.text\n");
+}
 
 /* Turn the whole tree into assembly, finding any mistakes on the way. */
 static void gen_file(void)
 {
     int program = 0;
 
+    find_kinds();
     emit("# Made by l66, stage 1.\n\t.text\n");
     for (int i = 0; i < nroutine; i++) {
         gen_routine(&routine[i]);
@@ -1391,10 +1922,27 @@ static void gen_file(void)
     if (!program)
         return;                 /* fine for check; build refuses it */
 
-    const char *base = strrchr(file_name, '/');
-    base = base ? base + 1 : file_name;
-    int l = text_literal(base, strlen(base));
-    emit("\t.set rt_file, T%d\n", l);
+    /* The shape of each record: see rt_release in runtime.s. */
+    emit("\t.section .rodata\n\t.balign 8\n");
+    for (int i = 0; i < nrecord; i++) {
+        emit("R_%s:\t.quad %d\n", record[i]->name, record[i]->nfields);
+        for (int f = 0; f < record[i]->nfields; f++)
+            if (is_held(record[i]->field_kind[f]))
+                emit("\t.quad %d\n", f);
+        emit("\t.quad -1\n");
+    }
+
+    /* The name of each file, for reports. */
+    int *l = need(nsource * sizeof(int));
+    for (int i = 0; i < nsource; i++) {
+        const char *base = strrchr(all[i]->name, '/');
+        base = base ? base + 1 : all[i]->name;
+        l[i] = text_literal(base, strlen(base));
+    }
+    emit("\t.section .rodata\n\t.balign 8\nrt_files:\n");
+    for (int i = 0; i < nsource; i++)
+        emit("\t.quad T%d\n", l[i]);
+    emit("\t.text\n");
 }
 
 /* ------------------------------------------------------------------------ */
@@ -1402,7 +1950,7 @@ static void gen_file(void)
 /* ------------------------------------------------------------------------ */
 
 /* Run a program and wait for it. Gives its exit code. */
-static int run(char **argv)
+static int run_program(char **argv)
 {
     int status;
     pid_t pid = fork();
@@ -1425,19 +1973,27 @@ static char *join(const char *a, const char *b)
     return strcat(strcpy(p, a), b);
 }
 
+/* runtime.s, held inside this program so that l66 is a single file. */
+__asm__("\t.section .rodata\n"
+        "runtime:\t.incbin \"runtime.s\"\n"
+        "runtime_end:\n"
+        "\t.text\n");
+extern const char runtime[], runtime_end[];
+
 /* Assemble and link the program into `out`. Gives 1 if it worked. */
 static int make_program(const char *dir, char *out)
 {
     char *s = join(dir, "/p.s"), *o = join(dir, "/p.o");
     FILE *f = fopen(s, "w");
-    int ok = f && fwrite(code, 1, code_len, f) == code_len && fputs(RUNTIME, f) >= 0;
+    int ok = f && fwrite(code, 1, code_len, f) == code_len && 
+             fwrite(runtime, 1, runtime_end - runtime, f) == (size_t)(runtime_end - runtime);
 
     if (f && fclose(f))
         ok = 0;
     if (!ok)
         fprintf(stderr, "l66: could not write %s\n", s);
-    ok = ok && run((char *[]){"as", "--64", "-o", o, s, NULL}) == 0;
-    ok = ok && run((char *[]){"ld", "-m", "elf_x86_64", "-o", out, o, NULL}) == 0;
+    ok = ok && run_program((char *[]){"as", "--64", "-o", o, s, NULL}) == 0;
+    ok = ok && run_program((char *[]){"ld", "-m", "elf_x86_64", "-o", out, o, NULL}) == 0;
     unlink(s);
     unlink(o);
     return ok;
@@ -1447,6 +2003,7 @@ static int make_program(const char *dir, char *out)
    Spacing, comments and text are left exactly as they are. */
 static void tidy(const char *path)
 {
+    src = all[0];                       /* not the files it uses */
     char *tmp = join(path, ".tidy");
     struct stat st;
     size_t done = 0;
@@ -1455,18 +2012,18 @@ static void tidy(const char *path)
 
     if (!f)
         trouble("%s: %s", tmp, strerror(errno));
-    for (int i = 0; i < ntok; i++) {
-        Token *t = &tok[i];
-        fwrite(source + done, 1, t->from - done, f);
+    for (int i = 0; i < src->ntok; i++) {
+        Token *t = &src->tok[i];
+        fwrite(src->text + done, 1, t->from - done, f);
         size_t len = t->to - t->from;
         if (t->kind == T_KEY || t->kind == T_NAME) {
             const char *q = t->kind == T_KEY ? "'" : "";
             char *w = join(join(q, t->s), q);
-            if (strlen(w) != len || memcmp(w, source + t->from, len))
+            if (strlen(w) != len || memcmp(w, src->text + t->from, len))
                 same = 0;
             fputs(w, f);
         } else {
-            fwrite(source + t->from, 1, len, f);
+            fwrite(src->text + t->from, 1, len, f);
         }
         done = t->to;
     }
@@ -1488,16 +2045,16 @@ static void tidy(const char *path)
 
 static int usage(void)
 {
-    fputs("l66 check FILE.l66    find mistakes\n"
-          "l66 build FILE.l66    make a program\n"
-          "l66 run   FILE.l66    make it and run it\n"
-          "l66 tidy  FILE.l66    put in the capitals and quotes\n", stderr);
+    fputs("l66 check FILE.l66      find mistakes\n"
+          "l66 build FILE.l66      make a program\n"
+          "l66 run   FILE.l66 ...  make it and run it, handing it the rest\n"
+          "l66 tidy  FILE.l66      put in the capitals and quotes\n", stderr);
     return 2;
 }
 
 int main(int argc, char **argv)
 {
-    if (argc != 3)
+    if (argc < 3 || (argc > 3 && strcmp(argv[1], "run")))
         return usage();
     char *cmd = argv[1], *path = argv[2];
     size_t n = strlen(path);
@@ -1506,9 +2063,7 @@ int main(int argc, char **argv)
     if (n < 5 || strcmp(path + n - 4, ".l66"))
         trouble("%s: LOGIC 66 files end in .l66", path);
 
-    read_source(path);
-    lex();
-    parse_file();
+    parse_everything(path);
     gen_file();                         /* also finds mistakes in kinds */
 
     if (!strcmp(cmd, "check"))
@@ -1538,7 +2093,9 @@ int main(int argc, char **argv)
         code_out = make_program(dir, out) ? 0 : 2;
     } else {
         char *out = join(dir, "/program");
-        code_out = make_program(dir, out) ? run((char *[]){out, NULL}) : 2;
+        argv += 2;                      /* the rest is for the program */
+        argv[0] = out;
+        code_out = make_program(dir, out) ? run_program(argv) : 2;
         unlink(out);
     }
     rmdir(dir);

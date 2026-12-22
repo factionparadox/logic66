@@ -1,0 +1,1064 @@
+# The LOGIC 66 runtime: the helpers every program carries with it.
+#
+# l66 holds a copy of this file and puts it after the assembly it writes. It
+# talks to the Linux kernel directly and uses no C library.
+#
+# How values look:
+#
+#   truth, number   the 8 bytes themselves
+#   text            address of:  length, then the bytes, then a 0
+#   list            address of:  count, room, then 8 bytes for each item
+#   record          address of:  8 bytes for each field
+#
+# Text, lists and records are "held" values. Each sits just after a header:
+#
+#   -24  size       which size of block this is
+#   -16  shape      0 text, 1 list of held values, 2 list of plain values,
+#                   or the address of a record's shape (see rt_release)
+#    -8  holders    how many places hold it; below zero means it is part of
+#                   the program itself and is never handed back
+#
+# How the helpers are called:
+#
+#   - Values come in %rax, %rcx and %rdx, and the answer goes out in %rax.
+#   - They never change %rbp. Any other register may be changed.
+#   - Values handed in are only borrowed. A held value handed out belongs to
+#     the caller, who must put it somewhere or release it.
+#   - rt_where says which file and line is being run, for a refusal's report:
+#     the file's number times 2^20, plus the line.
+
+	.macro TEXT name, words
+	.balign 8
+	.quad 0, 0, -1
+\name:	.quad 9f - 8f
+8:	.ascii "\words"
+9:	.byte 0
+	.endm
+
+	.section .rodata
+	TEXT rt_empty, ""
+	TEXT rt_true, "True"
+	TEXT rt_false, "False"
+	TEXT rt_overflow, "Number. Too large"
+	TEXT rt_zero, "Division. By zero"
+	TEXT rt_deep, "Calls. Too deep"
+	TEXT rt_memory, "Memory. Exhausted"
+	TEXT rt_output, "Output. Failed"
+	TEXT rt_place, "List. No such place"
+	TEXT rt_text_place, "Text. No such place"
+	TEXT rt_cut, "Text. Cut inside a character"
+	TEXT rt_letter, "Character. Not from 0 to 127"
+	TEXT rt_zero_byte, "Text. Holds a zero byte"
+	TEXT rt_no_command, "Command. Empty"
+	TEXT rt_no_start, "Command. Did not start"
+	TEXT rt_argument, "Argument. Not UTF-8"
+	TEXT rt_e_missing, ". Not found"
+	TEXT rt_e_denied, ". Not allowed"
+	TEXT rt_e_folder, ". Is a folder"
+	TEXT rt_e_utf8, ". Not UTF-8"
+	TEXT rt_e_other, ". Failed"
+	TEXT rt_newline, "\n"
+	TEXT rt_head, "\n REFUSED\n -------             "
+	TEXT rt_line_is, "\n\n    Line.      "
+	TEXT rt_reason_is, "\n    Reason.    "
+	TEXT rt_tail, "\n\n"
+rt_path_name:	.ascii "PATH="
+rt_usual_path:	.asciz "/usr/local/bin:/usr/bin:/bin"
+
+	.bss
+	.balign 8
+rt_guard:	.skip 8		# the innermost open 'ATTEMPT', or 0
+rt_reason:	.skip 8		# why the last refusal happened
+rt_where:	.skip 8		# the file and line being run
+rt_floor:	.skip 8		# the stack may not go below this
+rt_free:	.skip 8		# the next unused byte of memory
+rt_limit:	.skip 8		# the end of that memory
+rt_bins:	.skip 168	# blocks handed back, by size: 2^5 to 2^20 bytes
+rt_stack:	.skip 8		# where the kernel put the arguments
+rt_failed:	.skip 8		# why a command did not start
+rt_digits:	.skip 40	# room for one number, for the last report
+	.text
+
+	.globl _start
+_start:
+	movq %rsp, rt_stack(%rip)
+	leaq -7340032(%rsp), %rax	# 7 MiB: inside Linux's usual 8 MiB stack
+	movq %rax, rt_floor(%rip)
+	xorl %ebp, %ebp
+	call rt_main
+	movl $60, %eax			# exit(0)
+	xorl %edi, %edi
+	syscall
+
+# ---------------------------------------------------------------------------
+# Memory
+# ---------------------------------------------------------------------------
+
+# Find room for %rax bytes with the shape in %rcx. Gives the address, held
+# once, and the block's whole size in %r9. Blocks come in powers of two up to
+# a megabyte; anything larger is asked of the kernel by itself.
+rt_alloc:
+	addq $24, %rax
+	cmpq $1048576, %rax
+	ja 5f
+	leaq -1(%rax), %rdx		# %rdx: the power of two, at least 5
+	orq $16, %rdx
+	bsrq %rdx, %rdx
+	incq %rdx
+	movq %rcx, %r10
+	movl %edx, %ecx
+	movl $1, %r9d
+	shlq %cl, %r9			# %r9: the size itself
+	movq %r10, %rcx
+	leaq rt_bins(%rip), %r8		# a block handed back earlier?
+	movq (%r8,%rdx,8), %rax
+	testq %rax, %rax
+	je 2f
+	movq 8(%rax), %r10
+	movq %r10, (%r8,%rdx,8)
+1:	movq %rdx, (%rax)
+	movq %rcx, 8(%rax)
+	movq $1, 16(%rax)
+	addq $24, %rax
+	ret
+2:	movq rt_free(%rip), %rax	# no: cut a new one
+	movq rt_limit(%rip), %r10
+	subq %rax, %r10
+	cmpq %r9, %r10
+	jb 3f
+	leaq (%rax,%r9), %r10
+	movq %r10, rt_free(%rip)
+	jmp 1b
+3:	pushq %rcx			# out of room: another 4 MiB
+	pushq %rdx
+	pushq %r9
+	movl $4194304, %esi
+	call rt_map
+	movq %rax, rt_free(%rip)
+	addq $4194304, %rax
+	movq %rax, rt_limit(%rip)
+	popq %r9
+	popq %rdx
+	popq %rcx
+	jmp 2b
+5:	pushq %rcx			# a large one: whole pages
+	addq $4095, %rax
+	andq $-4096, %rax
+	movq %rax, %rsi
+	pushq %rsi
+	call rt_map
+	popq %r9
+	popq %rcx
+	movq %r9, %rdx
+	jmp 1b
+
+# Ask the kernel for %rsi bytes, or refuse.
+rt_map:
+	xorl %edi, %edi
+	movl $3, %edx			# read and write
+	movl $0x22, %r10d		# private, not from a file
+	movq $-1, %r8
+	xorl %r9d, %r9d
+	movl $9, %eax			# mmap
+	syscall
+	cmpq $-4096, %rax
+	ja 1f
+	ret
+1:	leaq rt_memory(%rip), %rax
+	jmp rt_refuse
+
+# Hand back the block of the value in %rax, without looking inside it.
+# Leaves %r8 alone.
+rt_give_back:
+	subq $24, %rax
+	movq (%rax), %rcx
+	cmpq $20, %rcx
+	ja 1f
+	leaq rt_bins(%rip), %rsi
+	movq (%rsi,%rcx,8), %rdx
+	movq %rdx, 8(%rax)
+	movq %rax, (%rsi,%rcx,8)
+	ret
+1:	movq %rcx, %rsi
+	movq %rax, %rdi
+	movl $11, %eax			# munmap
+	syscall
+	ret
+
+# One more place holds the value in %rax. Changes no registers.
+rt_retain:
+	cmpq $0, -8(%rax)
+	jl 1f
+	incq -8(%rax)
+1:	ret
+
+# One place fewer holds the value in %rax (which may be 0). When the last one
+# lets go, the block is handed back and so is everything only it was holding.
+#
+# Values waiting to be handed back form a chain through their holder counts,
+# starting at %r8. That way, no depth of nesting can run out of stack.
+#
+# A record's shape is: how many fields, which of them are held, then -1.
+rt_release:
+	testq %rax, %rax
+	je 9f
+	cmpq $0, -8(%rax)
+	jl 9f
+	decq -8(%rax)
+	jne 9f
+	movq %rax, %r8			# holders is now 0: the end of the chain
+1:	movq %r8, %rax
+	movq -8(%rax), %r8
+	movq -16(%rax), %rcx
+	testq %rcx, %rcx
+	je 6f
+	cmpq $2, %rcx
+	je 6f
+	ja 4f
+	movq (%rax), %rdx		# a list of held values
+2:	testq %rdx, %rdx
+	je 6f
+	movq 8(%rax,%rdx,8), %rsi
+	call 7f
+	decq %rdx
+	jmp 2b
+4:	addq $8, %rcx			# a record
+	movq (%rcx), %rdx
+	testq %rdx, %rdx
+	js 6f
+	movq (%rax,%rdx,8), %rsi
+	call 7f
+	jmp 4b
+6:	call rt_give_back
+	testq %r8, %r8
+	jne 1b
+	ret
+7:	testq %rsi, %rsi		# let go of the inner value in %rsi
+	je 9f
+	cmpq $0, -8(%rsi)
+	jl 9f
+	decq -8(%rsi)
+	jne 9f
+	movq %r8, -8(%rsi)
+	movq %rsi, %r8
+9:	ret
+
+# Put the held value in %rax into the place at %rcx, releasing what was there.
+rt_put:
+	xchgq %rax, (%rcx)
+	jmp rt_release
+
+# Empty the place at %rcx. Leaves %rax alone.
+rt_drop:
+	pushq %rax
+	xorl %eax, %eax
+	xchgq %rax, (%rcx)
+	call rt_release
+	popq %rax
+	ret
+
+# Empty every held place in the current frame. Leaves %rax alone. The frame's
+# list of places is at -8(%rbp): their offsets, then 0.
+rt_leave:
+	pushq %rax
+	pushq %rbx
+	movq -8(%rbp), %rbx
+1:	movslq (%rbx), %rcx
+	testq %rcx, %rcx
+	je 2f
+	addq $4, %rbx
+	xorl %eax, %eax
+	xchgq %rax, (%rbp,%rcx)
+	call rt_release
+	jmp 1b
+2:	popq %rbx
+	popq %rax
+	ret
+
+# ---------------------------------------------------------------------------
+# Refusing
+# ---------------------------------------------------------------------------
+
+# Refuse, for the reason in %rax. Goes to the innermost 'ATTEMPT', emptying
+# the frames in between, or ends the program with a report if there is none.
+rt_refuse:
+	movq rt_guard(%rip), %rcx
+	testq %rcx, %rcx
+	je 3f
+	movq %rax, rt_reason(%rip)
+	movq 8(%rcx), %rbx
+1:	cmpq %rbx, %rbp
+	je 2f
+	call rt_leave
+	movq (%rbp), %rbp
+	jmp 1b
+2:	movq rt_guard(%rip), %rcx
+	movq (%rcx), %rdx
+	movq %rdx, rt_guard(%rip)
+	jmp *16(%rcx)
+3:	movq %rax, %rbx
+	leaq rt_head(%rip), %rax
+	call rt_complain
+	movq rt_where(%rip), %rax
+	shrq $20, %rax
+	leaq rt_files(%rip), %rcx
+	movq (%rcx,%rax,8), %rax
+	call rt_complain
+	leaq rt_line_is(%rip), %rax
+	call rt_complain
+	movq rt_where(%rip), %rax
+	andl $1048575, %eax
+	leaq rt_digits(%rip), %rdi
+	call rt_format
+	leaq rt_digits(%rip), %rax
+	call rt_complain
+	leaq rt_reason_is(%rip), %rax
+	call rt_complain
+	movq %rbx, %rax
+	call rt_complain
+	leaq rt_tail(%rip), %rax
+	call rt_complain
+	movl $60, %eax			# exit(1)
+	movl $1, %edi
+	syscall
+
+rt_complain:
+	movl $2, %edi
+
+# Write the text in %rax to the open file in %edi. Gives 0 if it worked.
+rt_write:
+	movq (%rax), %rdx
+	leaq 8(%rax), %rsi
+1:	testq %rdx, %rdx
+	je 3f
+	movl $1, %eax
+	syscall
+	cmpq $-4, %rax			# interrupted: ask again
+	je 1b
+	testq %rax, %rax
+	jle 4f
+	addq %rax, %rsi			# the kernel may take only part of it
+	subq %rax, %rdx
+	jmp 1b
+3:	xorl %eax, %eax
+	ret
+4:	movl $1, %eax
+	ret
+
+# PRINT(text)
+rt_print:
+	movl $1, %edi
+	call rt_write
+	testl %eax, %eax
+	jne 1f
+	leaq rt_newline(%rip), %rax
+	call rt_write
+	testl %eax, %eax
+	jne 1f
+	ret
+1:	leaq rt_output(%rip), %rax
+	jmp rt_refuse
+
+# ---------------------------------------------------------------------------
+# Text
+# ---------------------------------------------------------------------------
+
+# New text with room for %rax bytes. The bytes are the caller's to fill in.
+rt_new_text:
+	pushq %rax
+	addq $9, %rax
+	xorl %ecx, %ecx
+	call rt_alloc
+	popq %rcx
+	movq %rcx, (%rax)
+	movb $0, 8(%rax,%rcx)
+	ret
+
+# The texts in %rax and %rcx, one after the other, as new text.
+rt_join:
+	pushq %rax
+	pushq %rcx
+	movq (%rax), %rax
+	addq (%rcx), %rax
+	call rt_new_text
+	popq %r9
+	popq %r8
+	leaq 8(%rax), %rdi
+	movq (%r8), %rcx
+	leaq 8(%r8), %rsi
+	rep movsb
+	movq (%r9), %rcx
+	leaq 8(%r9), %rsi
+	rep movsb
+	ret
+
+# Are the texts in %rax and %rcx the same? Gives 1 or 0.
+rt_same:
+	leaq 8(%rax), %rsi
+	leaq 8(%rcx), %rdi
+	movq (%rax), %rdx
+	xorl %eax, %eax
+	cmpq (%rcx), %rdx
+	jne 1f
+	movq %rdx, %rcx
+	cmpq %rax, %rax			# so that two empty texts are the same
+	repe cmpsb
+	sete %al
+1:	ret
+
+# SLICE(text, from, count)
+rt_slice:
+	movq (%rax), %r8
+	decq %rcx			# count places from 0 in here
+	testq %rcx, %rcx
+	js 8f
+	testq %rdx, %rdx
+	js 8f
+	cmpq %r8, %rcx
+	jg 8f
+	subq %rcx, %r8
+	cmpq %r8, %rdx
+	jg 8f
+	leaq 8(%rax,%rcx), %rsi		# neither end may be inside a character;
+	movb (%rsi), %r9b		# the 0 after the text makes this safe
+	andb $0xC0, %r9b
+	cmpb $0x80, %r9b
+	je 9f
+	movb (%rsi,%rdx), %r9b
+	andb $0xC0, %r9b
+	cmpb $0x80, %r9b
+	je 9f
+	pushq %rsi
+	movq %rdx, %rax
+	call rt_new_text
+	popq %rsi
+	movq (%rax), %rcx
+	leaq 8(%rax), %rdi
+	rep movsb
+	ret
+8:	leaq rt_text_place(%rip), %rax
+	jmp rt_refuse
+9:	leaq rt_cut(%rip), %rax
+	jmp rt_refuse
+
+# BYTE_AT(text, place)
+rt_byte_at:
+	decq %rcx
+	cmpq (%rax), %rcx
+	jae 1f
+	movzbl 8(%rax,%rcx), %eax
+	ret
+1:	leaq rt_text_place(%rip), %rax
+	jmp rt_refuse
+
+# CHARACTER(number)
+rt_character:
+	cmpq $127, %rax
+	ja 1f
+	pushq %rax
+	movl $1, %eax
+	call rt_new_text
+	popq %rcx
+	movb %cl, 8(%rax)
+	ret
+1:	leaq rt_letter(%rip), %rax
+	jmp rt_refuse
+
+# TEXT_OF(number)
+rt_number_text:
+	pushq %rax
+	movl $31, %eax
+	call rt_new_text
+	movq %rax, %rdi
+	popq %rax
+	pushq %rdi
+	call rt_format
+	movb $0, (%rdi)
+	popq %rax
+	ret
+
+# Write the number in %rax as text at %rdi, which has 32 bytes of room.
+rt_format:
+	movq %rax, %r8
+	testq %rax, %rax
+	jns 1f
+	negq %rax			# unsigned from here, so the lowest is safe
+1:	movl $10, %ecx
+	leaq -24(%rsp), %rsi		# digits are made last first, below the stack
+	movq %rsi, %r9
+2:	xorl %edx, %edx
+	divq %rcx
+	addb $48, %dl
+	decq %rsi
+	movb %dl, (%rsi)
+	testq %rax, %rax
+	jne 2b
+	testq %r8, %r8
+	jns 3f
+	decq %rsi
+	movb $45, (%rsi)		# the minus sign
+3:	movq %r9, %rcx
+	subq %rsi, %rcx
+	movq %rcx, (%rdi)
+	addq $8, %rdi
+	rep movsb
+	ret
+
+# Are the %rdx bytes at %rsi UTF-8? Gives 1 or 0.
+rt_utf8:
+	addq %rsi, %rdx			# %rdx: the end
+1:	cmpq %rdx, %rsi
+	jae 8f
+	movzbl (%rsi), %eax
+	incq %rsi
+	testb $0x80, %al
+	je 1b
+	movl $0x80, %r8d		# the next byte must be from %r8 to %r9
+	movl $0xBF, %r9d
+	cmpb $0xC2, %al
+	jb 9f
+	movl $1, %ecx			# %ecx: how many bytes must follow
+	cmpb $0xE0, %al
+	jb 3f
+	incl %ecx
+	cmpb $0xF0, %al
+	jae 2f
+	cmpb $0xE0, %al
+	jne 21f
+	movl $0xA0, %r8d
+21:	cmpb $0xED, %al
+	jne 3f
+	movl $0x9F, %r9d
+	jmp 3f
+2:	incl %ecx
+	cmpb $0xF4, %al
+	ja 9f
+	jne 22f
+	movl $0x8F, %r9d
+22:	cmpb $0xF0, %al
+	jne 3f
+	movl $0x90, %r8d
+3:	cmpq %rdx, %rsi
+	jae 9f
+	movzbl (%rsi), %eax
+	cmpl %r8d, %eax
+	jb 9f
+	cmpl %r9d, %eax
+	ja 9f
+	movl $0x80, %r8d
+	movl $0xBF, %r9d
+	incq %rsi
+	decl %ecx
+	jne 3b
+	jmp 1b
+8:	movl $1, %eax
+	ret
+9:	xorl %eax, %eax
+	ret
+
+# ---------------------------------------------------------------------------
+# Lists and records
+# ---------------------------------------------------------------------------
+
+# A new list with room for %rax items and the shape in %rcx. Its count is 0.
+rt_new_list:
+	leaq 16(,%rax,8), %rax
+	call rt_alloc
+	movq $0, (%rax)
+	subq $40, %r9			# fill the block: header, count and room
+	shrq $3, %r9
+	movq %r9, 8(%rax)
+	ret
+
+# The address of place %rcx in the list in %rax.
+rt_item:
+	decq %rcx
+	cmpq (%rax), %rcx
+	jae 1f
+	leaq 16(%rax,%rcx,8), %rax
+	ret
+1:	leaq rt_place(%rip), %rax
+	jmp rt_refuse
+
+# The list or record at the address in %rax is about to be changed. If any
+# other place holds it too, put a copy here first. Gives the value.
+rt_own:
+	movq (%rax), %rcx
+	cmpq $1, -8(%rcx)
+	jne 1f
+	movq %rcx, %rax
+	ret
+1:	pushq %rbx
+	pushq %rax
+	pushq %rcx
+	movq -16(%rcx), %rax
+	cmpq $2, %rax
+	ja 5f
+	movq (%rcx), %rax		# a list
+	movq -16(%rcx), %rcx
+	call rt_new_list
+	popq %rcx
+	movq (%rcx), %rdx
+	movq %rdx, (%rax)
+	cmpq $1, -16(%rcx)
+	je 3f
+	movq %rcx, %r8			# of plain values: only copy
+	leaq 16(%r8), %rsi
+	leaq 16(%rax), %rdi
+	movq %rdx, %rcx
+	rep movsq
+	movq %r8, %rcx
+	jmp 8f
+3:	testq %rdx, %rdx		# of held values: each gains a holder
+	je 8f
+	movq 8(%rcx,%rdx,8), %rsi
+	movq %rsi, 8(%rax,%rdx,8)
+	cmpq $0, -8(%rsi)
+	jl 4f
+	incq -8(%rsi)
+4:	decq %rdx
+	jmp 3b
+5:	movq %rax, %rcx			# a record
+	movq (%rcx), %rax
+	shlq $3, %rax
+	pushq %rcx
+	call rt_alloc
+	popq %rbx
+	popq %r8
+	movq (%rbx), %rcx
+	movq %r8, %rsi
+	movq %rax, %rdi
+	rep movsq
+	movq %r8, %rcx
+6:	addq $8, %rbx
+	movq (%rbx), %rdx
+	testq %rdx, %rdx
+	js 8f
+	movq (%rax,%rdx,8), %rsi
+	cmpq $0, -8(%rsi)
+	jl 6b
+	incq -8(%rsi)
+	jmp 6b
+8:	decq -8(%rcx)			# this place lets go of the old one
+	popq %rdx
+	movq %rax, (%rdx)
+	popq %rbx
+	ret
+
+# Add the item at the address in %rcx to the list at the address in %rax.
+rt_add:
+	pushq %rbx
+	pushq %rcx
+	pushq %rax
+	call rt_own
+	movq (%rax), %rdx
+	cmpq 8(%rax), %rdx
+	jb 1f
+	movq %rax, %rbx			# full: move to one twice the size
+	leaq 1(%rdx,%rdx), %rax
+	movq -16(%rbx), %rcx
+	call rt_new_list
+	movq (%rbx), %rcx
+	movq %rcx, (%rax)
+	leaq 16(%rbx), %rsi
+	leaq 16(%rax), %rdi
+	rep movsq
+	movq (%rsp), %rcx
+	movq %rax, (%rcx)
+	movq %rbx, %rcx
+	movq %rax, %rbx
+	movq %rcx, %rax
+	call rt_give_back
+	movq %rbx, %rax
+1:	popq %rcx
+	popq %rcx
+	movq (%rcx), %rcx
+	movq (%rax), %rdx
+	movq %rcx, 16(%rax,%rdx,8)
+	incq (%rax)
+	popq %rbx
+	ret
+
+# ---------------------------------------------------------------------------
+# Files
+# ---------------------------------------------------------------------------
+
+# The kernel ends names with a 0, so text used as one may not hold another.
+# Refuses if the text in %rax does. Leaves %rax alone.
+rt_name:
+	leaq 8(%rax), %rdi
+	movq (%rax), %rcx
+	pushq %rax
+	xorl %eax, %eax
+	incq %rcx
+	repne scasb
+	popq %rax
+	testq %rcx, %rcx
+	jne 1f
+	ret
+1:	leaq rt_zero_byte(%rip), %rax
+	jmp rt_refuse
+
+# Refuse with the name in %rax, followed by what the kernel's error in %rcx
+# means.
+rt_file_trouble:
+	leaq rt_e_missing(%rip), %rdx
+	cmpq $-2, %rcx			# ENOENT
+	je 1f
+	leaq rt_e_denied(%rip), %rdx
+	cmpq $-13, %rcx			# EACCES
+	je 1f
+	leaq rt_e_folder(%rip), %rdx
+	cmpq $-21, %rcx			# EISDIR
+	je 1f
+	leaq rt_e_other(%rip), %rdx
+1:	movq %rdx, %rcx
+	call rt_join
+	jmp rt_refuse
+
+# READ_FILE(name)
+rt_read_file:
+	pushq %rbx
+	pushq %r12
+	pushq %r13
+	movq %rax, %rbx			# %rbx: the name
+	call rt_name
+	leaq 8(%rbx), %rdi
+	movl $0x80000, %esi		# to read, and not for other programs
+	xorl %edx, %edx
+	movl $2, %eax			# open
+	syscall
+	testq %rax, %rax
+	js 7f
+	movq %rax, %r12			# %r12: the open file
+	movl $65000, %eax
+	call rt_new_text
+	movq %rax, %r13			# %r13: what has been read
+	movq $0, (%r13)
+1:	movq -24(%r13), %rcx		# how much more fits?
+	cmpq $20, %rcx
+	ja 2f
+	movl $1, %edx
+	shlq %cl, %rdx
+	movq %rdx, %rcx
+2:	subq $33, %rcx
+	subq (%r13), %rcx
+	jne 3f
+	movq (%r13), %rax		# none: move to one twice the size
+	addq %rax, %rax
+	addq $64, %rax
+	call rt_new_text
+	movq (%r13), %rcx
+	movq %rcx, (%rax)
+	leaq 8(%r13), %rsi
+	leaq 8(%rax), %rdi
+	rep movsb
+	xchgq %rax, %r13
+	call rt_give_back
+	jmp 1b
+3:	movq %rcx, %rdx
+	movq (%r13), %rsi
+	leaq 8(%r13,%rsi), %rsi
+	movl %r12d, %edi
+	xorl %eax, %eax			# read
+	syscall
+	cmpq $-4, %rax			# interrupted: ask again
+	je 1b
+	testq %rax, %rax
+	js 6f
+	je 4f
+	addq %rax, (%r13)
+	jmp 1b
+4:	movl %r12d, %edi
+	movl $3, %eax			# close
+	syscall
+	movq (%r13), %rdx
+	movb $0, 8(%r13,%rdx)
+	leaq 8(%r13), %rsi
+	call rt_utf8
+	testl %eax, %eax
+	je 5f
+	movq %r13, %rax
+	popq %r13
+	popq %r12
+	popq %rbx
+	ret
+5:	movq %r13, %rax
+	call rt_give_back
+	movq %rbx, %rax
+	leaq rt_e_utf8(%rip), %rcx
+	call rt_join
+	jmp rt_refuse
+6:	pushq %rax
+	movl %r12d, %edi
+	movl $3, %eax			# close
+	syscall
+	movq %r13, %rax
+	call rt_give_back
+	popq %rax
+7:	movq %rax, %rcx
+	movq %rbx, %rax
+	jmp rt_file_trouble
+
+# WRITE_FILE(name, text)
+rt_write_file:
+	pushq %rbx
+	pushq %r12
+	movq %rax, %rbx
+	movq %rcx, %r12
+	call rt_name
+	leaq 8(%rbx), %rdi
+	movl $0x80241, %esi		# to write, made if missing, emptied first
+	movl $0666, %edx
+	movl $2, %eax			# open
+	syscall
+	testq %rax, %rax
+	js 8f
+	movl %eax, %edi
+	movq %r12, %rax
+	pushq %rdi
+	call rt_write
+	popq %rdi
+	pushq %rax
+	movl $3, %eax			# close
+	syscall
+	popq %rcx
+	orq %rax, %rcx			# either may fail
+	jne 9f
+	popq %r12
+	popq %rbx
+	ret
+8:	movq %rax, %rcx
+	movq %rbx, %rax
+	jmp rt_file_trouble
+9:	movq %rbx, %rax
+	xorl %ecx, %ecx
+	jmp rt_file_trouble
+
+# ---------------------------------------------------------------------------
+# Other programs
+# ---------------------------------------------------------------------------
+
+# ARGUMENTS()
+rt_arguments:
+	pushq %rbx
+	pushq %r12
+	pushq %r13
+	movq rt_stack(%rip), %rbx	# the count, then the addresses
+	movq (%rbx), %r12
+	addq $16, %rbx			# the first is the program's own name
+	xorl %eax, %eax
+	movl $1, %ecx
+	call rt_new_list
+	pushq %rax
+1:	decq %r12
+	jle 3f
+	movq (%rbx), %rdi
+	addq $8, %rbx
+	movq %rdi, %r13
+	xorl %eax, %eax
+	movq $-1, %rcx
+	repne scasb
+	notq %rcx
+	decq %rcx
+	pushq %rcx
+	movq %rcx, %rdx
+	movq %r13, %rsi
+	call rt_utf8
+	testl %eax, %eax
+	je 4f
+	movq (%rsp), %rax
+	call rt_new_text
+	popq %rcx
+	movq %r13, %rsi
+	leaq 8(%rax), %rdi
+	rep movsb
+	pushq %rax
+	movq %rsp, %rcx			# the text's address, then the list's
+	leaq 8(%rsp), %rax
+	call rt_add
+	popq %rax
+	jmp 1b
+3:	popq %rax
+	popq %r13
+	popq %r12
+	popq %rbx
+	ret
+4:	popq %rcx
+	popq %rax
+	call rt_release
+	leaq rt_argument(%rip), %rax
+	jmp rt_refuse
+
+# COMMAND(list of text): run another program and wait for it. Gives its exit
+# code, or 128 and the signal's number if a signal ended it. Refuses if it
+# could not be started. A name without a / is looked for along PATH.
+#
+# The new process borrows this one's memory until it has started, so it can
+# say why it failed through rt_failed. It must never return from here.
+rt_command:
+	pushq %rbx
+	pushq %r12
+	pushq %r13
+	pushq %r14
+	pushq %r15
+	movq %rax, %rbx
+	cmpq $0, (%rbx)
+	je 8f
+	movq (%rbx), %r12		# check every word before making anything
+1:	movq 8(%rbx,%r12,8), %rax
+	call rt_name
+	decq %r12
+	jne 1b
+	movq 16(%rbx), %rax
+	cmpq $0, (%rax)
+	je 8f
+
+	movq (%rbx), %rax		# the addresses the kernel wants, ending in 0
+	leaq 8(,%rax,8), %rax
+	xorl %ecx, %ecx
+	call rt_alloc
+	movq %rax, %r12			# %r12: the words
+	movq (%rbx), %rcx
+	movq $0, (%r12,%rcx,8)
+2:	movq 8(%rbx,%rcx,8), %rdx
+	addq $8, %rdx
+	movq %rdx, -8(%r12,%rcx,8)
+	decq %rcx
+	jne 2b
+	movq rt_stack(%rip), %rdx	# %r13: the surroundings, after the arguments
+	movq (%rdx), %rcx
+	leaq 16(%rdx,%rcx,8), %r13
+
+	movq $0, rt_failed(%rip)
+	movl $58, %eax			# vfork
+	syscall
+	testq %rax, %rax
+	js 7f
+	jne 5f
+
+	movq (%r12), %rdi		# --- the new process ---
+	movq $-2, %r15			# %r15: the best reason so far
+	movq %rdi, %rsi
+21:	movb (%rsi), %al		# a / in the name: use it as it stands
+	incq %rsi
+	cmpb $'/', %al
+	je 41f
+	testb %al, %al
+	jne 21b
+	leaq rt_usual_path(%rip), %r14	# %r14: where in PATH
+	movq %r13, %rdx
+22:	movq (%rdx), %rsi
+	addq $8, %rdx
+	testq %rsi, %rsi
+	je 23f
+	leaq rt_path_name(%rip), %rdi
+	movl $5, %ecx
+	repe cmpsb
+	jne 22b
+	movq %rsi, %r14
+23:	subq $4352, %rsp		# room to put folder, / and name together
+24:	movq %rsp, %rdi
+	leaq 4096(%rsp), %rdx
+	movq %r14, %rsi
+25:	movb (%rsi), %al
+	testb %al, %al
+	je 26f
+	cmpb $':', %al
+	je 26f
+	cmpq %rdx, %rdi
+	jae 31f
+	movb %al, (%rdi)
+	incq %rdi
+	incq %rsi
+	jmp 25b
+26:	movq %rsi, %r14
+	cmpq %rsp, %rdi			# an empty folder means this one
+	jne 27f
+	movb $'.', (%rdi)
+	incq %rdi
+27:	movb $'/', (%rdi)
+	incq %rdi
+	movq (%r12), %rsi
+28:	cmpq %rdx, %rdi
+	jae 29f
+	movb (%rsi), %al
+	movb %al, (%rdi)
+	incq %rsi
+	incq %rdi
+	testb %al, %al
+	jne 28b
+	movq %rsp, %rdi
+	movq %r12, %rsi
+	movq %r13, %rdx
+	movl $59, %eax			# execve: only returns if it failed
+	syscall
+	cmpq $-2, %rax			# not there: keep any better reason
+	je 29f
+	cmpq $-20, %rax
+	je 29f
+	movq %rax, %r15
+29:	movb (%r14), %al		# on to the next folder
+	testb %al, %al
+	je 42f
+	incq %r14
+	jmp 24b
+31:	incq %r14			# a folder's name too long to use: skip it
+	movb (%r14), %al
+	testb %al, %al
+	je 42f
+	cmpb $':', %al
+	jne 31b
+	jmp 29b
+41:	movq %r12, %rsi
+	movq %r13, %rdx
+	movl $59, %eax			# execve
+	syscall
+	movq %rax, %r15
+42:	movq %r15, rt_failed(%rip)
+	movl $60, %eax			# exit(127)
+	movl $127, %edi
+	syscall
+
+5:	movq %rax, %r14			# --- this process: it has started or failed ---
+	subq $16, %rsp
+6:	movq %r14, %rdi
+	movq %rsp, %rsi
+	xorl %edx, %edx
+	xorl %r10d, %r10d
+	movl $61, %eax			# wait4
+	syscall
+	cmpq $-4, %rax			# interrupted: ask again
+	je 6b
+	movl (%rsp), %r15d
+	addq $16, %rsp
+	movq %r12, %rax
+	call rt_give_back
+	movl %r15d, %eax
+	movl %r15d, %ecx
+	andl $127, %ecx
+	jne 61f
+	shrl $8, %eax
+	andl $255, %eax
+	cmpl $127, %eax			# 127 may be the new process giving up
+	jne 62f
+	cmpq $0, rt_failed(%rip)
+	jne 9f
+	jmp 62f
+61:	leal 128(%rcx), %eax
+62:	popq %r15
+	popq %r14
+	popq %r13
+	popq %r12
+	popq %rbx
+	ret
+7:	movq %r12, %rax
+	call rt_give_back
+	leaq rt_no_start(%rip), %rax
+	jmp rt_refuse
+8:	leaq rt_no_command(%rip), %rax
+	jmp rt_refuse
+9:	movq 16(%rbx), %rax
+	movq rt_failed(%rip), %rcx
+	jmp rt_file_trouble
+	.section .note.GNU-stack,"",@progbits

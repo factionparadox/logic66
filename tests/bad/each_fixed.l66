@@ -1,0 +1,2 @@
+-- 2|X can't be changed here
+'PROGRAM' P; 'BEGIN' 'FOR' 'EACH' X 'IN' [[1]] 'DO' X[1] := 2; 'END'

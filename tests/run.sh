@@ -8,24 +8,27 @@
 cd "$(dirname "$0")/.." || exit 2
 l66=$PWD/l66
 work=$(mktemp -d) || exit 2
-trap 'rm -rf "$work"' EXIT
+trap 'rm -rf "$work" tests/good/tidy-[12].l66 examples/tidy-[12].l66' EXIT
+ulimit -v 200000        # so that memory which isn't handed back is noticed
 passed=0 failed=0
 
 pass() { passed=$((passed + 1)); }
 fail() { failed=$((failed + 1)); echo "False.  $1"; }
 
 for f in tests/good/*.l66 examples/*.l66; do
+    case $f in */tidy-?.l66) continue;; esac
     "$l66" run "$f" > "$work/out" 2>&1; code=$?
     want=${f%.l66}.out
     if [ $code -ne 0 ]; then fail "$f stopped with $code"; cat "$work/out"; continue; fi
     if cmp -s "$work/out" "$want"; then pass; else fail "$f"; diff "$want" "$work/out"; fi
 
     # Tidying must not change what a program does, and doing it twice must
-    # change nothing more.
-    cp "$f" "$work/t.l66"
-    "$l66" tidy "$work/t.l66" && cp "$work/t.l66" "$work/u.l66" &&
-        "$l66" tidy "$work/u.l66" && cmp -s "$work/t.l66" "$work/u.l66" &&
-        "$l66" run "$work/t.l66" > "$work/out" 2>&1 && cmp -s "$work/out" "$want" &&
+    # change nothing more. The copies go beside the original, for 'USE'.
+    t=${f%/*}/tidy-1.l66 u=${f%/*}/tidy-2.l66
+    cp "$f" "$t"
+    "$l66" tidy "$t" && cp "$t" "$u" &&
+        "$l66" tidy "$u" && cmp -s "$t" "$u" &&
+        "$l66" run "$t" > "$work/out" 2>&1 && cmp -s "$work/out" "$want" &&
         pass || fail "$f after tidy"
 done
 

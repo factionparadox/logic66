@@ -1,0 +1,2 @@
+-- 2|R needs a value for B
+'RECORD' R; A : 'NUMBER'; B : 'TEXT'; 'END' 'PROGRAM' P; 'BEGIN' 'LET' X := R(A := 1); 'END'

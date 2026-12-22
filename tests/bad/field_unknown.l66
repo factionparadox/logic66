@@ -1,0 +1,2 @@
+-- 2|R has no field called C
+'RECORD' R; A : 'NUMBER'; B : 'TEXT'; 'END' 'PROGRAM' P; 'BEGIN' 'LET' X := R(A := 1, B := "", C := 1); 'END'

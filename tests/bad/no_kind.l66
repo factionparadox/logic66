@@ -1,0 +1,2 @@
+-- 2|Nothing is called NOPE
+'PROGRAM' P; 'BEGIN' 'LET' X := 'LIST' 'OF' NOPE; 'END'

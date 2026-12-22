@@ -1,0 +1,2 @@
+-- 2|An empty list needs its kind
+'PROGRAM' P; 'BEGIN' 'LET' X := []; 'END'

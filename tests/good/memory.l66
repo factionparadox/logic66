@@ -1,0 +1,37 @@
+-- Runs in little memory (tests/run.sh limits it), so anything not handed back
+-- shows up as "Memory. Exhausted".
+'RECORD' LINK; NAME : 'TEXT'; NEXT : 'LIST' 'OF' LINK; 'END'
+'FUNCTION' FAILS(T : 'TEXT', L : 'LIST' 'OF' 'TEXT') : 'TEXT';
+'BEGIN'
+  'ADD' T + "!" 'TO' L;
+  'FOR' 'EACH' X 'IN' L 'DO' 'BEGIN'
+    'LET' KEPT := X + T;
+    'IF' LENGTH(KEPT) > 3 'THEN' 'REFUSE' KEPT + TEXT_OF(COUNT(L));
+  'END'
+  'ANSWER' T;
+'END'
+'PROGRAM' MEMORY;
+'BEGIN'
+  'LET' BIG := "0123456789";
+  'FOR' I := 1 'TO' 8 'DO' BIG := BIG + BIG;
+  'LET' LAST := "";
+  'FOR' I := 1 'TO' 300000 'DO' 'BEGIN'
+    'LET' L := [BIG, TEXT_OF(I)];
+    'LET' M := L;
+    M[1] := BIG + TEXT_OF(I);
+    'ATTEMPT' PRINT("never" + FAILS("ab" + TEXT_OF(I), [TEXT_OF(I), M[2]]) + M[9])
+    'REFUSED' R 'DO' LAST := R;
+    'ATTEMPT' 'BEGIN' 'LET' DEEP := LINK(NAME := LAST + M[1], NEXT := 'LIST' 'OF' LINK);
+                      DEEP.NEXT[1].NAME := M[1]; 'END'
+    'REFUSED' R 'DO' LAST := LAST;
+  'END'
+  PRINT(LAST);
+  -- A very long chain, handed back in one go.
+  'LET' CHAIN := LINK(NAME := "end", NEXT := 'LIST' 'OF' LINK);
+  'FOR' I := 1 'TO' 100000 'DO' CHAIN := LINK(NAME := "link", NEXT := [CHAIN]);
+  CHAIN := LINK(NAME := "new", NEXT := 'LIST' 'OF' LINK);
+  PRINT(CHAIN.NAME);
+  'LET' MANY := 'LIST' 'OF' 'NUMBER';
+  'FOR' I := 1 'TO' 300000 'DO' 'ADD' I 'TO' MANY;
+  PRINT(TEXT_OF(COUNT(MANY)) + " " + TEXT_OF(MANY[300000]));
+'END'

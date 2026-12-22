@@ -11,10 +11,10 @@
 'BEGIN' 'ANSWER' 1 + DOWN(N + 1); 'END'
 'PROGRAM' ATTEMPTS;
 'BEGIN'
-  'LET' COUNT := 0;
+  'LET' TOTAL := 0;
   'FOR' I := 1 'TO' 3 'DO'
-    'ATTEMPT' 'BEGIN' COUNT := COUNT + I; FAIL("no " + TEXT_OF(I)); 'END'
-    'REFUSED' R 'DO' PRINT(R + " " + TEXT_OF(COUNT));
+    'ATTEMPT' 'BEGIN' TOTAL := TOTAL + I; FAIL("no " + TEXT_OF(I)); 'END'
+    'REFUSED' R 'DO' PRINT(R + " " + TEXT_OF(TOTAL));
   PRINT(TEXT_OF(EARLY(5))); PRINT(TEXT_OF(EARLY(0)));
   -- EARLY left its 'ATTEMPT's by answering; this one must still be caught here.
   'ATTEMPT' FAIL("outer") 'REFUSED' R 'DO' PRINT(R);

@@ -1,0 +1,2 @@
+-- 2|A is given twice
+'RECORD' R; A : 'NUMBER'; B : 'TEXT'; 'END' 'PROGRAM' P; 'BEGIN' 'LET' X := R(A := 1, A := 2, B := ""); 'END'

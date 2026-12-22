@@ -1,0 +1,17 @@
+'USE' "../../lib/text.l66";
+'USE' "../../lib/../lib/text.l66";      -- the same file twice is brought in once
+'PROCEDURE' TRY(WORDS : 'TEXT');
+'BEGIN' 'ATTEMPT' PRINT(TEXT_OF(NUMBER_OF(WORDS))) 'REFUSED' R 'DO' PRINT(R); 'END'
+'PROCEDURE' CUT(T : 'TEXT', FIRST : 'NUMBER', SIZE : 'NUMBER');
+'BEGIN' 'ATTEMPT' PRINT("[" + SLICE(T, FIRST, SIZE) + "]") 'REFUSED' R 'DO' PRINT(R); 'END'
+'PROGRAM' WORDS_TEST;
+'BEGIN'
+  PRINT(JOINED(SPLIT("a,b,,c", ","), "|")); PRINT(TEXT_OF(COUNT(SPLIT("", ","))));
+  PRINT("[" + TRIM(" \n two words  ") + "][" + TRIM("   ") + "][" + TRIM("") + "]");
+  PRINT(TEXT_OF(STARTS("logic66", "logic")) + TEXT_OF(ENDS("a.l66", ".l66")) + TEXT_OF(ENDS("6", "66")));
+  PRINT(TEXT_OF(FIND("aaab", "ab", 1)) + TEXT_OF(FIND("abc", "d", 1)) + TEXT_OF(FIND("abab", "ab", 2)));
+  TRY("66"); TRY("-9223372036854775808"); TRY("9223372036854775808"); TRY("6x"); TRY("-"); TRY("");
+  CUT("Крест", 1, 4); CUT("Крест", 2, 2); CUT("Крест", 1, 3); CUT("abc", 4, 0); CUT("abc", 5, 0);
+  CUT("abc", 2, 9223372036854775807); CUT("abc", -9223372036854775807, 1);
+  PRINT(TEXT_OF(LENGTH("Крест")) + CHARACTER(65));
+'END'

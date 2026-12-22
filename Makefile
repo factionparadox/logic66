@@ -6,8 +6,9 @@
 CC     ?= cc
 CFLAGS ?= -O2 -Wall -Wextra
 
-l66: stage1/l66.c
-	$(CC) -std=c11 $(CFLAGS) -o $@ $<
+# runtime.s is held inside l66, so a change to either needs a new build.
+l66: stage1/l66.c stage1/runtime.s
+	$(CC) -std=c11 $(CFLAGS) -Wa,-Istage1 -o $@ $<
 
 test: l66
 	tests/run.sh
