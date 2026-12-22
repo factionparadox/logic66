@@ -33,7 +33,7 @@ Sections marked **Planned** are designed but not built. Section 9 lists the stat
 
 **Reserved words.** A keyword can't be used as a name. The exception is the words that only belong to packages and systems, such as `NEEDS` and `VERSION`: without quotes, these are ordinary names.
 
-**One name, one meaning.** A name can't be reused while the first is still in sight.
+**One name, one value.** The name of a value can't be reused while the first is still in sight. It may match the name of a procedure, function or record, because only those are followed by brackets.
 
 ## 2. Kinds of value
 
@@ -44,7 +44,7 @@ Sections marked **Planned** are designed but not built. Section 9 lists the stat
 | `'TEXT'` | UTF-8 text |
 | `'LIST' 'OF'` kind | Any number of one kind, counted from 1 |
 | `'RECORD'` | Named fields, each with its own kind |
-| `'BYTES'` | Raw data. **Planned** |
+| `'BYTES'` | Raw data |
 
 - **No empty value.** There is no null. Something that might be missing refuses (section 5).
 - **No silent conversion.** A number is never treated as a truth, or a text as a number.
@@ -97,9 +97,9 @@ A choice between two values:
 RATE := 'IF' ON_BATTERY 'THEN' 60 'ELSE' 120;
 ```
 
-Sums use `+`, `-`, `*`, `/` and `'MOD'` (the remainder). Division drops the fraction, so `-7 / 2` is `-3`. Dividing by zero refuses. `+` also joins two texts.
+Sums use `+`, `-`, `*`, `/` and `'MOD'` (the remainder). Division drops the fraction, so `-7 / 2` is `-3`. Dividing by zero refuses. `+` also joins two texts, or two lots of bytes.
 
-`=` and `<>` compare truths, numbers and text. Lists and records can't be compared yet.
+`=` and `<>` compare truths, numbers, text and bytes. Lists and records can't be compared yet.
 
 ## 4. Facts, rules and events
 
@@ -187,16 +187,27 @@ The name is taken from where the file that says it is. Each file is brought in o
 | Name | What it does |
 |---|---|
 | `PRINT(text)` | Prints a line |
-| `TEXT_OF(value)` | Turns a number or a truth into text |
+| `TEXT_OF(value)` | Turns a number or a truth into text. Bytes become text too, if they are UTF-8, and refuse if not |
+| `BYTES_OF(text)` | The bytes that make up a text |
 | `COUNT(list)` | How many items a list holds |
-| `LENGTH(text)` | The length of a text, in bytes |
-| `SLICE(text, first, count)` | Part of a text. Refuses to cut a character in half |
-| `BYTE_AT(text, place)` | One byte of a text, as a number |
-| `CHARACTER(number)` | The character with that number, from 0 to 127 |
+| `LENGTH(data)` | The length of text or bytes, in bytes |
+| `SLICE(data, first, count)` | Part of text or bytes. Refuses to cut a character of text in half |
+| `BYTE_AT(data, place)` | One byte of text or bytes, as a number |
+| `BYTE(number)` | The single byte with that number, from 0 to 255 |
+| `CHARACTER(number)` | The character with that number, from 0 to 127, as text |
 | `READ_FILE(name)` | The whole of a file, as text |
-| `WRITE_FILE(name, text)` | Replaces a file, or makes it |
+| `READ_BYTES(name)` | The whole of a file, as bytes |
+| `WRITE_FILE(name, data)` | Replaces a file, or makes it, from text or bytes |
+| `MAKE_FOLDER(name)` | Makes a folder |
+| `MAKE_LINK(name, target)` | Makes a link called `name` that leads to `target` |
+| `MAKE_RUNNABLE(name)` | Lets a file be run as a program |
+| `MOVE(name, new name)` | Moves or renames, in one step |
+| `EXISTS(name)` | Whether anything has that name |
+| `SETTING(name)` | Something from the program's surroundings, such as `HOME` |
 | `ARGUMENTS()` | The words given to the program when it was started |
 | `COMMAND(list of text)` | Runs another program, waits, and gives its exit code |
+
+File names may be text or bytes, because Linux allows names that are not UTF-8.
 
 `COMMAND` hands over each word exactly as it is. No shell is involved, so nothing in a word can be mistaken for an instruction.
 
@@ -290,15 +301,15 @@ A refusal that nothing handled:
 
 The compiler writes x86-64 assembly for Linux, which `as` and `ld` turn into a program. The programs use no C library.
 
-Building the tool needs a C compiler and `make`. `make` builds it, and `make test` runs every test.
+Building the tool needs a C compiler and `make`. `make` builds it and cybrpk, and `make test` runs every test.
 
 ## 9. Stages
 
 | Stage | Result | State |
 |---|---|---|
-| 1 | A compiler written in C: sections 1 to 3, 5, 7 and 8 | Nearly done: `'BYTES'`, `'EXTERNAL'` and comparing lists remain |
+| 1 | A compiler written in C: sections 1 to 3, 5, 7 and 8 | Nearly done: `'EXTERNAL'` and comparing lists remain |
 | 2 | Facts, rules and events: section 4 | |
-| 3 | Packages and systems: section 6, with cybrpk written in LOGIC 66 | |
+| 3 | Packages and systems: section 6, with cybrpk written in LOGIC 66 | cybrpk has begun: see `cybrpk/README.md` |
 | 4 | The compiler rewritten in LOGIC 66, compiled by stage 1 | |
 | 5 | That compiler compiles itself twice, and the two results match byte for byte | |
 

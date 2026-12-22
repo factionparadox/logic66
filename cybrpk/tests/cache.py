@@ -1,0 +1,169 @@
+#!/usr/bin/env python3
+"""Make a small nixpkgs-style cache to test cybrpk against, without a network.
+
+Usage: cache.py FOLDER
+
+It holds a real program, "hello", linked to its own copy of the C library in
+/nix/store, so that running it proves the whole chain works. It also holds
+units that are damaged in different ways, which cybrpk must refuse.
+
+Everything here follows the published descriptions of the formats, and shares
+no code with cybrpk, so the two check each other.
+"""
+import base64, hashlib, os, re, subprocess, struct, sys
+
+out = sys.argv[1]
+work = os.path.join(out, "work")
+os.makedirs(os.path.join(out, "nar"))
+os.makedirs(work)
+ALPHABET = "0123456789abcdfghijklmnpqrsvwxyz"
+
+
+def run(*words, **more):
+    return subprocess.run(words, check=True, capture_output=True, **more).stdout
+
+
+def nix32(data):
+    """Nix's base 32: the whole thing as one number, lowest byte first."""
+    number = int.from_bytes(data, "little")
+    size = (len(data) * 8 + 4) // 5
+    return "".join(ALPHABET[number >> (5 * i) & 31] for i in reversed(range(size)))
+
+
+def word(data):
+    data = data.encode() if isinstance(data, str) else data
+    return struct.pack("<Q", len(data)) + data + b"\0" * (-len(data) % 8)
+
+
+def nar(thing):
+    """Archive a thing: ("file", bytes, runs), ("link", target) or a dict."""
+    if isinstance(thing, dict):
+        body = word("type") + word("directory")
+        for name in sorted(thing, key=lambda n: n if isinstance(n, bytes) else n.encode()):
+            body += word("entry") + word("(") + word("name") + word(name)
+            body += word("node") + nar(thing[name]) + word(")")
+    elif thing[0] == "link":
+        body = word("type") + word("symlink") + word("target") + word(thing[1])
+    else:
+        body = word("type") + word("regular")
+        if thing[2]:
+            body += word("executable") + word("")
+        body += word("contents") + word(thing[1])
+    return word("(") + body + word(")")
+
+
+def store_name(name, salt=""):
+    return nix32(hashlib.sha256((name + salt).encode()).digest()[:20]) + "-" + name
+
+
+# The key that signs this cache, and another that nobody should believe.
+def new_key(name):
+    path = os.path.join(work, name)
+    run("openssl", "genpkey", "-algorithm", "ed25519", "-out", path)
+    public = run("openssl", "pkey", "-in", path, "-pubout", "-outform", "DER")[-32:]
+    return path, "test-1:" + base64.b64encode(public).decode()
+
+
+def sign(key, message):
+    with open(work + "/message", "w") as f:
+        f.write(message)
+    mark = run("openssl", "pkeyutl", "-sign", "-rawin", "-inkey", key, "-in", work + "/message")
+    return "test-1:" + base64.b64encode(mark).decode()
+
+
+good_key, good_public = new_key("good")
+other_key, _ = new_key("other")
+names = []
+
+
+def publish(name, thing, needs=(), press="xz", key=None, listed=True, archive=None, change=lambda page: page,
+            spoil=lambda data: data):
+    """Put a unit in the cache. `change` edits its page after signing, and
+    `spoil` damages its archive after its checksum is taken."""
+    whole = archive if archive is not None else word("nix-archive-1") + nar(thing)
+    checksum = "sha256:" + nix32(hashlib.sha256(whole).digest())
+    needs = sorted(needs)
+    message = "1;/nix/store/%s;%s;%d;%s" % (name, checksum, len(whole),
+                                            ",".join("/nix/store/" + n for n in needs))
+    data = spoil(whole)
+    if press == "xz":
+        data = run("xz", "-c", "-1", input=data)
+    elif press == "zstd":
+        data = run("zstd", "-c", "-q", input=data)
+    address = "nar/" + nix32(hashlib.sha256(data).digest()) + ".nar" + {"xz": ".xz", "zstd": ".zst"}.get(press, "")
+    with open(os.path.join(out, address), "wb") as f:
+        f.write(data)
+    page = ("StorePath: /nix/store/%s\nURL: %s\nCompression: %s\nFileSize: %d\nNarHash: %s\nNarSize: %d\n"
+            "References: %s\nSig: other-1:AAAA\nSig: %s\n" % (
+                name, address, press, len(data), checksum, len(whole), " ".join(needs), sign(key or good_key, message)))
+    with open(os.path.join(out, name[:32] + ".narinfo"), "w") as f:
+        f.write(change(page))
+    if listed:
+        names.append(name)
+    return name
+
+
+# A C library and a program that will only run if it is found in /nix/store.
+with open(work + "/hello.c", "w") as f:
+    f.write('#include <stdio.h>\nint main(int n, char **w) { FILE *f = fopen(DATA, "r"); char b[64];\n'
+            'if (!f || !fgets(b, 64, f)) return 1; printf("%s, %s", n > 1 ? w[1] : "Hello", b); return 0; }\n')
+found = run("ldd", "/bin/true").decode()
+libc = re.search(r"libc\.so\.6 => (\S+)", found).group(1)
+loader = re.search(r"(/\S*ld-linux\S+)", found).group(1)
+glibc = store_name("glibc-2.42")
+hello = store_name("hello-2.12.2")
+data = store_name("hello-data-1")
+run("cc", "-o", work + "/hello", work + "/hello.c", '-DDATA="/nix/store/%s/words"' % data,
+    "-Wl,-rpath,/nix/store/%s/lib" % glibc, "-Wl,--dynamic-linker=/nix/store/%s/lib/ld.so" % glibc)
+read = lambda path: open(path, "rb").read()
+program = read(work + "/hello")
+
+publish(glibc, {"lib": {"libc.so.6": ("file", read(libc), True), "ld.so": ("link", "ld-real.so"),
+                        "ld-real.so": ("file", read(loader), True)}, b"bokm\xe5l": ("file", b"", False)},
+        needs=[glibc], press="zstd")
+publish(data, ("dir",) and {"words": ("file", b"world.\n", False), "empty": {}}, press="none")
+# The same name for another processor comes first, as it may in the real list.
+arm = bytearray(program)
+arm[18:20] = b"\xb7\0"
+publish(store_name("hello-2.12.2", "arm"), {"bin": {"hello": ("file", bytes(arm), True)}})
+publish(hello, {"bin": {"hello": ("file", program, True), "hi": ("link", "hello")}, "share": {}},
+        needs=[hello, glibc, data])
+publish(store_name("hello-2.12.2-man"), {})
+publish(store_name("hello-wayland-1.0"), {})
+publish(store_name("two-1.0"), {})
+publish(store_name("two-2.0"), {})
+publish(store_name("two-unstable-3"), {})
+
+# Units that must be refused.
+plain = {"a": ("file", b"plain", False)}
+publish(store_name("forged-1"), plain, key=other_key)
+publish(store_name("unsigned-1"), plain, change=lambda p: re.sub(r"Sig: .*\n", "", p))
+publish(store_name("resized-1"), plain, change=lambda p: re.sub(r"NarSize: .*", "NarSize: 7", p))
+publish(store_name("needy-1"), plain, change=lambda p: p.replace("References: ", "References: " + hello))
+publish(store_name("spoiled-1"), plain, spoil=lambda d: d.replace(b"plain", b"PLAIN"))
+publish(store_name("cut-1"), plain, spoil=lambda d: d[:-8])
+publish(store_name("address-1"), plain, change=lambda p: p.replace("URL: nar/", "URL: ../nar/"))
+publish(store_name("swapped-1"), plain, change=lambda p: open(os.path.join(out, hello[:32] + ".narinfo")).read())
+publish(store_name("missing-1"), plain, needs=[store_name("nowhere-1")])
+
+
+def raw(*entries):
+    """An archive with names that a proper one could never hold."""
+    body = word("(") + word("type") + word("directory")
+    for name, thing in entries:
+        body += word("entry") + word("(") + word("name") + word(name) + word("node") + nar(thing) + word(")")
+    return word("nix-archive-1") + body + word(")")
+
+
+evil = ("file", b"evil", False)
+publish(store_name("climber-1"), None, archive=raw(("..", evil)))
+publish(store_name("slasher-1"), None, archive=raw(("a/../../b", evil)))
+publish(store_name("linker-1"), None, archive=raw(("a", ("link", "/tmp")), ("a", {"b": evil})))
+publish(store_name("trailer-1"), None, archive=word("nix-archive-1") + nar(plain) + word("more"))
+publish(store_name("hollow-1"), None, archive=word("nix-archive-1") + word("("))
+
+listing = "".join("/nix/store/%s\n" % n for n in names)
+with open(out + "/store-paths.xz", "wb") as f:
+    f.write(run("xz", "-c", input=listing.encode()))
+with open(out + "/key", "w") as f:
+    f.write(good_public)

@@ -131,7 +131,8 @@ static const struct { const char *word; int stage, soft; } keywords[] = {
     {"NOT",1,0},{"AND",1,0},{"OR",1,0},{"MOD",1,0},{"TRUE",1,0},{"FALSE",1,0},
     {"TRUTH",1,0},{"NUMBER",1,0},{"TEXT",1,0},{"LIST",1,0},{"OF",1,0},
     {"RECORD",1,0},{"USE",1,0},
-    {"BYTES",0,0},{"EXTERNAL",0,0},{"AS",0,0},
+    {"BYTES",1,0},
+    {"EXTERNAL",0,0},{"AS",0,0},
     {"FACT",2,0},{"RULE",2,0},{"WHEN",2,0},{"CHANGED",2,0},
     {"PACKAGE",3,0},{"SYSTEM",3,0},{"ASSIMILATE",3,0},
     {"VERSION",3,1},{"SOURCE",3,1},{"CHECKSUM",3,1},{"NEEDS",3,1},
@@ -344,7 +345,10 @@ typedef struct {
     int line;
 } Written;
 
-enum { K_NONE, K_TRUTH, K_NUMBER, K_TEXT };     /* the kinds always there    */
+enum { K_NONE, K_TRUTH, K_NUMBER, K_TEXT, K_BYTES };    /* always there */
+
+/* In the table of built-in procedures: text or bytes, whichever is given. */
+#define K_EITHER (-1)
 
 enum {
     N_TRUTH, N_NUMBER, N_TEXT, N_NAME, N_CALL,          /* values      */
@@ -492,6 +496,7 @@ static Written parse_kind(void)
     if (take_key("TRUTH"))       w.plain = K_TRUTH;
     else if (take_key("NUMBER")) w.plain = K_NUMBER;
     else if (take_key("TEXT"))   w.plain = K_TEXT;
+    else if (take_key("BYTES"))  w.plain = K_BYTES;
     else if (now.kind == T_NAME) w.name = src->tok[at++].s;
     else
         reject(blame(), "Expected a kind of value but found %s", say(&now));
@@ -837,22 +842,31 @@ static Record *find_record(const char *name)
 
 /* Procedures and functions that are part of the language. Each is a helper
    in runtime.s. PRINT's kinds are checked by hand, to give better advice, and
-   TEXT_OF and COUNT take more than one kind, so gen_call deals with those. */
+   TEXT_OF and COUNT take more than one kind, so gen_builtin deals with those. */
 static const struct {
     const char *name;
     int nargs, arg[3];          /* the kinds it takes                        */
     int answers;                /* the kind it gives                         */
     const char *helper;
 } builtin[] = {
-    {"PRINT",      1, {K_TEXT},                     K_NONE,   "rt_print"},
-    {"TEXT_OF",    1, {K_NONE},                     K_TEXT,   NULL},
-    {"COUNT",      1, {K_NONE},                     K_NUMBER, NULL},
-    {"LENGTH",     1, {K_TEXT},                     K_NUMBER, NULL},
-    {"SLICE",      3, {K_TEXT, K_NUMBER, K_NUMBER}, K_TEXT,   "rt_slice"},
-    {"BYTE_AT",    2, {K_TEXT, K_NUMBER},           K_NUMBER, "rt_byte_at"},
-    {"CHARACTER",  1, {K_NUMBER},                   K_TEXT,   "rt_character"},
-    {"READ_FILE",  1, {K_TEXT},                     K_TEXT,   "rt_read_file"},
-    {"WRITE_FILE", 2, {K_TEXT, K_TEXT},             K_NONE,   "rt_write_file"},
+    {"PRINT",      1, {K_TEXT},                       K_NONE,   "rt_print"},
+    {"TEXT_OF",    1, {K_NONE},                       K_TEXT,   NULL},
+    {"COUNT",      1, {K_NONE},                       K_NUMBER, NULL},
+    {"LENGTH",     1, {K_EITHER},                     K_NUMBER, NULL},
+    {"SLICE",      3, {K_EITHER, K_NUMBER, K_NUMBER}, K_EITHER, "rt_slice"},
+    {"BYTE_AT",    2, {K_EITHER, K_NUMBER},           K_NUMBER, "rt_byte_at"},
+    {"CHARACTER",  1, {K_NUMBER},                     K_TEXT,   "rt_character"},
+    {"BYTE",       1, {K_NUMBER},                     K_BYTES,  "rt_byte"},
+    {"BYTES_OF",   1, {K_TEXT},                       K_BYTES,  "rt_text_bytes"},
+    {"READ_FILE",  1, {K_EITHER},                     K_TEXT,   "rt_read_file"},
+    {"READ_BYTES", 1, {K_EITHER},                     K_BYTES,  "rt_read_bytes"},
+    {"WRITE_FILE", 2, {K_EITHER, K_EITHER},           K_NONE,   "rt_write_file"},
+    {"MAKE_FOLDER",   1, {K_EITHER},                  K_NONE,   "rt_make_folder"},
+    {"MAKE_LINK",     2, {K_EITHER, K_EITHER},        K_NONE,   "rt_make_link"},
+    {"MAKE_RUNNABLE", 1, {K_EITHER},                  K_NONE,   "rt_make_runnable"},
+    {"MOVE",       2, {K_EITHER, K_EITHER},           K_NONE,   "rt_move"},
+    {"EXISTS",     1, {K_EITHER},                     K_TRUTH,  "rt_exists"},
+    {"SETTING",    1, {K_TEXT},                       K_TEXT,   "rt_setting"},
 };
 #define NBUILTIN ((int)(sizeof builtin / sizeof *builtin))
 
@@ -1022,16 +1036,16 @@ static int add_kind(int list_of, Record *r, char *say_it)
     return nkind++;
 }
 
-/* Text, lists and records are held: see runtime.s. */
+/* Text, bytes, lists and records are held: see runtime.s. */
 static int is_held(int k) { return k >= K_TEXT; }
 
 static int list_of(int k)
 {
-    static const char *many[] = {"nothing", "truths", "numbers", "text"};
+    static const char *many[] = {"nothing", "truths", "numbers", "text", "bytes"};
     for (int i = 0; i < nkind; i++)
         if (kind[i].list_of == k)
             return i;
-    const char *what = k <= K_TEXT ? many[k] : kind[k].say;
+    const char *what = k <= K_BYTES ? many[k] : kind[k].say;
     char *s = need(strlen(what) + 16);
     sprintf(s, "a list of %s", what);
     return add_kind(k, NULL, s);
@@ -1074,8 +1088,8 @@ static void check_endless(Record *r, Record *first)
 /* Work out every kind used in a definition. */
 static void find_kinds(void)
 {
-    static char *plain[] = {"nothing", "a truth", "a number", "text"};
-    for (int i = 0; i <= K_TEXT; i++)
+    static char *plain[] = {"nothing", "a truth", "a number", "text", "bytes"};
+    for (int i = 0; i <= K_BYTES; i++)
         add_kind(K_NONE, NULL, plain[i]);
     for (int i = 0; i < nrecord; i++) {
         char *s = need(strlen(record[i]->name) + 10);
@@ -1228,10 +1242,12 @@ static Local *find_local(const char *name)
     return NULL;
 }
 
-/* Bring in a new name. One name means one thing: hiding is not allowed. */
+/* Bring in a new name. Hiding another value's name is not allowed. Sharing one
+   with a procedure or record is fine: only those are followed by brackets, and
+   otherwise a new procedure could break a library that never mentions it. */
 static int new_local(char *name, int k, int fixed, int line)
 {
-    if (find_local(name) || find_routine(name) || find_record(name) || is_builtin(name))
+    if (find_local(name))
         reject(line, "%s is already defined", name);
     if (nlocal == caplocal) {
         caplocal = caplocal ? caplocal * 2 : 32;
@@ -1477,12 +1493,21 @@ static int gen_builtin(Node *n, int b)
         k = gen_value(n->list[i]);
         if (!strcmp(name, "PRINT") && (k == K_NUMBER || k == K_TRUTH))
             reject(n->line, "PRINT needs text; use TEXT_OF to turn %s into text", kind[k].say);
-        if (!strcmp(name, "TEXT_OF") && k != K_NUMBER && k != K_TRUTH)
-            reject(n->line, "TEXT_OF takes a number or a truth, but this is %s", kind[k].say);
+        if (!strcmp(name, "TEXT_OF") && k != K_NUMBER && k != K_TRUTH && k != K_BYTES)
+            reject(n->line, "TEXT_OF takes a number, a truth or bytes, but this is %s", kind[k].say);
         if (!strcmp(name, "COUNT") && !kind[k].list_of)
             reject(n->line, "COUNT takes a list, but this is %s", kind[k].say);
-        if (arg[i])
+        if (arg[i] == K_EITHER) {
+            if (k != K_TEXT && k != K_BYTES)
+                reject(n->list[i]->line, "%s must be text or bytes, but this is %s", name, kind[k].say);
+            if (answers == K_EITHER) {          /* SLICE gives what it is given */
+                answers = k;
+                if (k == K_BYTES)
+                    helper = "rt_slice_bytes";
+            }
+        } else if (arg[i]) {
             want(n->list[i]->line, k, arg[i], name);
+        }
         p[i] = keep(k);
     }
     for (int i = 0; i < nargs; i++)
@@ -1493,9 +1518,9 @@ static int gen_builtin(Node *n, int b)
         emit("\tcall %s\n", helper);
     } else if (strcmp(name, "TEXT_OF")) {       /* COUNT and LENGTH */
         emit("\tmovq (%%rax), %%rax\n");
-    } else if (k == K_NUMBER) {
+    } else if (k == K_NUMBER || k == K_BYTES) {
         note(n->line);
-        emit("\tcall rt_number_text\n");
+        emit("\tcall %s\n", k == K_NUMBER ? "rt_number_text" : "rt_bytes_text");
     } else {
         emit("\ttestq %%rax, %%rax\n\tleaq rt_false(%%rip), %%rax\n"
              "\tleaq rt_true(%%rip), %%rcx\n\tcmovneq %%rcx, %%rax\n");
@@ -1554,7 +1579,7 @@ static int gen_binary(Node *n)
     if (ka != kb)
         reject(n->line, "%s can't join %s and %s", s, kind[ka].say, kind[kb].say);
 
-    if (ka == K_TEXT && (!strcmp(s, "+") || !strcmp(s, "=") || !strcmp(s, "<>"))) {
+    if ((ka == K_TEXT || ka == K_BYTES) && (!strcmp(s, "+") || !strcmp(s, "=") || !strcmp(s, "<>"))) {
         int b = keep(kb);
         emit("\tmovq %%rax, %%rcx\n\tmovq %d(%%rbp), %%rax\n", offset(a));
         if (*s == '+') {
@@ -1565,10 +1590,10 @@ static int gen_binary(Node *n)
         }
         let_go(b);
         let_go(a);
-        return *s == '+' ? K_TEXT : K_TRUTH;
+        return *s == '+' ? ka : K_TRUTH;
     }
     if (is_held(ka))
-        reject(n->line, ka == K_TEXT ? "%s works on numbers, but this is %s"
+        reject(n->line, ka <= K_BYTES ? "%s works on numbers, but this is %s"
                                      : "%s can't be used on %s yet", s, kind[ka].say);
 
     emit("\tmovq %%rax, %%rcx\n");

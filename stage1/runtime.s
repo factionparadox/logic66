@@ -6,14 +6,14 @@
 # How values look:
 #
 #   truth, number   the 8 bytes themselves
-#   text            address of:  length, then the bytes, then a 0
+#   text, bytes     address of:  length, then the bytes, then a 0
 #   list            address of:  count, room, then 8 bytes for each item
 #   record          address of:  8 bytes for each field
 #
 # Text, lists and records are "held" values. Each sits just after a header:
 #
 #   -24  size       which size of block this is
-#   -16  shape      0 text, 1 list of held values, 2 list of plain values,
+#   -16  shape      0 text or bytes, 1 list of held values, 2 list of plain values,
 #                   or the address of a record's shape (see rt_release)
 #    -8  holders    how many places hold it; below zero means it is part of
 #                   the program itself and is never handed back
@@ -52,6 +52,11 @@
 	TEXT rt_no_command, "Command. Empty"
 	TEXT rt_no_start, "Command. Did not start"
 	TEXT rt_argument, "Argument. Not UTF-8"
+	TEXT rt_byte_size, "Byte. Not from 0 to 255"
+	TEXT rt_not_text, "Bytes. Not UTF-8"
+	TEXT rt_a_file, "File"
+	TEXT rt_e_exists, ". Already there"
+	TEXT rt_e_unset, ". Not set"
 	TEXT rt_e_missing, ". Not found"
 	TEXT rt_e_denied, ". Not allowed"
 	TEXT rt_e_folder, ". Is a folder"
@@ -406,9 +411,15 @@ rt_same:
 	sete %al
 1:	ret
 
+# SLICE(bytes, from, count)
+rt_slice_bytes:
+	xorl %r10d, %r10d
+	jmp 1f
+
 # SLICE(text, from, count)
 rt_slice:
-	movq (%rax), %r8
+	movl $1, %r10d
+1:	movq (%rax), %r8
 	decq %rcx			# count places from 0 in here
 	testq %rcx, %rcx
 	js 8f
@@ -419,7 +430,10 @@ rt_slice:
 	subq %rcx, %r8
 	cmpq %r8, %rdx
 	jg 8f
-	leaq 8(%rax,%rcx), %rsi		# neither end may be inside a character;
+	leaq 8(%rax,%rcx), %rsi
+	testl %r10d, %r10d
+	je 2f
+					# neither end may be inside a character;
 	movb (%rsi), %r9b		# the 0 after the text makes this safe
 	andb $0xC0, %r9b
 	cmpb $0x80, %r9b
@@ -428,7 +442,7 @@ rt_slice:
 	andb $0xC0, %r9b
 	cmpb $0x80, %r9b
 	je 9f
-	pushq %rsi
+2:	pushq %rsi
 	movq %rdx, %rax
 	call rt_new_text
 	popq %rsi
@@ -462,6 +476,35 @@ rt_character:
 	movb %cl, 8(%rax)
 	ret
 1:	leaq rt_letter(%rip), %rax
+	jmp rt_refuse
+
+# BYTE(number)
+rt_byte:
+	cmpq $255, %rax
+	ja 1f
+	pushq %rax
+	movl $1, %eax
+	call rt_new_text
+	popq %rcx
+	movb %cl, 8(%rax)
+	ret
+1:	leaq rt_byte_size(%rip), %rax
+	jmp rt_refuse
+
+# BYTES_OF(text): text is already bytes, so they share it.
+rt_text_bytes:
+	jmp rt_retain
+
+# TEXT_OF(bytes): the same, once they are known to be UTF-8.
+rt_bytes_text:
+	pushq %rax
+	leaq 8(%rax), %rsi
+	movq (%rax), %rdx
+	call rt_utf8
+	testl %eax, %eax
+	popq %rax
+	jne rt_retain
+	leaq rt_not_text(%rip), %rax
 	jmp rt_refuse
 
 # TEXT_OF(number)
@@ -711,13 +754,50 @@ rt_file_trouble:
 	leaq rt_e_folder(%rip), %rdx
 	cmpq $-21, %rcx			# EISDIR
 	je 1f
+	leaq rt_e_exists(%rip), %rdx
+	cmpq $-17, %rcx			# EEXIST
+	je 1f
+	cmpq $-39, %rcx			# ENOTEMPTY
+	je 1f
 	leaq rt_e_other(%rip), %rdx
-1:	movq %rdx, %rcx
+1:	pushq %rdx			# a reason is text, but a name may not be
+	pushq %rax
+	leaq 8(%rax), %rsi
+	movq (%rax), %rdx
+	call rt_utf8
+	testl %eax, %eax
+	popq %rax
+	jne 2f
+	leaq rt_a_file(%rip), %rax
+2:	popq %rcx
 	call rt_join
 	jmp rt_refuse
 
 # READ_FILE(name)
 rt_read_file:
+	pushq %rbx
+	pushq %r12
+	movq %rax, %rbx
+	call rt_read_bytes
+	movq %rax, %r12
+	leaq 8(%rax), %rsi
+	movq (%rax), %rdx
+	call rt_utf8
+	testl %eax, %eax
+	je 1f
+	movq %r12, %rax
+	popq %r12
+	popq %rbx
+	ret
+1:	movq %r12, %rax
+	call rt_give_back
+	movq %rbx, %rax
+	leaq rt_e_utf8(%rip), %rcx
+	call rt_join
+	jmp rt_refuse
+
+# READ_BYTES(name)
+rt_read_bytes:
 	pushq %rbx
 	pushq %r12
 	pushq %r13
@@ -774,21 +854,11 @@ rt_read_file:
 	syscall
 	movq (%r13), %rdx
 	movb $0, 8(%r13,%rdx)
-	leaq 8(%r13), %rsi
-	call rt_utf8
-	testl %eax, %eax
-	je 5f
 	movq %r13, %rax
 	popq %r13
 	popq %r12
 	popq %rbx
 	ret
-5:	movq %r13, %rax
-	call rt_give_back
-	movq %rbx, %rax
-	leaq rt_e_utf8(%rip), %rcx
-	call rt_join
-	jmp rt_refuse
 6:	pushq %rax
 	movl %r12d, %edi
 	movl $3, %eax			# close
@@ -834,6 +904,137 @@ rt_write_file:
 9:	movq %rbx, %rax
 	xorl %ecx, %ecx
 	jmp rt_file_trouble
+
+# MAKE_FOLDER(name)
+rt_make_folder:
+	pushq %rax
+	call rt_name
+	popq %rax
+	leaq 8(%rax), %rdi
+	movl $0777, %esi		# less whatever the user's umask takes off
+	movl $83, %edx			# mkdir
+	jmp rt_on_file
+
+# MAKE_RUNNABLE(name)
+rt_make_runnable:
+	pushq %rax
+	call rt_name
+	popq %rax
+	leaq 8(%rax), %rdi
+	movl $0755, %esi
+	movl $90, %edx			# chmod
+	jmp rt_on_file
+
+# MAKE_LINK(name, target)
+rt_make_link:
+	pushq %rcx
+	call rt_name
+	xchgq %rax, (%rsp)
+	call rt_name
+	leaq 8(%rax), %rdi
+	popq %rax
+	leaq 8(%rax), %rsi
+	movl $88, %edx			# symlink
+	jmp rt_on_file
+
+# MOVE(name, new name)
+rt_move:
+	pushq %rcx
+	call rt_name
+	xchgq %rax, (%rsp)
+	call rt_name
+	leaq 8(%rax), %rsi
+	popq %rax
+	leaq 8(%rax), %rdi
+	movl $82, %edx			# rename
+
+# Make the call numbered %edx, or refuse, naming the file in %rax.
+rt_on_file:
+	pushq %rax
+	movl %edx, %eax
+	syscall
+	movq %rax, %rcx
+	popq %rax
+	testq %rcx, %rcx
+	js rt_file_trouble
+	ret
+
+# EXISTS(name): is there anything there, even a link that leads nowhere?
+rt_exists:
+	pushq %rax
+	call rt_name
+	popq %rax
+	pushq %rax
+	leaq 8(%rax), %rdi
+	subq $144, %rsp			# the kernel's answer, which isn't needed
+	movq %rsp, %rsi
+	movl $6, %eax			# lstat
+	syscall
+	addq $144, %rsp
+	movq %rax, %rcx
+	popq %rax
+	testq %rcx, %rcx
+	je 1f
+	cmpq $-2, %rcx			# ENOENT
+	je 2f
+	cmpq $-20, %rcx			# ENOTDIR
+	jne rt_file_trouble
+2:	xorl %eax, %eax
+	ret
+1:	movl $1, %eax
+	ret
+
+# SETTING(name): something from the surroundings the program was started in,
+# such as HOME.
+rt_setting:
+	pushq %rbx
+	pushq %r12
+	movq %rax, %rbx
+	call rt_name
+	movq rt_stack(%rip), %rdx
+	movq (%rdx), %rcx
+	leaq 16(%rdx,%rcx,8), %rdx
+1:	movq (%rdx), %rdi
+	addq $8, %rdx
+	testq %rdi, %rdi
+	je 8f
+	leaq 8(%rbx), %rsi
+	movq (%rbx), %rcx
+	cmpq %rax, %rax
+	repe cmpsb
+	jne 1b
+	cmpb $'=', (%rdi)
+	jne 1b
+	leaq 1(%rdi), %r12
+	movq %r12, %rdi
+	xorl %eax, %eax
+	movq $-1, %rcx
+	repne scasb
+	notq %rcx
+	decq %rcx
+	pushq %rcx
+	movq %r12, %rsi
+	movq %rcx, %rdx
+	call rt_utf8
+	testl %eax, %eax
+	je 9f
+	popq %rax
+	call rt_new_text
+	movq (%rax), %rcx
+	movq %r12, %rsi
+	leaq 8(%rax), %rdi
+	rep movsb
+	popq %r12
+	popq %rbx
+	ret
+8:	movq %rbx, %rax
+	leaq rt_e_unset(%rip), %rcx
+	call rt_join
+	jmp rt_refuse
+9:	movq %rbx, %rax
+	leaq rt_e_utf8(%rip), %rcx
+	call rt_join
+	jmp rt_refuse
 
 # ---------------------------------------------------------------------------
 # Other programs

@@ -1,0 +1,132 @@
+-- Unpacking a NAR, the kind of archive that nixpkgs is kept in.
+--
+-- Everything in one is a word: its length as 8 bytes, lowest first, then the
+-- bytes, then zeros up to the next multiple of 8. The words nest like this:
+--
+--   nix-archive-1 THING
+--   THING  =  ( type regular [executable ""] contents DATA )
+--          |  ( type symlink target TARGET )
+--          |  ( type directory [entry ( name NAME node THING )] ... )
+--
+-- WHOLE is always the archive, and AT the place in it that has been reached.
+-- Names and targets are kept as bytes, because some of them are not UTF-8.
+
+-- A word, and the place just after it.
+'RECORD' WORD;
+  DATA  : 'BYTES';
+  AFTER : 'NUMBER';
+'END'
+
+'FUNCTION' READ_WORD(WHOLE : 'BYTES', AT : 'NUMBER') : WORD;
+'BEGIN'
+  'IF' AT + 7 > LENGTH(WHOLE) 'THEN' 'REFUSE' "Archive. Cut short";
+  -- The top 3 bytes are never needed; an archive that uses them is not real.
+  'FOR' I := 5 'TO' 7 'DO'
+    'IF' BYTE_AT(WHOLE, AT + I) <> 0 'THEN' 'REFUSE' "Archive. Damaged";
+  'LET' SIZE := 0;
+  'FOR' I := 0 'TO' 4 'DO' SIZE := SIZE * 256 + BYTE_AT(WHOLE, AT + 4 - I);
+  'LET' FIRST := AT + 8;
+  'LET' AFTER := FIRST + (SIZE + 7) / 8 * 8;
+  'IF' AFTER - 1 > LENGTH(WHOLE) 'THEN' 'REFUSE' "Archive. Cut short";
+  'FOR' I := FIRST + SIZE 'TO' AFTER - 1 'DO'
+    'IF' BYTE_AT(WHOLE, I) <> 0 'THEN' 'REFUSE' "Archive. Damaged";
+  'ANSWER' WORD(DATA := SLICE(WHOLE, FIRST, SIZE), AFTER := AFTER);
+'END'
+
+-- Read a word that must be WANTED. Gives the place after it.
+'FUNCTION' PASS(WHOLE : 'BYTES', AT : 'NUMBER', WANTED : 'TEXT') : 'NUMBER';
+'BEGIN'
+  'LET' FOUND := READ_WORD(WHOLE, AT);
+  'IF' FOUND.DATA <> BYTES_OF(WANTED) 'THEN' 'REFUSE' "Archive. Damaged";
+  'ANSWER' FOUND.AFTER;
+'END'
+
+-- Does A come before B, byte by byte?
+'FUNCTION' BEFORE(A : 'BYTES', B : 'BYTES') : 'TRUTH';
+'BEGIN'
+  'LET' SHORTER := 'IF' LENGTH(A) < LENGTH(B) 'THEN' LENGTH(A) 'ELSE' LENGTH(B);
+  'FOR' I := 1 'TO' SHORTER 'DO'
+    'IF' BYTE_AT(A, I) <> BYTE_AT(B, I) 'THEN' 'ANSWER' BYTE_AT(A, I) < BYTE_AT(B, I);
+  'ANSWER' LENGTH(A) < LENGTH(B);
+'END'
+
+-- Refuse a name that could lead outside the folder being filled.
+'PROCEDURE' CHECK_NAME(NAME : 'BYTES');
+'BEGIN'
+  'IF' NAME = BYTES_OF("") 'OR' NAME = BYTES_OF(".") 'OR' NAME = BYTES_OF("..") 'THEN'
+    'REFUSE' "Archive. Unsafe name";
+  'FOR' I := 1 'TO' LENGTH(NAME) 'DO'
+    'IF' BYTE_AT(NAME, I) = 47 'OR' BYTE_AT(NAME, I) = 0 'THEN' 'REFUSE' "Archive. Unsafe name";
+'END'
+
+-- Unpack the THING at AT, calling it NAME. Gives the place after it.
+'FUNCTION' UNPACK_THING(WHOLE : 'BYTES', AT : 'NUMBER', NAME : 'BYTES') : 'NUMBER';
+'BEGIN'
+  AT := PASS(WHOLE, AT, "(");
+  AT := PASS(WHOLE, AT, "type");
+  'LET' TYPE := READ_WORD(WHOLE, AT);
+  AT := TYPE.AFTER;
+
+  'IF' TYPE.DATA = BYTES_OF("regular") 'THEN' 'BEGIN'
+    'LET' MARK := READ_WORD(WHOLE, AT);
+    'LET' RUNS := MARK.DATA = BYTES_OF("executable");
+    'IF' RUNS 'THEN' AT := PASS(WHOLE, MARK.AFTER, "");
+    AT := PASS(WHOLE, AT, "contents");
+    'LET' CONTENTS := READ_WORD(WHOLE, AT);
+    AT := CONTENTS.AFTER;
+    WRITE_FILE(NAME, CONTENTS.DATA);
+    'IF' RUNS 'THEN' MAKE_RUNNABLE(NAME);
+    'ANSWER' PASS(WHOLE, AT, ")");
+  'END'
+
+  'IF' TYPE.DATA = BYTES_OF("symlink") 'THEN' 'BEGIN'
+    AT := PASS(WHOLE, AT, "target");
+    'LET' TARGET := READ_WORD(WHOLE, AT);
+    MAKE_LINK(NAME, TARGET.DATA);
+    'ANSWER' PASS(WHOLE, TARGET.AFTER, ")");
+  'END'
+
+  'IF' TYPE.DATA <> BYTES_OF("directory") 'THEN' 'REFUSE' "Archive. Damaged";
+  MAKE_FOLDER(NAME);
+  'LET' LAST := BYTES_OF("");
+  'WHILE' 'TRUE' 'DO' 'BEGIN'
+    'LET' NEXT := READ_WORD(WHOLE, AT);
+    'IF' NEXT.DATA = BYTES_OF(")") 'THEN' 'ANSWER' NEXT.AFTER;
+    'IF' NEXT.DATA <> BYTES_OF("entry") 'THEN' 'REFUSE' "Archive. Damaged";
+    AT := PASS(WHOLE, NEXT.AFTER, "(");
+    AT := PASS(WHOLE, AT, "name");
+    'LET' ENTRY := READ_WORD(WHOLE, AT);
+    CHECK_NAME(ENTRY.DATA);
+    -- In order means no name comes twice, so nothing can be written through
+    -- a link that the archive itself put there.
+    'IF' 'NOT' BEFORE(LAST, ENTRY.DATA) 'THEN' 'REFUSE' "Archive. Out of order";
+    LAST := ENTRY.DATA;
+    AT := PASS(WHOLE, ENTRY.AFTER, "node");
+    AT := UNPACK_THING(WHOLE, AT, NAME + BYTES_OF("/") + ENTRY.DATA);
+    AT := PASS(WHOLE, AT, ")");
+  'END'
+  'REFUSE' "Archive. Damaged";
+'END'
+
+-- Unpack a whole archive. Nothing called NAME may exist yet.
+'PROCEDURE' UNPACK(WHOLE : 'BYTES', NAME : 'TEXT');
+'BEGIN'
+  'IF' EXISTS(NAME) 'THEN' 'REFUSE' NAME + ". Already there";
+  'LET' AT := UNPACK_THING(WHOLE, PASS(WHOLE, 1, "nix-archive-1"), BYTES_OF(NAME));
+  'IF' AT <> LENGTH(WHOLE) + 1 'THEN' 'REFUSE' "Archive. Damaged";
+'END'
+
+-- What sort of processor a program in WHOLE is for: 62 is x86-64, and 0 means
+-- it holds no programs. Every Linux program begins with 127 and "ELF", and
+-- says its processor 18 bytes in. Files begin on a multiple of 8 in a NAR.
+'FUNCTION' PROCESSOR(WHOLE : 'BYTES') : 'NUMBER';
+'BEGIN'
+  'LET' AT := 1;
+  'WHILE' AT + 19 <= LENGTH(WHOLE) 'DO' 'BEGIN'
+    'IF' BYTE_AT(WHOLE, AT) = 127 'THEN'
+      'IF' SLICE(WHOLE, AT + 1, 3) = BYTES_OF("ELF") 'THEN'
+        'ANSWER' BYTE_AT(WHOLE, AT + 18) + BYTE_AT(WHOLE, AT + 19) * 256;
+    AT := AT + 8;
+  'END'
+  'ANSWER' 0;
+'END'

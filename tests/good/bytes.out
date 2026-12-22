@@ -1,0 +1,16 @@
+5 255 ab
+Bytes. Not UTF-8
+Byte. Not from 0 to 255
+bytes.tmp. Already there
+no/such/bytes.tmp. Not found
+TrueFalse
+bytes.tmp/a. Not UTF-8
+bytes.tmp/go. Not allowed
+3
+3
+TrueFalseFalse
+File. Not found
+FalseTrue
+0
+True
+L66_NOT_SET. Not set

@@ -1,0 +1,26 @@
+-- Raw data, folders, links and settings.
+'PROCEDURE' TRY(NAME : 'TEXT');
+'BEGIN' 'ATTEMPT' MAKE_FOLDER(NAME) 'REFUSED' R 'DO' PRINT(R); 'END'
+'PROGRAM' BYTES_TEST;
+'BEGIN'
+  'LET' B := BYTE(0) + BYTE(255) + BYTES_OF("ab") + BYTE(10);
+  PRINT(TEXT_OF(LENGTH(B)) + " " + TEXT_OF(BYTE_AT(B, 2)) + " " + TEXT_OF(SLICE(B, 3, 2)));
+  'ATTEMPT' PRINT(TEXT_OF(B)) 'REFUSED' R 'DO' PRINT(R);
+  'ATTEMPT' PRINT(TEXT_OF(LENGTH(BYTE(256)))) 'REFUSED' R 'DO' PRINT(R);
+  MAKE_FOLDER("bytes.tmp"); TRY("bytes.tmp"); TRY("no/such/bytes.tmp");
+  WRITE_FILE("bytes.tmp/a", B);
+  PRINT(TEXT_OF(READ_BYTES("bytes.tmp/a") = B) + TEXT_OF(B = SLICE(B, 1, 4)));
+  'ATTEMPT' PRINT(READ_FILE("bytes.tmp/a")) 'REFUSED' R 'DO' PRINT(R);
+  WRITE_FILE("bytes.tmp/go", "#!/bin/sh\nexit 3\n");
+  'ATTEMPT' PRINT(TEXT_OF(COMMAND(["bytes.tmp/go"]))) 'REFUSED' R 'DO' PRINT(R);
+  MAKE_RUNNABLE("bytes.tmp/go"); PRINT(TEXT_OF(COMMAND(["bytes.tmp/go"])));
+  MAKE_LINK("bytes.tmp/link", "go"); PRINT(TEXT_OF(COMMAND(["bytes.tmp/link"])));
+  MAKE_LINK("bytes.tmp/lost", "nowhere");
+  PRINT(TEXT_OF(EXISTS("bytes.tmp/lost")) + TEXT_OF(EXISTS("bytes.tmp/no")) + TEXT_OF(EXISTS("bytes.tmp/go/no")));
+  WRITE_FILE(BYTES_OF("bytes.tmp/") + BYTE(229), "");       -- a name that isn't UTF-8
+  'ATTEMPT' WRITE_FILE(BYTES_OF("bytes.tmp/no/") + BYTE(229), "") 'REFUSED' R 'DO' PRINT(R);
+  MOVE("bytes.tmp/a", "bytes.tmp/b"); PRINT(TEXT_OF(EXISTS("bytes.tmp/a")) + TEXT_OF(EXISTS("bytes.tmp/b")));
+  PRINT(TEXT_OF(COMMAND(["rm", "-r", "bytes.tmp"])));
+  PRINT(TEXT_OF(LENGTH(SETTING("PATH")) > 0));
+  'ATTEMPT' PRINT(SETTING("L66_NOT_SET")) 'REFUSED' R 'DO' PRINT(R);
+'END'

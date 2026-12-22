@@ -1,0 +1,78 @@
+-- The ways that nixpkgs writes raw data as text.
+
+'USE' "../lib/text.l66";
+
+-- The place of the byte B in ALPHABET, counted from 0. Refuses if it isn't there.
+'FUNCTION' DIGIT_IN(ALPHABET : 'TEXT', B : 'NUMBER') : 'NUMBER';
+'BEGIN'
+  'FOR' I := 1 'TO' LENGTH(ALPHABET) 'DO'
+    'IF' BYTE_AT(ALPHABET, I) = B 'THEN' 'ANSWER' I - 1;
+  'REFUSE' "Code. Not readable";
+'END'
+
+-- Nix's base 32: no e, o, t or u, and written backwards.
+'FUNCTION' NIX_ALPHABET : 'TEXT';
+'BEGIN' 'ANSWER' "0123456789abcdfghijklmnpqrsvwxyz"; 'END'
+
+'FUNCTION' HEX_ALPHABET : 'TEXT';
+'BEGIN' 'ANSWER' "0123456789abcdef"; 'END'
+
+-- Is WORDS exactly SIZE letters of Nix's base 32?
+'FUNCTION' IS_NIX32(WORDS : 'TEXT', SIZE : 'NUMBER') : 'TRUTH';
+'BEGIN'
+  'IF' LENGTH(WORDS) <> SIZE 'THEN' 'ANSWER' 'FALSE';
+  'FOR' I := 1 'TO' SIZE 'DO'
+    'ATTEMPT' 'BEGIN' 'LET' D := DIGIT_IN(NIX_ALPHABET(), BYTE_AT(WORDS, I)); 'END'
+    'REFUSED' WHY 'DO' 'ANSWER' 'FALSE';
+  'ANSWER' 'TRUE';
+'END'
+
+-- A SHA-256 in Nix's base 32, turned into the hexadecimal that sha256sum uses.
+--
+-- The 52 letters are read from the last to the first, 5 bits at a time, and
+-- fill 32 bytes from the first. 52 letters hold 4 bits too many, which must be 0.
+'FUNCTION' HEX_OF_NIX32(WORDS : 'TEXT') : 'TEXT';
+'BEGIN'
+  'IF' LENGTH(WORDS) <> 52 'THEN' 'REFUSE' "Checksum. Wrong length";
+  'LET' HEX := "";
+  'LET' WAITING := 0;           -- bits read but not yet written
+  'LET' WORTH := 1;             -- 2 to the power of how many there are
+  'LET' WRITTEN := 0;
+  'FOR' I := 0 'TO' 51 'DO' 'BEGIN'
+    WAITING := WAITING + DIGIT_IN(NIX_ALPHABET(), BYTE_AT(WORDS, 52 - I)) * WORTH;
+    WORTH := WORTH * 32;
+    'IF' WORTH >= 256 'THEN' 'BEGIN'
+      'LET' B := WAITING 'MOD' 256;
+      'IF' WRITTEN < 32 'THEN'
+        HEX := HEX + SLICE(HEX_ALPHABET(), B / 16 + 1, 1) + SLICE(HEX_ALPHABET(), B 'MOD' 16 + 1, 1);
+      WRITTEN := WRITTEN + 1;
+      WAITING := WAITING / 256;
+      WORTH := WORTH / 256;
+    'END'
+  'END'
+  'IF' WAITING <> 0 'THEN' 'REFUSE' "Checksum. Not readable";
+  'ANSWER' HEX;
+'END'
+
+-- Base 64, as used for signatures.
+'FUNCTION' BYTES_OF_BASE64(WORDS : 'TEXT') : 'BYTES';
+'BEGIN'
+  'LET' ALPHABET := "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  'LET' RESULT := BYTES_OF("");
+  'LET' SIZE := LENGTH(WORDS);
+  'IF' SIZE = 0 'OR' SIZE 'MOD' 4 <> 0 'THEN' 'REFUSE' "Code. Not readable";
+  'LET' PADDING := 'IF' ENDS(WORDS, "==") 'THEN' 2 'ELSE' 'IF' ENDS(WORDS, "=") 'THEN' 1 'ELSE' 0;
+  'LET' WAITING := 0;
+  'LET' WORTH := 1;
+  'FOR' I := 1 'TO' SIZE - PADDING 'DO' 'BEGIN'
+    WAITING := WAITING * 64 + DIGIT_IN(ALPHABET, BYTE_AT(WORDS, I));
+    WORTH := WORTH * 64;
+    'IF' WORTH >= 256 'THEN' 'BEGIN'
+      WORTH := WORTH / 256;
+      RESULT := RESULT + BYTE(WAITING / WORTH);
+      WAITING := WAITING 'MOD' WORTH;
+    'END'
+  'END'
+  'IF' WAITING <> 0 'THEN' 'REFUSE' "Code. Not readable";
+  'ANSWER' RESULT;
+'END'

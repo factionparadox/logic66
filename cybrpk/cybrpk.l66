@@ -1,0 +1,253 @@
+-- cybrpk, the package manager of Mondas.
+--
+-- This first version fetches units from nixpkgs into a folder of its own
+-- (~/cybrpk) and can run them from there. It changes nothing else.
+
+'USE' "cache.l66";
+
+-- ---- Reports ----
+
+'PROCEDURE' HEADING(TITLE : 'TEXT');
+'BEGIN'
+  'LET' LINE := "";
+  'FOR' I := 1 'TO' LENGTH(TITLE) 'DO' LINE := LINE + "-";
+  PRINT("");
+  PRINT(" " + TITLE);
+  PRINT(" " + LINE);
+  PRINT("");
+'END'
+
+-- "    Name.      value"
+'PROCEDURE' READING(NAME : 'TEXT', VALUE : 'TEXT');
+'BEGIN'
+  'LET' LINE := "    " + NAME + ".";
+  'WHILE' LENGTH(LINE) < 15 'DO' LINE := LINE + " ";
+  PRINT(LINE + VALUE);
+'END'
+
+'PROCEDURE' ANALYSIS(FINDING : 'TEXT');
+'BEGIN'
+  PRINT("    Analysis.");
+  PRINT("               " + FINDING);
+  PRINT("");
+'END'
+
+'FUNCTION' SIZE_TEXT(SIZE : 'NUMBER') : 'TEXT';
+'BEGIN'
+  'IF' SIZE < 1000 'THEN' 'ANSWER' TEXT_OF(SIZE) + " B";
+  'IF' SIZE < 1_000_000 'THEN' 'ANSWER' TEXT_OF((SIZE + 500) / 1000) + " kB";
+  'LET' TENTHS := (SIZE + 50_000) / 100_000;
+  'ANSWER' TEXT_OF(TENTHS / 10) + "." + TEXT_OF(TENTHS 'MOD' 10) + " MB";
+'END'
+
+-- The name and version, without the 32 letters.
+'FUNCTION' PLAIN_NAME(STORE_NAME : 'TEXT') : 'TEXT';
+'BEGIN'
+  'ANSWER' SLICE(STORE_NAME, 34, LENGTH(STORE_NAME) - 33);
+'END'
+
+-- ---- Finding a unit by name ----
+
+'PROCEDURE' GET_NAMES(P : PLACES);
+'BEGIN'
+  'LET' NEW := P.ROOT + "/work/names";
+  READING("Names", P.NAMES);
+  DOWNLOAD(P.NAMES, NEW + ".xz");
+  CLEAR(NEW);
+  MUST(["xz", "--decompress", "--quiet", "--", NEW + ".xz"], "Names. Can't be unpressed");
+  MOVE(NEW, P.ROOT + "/names");
+'END'
+
+-- Every store name in the list that WANTED could mean: "hello" finds
+-- hello-2.12.2 but not hello-2.12.2-man or hello-wayland-1; "hello-2.12.2" and
+-- a full store name find exactly that.
+'FUNCTION' MATCHES(P : PLACES, WANTED : 'TEXT') : 'LIST' 'OF' 'TEXT';
+'BEGIN'
+  'LET' FOUND := 'LIST' 'OF' 'TEXT';
+  'IF' IS_STORE_NAME(WANTED) 'THEN' 'ANSWER' [WANTED];
+  'LET' LIST_OF_NAMES := READ_FILE(P.ROOT + "/names");
+  'LET' MARK := "-" + WANTED;
+  'LET' PLACE := FIND(LIST_OF_NAMES, MARK, 1);
+  'WHILE' PLACE > 0 'DO' 'BEGIN'
+    'LET' AFTER := PLACE + LENGTH(MARK);
+    'LET' STOP := FIND(LIST_OF_NAMES, "\n", AFTER);
+    'IF' STOP = 0 'THEN' STOP := LENGTH(LIST_OF_NAMES) + 1;
+    'IF' PLACE > 43 'THEN' 'BEGIN'
+      -- "/nix/store/", then the 32 letters, must come just before.
+      'IF' SLICE(LIST_OF_NAMES, PLACE - 43, 11) = "/nix/store/" 'THEN' 'BEGIN'
+        'LET' NAME := SLICE(LIST_OF_NAMES, PLACE - 32, STOP - PLACE + 32);
+        'LET' REST := SLICE(LIST_OF_NAMES, AFTER, STOP - AFTER);
+        'IF' IS_STORE_NAME(NAME) 'AND' (REST = "" 'OR' IS_VERSION(REST)) 'THEN' 'ADD' NAME 'TO' FOUND;
+      'END'
+    'END'
+    PLACE := FIND(LIST_OF_NAMES, MARK, STOP);
+  'END'
+  'ANSWER' FOUND;
+'END'
+
+-- Is this a dash and a version, with nothing after it like "-man" or "-dev"?
+'FUNCTION' IS_VERSION(REST : 'TEXT') : 'TRUTH';
+'BEGIN'
+  'IF' LENGTH(REST) < 2 'THEN' 'ANSWER' 'FALSE';
+  'IF' BYTE_AT(REST, 1) <> 45 'OR' BYTE_AT(REST, 2) < 48 'OR' BYTE_AT(REST, 2) > 57 'THEN' 'ANSWER' 'FALSE';
+  'LET' PIECES := SPLIT(REST, "-");
+  'FOR' I := 3 'TO' COUNT(PIECES) 'DO' 'BEGIN'
+    -- "2-unstable-2026-01-05" is still a version
+    'LET' PIECE := PIECES[I];
+    'IF' PIECE <> "unstable" 'THEN' 'BEGIN'
+      'IF' PIECE = "" 'THEN' 'ANSWER' 'FALSE';
+      'IF' BYTE_AT(PIECE, 1) < 48 'OR' BYTE_AT(PIECE, 1) > 57 'THEN' 'ANSWER' 'FALSE';
+    'END'
+  'END'
+  'ANSWER' 'TRUE';
+'END'
+
+-- ---- Fetching ----
+
+'FUNCTION' HOLDS(NAMES : 'LIST' 'OF' 'TEXT', WANTED : 'TEXT') : 'TRUTH';
+'BEGIN'
+  'FOR' 'EACH' NAME 'IN' NAMES 'DO' 'IF' NAME = WANTED 'THEN' 'ANSWER' 'TRUE';
+  'ANSWER' 'FALSE';
+'END'
+
+-- FIRST and everything it needs, and everything those need. Each page is
+-- proved before what it says is followed.
+'FUNCTION' EVERYTHING(P : PLACES, FIRST : UNIT) : 'LIST' 'OF' UNIT;
+'BEGIN'
+  'LET' UNITS := [FIRST];
+  'LET' KNOWN := [FIRST.STORE_NAME];
+  'LET' AT := 1;
+  'WHILE' AT <= COUNT(UNITS) 'DO' 'BEGIN'
+    'FOR' 'EACH' NAME 'IN' UNITS[AT].NEEDS 'DO'
+      'IF' 'NOT' HOLDS(KNOWN, NAME) 'THEN' 'BEGIN'
+        'ADD' NAME 'TO' KNOWN;
+        'ADD' LOOK_UP(P, NAME) 'TO' UNITS;
+      'END'
+    AT := AT + 1;
+  'END'
+  'ANSWER' UNITS;
+'END'
+
+-- Choose which of several units with the same name is for this computer. The
+-- list doesn't say, so look inside them.
+'FUNCTION' CHOOSE(P : PLACES, NAMES : 'LIST' 'OF' 'TEXT', WANTED : 'TEXT') : UNIT;
+'BEGIN'
+  'FOR' 'EACH' NAME 'IN' NAMES 'DO'
+    'IF' PLAIN_NAME(NAME) <> PLAIN_NAME(NAMES[1]) 'THEN' 'BEGIN'
+      -- The same one may be listed again for other processors: show it once.
+      'LET' SHOWN := 'LIST' 'OF' 'TEXT';
+      'FOR' 'EACH' OTHER 'IN' NAMES 'DO'
+        'IF' 'NOT' HOLDS(SHOWN, PLAIN_NAME(OTHER)) 'THEN' 'BEGIN'
+          'ADD' PLAIN_NAME(OTHER) 'TO' SHOWN;
+          READING("Found", PLAIN_NAME(OTHER));
+        'END'
+      'REFUSE' WANTED + ". More than one version; ask for one of these";
+    'END'
+  'FOR' 'EACH' NAME 'IN' NAMES 'DO' 'BEGIN'
+    'LET' U := LOOK_UP(P, NAME);
+    'IF' COUNT(NAMES) = 1 'THEN' 'ANSWER' U;
+    'LET' SORT := PROCESSOR(ARCHIVE_OF(P, U));
+    'IF' SORT = 62 'OR' SORT = 0 'THEN' 'ANSWER' U;
+    READING("Passed by", NAME + ", for another processor");
+  'END'
+  'REFUSE' WANTED + ". Nothing for this processor";
+'END'
+
+'PROCEDURE' FETCH(P : PLACES, WANTED : 'TEXT');
+'BEGIN'
+  HEADING("ASSIMILATION");
+  READING("Unit", WANTED);
+  READING("Source", P.CACHE);
+  'IF' 'NOT' IS_STORE_NAME(WANTED) 'AND' 'NOT' EXISTS(P.ROOT + "/names") 'THEN' GET_NAMES(P);
+  'LET' FOUND := MATCHES(P, WANTED);
+  'IF' COUNT(FOUND) = 0 'THEN' 'REFUSE' WANTED + ". Unknown";
+  'LET' FIRST := CHOOSE(P, FOUND, WANTED);
+  READING("Found", PLAIN_NAME(FIRST.STORE_NAME));
+
+  'LET' UNITS := EVERYTHING(P, FIRST);
+  'LET' MISSING := 'LIST' 'OF' UNIT;
+  'LET' WEIGHT := 0;
+  'FOR' 'EACH' U 'IN' UNITS 'DO'
+    'IF' 'NOT' STORED(P, U.STORE_NAME) 'THEN' 'BEGIN'
+      'ADD' U 'TO' MISSING;
+      WEIGHT := WEIGHT + U.DOWNLOAD;
+    'END'
+  READING("Needs", TEXT_OF(COUNT(UNITS) - 1));
+  READING("Signed", "True");
+  READING("Download", SIZE_TEXT(WEIGHT));
+  PRINT("");
+
+  -- The last found is the deepest, so go backwards: by the time a unit is in
+  -- the store, most of what it needs is there already.
+  'LET' DONE := 0;
+  'FOR' I := 1 'TO' COUNT(MISSING) 'DO' 'BEGIN'
+    'LET' U := MISSING[COUNT(MISSING) + 1 - I];
+    'LET' WHOLE := ARCHIVE_OF(P, U);
+    STORE(P, U, WHOLE);
+    DONE := DONE + 1;
+    READING(TEXT_OF(DONE) + " n " + TEXT_OF(COUNT(MISSING)),
+            PLAIN_NAME(U.STORE_NAME) + "  " + SIZE_TEXT(U.SIZE));
+  'END'
+  -- Written last: a unit is only known by name once all of it is here.
+  'LET' NAME := 'IF' IS_STORE_NAME(WANTED) 'THEN' PLAIN_NAME(WANTED) 'ELSE' WANTED;
+  WRITE_FILE(P.ROOT + "/units/" + NAME, FIRST.STORE_NAME + "\n");
+  'IF' DONE > 0 'THEN' PRINT("");
+  READING("Checksum", "True");
+  READING("Stored", P.ROOT + "/nix/store");
+  ANALYSIS("Assimilation complete");
+'END'
+
+-- ---- Running what was fetched ----
+
+-- Units expect to live in /nix/store. bwrap gives the program a private view
+-- of the computer with that folder in place, and with nothing of the user's
+-- own files or the network in it.
+'PROCEDURE' TRY(P : PLACES, NAME : 'TEXT', WORDS : 'LIST' 'OF' 'TEXT');
+'BEGIN'
+  'IF' FIND(NAME, "/", 1) > 0 'OR' 'NOT' EXISTS(P.ROOT + "/units/" + NAME) 'THEN'
+    'REFUSE' NAME + ". Not fetched yet";
+  'LET' STORE_NAME := TRIM(READ_FILE(P.ROOT + "/units/" + NAME));
+  'IF' 'NOT' IS_STORE_NAME(STORE_NAME) 'THEN' 'REFUSE' NAME + ". Its record is damaged";
+  'LET' BIN := "/nix/store/" + STORE_NAME + "/bin/";
+  -- "hello-2.12.2" holds a program called hello.
+  'LET' PROGRAM_NAME := NAME;
+  'WHILE' 'NOT' EXISTS(P.ROOT + BIN + PROGRAM_NAME) 'DO' 'BEGIN'
+    'LET' PIECES := SPLIT(PROGRAM_NAME, "-");
+    'IF' COUNT(PIECES) = 1 'THEN' 'REFUSE' NAME + ". Holds no program of that name";
+    PROGRAM_NAME := SLICE(PROGRAM_NAME, 1, LENGTH(PROGRAM_NAME) - LENGTH(PIECES[COUNT(PIECES)]) - 1);
+  'END'
+  'LET' LINE := ["bwrap", "--unshare-all", "--die-with-parent", "--ro-bind", P.ROOT + "/nix", "/nix",
+               "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--chdir", "/tmp",
+               "--clearenv", "--setenv", "HOME", "/tmp", "--setenv", "TERM", SETTING_OR("TERM", "dumb"),
+               "--", BIN + PROGRAM_NAME];
+  'FOR' 'EACH' WORD_GIVEN 'IN' WORDS 'DO' 'ADD' WORD_GIVEN 'TO' LINE;
+  'LET' CODE := COMMAND(LINE);
+  'IF' CODE <> 0 'THEN' 'REFUSE' NAME + ". Ended with " + TEXT_OF(CODE);
+'END'
+
+-- ---- The commands ----
+
+'PROCEDURE' HELP;
+'BEGIN'
+  PRINT("cybrpk fetch NAME        get a unit and everything it needs from nixpkgs");
+  PRINT("cybrpk try NAME ...      run a fetched unit, handing it the rest");
+  PRINT("cybrpk names             get the newest list of names");
+'END'
+
+'PROGRAM' CYBRPK;
+'BEGIN'
+  'LET' WORDS := ARGUMENTS();
+  'LET' SORT := 'IF' COUNT(WORDS) = 0 'THEN' "" 'ELSE' WORDS[1];
+  'IF' SORT = "fetch" 'AND' COUNT(WORDS) = 2 'THEN' FETCH(FIND_PLACES(), WORDS[2])
+  'ELSE' 'IF' SORT = "try" 'AND' COUNT(WORDS) >= 2 'THEN' 'BEGIN'
+    'LET' REST := 'LIST' 'OF' 'TEXT';
+    'FOR' I := 3 'TO' COUNT(WORDS) 'DO' 'ADD' WORDS[I] 'TO' REST;
+    TRY(FIND_PLACES(), WORDS[2], REST);
+  'END'
+  'ELSE' 'IF' SORT = "names" 'AND' COUNT(WORDS) = 1 'THEN' 'BEGIN'
+    HEADING("NAMES");
+    GET_NAMES(FIND_PLACES());
+    ANALYSIS("Up to date");
+  'END'
+  'ELSE' HELP();
+'END'

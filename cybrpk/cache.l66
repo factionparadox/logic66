@@ -1,0 +1,213 @@
+-- Getting units from a nixpkgs cache, and believing nothing until it is proved.
+--
+-- A unit's store name is 32 letters, a dash, its name and its version, such as
+-- "0c6yc4pjf2q2p8m0ihbwzp1gvzcrd3nw-hello-2.12.2". The cache holds a small page
+-- about each one, signed with the cache's key. The page gives the checksum and
+-- size of the archive, and the store names of everything the unit needs.
+
+'USE' "codes.l66";
+'USE' "archive.l66";
+
+-- Where things are, and whom to believe.
+'RECORD' PLACES;
+  ROOT  : 'TEXT';       -- the folder cybrpk keeps everything in
+  CACHE : 'TEXT';       -- the address of the cache
+  NAMES : 'TEXT';       -- the address of the list of store names
+  KEY   : 'TEXT';       -- the cache's public key: its name, a colon, base 64
+'END'
+
+'RECORD' UNIT;
+  STORE_NAME  : 'TEXT';
+  ADDRESS     : 'TEXT';         -- where the archive is, within the cache
+  COMPRESSION : 'TEXT';
+  CHECKSUM    : 'TEXT';         -- of the unpressed archive, in hexadecimal
+  SIZE        : 'NUMBER';       -- of the unpressed archive, in bytes
+  DOWNLOAD    : 'NUMBER';       -- how much is to be downloaded, in bytes
+  NEEDS       : 'LIST' 'OF' 'TEXT';
+'END'
+
+'FUNCTION' SETTING_OR(NAME : 'TEXT', USUAL : 'TEXT') : 'TEXT';
+'BEGIN'
+  'ATTEMPT' 'ANSWER' SETTING(NAME) 'REFUSED' WHY 'DO' 'ANSWER' USUAL;
+'END'
+
+'FUNCTION' FIND_PLACES : PLACES;
+'BEGIN'
+  'LET' ROOT := SETTING_OR("CYBRPK_ROOT", "");
+  'IF' ROOT = "" 'THEN' ROOT := SETTING("HOME") + "/cybrpk";
+  'IF' 'NOT' STARTS(ROOT, "/") 'THEN' 'REFUSE' "CYBRPK_ROOT. Must begin with /";
+  'LET' P := PLACES(
+    ROOT  := ROOT,
+    CACHE := SETTING_OR("CYBRPK_CACHE", "https://cache.nixos.org"),
+    NAMES := SETTING_OR("CYBRPK_NAMES", "https://channels.nixos.org/nixos-unstable/store-paths.xz"),
+    KEY   := SETTING_OR("CYBRPK_KEY", "cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY="));
+  'FOR' 'EACH' FOLDER 'IN' ["", "/work", "/units", "/nix", "/nix/store"] 'DO'
+    'IF' 'NOT' EXISTS(ROOT + FOLDER) 'THEN' MAKE_FOLDER(ROOT + FOLDER);
+  'ANSWER' P;
+'END'
+
+-- Run another program, and refuse with WHY unless it succeeds.
+'PROCEDURE' MUST(WORDS : 'LIST' 'OF' 'TEXT', WHY : 'TEXT');
+'BEGIN'
+  'IF' COMMAND(WORDS) <> 0 'THEN' 'REFUSE' WHY;
+'END'
+
+-- Remove something cybrpk made, if it is there.
+'PROCEDURE' CLEAR(NAME : 'TEXT');
+'BEGIN'
+  'IF' EXISTS(NAME) 'THEN' MUST(["rm", "-rf", "--", NAME], NAME + ". Can't be removed");
+'END'
+
+'PROCEDURE' DOWNLOAD(ADDRESS : 'TEXT', NAME : 'TEXT');
+'BEGIN'
+  CLEAR(NAME);
+  'LET' WORDS := ["curl", "--fail", "--silent", "--show-error", "--location",
+                "--retry", "3", "--connect-timeout", "30", "--output", NAME];
+  -- An address that begins secure must stay secure if it is sent elsewhere.
+  'IF' STARTS(ADDRESS, "https://") 'THEN' 'BEGIN'
+    'ADD' "--proto" 'TO' WORDS;        'ADD' "=https" 'TO' WORDS;
+    'ADD' "--proto-redir" 'TO' WORDS;  'ADD' "=https" 'TO' WORDS;
+  'END'
+  'ADD' "--" 'TO' WORDS;
+  'ADD' ADDRESS 'TO' WORDS;
+  MUST(WORDS, ADDRESS + ". Not downloaded");
+'END'
+
+-- Is this a proper store name? Nothing else may be used as one, because store
+-- names become the names of folders.
+'FUNCTION' IS_STORE_NAME(NAME : 'TEXT') : 'TRUTH';
+'BEGIN'
+  'IF' LENGTH(NAME) < 34 'OR' LENGTH(NAME) > 244 'THEN' 'ANSWER' 'FALSE';
+  'FOR' I := 1 'TO' LENGTH(NAME) 'DO' 'BEGIN'
+    'LET' B := BYTE_AT(NAME, I);
+    'LET' LETTER := (B >= 97 'AND' B <= 122) 'OR' (B >= 65 'AND' B <= 90) 'OR' (B >= 48 'AND' B <= 57);
+    -- + - . = ? _
+    'IF' 'NOT' (LETTER 'OR' B = 43 'OR' B = 45 'OR' B = 46 'OR' B = 61 'OR' B = 63 'OR' B = 95) 'THEN'
+      'ANSWER' 'FALSE';
+  'END'
+  'ANSWER' IS_NIX32(SLICE(NAME, 1, 32), 32) 'AND' BYTE_AT(NAME, 33) = 45;
+'END'
+
+-- Did the owner of KEY sign MESSAGE? SIGNATURE is written like the key.
+'FUNCTION' SIGNED(P : PLACES, MESSAGE : 'TEXT', SIGNATURE : 'TEXT') : 'TRUTH';
+'BEGIN'
+  'LET' KEY := SPLIT(P.KEY, ":");
+  'LET' SIGN := SPLIT(SIGNATURE, ":");
+  'IF' COUNT(KEY) <> 2 'THEN' 'REFUSE' "Key. Not readable";
+  'IF' COUNT(SIGN) <> 2 'THEN' 'ANSWER' 'FALSE';
+  'IF' SIGN[1] <> KEY[1] 'THEN' 'ANSWER' 'FALSE';       -- someone else's
+  'IF' LENGTH(BYTES_OF_BASE64(KEY[2])) <> 32 'THEN' 'REFUSE' "Key. Not readable";
+  'LET' MARK := BYTES_OF_BASE64(SIGN[2]);
+  'IF' LENGTH(MARK) <> 64 'THEN' 'ANSWER' 'FALSE';
+
+  'LET' WORK := P.ROOT + "/work/";
+  -- These 16 letters say "an Ed25519 public key" to openssl.
+  WRITE_FILE(WORK + "key", "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA" + KEY[2] + "\n-----END PUBLIC KEY-----\n");
+  WRITE_FILE(WORK + "message", MESSAGE);
+  WRITE_FILE(WORK + "signature", MARK);
+  'ANSWER' COMMAND(["openssl", "pkeyutl", "-verify", "-rawin", "-pubin",
+                  "-inkey", WORK + "key", "-in", WORK + "message",
+                  "-sigfile", WORK + "signature", "-out", "/dev/null"]) = 0;
+'END'
+
+-- The value of NAME on a page of "Name: value" lines. Refuses unless it is
+-- there exactly once.
+'FUNCTION' PAGE_ENTRY(LINES : 'LIST' 'OF' 'TEXT', NAME : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' FOUND := 'LIST' 'OF' 'TEXT';
+  'LET' BEGINS := NAME + ":";
+  'FOR' 'EACH' LINE 'IN' LINES 'DO'
+    'IF' STARTS(LINE, BEGINS) 'THEN'
+      'ADD' TRIM(SLICE(LINE, LENGTH(BEGINS) + 1, LENGTH(LINE) - LENGTH(BEGINS))) 'TO' FOUND;
+  'IF' COUNT(FOUND) <> 1 'THEN' 'REFUSE' "Page. " + NAME + " missing or repeated";
+  'ANSWER' FOUND[1];
+'END'
+
+-- Get the page about a unit, prove it, and read it.
+'FUNCTION' LOOK_UP(P : PLACES, STORE_NAME : 'TEXT') : UNIT;
+'BEGIN'
+  'IF' 'NOT' IS_STORE_NAME(STORE_NAME) 'THEN' 'REFUSE' STORE_NAME + ". Not a store name";
+  'LET' PAGE := P.ROOT + "/work/page";
+  DOWNLOAD(P.CACHE + "/" + SLICE(STORE_NAME, 1, 32) + ".narinfo", PAGE);
+  'LET' LINES := SPLIT(READ_FILE(PAGE), "\n");
+
+  'IF' PAGE_ENTRY(LINES, "StorePath") <> "/nix/store/" + STORE_NAME 'THEN'
+    'REFUSE' STORE_NAME + ". The cache sent a different unit";
+  'LET' CHECKSUM := PAGE_ENTRY(LINES, "NarHash");
+  'LET' SIZE := PAGE_ENTRY(LINES, "NarSize");
+  'IF' 'NOT' STARTS(CHECKSUM, "sha256:") 'THEN' 'REFUSE' STORE_NAME + ". Unknown sort of checksum";
+
+  'LET' NEEDS := 'LIST' 'OF' 'TEXT';
+  'LET' LISTED := "";
+  'FOR' 'EACH' NAME 'IN' SPLIT(PAGE_ENTRY(LINES, "References"), " ") 'DO'
+    'IF' NAME <> "" 'THEN' 'BEGIN'
+      'IF' 'NOT' IS_STORE_NAME(NAME) 'THEN' 'REFUSE' STORE_NAME + ". Needs something unreadable";
+      LISTED := LISTED + ('IF' LISTED = "" 'THEN' "" 'ELSE' ",") + "/nix/store/" + NAME;
+      'IF' NAME <> STORE_NAME 'THEN' 'ADD' NAME 'TO' NEEDS;     -- many name themselves
+    'END'
+
+  -- What the cache signs: everything on the page that matters.
+  'LET' MESSAGE := "1;/nix/store/" + STORE_NAME + ";" + CHECKSUM + ";" + SIZE + ";" + LISTED;
+  'LET' PROVED := 'FALSE';
+  'FOR' 'EACH' LINE 'IN' LINES 'DO'
+    'IF' 'NOT' PROVED 'AND' STARTS(LINE, "Sig:") 'THEN'
+      'ATTEMPT' PROVED := SIGNED(P, MESSAGE, TRIM(SLICE(LINE, 5, LENGTH(LINE) - 4)))
+      'REFUSED' WHY 'DO' 'IF' WHY <> "Code. Not readable" 'THEN' 'REFUSE' WHY;
+  'IF' 'NOT' PROVED 'THEN' 'REFUSE' STORE_NAME + ". Signature. False";
+
+  -- The address and the way it is pressed are not signed. That does no harm:
+  -- whatever arrives must still match the signed checksum.
+  'LET' ADDRESS := PAGE_ENTRY(LINES, "URL");
+  'IF' STARTS(ADDRESS, "/") 'OR' FIND(ADDRESS, "..", 1) > 0 'OR' FIND(ADDRESS, ":", 1) > 0 'THEN'
+    'REFUSE' STORE_NAME + ". Unsafe address";
+  'LET' WEIGHT := NUMBER_OF(SIZE);
+  'ATTEMPT' WEIGHT := NUMBER_OF(PAGE_ENTRY(LINES, "FileSize")) 'REFUSED' WHY 'DO' WEIGHT := WEIGHT;
+  'ANSWER' UNIT(STORE_NAME := STORE_NAME, ADDRESS := ADDRESS,
+              COMPRESSION := PAGE_ENTRY(LINES, "Compression"),
+              CHECKSUM := HEX_OF_NIX32(SLICE(CHECKSUM, 8, LENGTH(CHECKSUM) - 7)),
+              SIZE := NUMBER_OF(SIZE), DOWNLOAD := WEIGHT, NEEDS := NEEDS);
+'END'
+
+-- Download a unit's archive, unpress it, and prove it.
+'FUNCTION' ARCHIVE_OF(P : PLACES, U : UNIT) : 'BYTES';
+'BEGIN'
+  'LET' PRESSED := P.ROOT + "/work/pressed";
+  'LET' ARCHIVE := P.ROOT + "/work/archive";
+  DOWNLOAD(P.CACHE + "/" + U.ADDRESS, PRESSED);
+  CLEAR(ARCHIVE);
+  'LET' FAILED := U.STORE_NAME + ". Can't be unpressed";
+  'IF' U.COMPRESSION = "xz" 'THEN' 'BEGIN'
+    CLEAR(ARCHIVE + ".xz");
+    MOVE(PRESSED, ARCHIVE + ".xz");
+    MUST(["xz", "--decompress", "--quiet", "--", ARCHIVE + ".xz"], FAILED);
+  'END'
+  'ELSE' 'IF' U.COMPRESSION = "zstd" 'THEN'
+    MUST(["zstd", "--decompress", "--quiet", "--rm", "-o", ARCHIVE, "--", PRESSED], FAILED)
+  'ELSE' 'IF' U.COMPRESSION = "none" 'THEN' MOVE(PRESSED, ARCHIVE)
+  'ELSE' 'REFUSE' U.STORE_NAME + ". Pressed with " + U.COMPRESSION + ", which cybrpk can't undo";
+
+  WRITE_FILE(P.ROOT + "/work/checksum", U.CHECKSUM + "  " + ARCHIVE + "\n");
+  'IF' COMMAND(["sha256sum", "--check", "--status", P.ROOT + "/work/checksum"]) <> 0 'THEN' 'BEGIN'
+    CLEAR(ARCHIVE);
+    'REFUSE' U.STORE_NAME + ". Checksum. False";
+  'END'
+  'LET' WHOLE := READ_BYTES(ARCHIVE);
+  CLEAR(ARCHIVE);
+  'IF' LENGTH(WHOLE) <> U.SIZE 'THEN' 'REFUSE' U.STORE_NAME + ". Size. False";
+  'ANSWER' WHOLE;
+'END'
+
+-- Put a proved archive in the store. It is unpacked to one side and moved in
+-- when it is complete, so the store never holds half a unit.
+'PROCEDURE' STORE(P : PLACES, U : UNIT, WHOLE : 'BYTES');
+'BEGIN'
+  'LET' ASIDE := P.ROOT + "/work/unit";
+  CLEAR(ASIDE);
+  UNPACK(WHOLE, ASIDE);
+  MOVE(ASIDE, P.ROOT + "/nix/store/" + U.STORE_NAME);
+'END'
+
+'FUNCTION' STORED(P : PLACES, STORE_NAME : 'TEXT') : 'TRUTH';
+'BEGIN'
+  'ANSWER' EXISTS(P.ROOT + "/nix/store/" + STORE_NAME);
+'END'

@@ -65,9 +65,9 @@
 'END'
 
 -- Is this byte a space, a tab or the end of a line?
-'FUNCTION' BLANK(BYTE : 'NUMBER') : 'TRUTH';
+'FUNCTION' BLANK(B : 'NUMBER') : 'TRUTH';
 'BEGIN'
-  'ANSWER' BYTE = 32 'OR' BYTE = 9 'OR' BYTE = 10 'OR' BYTE = 13;
+  'ANSWER' B = 32 'OR' B = 9 'OR' B = 10 'OR' B = 13;
 'END'
 
 -- Take the blanks off both ends.
