@@ -38,7 +38,8 @@
 /* ------------------------------------------------------------------------ */
 
 typedef struct Token Token;
-typedef struct {
+typedef struct Source Source;
+struct Source {
     char *name;                 /* the file, as the user typed it            */
     char *text;                 /* its whole contents, with a 0 after them   */
     size_t len;
@@ -47,7 +48,9 @@ typedef struct {
     int number;                 /* its place in all[]                        */
     dev_t dev;                  /* which file it really is, so that 'USE'    */
     ino_t ino;                  /* brings each one in only once              */
-} Source;
+    struct Source **uses;       /* the files it uses                         */
+    int nuses, ordered;
+};
 
 static Source **all;            /* every file of the program                 */
 static int nsource;
@@ -134,9 +137,10 @@ static const struct { const char *word; int stage, soft; } keywords[] = {
     {"BYTES",1,0},
     {"EXTERNAL",0,0},{"AS",0,0},
     {"FACT",2,0},{"RULE",2,0},{"WHEN",2,0},{"CHANGED",2,0},
-    {"PACKAGE",3,0},{"SYSTEM",3,0},{"ASSIMILATE",3,0},
+    {"SYSTEM",1,0},{"CONTAINS",1,1},
+    {"PACKAGE",3,0},{"ASSIMILATE",3,0},
     {"VERSION",3,1},{"SOURCE",3,1},{"CHECKSUM",3,1},{"NEEDS",3,1},
-    {"BUILD",3,1},{"FROM",3,1},{"CONTAINS",3,1},{"SERVICE",3,1},{"RUN",3,1},
+    {"BUILD",3,1},{"FROM",3,1},{"SERVICE",3,1},{"RUN",3,1},
 };
 #define NKEY ((int)(sizeof keywords / sizeof *keywords))
 
@@ -149,7 +153,7 @@ static int find_keyword(const char *w)
 }
 
 /* Load a file into `src`. Refuse anything that is not plain UTF-8 text.
-   Gives 0 if this file is already part of the program. */
+   Gives 0, and sets `src` all the same, if it is already part of the program. */
 static int read_source(char *path)
 {
     FILE *f = fopen(path, "rb");
@@ -163,6 +167,7 @@ static int read_source(char *path)
     for (int i = 0; i < nsource; i++)
         if (all[i]->dev == st.st_dev && all[i]->ino == st.st_ino) {
             fclose(f);
+            src = all[i];
             return 0;
         }
     if (nsource == 2000)
@@ -356,6 +361,7 @@ enum {
     N_FIELD, N_PLACE, N_LIST, N_EMPTY, N_MAKE,
     N_BLOCK, N_LET, N_SET, N_ADD, N_DO, N_IF,           /* statements  */
     N_WHILE, N_FOR, N_EACH, N_ANSWER, N_REFUSE, N_ATTEMPT,
+    N_CONTAINS, N_UNIT,
 };
 
 typedef struct Node Node;
@@ -375,6 +381,7 @@ typedef struct {                /* a program, procedure or function          */
     char *name;
     Source *src;
     int line, is_program, is_function;
+    int is_system;              /* a program that gives a description        */
     char **arg;
     Written *arg_of, answer_of;
     int *arg_kind, nargs;
@@ -395,6 +402,16 @@ typedef struct {
 
 static Record **record;
 static int nrecord;
+
+typedef struct {                /* a 'LET' outside everything else           */
+    char *name;
+    Source *src;
+    Node *value;
+    int line, kind;             /* the kind is known once it has been made   */
+} Shared;
+
+static Shared *shared;
+static int nshared;
 static Routine *routine;
 static int nroutine;
 
@@ -418,7 +435,12 @@ static void add_to(Node *n, Node *child)
 /* The parser                                                               */
 /* ------------------------------------------------------------------------ */
 
-static char **used;             /* files asked for by 'USE', still to read   */
+typedef struct {
+    char *path;
+    Source *by;                 /* the file that asked                       */
+} Use;
+
+static Use *used;               /* files asked for by 'USE', still to read   */
 static int nused;
 static int depth;               /* how far nested, so it can't run away      */
 
@@ -705,6 +727,44 @@ static Node *parse_value(void)
 
 static Node *parse_block(void);
 
+/* 'CONTAINS' unit, unit, ...: a bare name is a unit, unless it is the name of
+   a value, which is only known later. Anything else is worked out. */
+static Node *parse_contains(void)
+{
+    Node *n = node(N_CONTAINS, src->tok[at++].line);
+    do {
+        Token *t = &now, *next = &src->tok[at + 1];
+        if (t->kind == T_NAME && next->kind == T_SIGN && (!strcmp(next->s, ",") || !strcmp(next->s, ";"))) {
+            Node *u = node(N_UNIT, t->line);
+            u->s = t->s;
+            at++;
+            add_to(n, u);
+        } else {
+            add_to(n, parse_value());
+        }
+    } while (take_sign(","));
+    return n;
+}
+
+/* Is this CONTAINS, typed without its quotes? It is an ordinary name too, so
+   look at what follows. If so, note that it is a keyword, for tidy. */
+static int soft_contains(void)
+{
+    Token *next = &src->tok[at + 1];
+    if (now.kind != T_NAME || strcmp(now.s, "CONTAINS"))
+        return 0;
+    if (next->kind == T_SIGN && strcmp(next->s, "["))
+        return 0;
+    if (next->kind == T_SIGN)           /* CONTAINS[1] := ... or a list */
+        for (int i = at + 1; src->tok[i].kind != T_END; i++)
+            if (src->tok[i].kind == T_SIGN) {
+                if (!strcmp(src->tok[i].s, ":=")) return 0;
+                if (!strcmp(src->tok[i].s, ";")) break;
+            }
+    now.kind = T_KEY;
+    return 1;
+}
+
 /*
  * One statement, without its semicolon. *semi is set if one must follow:
  * a statement that ends in a 'BEGIN' ... 'END' block doesn't need one.
@@ -719,6 +779,8 @@ static Node *parse_statement(int *semi)
     if (is_key("BEGIN")) {
         n = parse_block();
         *semi = 0;
+    } else if (soft_contains() || is_key("CONTAINS")) {
+        n = parse_contains();
     } else if (take_key("LET")) {
         n = node(N_LET, t->line);
         n->s = expect_name("a name");
@@ -805,15 +867,15 @@ static Node *parse_statement(int *semi)
     return n;
 }
 
-static Node *parse_block(void)
+/* Statements up to 'END'. The word that opened them has been read. */
+static Node *parse_body(int opened, const char *opener)
 {
-    Node *n = node(N_BLOCK, now.line);
-    int semi, opened = now.line;
+    Node *n = node(N_BLOCK, opened);
+    int semi;
 
-    expect_key("BEGIN");
     while (!take_key("END")) {
         if (now.kind == T_END)
-            reject(opened, "This 'BEGIN' has no 'END'");
+            reject(opened, "This '%s' has no 'END'", opener);
         Node *s = parse_statement(&semi);
         add_to(n, s);
         if (semi)
@@ -822,6 +884,13 @@ static Node *parse_block(void)
             take_sign(";");
     }
     return n;
+}
+
+static Node *parse_block(void)
+{
+    int opened = now.line;
+    expect_key("BEGIN");
+    return parse_body(opened, "BEGIN");
 }
 
 static Routine *find_routine(const char *name)
@@ -840,6 +909,10 @@ static Record *find_record(const char *name)
     return NULL;
 }
 
+/* In the table below: */
+#define K_WORDS (-2)            /* a list of text  */
+#define K_LUMPS (-3)            /* a list of bytes */
+
 /* Procedures and functions that are part of the language. Each is a helper
    in runtime.s. PRINT's kinds are checked by hand, to give better advice, and
    TEXT_OF and COUNT take more than one kind, so gen_builtin deals with those. */
@@ -849,34 +922,49 @@ static const struct {
     int answers;                /* the kind it gives                         */
     const char *helper;
 } builtin[] = {
-    {"PRINT",      1, {K_TEXT},                       K_NONE,   "rt_print"},
-    {"TEXT_OF",    1, {K_NONE},                       K_TEXT,   NULL},
-    {"COUNT",      1, {K_NONE},                       K_NUMBER, NULL},
-    {"LENGTH",     1, {K_EITHER},                     K_NUMBER, NULL},
-    {"SLICE",      3, {K_EITHER, K_NUMBER, K_NUMBER}, K_EITHER, "rt_slice"},
-    {"BYTE_AT",    2, {K_EITHER, K_NUMBER},           K_NUMBER, "rt_byte_at"},
-    {"CHARACTER",  1, {K_NUMBER},                     K_TEXT,   "rt_character"},
-    {"BYTE",       1, {K_NUMBER},                     K_BYTES,  "rt_byte"},
-    {"BYTES_OF",   1, {K_TEXT},                       K_BYTES,  "rt_text_bytes"},
-    {"READ_FILE",  1, {K_EITHER},                     K_TEXT,   "rt_read_file"},
-    {"READ_BYTES", 1, {K_EITHER},                     K_BYTES,  "rt_read_bytes"},
-    {"WRITE_FILE", 2, {K_EITHER, K_EITHER},           K_NONE,   "rt_write_file"},
-    {"MAKE_FOLDER",   1, {K_EITHER},                  K_NONE,   "rt_make_folder"},
-    {"MAKE_LINK",     2, {K_EITHER, K_EITHER},        K_NONE,   "rt_make_link"},
-    {"MAKE_RUNNABLE", 1, {K_EITHER},                  K_NONE,   "rt_make_runnable"},
-    {"MOVE",       2, {K_EITHER, K_EITHER},           K_NONE,   "rt_move"},
-    {"EXISTS",     1, {K_EITHER},                     K_TRUTH,  "rt_exists"},
-    {"SETTING",    1, {K_TEXT},                       K_TEXT,   "rt_setting"},
+    {"PRINT",         1, {K_TEXT},                       K_NONE,   "rt_print"},
+    {"SAY",           1, {K_TEXT},                       K_NONE,   "rt_say"},
+    {"KEY",           0, {0},                            K_NUMBER, "rt_key"},
+    {"STOP",          1, {K_NUMBER},                     K_NONE,   "rt_stop"},
+    {"TEXT_OF",       1, {K_NONE},                       K_TEXT,   NULL},
+    {"COUNT",         1, {K_NONE},                       K_NUMBER, NULL},
+    {"LENGTH",        1, {K_EITHER},                     K_NUMBER, NULL},
+    {"SLICE",         3, {K_EITHER, K_NUMBER, K_NUMBER}, K_EITHER, "rt_slice"},
+    {"BYTE_AT",       2, {K_EITHER, K_NUMBER},           K_NUMBER, "rt_byte_at"},
+    {"CHARACTER",     1, {K_NUMBER},                     K_TEXT,   "rt_character"},
+    {"BYTE",          1, {K_NUMBER},                     K_BYTES,  "rt_byte"},
+    {"BYTES_OF",      1, {K_TEXT},                       K_BYTES,  "rt_text_bytes"},
+    {"READ_FILE",     1, {K_EITHER},                     K_TEXT,   "rt_read_file"},
+    {"READ_BYTES",    1, {K_EITHER},                     K_BYTES,  "rt_read_bytes"},
+    {"WRITE_FILE",    2, {K_EITHER, K_EITHER},           K_NONE,   "rt_write_file"},
+    {"MAKE_FOLDER",   1, {K_EITHER},                     K_NONE,   "rt_make_folder"},
+    {"MAKE_LINK",     2, {K_EITHER, K_EITHER},           K_NONE,   "rt_make_link"},
+    {"MAKE_RUNNABLE", 1, {K_EITHER},                     K_NONE,   "rt_make_runnable"},
+    {"MOVE",          2, {K_EITHER, K_EITHER},           K_NONE,   "rt_move"},
+    {"EXISTS",        1, {K_EITHER},                     K_TRUTH,  "rt_exists"},
+    {"NAMES_IN",      1, {K_EITHER},                     K_LUMPS,  "rt_names_in"},
+    {"SETTING",       1, {K_TEXT},                       K_TEXT,   "rt_setting"},
+    {"PROGRAM_PLACE", 0, {0},                            K_TEXT,   "rt_program_place"},
+    {"ARGUMENTS",     0, {0},                            K_WORDS,  "rt_arguments"},
+    {"COMMAND",       1, {K_WORDS},                      K_NUMBER, "rt_command"},
+    {"OUTPUT_OF",     1, {K_WORDS},                      K_TEXT,   "rt_output_of"},
 };
 #define NBUILTIN ((int)(sizeof builtin / sizeof *builtin))
 
-/* ARGUMENTS and COMMAND use lists of text, which have no fixed number. */
 static int is_builtin(const char *name)
 {
     for (int i = 0; i < NBUILTIN; i++)
         if (!strcmp(builtin[i].name, name))
             return 1;
-    return !strcmp(name, "ARGUMENTS") || !strcmp(name, "COMMAND");
+    return 0;
+}
+
+static Shared *find_shared(const char *name)
+{
+    for (int i = 0; i < nshared; i++)
+        if (!strcmp(shared[i].name, name))
+            return &shared[i];
+    return NULL;
 }
 
 /* A new name for the whole program may be used only once. */
@@ -949,8 +1037,27 @@ static void parse_use(void)
     used = realloc(used, (nused + 1) * sizeof *used);
     if (!used)
         trouble("out of memory");
-    used[nused++] = path;
+    used[nused++] = (Use){path, src};
     expect_sign(";");
+}
+
+/* 'LET' NAME := value; outside everything else. The whole program can use the
+   name, and nothing can change it. */
+static void parse_shared(void)
+{
+    Shared x = {0};
+    x.src = src;
+    x.line = src->tok[at++].line;
+    x.name = expect_name("a name");
+    if (find_shared(x.name))
+        reject(x.line, "%s is already defined", x.name);
+    expect_sign(":=");
+    x.value = parse_value();
+    expect_sign(";");
+    shared = realloc(shared, (nshared + 1) * sizeof *shared);
+    if (!shared)
+        trouble("out of memory");
+    shared[nshared++] = x;
 }
 
 /* One file: records, programs, procedures and functions, in any order. */
@@ -964,18 +1071,20 @@ static void parse_file(void)
         check_built();
         if (is_key("USE")) { parse_use(); continue; }
         if (is_key("RECORD")) { parse_record(); continue; }
+        if (is_key("LET")) { parse_shared(); continue; }
         r.is_function = is_key("FUNCTION");
-        r.is_program = is_key("PROGRAM");
+        r.is_system = is_key("SYSTEM");
+        r.is_program = is_key("PROGRAM") || r.is_system;
         if (!r.is_function && !r.is_program && !is_key("PROCEDURE"))
-            reject(now.line, "Expected 'PROGRAM', 'PROCEDURE', 'FUNCTION', 'RECORD' or 'USE' "
+            reject(now.line, "Expected 'PROGRAM', 'SYSTEM', 'PROCEDURE', 'FUNCTION', 'RECORD', 'LET' or 'USE' "
                    "but found %s", say(&now));
         at++;
         r.name = define_name();
         if (r.is_program && src->number)
-            reject(r.line, "A file brought in by 'USE' can't hold a 'PROGRAM'");
+            reject(r.line, "A file brought in by 'USE' can't hold a 'PROGRAM' or a 'SYSTEM'");
         for (int i = 0; r.is_program && i < nroutine; i++)
             if (routine[i].is_program)
-                reject(r.line, "A file can hold only one 'PROGRAM'");
+                reject(r.line, "A file can hold only one 'PROGRAM' or 'SYSTEM'");
 
         if (!r.is_program && take_sign("(")) {
             do
@@ -988,7 +1097,7 @@ static void parse_file(void)
             r.answer_of = parse_kind();
         }
         expect_sign(";");
-        r.body = parse_block();
+        r.body = r.is_system ? parse_body(r.line, "SYSTEM") : parse_block();
         take_sign(";");
 
         routine = realloc(routine, (nroutine + 1) * sizeof *routine);
@@ -1004,11 +1113,18 @@ static void parse_everything(char *path)
     read_source(path);
     lex();
     parse_file();
-    for (int i = 0; i < nused; i++)
-        if (read_source(used[i])) {
+    for (int i = 0; i < nused; i++) {
+        Source *by = used[i].by;
+        int fresh = read_source(used[i].path);
+        by->uses = realloc(by->uses, (by->nuses + 1) * sizeof *by->uses);
+        if (!by->uses)
+            trouble("out of memory");
+        by->uses[by->nuses++] = src;
+        if (fresh) {
             lex();
             parse_file();
         }
+    }
 }
 
 /* ------------------------------------------------------------------------ */
@@ -1244,10 +1360,12 @@ static Local *find_local(const char *name)
 
 /* Bring in a new name. Hiding another value's name is not allowed. Sharing one
    with a procedure or record is fine: only those are followed by brackets, and
-   otherwise a new procedure could break a library that never mentions it. */
+   otherwise a new procedure could break a library that never mentions it. For
+   the same reason, a shared name from another file gives way. */
 static int new_local(char *name, int k, int fixed, int line)
 {
-    if (find_local(name))
+    Shared *x = find_shared(name);
+    if (find_local(name) || (x && x->src == src))
         reject(line, "%s is already defined", name);
     if (nlocal == caplocal) {
         caplocal = caplocal ? caplocal * 2 : 32;
@@ -1390,6 +1508,7 @@ typedef struct {
     int number[512];            /* where each [number] is kept               */
     int n, root, kind;          /* the first value's place and kind          */
     int root_kept;              /* it was an answer, kept only for this      */
+    Shared *shared;             /* or the root is one of these               */
 } Path;
 
 static Path *start_path(Node *n, int change)
@@ -1403,6 +1522,16 @@ static Path *start_path(Node *n, int change)
 
     if (n->what == N_NAME) {
         Local *v = find_local(n->s);
+        Shared *x = v ? NULL : find_shared(n->s);
+        if (x) {
+            if (change)
+                reject(n->line, "%s can't be changed here", n->s);
+            if (!x->kind)
+                reject(n->line, "%s is used before it is made", n->s);
+            p->shared = x;
+            p->kind = x->kind;
+            goto steps;
+        }
         if (!v)
             reject(n->line, find_routine(n->s) || is_builtin(n->s) || find_record(n->s)
                    ? "%s needs brackets after it to be used"
@@ -1418,6 +1547,7 @@ static Path *start_path(Node *n, int change)
         p->root_kept = 1;
     }
 
+steps:
     /* Check each step, working out the numbers on the way. */
     for (int i = 0; i < p->n; i++) {
         Node *s = p->step[i];
@@ -1445,7 +1575,16 @@ static Path *start_path(Node *n, int change)
 
 static void finish_path(Path *p, int change)
 {
-    emit("\tleaq %d(%%rbp), %%rax\n", offset(p->root));
+    if (p->shared) {
+        /* A function may run, while the shared values are being made, before
+           the one it wants is ready. */
+        emit("\tcmpq $0, S_%s+8(%%rip)\n\tjne 1f\n", p->shared->name);
+        note(p->shared->line);
+        emit("\tleaq rt_early(%%rip), %%rax\n\tjmp rt_refuse\n1:\tleaq S_%s(%%rip), %%rax\n",
+             p->shared->name);
+    } else {
+        emit("\tleaq %d(%%rbp), %%rax\n", offset(p->root));
+    }
     for (int i = 0; i < p->n; i++) {
         Node *s = p->step[i];
         if (change || s->what == N_PLACE)
@@ -1470,29 +1609,20 @@ static int gen_builtin(Node *n, int b)
     const char *helper;
     int arg[3] = {0};
 
-    if (b >= 0) {
-        nargs = builtin[b].nargs;
-        answers = builtin[b].answers;
-        helper = builtin[b].helper;
-        memcpy(arg, builtin[b].arg, sizeof arg);
-    } else if (!strcmp(name, "ARGUMENTS")) {
-        nargs = 0;
-        answers = list_of(K_TEXT);
-        helper = "rt_arguments";
-    } else {
-        nargs = 1;
-        arg[0] = list_of(K_TEXT);
-        answers = K_NUMBER;
-        helper = "rt_command";
-    }
+    nargs = builtin[b].nargs;
+    answers = builtin[b].answers;
+    helper = builtin[b].helper;
+    memcpy(arg, builtin[b].arg, sizeof arg);
+    if (answers == K_WORDS || answers == K_LUMPS)
+        answers = list_of(answers == K_WORDS ? K_TEXT : K_BYTES);
     if (n->n != nargs)
         reject(n->line, "%s takes %d value%s, but %d %s given", name, nargs,
                nargs == 1 ? "" : "s", n->n, n->n == 1 ? "was" : "were");
 
     for (int i = 0; i < nargs; i++) {
         k = gen_value(n->list[i]);
-        if (!strcmp(name, "PRINT") && (k == K_NUMBER || k == K_TRUTH))
-            reject(n->line, "PRINT needs text; use TEXT_OF to turn %s into text", kind[k].say);
+        if ((!strcmp(name, "PRINT") || !strcmp(name, "SAY")) && (k == K_NUMBER || k == K_TRUTH))
+            reject(n->line, "%s needs text; use TEXT_OF to turn %s into text", name, kind[k].say);
         if (!strcmp(name, "TEXT_OF") && k != K_NUMBER && k != K_TRUTH && k != K_BYTES)
             reject(n->line, "TEXT_OF takes a number, a truth or bytes, but this is %s", kind[k].say);
         if (!strcmp(name, "COUNT") && !kind[k].list_of)
@@ -1506,7 +1636,7 @@ static int gen_builtin(Node *n, int b)
                     helper = "rt_slice_bytes";
             }
         } else if (arg[i]) {
-            want(n->list[i]->line, k, arg[i], name);
+            want(n->list[i]->line, k, arg[i] == K_WORDS ? list_of(K_TEXT) : arg[i], name);
         }
         p[i] = keep(k);
     }
@@ -1536,8 +1666,6 @@ static int gen_call(Node *n)
     for (int i = 0; i < NBUILTIN; i++)
         if (!strcmp(builtin[i].name, n->s))
             return gen_builtin(n, i);
-    if (is_builtin(n->s))
-        return gen_builtin(n, -1);
 
     Routine *r = find_routine(n->s);
     if (!r && find_record(n->s))
@@ -1710,6 +1838,44 @@ static int gen_value(Node *n)
     return 0;
 }
 
+/* The first 'CONTAINS', to be blamed if this turns out not to be a system. */
+static Source *contains_src;
+static int contains_line;
+
+/* FIREFOX_BIN is the unit firefox-bin. */
+static char *unit_name(const char *s)
+{
+    char *u = need(strlen(s) + 1);
+    for (int i = 0; s[i]; i++)
+        u[i] = s[i] == '_' ? '-' : tolower((unsigned char)s[i]);
+    return u;
+}
+
+static void gen_contains(Node *n)
+{
+    if (!contains_src) {
+        contains_src = src;
+        contains_line = n->line;
+    }
+    for (int i = 0; i < n->n; i++) {
+        Node *u = n->list[i];
+        if (u->what == N_UNIT) {
+            u->what = find_local(u->s) || find_shared(u->s) ? N_NAME : N_TEXT;
+            if (u->what == N_TEXT) {
+                u->s = unit_name(u->s);
+                u->len = strlen(u->s);
+            }
+        }
+        int k = gen_value(u);
+        if (k != K_TEXT && kind[k].list_of != K_TEXT)
+            reject(u->line, "'CONTAINS' takes text or a list of text, but this is %s", kind[k].say);
+        int p = keep(k);
+        note(u->line);
+        emit("\tcall %s\n", k == K_TEXT ? "rt_contains" : "rt_contains_list");
+        let_go(p);
+    }
+}
+
 /* Write a statement. Gives 1 if nothing after it can be reached. */
 static int gen_statement(Node *n)
 {
@@ -1758,6 +1924,10 @@ static int gen_statement(Node *n)
         note(n->line);
         emit("\tleaq %d(%%rbp), %%rcx\n\tcall rt_add\n", offset(p));
         take_back(p, "%rax");           /* the list holds it now */
+        return 0;
+
+    case N_CONTAINS:
+        gen_contains(n);
         return 0;
 
     case N_DO:
@@ -1895,6 +2065,73 @@ static int gen_statement(Node *n)
     return 0;
 }
 
+/* The start of a routine. The frame's size is only known at the end, so it goes
+   in as a name. Every place starts at 0, and the list of held places goes on
+   top. */
+static void open_frame(const char *name)
+{
+    emit("\nu_%s:\n\tpushq %%rbp\n\tmovq %%rsp, %%rbp\n\tsubq $frame_%s, %%rsp\n"
+         "\tmovq %%rsp, %%rdi\n\tmovl $frame_%s / 8, %%ecx\n\txorl %%eax, %%eax\n\trep stosq\n"
+         "\tleaq P_%s(%%rip), %%rax\n\tmovq %%rax, -8(%%rbp)\n", name, name, name, name);
+}
+
+static void close_frame(const char *name)
+{
+    emit("\t.set frame_%s, %d\n\t.section .rodata\n\t.balign 4\nP_%s:\n",
+         name, 8 * (nplace + 1), name);
+    for (int i = 0; i < nplace; i++)
+        if (place_held[i])
+            emit("\t.long %d\n", offset(i));
+    emit("\t.long 0\n\t.text\n");
+}
+
+/* The order to make the shared values in: a file's come after those of the
+   files it uses, and otherwise as they are written. */
+static void order_files(Source *s, Source **order, int *n)
+{
+    if (s->ordered)
+        return;
+    s->ordered = 1;
+    for (int i = 0; i < s->nuses; i++)
+        order_files(s->uses[i], order, n);
+    order[(*n)++] = s;
+}
+
+/* Work out every shared value. This comes first, so that their kinds are known
+   to everything else. Each has 16 bytes: the value, and whether it is ready. */
+static void gen_shared(void)
+{
+    static Routine making = {.name = "making"};
+    Source **order = need(nsource * sizeof *order);
+    int n = 0;
+
+    /* If one is worked out by a function that uses another, only running it
+       can tell whether that one is ready. */
+    order_files(all[0], order, &n);
+    here = &making;
+    making.src = src = all[0];
+    nlocal = nplace = nspare = nguard = 0;
+    open_frame("making");
+    for (int f = 0; f < n; f++)
+        for (int i = 0; i < nshared; i++) {
+            Shared *x = &shared[i];
+            if (x->src != order[f])
+                continue;
+            src = x->src;
+            making.src = src;
+            making.line = x->line;
+            int k = gen_value(x->value);
+            x->kind = k;
+            emit("\tmovq %%rax, S_%s(%%rip)\n\tmovq $1, S_%s+8(%%rip)\n", x->name, x->name);
+        }
+    emit("\tcall rt_leave\n\tleave\n\tret\n");
+    close_frame("making");
+    emit("\t.bss\n\t.balign 8\n");
+    for (int i = 0; i < nshared; i++)
+        emit("S_%s:\t.skip 16\n", shared[i].name);
+    emit("\t.text\n");
+}
+
 /* A program, procedure or function. */
 static void gen_routine(Routine *r)
 {
@@ -1902,12 +2139,7 @@ static void gen_routine(Routine *r)
     src = r->src;
     nlocal = nplace = nspare = nguard = 0;
 
-    /* The frame's size is only known at the end, so it goes in as a name.
-       Every place starts at 0, and the list of held places goes on top. */
-    emit("\nu_%s:\n\tpushq %%rbp\n\tmovq %%rsp, %%rbp\n\tsubq $frame_%s, %%rsp\n"
-         "\tmovq %%rsp, %%rdi\n\tmovl $frame_%s / 8, %%ecx\n\txorl %%eax, %%eax\n\trep stosq\n"
-         "\tleaq P_%s(%%rip), %%rax\n\tmovq %%rax, -8(%%rbp)\n",
-         r->name, r->name, r->name, r->name);
+    open_frame(r->name);
     for (int i = 0; i < r->nargs; i++) {        /* take in the values given */
         int p = new_local(r->arg[i], r->arg_kind[i], 0, r->line);
         emit("\tmovq %d(%%rbp), %%rax\n\tmovq %%rax, %d(%%rbp)\n",
@@ -1916,18 +2148,18 @@ static void gen_routine(Routine *r)
     emit("\tcmpq rt_floor(%%rip), %%rsp\n");
     refuse_unless("ja", "rt_deep", r->line);
 
+    if (r->is_program) {
+        if (r->is_system)
+            emit("\tmovq $2, rt_print_to(%%rip)\n");
+        emit("\tcall u_making\n");
+    }
     int ended = gen_statement(r->body);
     if (r->answers && !ended)
         reject(r->line, "%s can reach its end without an 'ANSWER'", r->name);
     if (!ended)
         emit("\tcall rt_leave\n\tleave\n\tret\n");
 
-    emit("\t.set frame_%s, %d\n\t.section .rodata\n\t.balign 4\nP_%s:\n",
-         r->name, 8 * (nplace + 1), r->name);
-    for (int i = 0; i < nplace; i++)
-        if (place_held[i])
-            emit("\t.long %d\n", offset(i));
-    emit("\t.long 0\n\t.text\n");
+    close_frame(r->name);
 }
 
 /* Turn the whole tree into assembly, finding any mistakes on the way. */
@@ -1937,15 +2169,20 @@ static void gen_file(void)
 
     find_kinds();
     emit("# Made by l66, stage 1.\n\t.text\n");
+    gen_shared();
     for (int i = 0; i < nroutine; i++) {
         gen_routine(&routine[i]);
         if (routine[i].is_program) {
             emit("\t.set rt_main, u_%s\n", routine[i].name);
-            program = 1;
+            program = 1 + routine[i].is_system;
         }
     }
     if (!program)
         return;                 /* fine for check; build refuses it */
+    if (program == 1 && contains_src) {
+        src = contains_src;
+        reject(contains_line, "'CONTAINS' only means something as part of a 'SYSTEM'");
+    }
 
     /* The shape of each record: see rt_release in runtime.s. */
     emit("\t.section .rodata\n\t.balign 8\n");
@@ -2071,7 +2308,7 @@ static void tidy(const char *path)
 static int usage(void)
 {
     fputs("l66 check FILE.l66      find mistakes\n"
-          "l66 build FILE.l66      make a program\n"
+          "l66 build FILE.l66 [AS] make a program, called AS if that is given\n"
           "l66 run   FILE.l66 ...  make it and run it, handing it the rest\n"
           "l66 tidy  FILE.l66      put in the capitals and quotes\n", stderr);
     return 2;
@@ -2079,7 +2316,7 @@ static int usage(void)
 
 int main(int argc, char **argv)
 {
-    if (argc < 3 || (argc > 3 && strcmp(argv[1], "run")))
+    if (argc < 3 || (argc > 3 && strcmp(argv[1], "run") && (argc > 4 || strcmp(argv[1], "build"))))
         return usage();
     char *cmd = argv[1], *path = argv[2];
     size_t n = strlen(path);
@@ -2102,7 +2339,7 @@ int main(int argc, char **argv)
     for (int i = 0; i < nroutine; i++)
         program |= routine[i].is_program;
     if (!program)
-        trouble("%s: there is no 'PROGRAM' in this file to %s", path, cmd);
+        trouble("%s: there is no 'PROGRAM' or 'SYSTEM' in this file to %s", path, cmd);
 
     const char *t = getenv("TMPDIR");
     char *dir = join(t && *t ? t : "/tmp", "/l66-XXXXXX");
@@ -2111,8 +2348,9 @@ int main(int argc, char **argv)
 
     int code_out;
     if (!strcmp(cmd, "build")) {        /* hello.l66 becomes hello */
-        char *out = join(path, "");
-        out[n - 4] = 0;
+        char *out = join(argc == 4 ? argv[3] : path, "");
+        if (argc < 4)
+            out[n - 4] = 0;
         if (*out == '-')                /* not to be taken for an option */
             out = join("./", out);
         code_out = make_program(dir, out) ? 0 : 2;

@@ -41,7 +41,7 @@
     CACHE := SETTING_OR("CYBRPK_CACHE", "https://cache.nixos.org"),
     NAMES := SETTING_OR("CYBRPK_NAMES", "https://channels.nixos.org/nixos-unstable/store-paths.xz"),
     KEY   := SETTING_OR("CYBRPK_KEY", "cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY="));
-  'FOR' 'EACH' FOLDER 'IN' ["", "/work", "/units", "/nix", "/nix/store"] 'DO'
+  'FOR' 'EACH' FOLDER 'IN' ["", "/work", "/units", "/complete", "/systems", "/nix", "/nix/store"] 'DO'
     'IF' 'NOT' EXISTS(ROOT + FOLDER) 'THEN' MAKE_FOLDER(ROOT + FOLDER);
   'ANSWER' P;
 'END'

@@ -62,14 +62,25 @@
 	TEXT rt_e_folder, ". Is a folder"
 	TEXT rt_e_utf8, ". Not UTF-8"
 	TEXT rt_e_other, ". Failed"
+	TEXT rt_early, "Name. Used before it is made"
+	TEXT rt_no_keyboard, "Keyboard. Not there"
+	TEXT rt_output_bytes, ". Printed something that is not UTF-8"
+	TEXT rt_ended, ". Ended with "
+	TEXT rt_contains_is, "contains\t"
+	TEXT rt_tab, "\t"
 	TEXT rt_newline, "\n"
 	TEXT rt_head, "\n REFUSED\n -------             "
 	TEXT rt_line_is, "\n\n    Line.      "
 	TEXT rt_reason_is, "\n    Reason.    "
 	TEXT rt_tail, "\n\n"
+rt_self:	.asciz "/proc/self/exe"
 rt_path_name:	.ascii "PATH="
 rt_usual_path:	.asciz "/usr/local/bin:/usr/bin:/bin"
 
+	.data
+	.balign 8
+rt_print_to:	.quad 1		# where PRINT goes: a 'SYSTEM' sends it to 2,
+				# because its description goes to 1
 	.bss
 	.balign 8
 rt_guard:	.skip 8		# the innermost open 'ATTEMPT', or 0
@@ -81,6 +92,8 @@ rt_limit:	.skip 8		# the end of that memory
 rt_bins:	.skip 168	# blocks handed back, by size: 2^5 to 2^20 bytes
 rt_stack:	.skip 8		# where the kernel put the arguments
 rt_failed:	.skip 8		# why a command did not start
+rt_pipe:	.skip 8		# the two ends of a pipe, for OUTPUT_OF; or 0
+rt_printed:	.skip 8		# what came through it
 rt_digits:	.skip 40	# room for one number, for the last report
 	.text
 
@@ -350,9 +363,126 @@ rt_write:
 4:	movl $1, %eax
 	ret
 
+# SAY(text): like PRINT, but the line stays open.
+rt_say:
+	movl rt_print_to(%rip), %edi
+	call rt_write
+	testl %eax, %eax
+	jne 1f
+	ret
+1:	leaq rt_output(%rip), %rax
+	jmp rt_refuse
+
+# STOP(number): end the program now, with this exit code.
+rt_stop:
+	movl %eax, %edi
+	movl $60, %eax
+	syscall
+
+# 'CONTAINS' text: add one line to the description a 'SYSTEM' gives:
+# "contains", the file, the line and the name, with tabs between.
+rt_contains:
+	pushq %rbx
+	movq %rax, %rbx
+	leaq rt_contains_is(%rip), %rax
+	call rt_tell
+	movq rt_where(%rip), %rax
+	shrq $20, %rax
+	leaq rt_files(%rip), %rcx
+	movq (%rcx,%rax,8), %rax
+	call rt_tell
+	leaq rt_tab(%rip), %rax
+	call rt_tell
+	movq rt_where(%rip), %rax
+	andl $1048575, %eax
+	leaq rt_digits(%rip), %rdi
+	call rt_format
+	leaq rt_digits(%rip), %rax
+	call rt_tell
+	leaq rt_tab(%rip), %rax
+	call rt_tell
+	movq %rbx, %rax
+	call rt_tell
+	leaq rt_newline(%rip), %rax
+	call rt_tell
+	popq %rbx
+	ret
+
+# The same for every text in the list in %rax.
+rt_contains_list:
+	pushq %rbx
+	pushq %r12
+	movq %rax, %rbx
+	xorl %r12d, %r12d
+1:	cmpq (%rbx), %r12
+	jae 2f
+	movq 16(%rbx,%r12,8), %rax
+	call rt_contains
+	incq %r12
+	jmp 1b
+2:	popq %r12
+	popq %rbx
+	ret
+
+rt_tell:
+	movl $1, %edi
+	call rt_write
+	testl %eax, %eax
+	jne 1f
+	ret
+1:	leaq rt_output(%rip), %rax
+	jmp rt_refuse
+
+# KEY(): wait for one key and give its number, without Enter and without
+# showing it. The keyboard is put back as it was, whatever the key.
+rt_key:
+	cmpq $1, rt_print_to(%rip)	# a 'SYSTEM' may not ask: it must always
+	jne 9f				# say the same thing
+	subq $136, %rsp			# two copies of its settings, and the key
+	xorl %edi, %edi
+	movl $0x5401, %esi		# TCGETS
+	movq %rsp, %rdx
+	movl $16, %eax			# ioctl
+	syscall
+	testq %rax, %rax
+	js 8f
+	movq %rsp, %rsi
+	leaq 64(%rsp), %rdi
+	movl $8, %ecx
+	rep movsq
+	andl $-12, 76(%rsp)		# not by the line, not shown, no signals
+	movb $0, 86(%rsp)		# no time limit
+	movb $1, 87(%rsp)		# one key is enough
+	leaq 64(%rsp), %rdx
+	call 7f
+1:	xorl %edi, %edi
+	leaq 128(%rsp), %rsi
+	movl $1, %edx
+	xorl %eax, %eax			# read
+	syscall
+	cmpq $-4, %rax			# interrupted: ask again
+	je 1b
+	pushq %rax
+	leaq 8(%rsp), %rdx
+	call 7f
+	popq %rax
+	cmpq $1, %rax
+	jne 8f
+	movzbl 128(%rsp), %eax
+	addq $136, %rsp
+	ret
+7:	xorl %edi, %edi
+	movl $0x5402, %esi		# TCSETS
+	movl $16, %eax
+	syscall
+	ret
+8:	addq $136, %rsp
+9:	leaq rt_no_keyboard(%rip), %rax
+	jmp rt_refuse
+
 # PRINT(text)
 rt_print:
-	movl $1, %edi
+	movl rt_print_to(%rip), %edi
 	call rt_write
 	testl %eax, %eax
 	jne 1f
@@ -810,7 +940,24 @@ rt_read_bytes:
 	syscall
 	testq %rax, %rax
 	js 7f
-	movq %rax, %r12			# %r12: the open file
+	movl %eax, %edi
+	call rt_read_all
+	testq %rax, %rax
+	js 7f
+	popq %r13
+	popq %r12
+	popq %rbx
+	ret
+7:	movq %rax, %rcx
+	movq %rbx, %rax
+	jmp rt_file_trouble
+
+# Everything that can be read from the open file in %edi, as bytes, closing it
+# afterwards. Gives the kernel's error, which is below 0, if it can't be read.
+rt_read_all:
+	pushq %r12
+	pushq %r13
+	movl %edi, %r12d		# %r12: the open file
 	movl $65000, %eax
 	call rt_new_text
 	movq %rax, %r13			# %r13: what has been read
@@ -857,7 +1004,6 @@ rt_read_bytes:
 	movq %r13, %rax
 	popq %r13
 	popq %r12
-	popq %rbx
 	ret
 6:	pushq %rax
 	movl %r12d, %edi
@@ -866,9 +1012,123 @@ rt_read_bytes:
 	movq %r13, %rax
 	call rt_give_back
 	popq %rax
-7:	movq %rax, %rcx
+	popq %r13
+	popq %r12
+	ret
+
+# NAMES_IN(folder): the name of everything in it, as bytes, in no order.
+rt_names_in:
+	pushq %rbx
+	pushq %r12
+	pushq %r13
+	pushq %r14
+	movq %rax, %rbx
+	call rt_name
+	leaq 8(%rbx), %rdi
+	movl $0x90000, %esi		# to read, a folder, not for other programs
+	xorl %edx, %edx
+	movl $2, %eax			# open
+	syscall
+	testq %rax, %rax
+	js 8f
+	movq %rax, %r12			# %r12: the open folder
+	xorl %eax, %eax
+	movl $1, %ecx
+	call rt_new_list
+	pushq %rax			# (%rsp): the list, once the room is taken
+	subq $8192, %rsp
+1:	movl %r12d, %edi
+	movq %rsp, %rsi
+	movl $8192, %edx
+	movl $217, %eax			# getdents64
+	syscall
+	testq %rax, %rax
+	js 7f
+	je 5f
+	movq %rsp, %r13			# %r13: this entry; %r14: the end of them
+	leaq (%rsp,%rax), %r14
+2:	leaq 19(%r13), %rsi		# the name, after the entry's own numbers
+	cmpb $'.', (%rsi)		# pass by . and ..
+	jne 3f
+	cmpb $0, 1(%rsi)
+	je 4f
+	cmpb $'.', 1(%rsi)
+	jne 3f
+	cmpb $0, 2(%rsi)
+	je 4f
+3:	movq %rsi, %rdi
+	xorl %eax, %eax
+	movq $-1, %rcx
+	repne scasb
+	notq %rcx
+	leaq -1(%rcx), %rax
+	call rt_new_text
+	movq (%rax), %rcx
+	leaq 19(%r13), %rsi
+	leaq 8(%rax), %rdi
+	rep movsb
+	pushq %rax
+	movq %rsp, %rcx
+	leaq 8200(%rsp), %rax
+	call rt_add
+	popq %rax
+4:	movzwl 16(%r13), %eax
+	addq %rax, %r13
+	cmpq %r14, %r13
+	jb 2b
+	jmp 1b
+5:	addq $8192, %rsp
+	movl %r12d, %edi
+	movl $3, %eax			# close
+	syscall
+	popq %rax
+	popq %r14
+	popq %r13
+	popq %r12
+	popq %rbx
+	ret
+7:	movq %rax, %r13
+	addq $8192, %rsp
+	movl %r12d, %edi
+	movl $3, %eax
+	syscall
+	popq %rax
+	call rt_release
+	movq %r13, %rax
+8:	movq %rax, %rcx
 	movq %rbx, %rax
 	jmp rt_file_trouble
+
+# PROGRAM_PLACE(): the full name of the file this program was started from.
+rt_program_place:
+	pushq %rbx
+	subq $4096, %rsp
+	leaq rt_self(%rip), %rdi
+	movq %rsp, %rsi
+	movl $4096, %edx
+	movl $89, %eax			# readlink
+	syscall
+	testq %rax, %rax
+	jle 1f
+	movq %rax, %rbx
+	movq %rsp, %rsi
+	movq %rax, %rdx
+	call rt_utf8
+	testl %eax, %eax
+	je 1f
+	movq %rbx, %rax
+	call rt_new_text
+	movq %rsp, %rsi
+	leaq 8(%rax), %rdi
+	movq %rbx, %rcx
+	rep movsb
+	addq $4096, %rsp
+	popq %rbx
+	ret
+1:	leaq rt_a_file(%rip), %rax
+	leaq rt_e_other(%rip), %rcx
+	call rt_join
+	jmp rt_refuse
 
 # WRITE_FILE(name, text)
 rt_write_file:
@@ -1091,9 +1351,66 @@ rt_arguments:
 	leaq rt_argument(%rip), %rax
 	jmp rt_refuse
 
+# OUTPUT_OF(list of text): run another program and give what it prints. Refuses
+# unless it ends with 0.
+rt_output_of:
+	pushq %rbx
+	pushq %r12
+	movq %rax, %rbx
+	leaq rt_pipe(%rip), %rdi
+	movl $0x80000, %esi		# closed by itself in new programs
+	movl $293, %eax			# pipe2
+	syscall
+	testq %rax, %rax
+	js 9f
+	movq %rbx, %rax
+	call rt_command			# this also reads: see there
+	movq rt_printed(%rip), %r12
+	movq $0, rt_printed(%rip)
+	testq %rax, %rax
+	jne 8f
+	leaq 8(%r12), %rsi
+	movq (%r12), %rdx
+	call rt_utf8
+	testl %eax, %eax
+	je 7f
+	movq %r12, %rax
+	popq %r12
+	popq %rbx
+	ret
+7:	movq %r12, %rax
+	call rt_release
+	movq 16(%rbx), %rax
+	leaq rt_output_bytes(%rip), %rcx
+	call rt_join
+	jmp rt_refuse
+8:	pushq %rax			# "NAME. Ended with 3"
+	movq %r12, %rax
+	call rt_release
+	popq %rax
+	call rt_number_text
+	movq %rax, %r12
+	leaq rt_ended(%rip), %rax
+	movq %r12, %rcx
+	call rt_join
+	xchgq %rax, %r12
+	call rt_release
+	movq 16(%rbx), %rax
+	movq %r12, %rcx
+	call rt_join
+	xchgq %rax, %r12
+	call rt_release
+	movq %r12, %rax
+	jmp rt_refuse
+9:	leaq rt_no_start(%rip), %rax
+	jmp rt_refuse
+
 # COMMAND(list of text): run another program and wait for it. Gives its exit
 # code, or 128 and the signal's number if a signal ended it. Refuses if it
 # could not be started. A name without a / is looked for along PATH.
+#
+# If rt_pipe is set, what the program prints goes into it, and is left in
+# rt_printed.
 #
 # The new process borrows this one's memory until it has started, so it can
 # say why it failed through rt_failed. It must never return from here.
@@ -1140,6 +1457,15 @@ rt_command:
 
 	movq (%r12), %rdi		# --- the new process ---
 	movq $-2, %r15			# %r15: the best reason so far
+	cmpq $0, rt_pipe(%rip)
+	je 20f
+	pushq %rdi
+	movl rt_pipe+4(%rip), %edi	# its output becomes the pipe
+	movl $1, %esi
+	movl $33, %eax			# dup2
+	syscall
+	popq %rdi
+20:
 	movq %rdi, %rsi
 21:	movb (%rsi), %al		# a / in the name: use it as it stands
 	incq %rsi
@@ -1222,7 +1548,19 @@ rt_command:
 	syscall
 
 5:	movq %rax, %r14			# --- this process: it has started or failed ---
-	subq $16, %rsp
+	cmpq $0, rt_pipe(%rip)
+	je 60f
+	movl rt_pipe+4(%rip), %edi	# keep only the end that is read
+	movl $3, %eax			# close
+	syscall
+	movl rt_pipe(%rip), %edi
+	movq $0, rt_pipe(%rip)
+	call rt_read_all
+	testq %rax, %rax
+	jns 59f
+	leaq rt_empty(%rip), %rax
+59:	movq %rax, rt_printed(%rip)
+60:	subq $16, %rsp
 6:	movq %r14, %rdi
 	movq %rsp, %rsi
 	xorl %edx, %edx
@@ -1255,11 +1593,29 @@ rt_command:
 	ret
 7:	movq %r12, %rax
 	call rt_give_back
+	call rt_close_pipe
 	leaq rt_no_start(%rip), %rax
 	jmp rt_refuse
-8:	leaq rt_no_command(%rip), %rax
+8:	call rt_close_pipe
+	leaq rt_no_command(%rip), %rax
 	jmp rt_refuse
-9:	movq 16(%rbx), %rax
+9:	xorl %eax, %eax
+	xchgq %rax, rt_printed(%rip)
+	call rt_release
+	movq 16(%rbx), %rax
 	movq rt_failed(%rip), %rcx
 	jmp rt_file_trouble
+
+# Close both ends of the pipe, if one was made for a command that never ran.
+rt_close_pipe:
+	cmpq $0, rt_pipe(%rip)
+	je 1f
+	movl rt_pipe(%rip), %edi
+	movl $3, %eax
+	syscall
+	movl rt_pipe+4(%rip), %edi
+	movl $3, %eax
+	syscall
+	movq $0, rt_pipe(%rip)
+1:	ret
 	.section .note.GNU-stack,"",@progbits

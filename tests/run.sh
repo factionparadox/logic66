@@ -17,9 +17,9 @@ fail() { failed=$((failed + 1)); echo "False.  $1"; }
 
 for f in tests/good/*.l66 examples/*.l66; do
     case $f in */tidy-?.l66) continue;; esac
-    "$l66" run "$f" > "$work/out" 2>&1; code=$?
+    "$l66" run "$f" > "$work/out" 2> "$work/err" < /dev/null; code=$?
     want=${f%.l66}.out
-    if [ $code -ne 0 ]; then fail "$f stopped with $code"; cat "$work/out"; continue; fi
+    if [ $code -ne 0 ]; then fail "$f stopped with $code"; cat "$work/out" "$work/err"; continue; fi
     if cmp -s "$work/out" "$want"; then pass; else fail "$f"; diff "$want" "$work/out"; fi
 
     # Tidying must not change what a program does, and doing it twice must
@@ -28,7 +28,7 @@ for f in tests/good/*.l66 examples/*.l66; do
     cp "$f" "$t"
     "$l66" tidy "$t" && cp "$t" "$u" &&
         "$l66" tidy "$u" && cmp -s "$t" "$u" &&
-        "$l66" run "$t" > "$work/out" 2>&1 && cmp -s "$work/out" "$want" &&
+        "$l66" run "$t" 2> /dev/null < /dev/null | sed 's/tidy-1/'"$(basename "$f" .l66)"'/' > "$work/out" && cmp -s "$work/out" "$want" &&
         pass || fail "$f after tidy"
 done
 

@@ -1,0 +1,17 @@
+-- A system is a program that gives a description of itself.
+'USE' "../parts/desk.l66";
+
+'LET' LAPTOP := 'TRUE';
+'LET' FONTS := ["eb-garamond", "ttf-anchor"];
+'LET' TOTAL := DOUBLE(COUNT(FONTS));
+
+'FUNCTION' DOUBLE(N : 'NUMBER') : 'NUMBER';
+'BEGIN' 'ANSWER' N * 2; 'END'
+
+'SYSTEM' MONDAS;
+  'CONTAINS' FIREFOX, GNOME_THEMES, "Weird.Name", FONTS;
+  'IF' LAPTOP 'THEN' 'CONTAINS' POWERTOP;
+  'FOR' 'EACH' N 'IN' ["a", "b"] 'DO' 'CONTAINS' N, "lib" + N;
+  DESK(6);
+  PRINT("This goes to the other output, " + TEXT_OF(TOTAL));
+'END'

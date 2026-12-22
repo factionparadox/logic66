@@ -1,0 +1,345 @@
+-- Whole systems: reading the file that describes one, building it beside the
+-- others, and moving between them.
+--
+-- The description is a LOGIC 66 program. cybrpk compiles it, runs it sealed off
+-- from everything, and reads what it says the system contains.
+--
+--   systems/3/units      what system 3 was asked to contain, and what it got
+--   systems/3/bin        a link to every program in it
+--   current              a link to the system in use
+
+'USE' "names.l66";
+
+-- One thing a description asks for, and where it asks.
+'RECORD' WISH;
+  NAME  : 'TEXT';
+  WHERE : 'TEXT';       -- such as "system.l66, line 12"
+'END'
+
+-- A name, and the unit it stands for.
+'RECORD' CHOICE;
+  NAME       : 'TEXT';
+  STORE_NAME : 'TEXT';
+'END'
+
+-- Where the description is kept. The person's own files stay out of cybrpk's
+-- folder, so that removing that folder loses nothing they wrote.
+'FUNCTION' SYSTEM_FILE : 'TEXT';
+'BEGIN'
+  'ANSWER' SETTING_OR("CYBRPK_SYSTEM", SETTING_OR("HOME", "") + "/mondas/system.l66");
+'END'
+
+'FUNCTION' LOCK_FILE : 'TEXT';
+'BEGIN'
+  'LET' FILE := SYSTEM_FILE();
+  'IF' 'NOT' ENDS(FILE, ".l66") 'THEN' 'REFUSE' FILE + ". Must end in .l66";
+  'ANSWER' SLICE(FILE, 1, LENGTH(FILE) - 4) + ".lock";
+'END'
+
+-- The folder part of a file's name.
+'FUNCTION' FOLDER_PART(NAME : 'TEXT') : 'TEXT';
+'BEGIN'
+  'FOR' I := 0 'TO' LENGTH(NAME) - 1 'DO'
+    'IF' BYTE_AT(NAME, LENGTH(NAME) - I) = 47 'THEN' 'ANSWER' SLICE(NAME, 1, LENGTH(NAME) - I - 1);
+  'ANSWER' ".";
+'END'
+
+-- The compiler: beside cybrpk, or in the folder above it, or along PATH.
+'FUNCTION' COMPILER : 'TEXT';
+'BEGIN'
+  'LET' HERE := FOLDER_PART(PROGRAM_PLACE());
+  'FOR' 'EACH' NAME 'IN' [HERE + "/l66", FOLDER_PART(HERE) + "/l66"] 'DO'
+    'IF' EXISTS(NAME) 'THEN' 'ANSWER' NAME;
+  'ANSWER' "l66";
+'END'
+
+-- ---- Reading a description ----
+
+'FUNCTION' READ_SYSTEM(P : PLACES) : 'LIST' 'OF' WISH;
+'BEGIN'
+  'LET' FILE := SYSTEM_FILE();
+  'IF' 'NOT' EXISTS(FILE) 'THEN' 'REFUSE' FILE + ". Not found; cybrpk begin makes one";
+  'LET' PROGRAM_FILE := P.ROOT + "/work/description";
+  CLEAR(PROGRAM_FILE);
+  -- The compiler reports any mistake itself, with its line.
+  'IF' COMMAND([COMPILER(), "build", FILE, PROGRAM_FILE]) <> 0 'THEN' 'REFUSE' FILE + ". Rejected";
+
+  -- Sealed: no files but its own, no network, no settings. The same description
+  -- therefore always says the same thing.
+  'LET' SAID := "";
+  'ATTEMPT' SAID := OUTPUT_OF(["bwrap", "--unshare-all", "--die-with-parent", "--clearenv",
+                             "--ro-bind", PROGRAM_FILE, "/description", "--chdir", "/", "--", "/description"])
+  -- A refusal inside the description has already been reported, with its line.
+  'REFUSED' WHY 'DO' 'REFUSE' 'IF' STARTS(WHY, "bwrap. Ended") 'THEN' FILE + ". Refused" 'ELSE' WHY;
+  CLEAR(PROGRAM_FILE);
+
+  'LET' WISHES := 'LIST' 'OF' WISH;
+  'FOR' 'EACH' LINE 'IN' SPLIT(SAID, "\n") 'DO'
+    'IF' LINE <> "" 'THEN' 'BEGIN'
+      'LET' PARTS := SPLIT(LINE, CHARACTER(9));
+      'IF' COUNT(PARTS) <> 4 'THEN' 'REFUSE' FILE + ". Is a 'PROGRAM', not a 'SYSTEM'";
+      'LET' W := WISH(NAME := PARTS[4], WHERE := PARTS[2] + ", line " + PARTS[3]);
+      'IF' 'NOT' IS_UNIT_NAME(W.NAME) 'THEN' 'REFUSE' W.WHERE + ". Not a unit's name: " + W.NAME;
+      'LET' KNOWN := 'FALSE';           -- asking twice is no mistake
+      'FOR' 'EACH' OTHER 'IN' WISHES 'DO' 'IF' OTHER.NAME = W.NAME 'THEN' KNOWN := 'TRUE';
+      'IF' 'NOT' KNOWN 'THEN' 'ADD' W 'TO' WISHES;
+    'END'
+  'ANSWER' WISHES;
+'END'
+
+-- ---- The lock ----
+--
+-- One line for each name: the name, a space, and the exact unit it stands for.
+-- With the description, it says everything about a system.
+
+'FUNCTION' READ_CHOICES(FILE : 'TEXT') : 'LIST' 'OF' CHOICE;
+'BEGIN'
+  'LET' CHOICES := 'LIST' 'OF' CHOICE;
+  'IF' 'NOT' EXISTS(FILE) 'THEN' 'ANSWER' CHOICES;
+  'FOR' 'EACH' LINE 'IN' SPLIT(READ_FILE(FILE), "\n") 'DO'
+    'IF' LINE <> "" 'THEN' 'BEGIN'
+      'LET' PARTS := SPLIT(LINE, " ");
+      'IF' COUNT(PARTS) <> 2 'THEN' 'REFUSE' FILE + ". Damaged";
+      'IF' 'NOT' IS_UNIT_NAME(PARTS[1]) 'OR' 'NOT' IS_STORE_NAME(PARTS[2]) 'THEN' 'REFUSE' FILE + ". Damaged";
+      'ADD' CHOICE(NAME := PARTS[1], STORE_NAME := PARTS[2]) 'TO' CHOICES;
+    'END'
+  'ANSWER' CHOICES;
+'END'
+
+-- Written to one side and moved into place, so it is never half there.
+'PROCEDURE' WRITE_CHOICES(FILE : 'TEXT', CHOICES : 'LIST' 'OF' CHOICE);
+'BEGIN'
+  'LET' WHOLE := "";
+  'FOR' 'EACH' C 'IN' CHOICES 'DO' WHOLE := WHOLE + C.NAME + " " + C.STORE_NAME + "\n";
+  WRITE_FILE(FILE + ".new", WHOLE);
+  MOVE(FILE + ".new", FILE);
+'END'
+
+-- The store name chosen for NAME, or nothing: "".
+'FUNCTION' CHOSEN(CHOICES : 'LIST' 'OF' CHOICE, NAME : 'TEXT') : 'TEXT';
+'BEGIN'
+  'FOR' 'EACH' C 'IN' CHOICES 'DO' 'IF' C.NAME = NAME 'THEN' 'ANSWER' C.STORE_NAME;
+  'ANSWER' "";
+'END'
+
+-- ---- The systems there are ----
+
+-- The number NAME stands for, or 0.
+'FUNCTION' SYSTEM_NUMBER(NAME : 'TEXT') : 'NUMBER';
+'BEGIN'
+  'ATTEMPT' 'BEGIN'
+    'LET' N := NUMBER_OF(NAME);
+    'ANSWER' 'IF' N > 0 'AND' TEXT_OF(N) = NAME 'THEN' N 'ELSE' 0;
+  'END'
+  'REFUSED' WHY 'DO' 'ANSWER' 0;
+'END'
+
+-- Every system's number, lowest first.
+'FUNCTION' SYSTEMS(P : PLACES) : 'LIST' 'OF' 'NUMBER';
+'BEGIN'
+  'LET' FOUND := 'LIST' 'OF' 'NUMBER';
+  'FOR' 'EACH' NAME 'IN' NAMES_IN(P.ROOT + "/systems") 'DO' 'BEGIN'
+    'LET' N := 0;
+    'ATTEMPT' N := SYSTEM_NUMBER(TEXT_OF(NAME)) 'REFUSED' WHY 'DO' N := 0;
+    'IF' N > 0 'THEN' 'BEGIN'
+      'ADD' N 'TO' FOUND;               -- slide it back to where it belongs
+      'LET' AT := COUNT(FOUND);
+      'LET' MOVING := AT > 1;
+      'WHILE' MOVING 'DO' 'BEGIN'
+        MOVING := FOUND[AT - 1] > N;
+        'IF' MOVING 'THEN' 'BEGIN'
+          FOUND[AT] := FOUND[AT - 1];
+          FOUND[AT - 1] := N;
+          AT := AT - 1;
+          MOVING := AT > 1;
+        'END'
+      'END'
+    'END'
+  'END'
+  'ANSWER' FOUND;
+'END'
+
+-- The number of the system in use, or 0 if there is none yet.
+'FUNCTION' CURRENT(P : PLACES) : 'NUMBER';
+'BEGIN'
+  'IF' 'NOT' EXISTS(P.ROOT + "/current") 'THEN' 'ANSWER' 0;
+  'ANSWER' SYSTEM_NUMBER(TRIM(READ_FILE(P.ROOT + "/current/number")));
+'END'
+
+-- Make system N the one in use. Moving a link over another is a single step:
+-- there is no moment without a system, even if the power goes.
+'PROCEDURE' USE_SYSTEM(P : PLACES, N : 'NUMBER');
+'BEGIN'
+  CLEAR(P.ROOT + "/current.new");
+  MAKE_LINK(P.ROOT + "/current.new", "systems/" + TEXT_OF(N));
+  MOVE(P.ROOT + "/current.new", P.ROOT + "/current");
+'END'
+
+'FUNCTION' SYSTEM_FOLDER(P : PLACES, N : 'NUMBER') : 'TEXT';
+'BEGIN' 'ANSWER' P.ROOT + "/systems/" + TEXT_OF(N); 'END'
+
+-- ---- Building one ----
+
+-- Link every program of every unit into the system's own bin. If two units
+-- have a program of the same name, the one asked for first is used.
+'PROCEDURE' LINK_PROGRAMS(P : PLACES, CHOICES : 'LIST' 'OF' CHOICE, FOLDER : 'TEXT');
+'BEGIN'
+  MAKE_FOLDER(FOLDER + "/bin");
+  'FOR' 'EACH' C 'IN' CHOICES 'DO' 'BEGIN'
+    'LET' BIN := "/nix/store/" + C.STORE_NAME + "/bin";
+    'IF' EXISTS(P.ROOT + BIN) 'THEN'
+      'FOR' 'EACH' NAME 'IN' NAMES_IN(P.ROOT + BIN) 'DO' 'BEGIN'
+        'LET' LINK := BYTES_OF(FOLDER + "/bin/") + NAME;
+        'IF' 'NOT' EXISTS(LINK) 'THEN' MAKE_LINK(LINK, BYTES_OF(BIN + "/") + NAME)
+        'ELSE' 'ATTEMPT' READING("Clash", TEXT_OF(NAME) + ", so not the one from " + C.NAME)
+        'REFUSED' WHY 'DO' READING("Clash", "in " + C.NAME);
+      'END'
+  'END'
+'END'
+
+-- Put a system together and give its number. It is made to one side, so a
+-- number always means a finished system.
+'FUNCTION' BUILD_SYSTEM(P : PLACES, CHOICES : 'LIST' 'OF' CHOICE) : 'NUMBER';
+'BEGIN'
+  'LET' ALL := SYSTEMS(P);
+  'LET' N := 'IF' COUNT(ALL) = 0 'THEN' 1 'ELSE' ALL[COUNT(ALL)] + 1;
+  'LET' ASIDE := P.ROOT + "/work/system";
+  CLEAR(ASIDE);
+  MAKE_FOLDER(ASIDE);
+  WRITE_FILE(ASIDE + "/number", TEXT_OF(N) + "\n");
+  WRITE_CHOICES(ASIDE + "/units", CHOICES);
+  LINK_PROGRAMS(P, CHOICES, ASIDE);
+  MOVE(ASIDE, SYSTEM_FOLDER(P, N));
+  'ANSWER' N;
+'END'
+
+-- ---- The commands ----
+
+-- Ask a question that one key answers. Nothing but y means yes.
+'FUNCTION' AGREED(QUESTION : 'TEXT') : 'TRUTH';
+'BEGIN'
+  SAY(" " + QUESTION + "  Y..N  ");
+  'LET' K := KEY();
+  'LET' YES := K = 121 'OR' K = 89;
+  PRINT('IF' YES 'THEN' "Y" 'ELSE' "N");
+  'ANSWER' YES;
+'END'
+
+-- What would change between two systems. Gives how many things.
+'FUNCTION' SHOW_CHANGES(OLD : 'LIST' 'OF' CHOICE, NEW : 'LIST' 'OF' CHOICE) : 'NUMBER';
+'BEGIN'
+  'LET' CHANGES := 0;
+  'FOR' 'EACH' C 'IN' NEW 'DO' 'BEGIN'
+    'LET' BEFORE := CHOSEN(OLD, C.NAME);
+    'IF' BEFORE = "" 'THEN' READING("Add", PLAIN_NAME(C.STORE_NAME))
+    'ELSE' 'IF' BEFORE <> C.STORE_NAME 'THEN'
+      READING("Change", PLAIN_NAME(BEFORE) + " to " + PLAIN_NAME(C.STORE_NAME));
+    'IF' BEFORE <> C.STORE_NAME 'THEN' CHANGES := CHANGES + 1;
+  'END'
+  'FOR' 'EACH' C 'IN' OLD 'DO'
+    'IF' CHOSEN(NEW, C.NAME) = "" 'THEN' 'BEGIN'
+      READING("Remove", PLAIN_NAME(C.STORE_NAME));
+      CHANGES := CHANGES + 1;
+    'END'
+  'ANSWER' CHANGES;
+'END'
+
+-- Make the machine match its description. With FRESH, the lock is set aside and
+-- everything is looked up again. With SURE, nothing is asked.
+'PROCEDURE' SWITCH(P : PLACES, FRESH : 'TRUTH', SURE : 'TRUTH');
+'BEGIN'
+  HEADING('IF' FRESH 'THEN' "UPDATE" 'ELSE' "SYSTEM");
+  READING("File", SYSTEM_FILE());
+  'LET' WISHES := READ_SYSTEM(P);
+  'LET' LOCKED := 'LIST' 'OF' CHOICE;
+  'IF' 'NOT' FRESH 'THEN' LOCKED := READ_CHOICES(LOCK_FILE());
+  'IF' FRESH 'THEN' GET_NAMES(P);
+
+  -- Settle what each name stands for.
+  'LET' CHOICES := 'LIST' 'OF' CHOICE;
+  'LET' FIRST := 'LIST' 'OF' UNIT;
+  'FOR' 'EACH' W 'IN' WISHES 'DO' 'BEGIN'
+    'LET' STORE_NAME := CHOSEN(LOCKED, W.NAME);
+    'IF' STORE_NAME = "" 'THEN' 'BEGIN'
+      'ATTEMPT' 'BEGIN'
+        'LET' U := SETTLE(P, W.NAME);
+        STORE_NAME := U.STORE_NAME;
+        'ADD' U 'TO' FIRST;
+      'END'
+      'REFUSED' WHY 'DO' 'REFUSE' W.WHERE + ". " + WHY;
+    'END'
+    'ELSE' 'IF' 'NOT' COMPLETE(P, STORE_NAME) 'THEN' 'ADD' LOOK_UP(P, STORE_NAME) 'TO' FIRST;
+    'ADD' CHOICE(NAME := W.NAME, STORE_NAME := STORE_NAME) 'TO' CHOICES;
+  'END'
+
+  'LET' NOW := CURRENT(P);
+  'LET' OLD := 'LIST' 'OF' CHOICE;
+  'IF' NOW > 0 'THEN' OLD := READ_CHOICES(P.ROOT + "/current/units");
+  READING("Units", TEXT_OF(COUNT(CHOICES)));
+  'IF' SHOW_CHANGES(OLD, CHOICES) = 0 'AND' NOW > 0 'THEN' 'BEGIN'
+    WRITE_CHOICES(LOCK_FILE(), CHOICES);
+    ANALYSIS("Nothing to change; system " + TEXT_OF(NOW) + " already matches");
+  'END'
+  'ELSE' 'BEGIN'
+    'LET' MISSING := WHAT_IS_MISSING(P, FIRST);
+    READING("Download", SIZE_TEXT(WEIGHT_OF(MISSING)));
+    PRINT("");
+    'LET' GO := SURE;
+    'IF' 'NOT' SURE 'THEN' GO := AGREED("Proceed.");
+    'IF' 'NOT' GO 'THEN' ANALYSIS("Nothing was changed")
+    'ELSE' 'BEGIN'
+      GET_UNITS(P, MISSING);
+      'FOR' 'EACH' U 'IN' FIRST 'DO' MARK_COMPLETE(P, U.STORE_NAME);
+      'LET' N := BUILD_SYSTEM(P, CHOICES);
+      -- The lock comes before the switch: if this stops between the two,
+      -- running it again carries on to the same system.
+      WRITE_CHOICES(LOCK_FILE(), CHOICES);
+      USE_SYSTEM(P, N);
+      ANALYSIS("System " + TEXT_OF(N) + " in use");
+    'END'
+  'END'
+'END'
+
+-- Go back to the system before this one, or to the one numbered WANTED.
+'PROCEDURE' BACK(P : PLACES, WANTED : 'TEXT');
+'BEGIN'
+  'LET' NOW := CURRENT(P);
+  'LET' TARGET := 0;
+  'FOR' 'EACH' N 'IN' SYSTEMS(P) 'DO'
+    'IF' (WANTED = "" 'AND' N < NOW) 'OR' TEXT_OF(N) = WANTED 'THEN' TARGET := N;
+  'IF' TARGET = 0 'THEN' 'REFUSE' 'IF' WANTED = "" 'THEN' "No earlier system" 'ELSE' "System " + WANTED + ". Unknown";
+  HEADING("SYSTEM");
+  -- READ_CHOICES gives nothing for system 0, which is right: there is none.
+  'LET' CHANGES := SHOW_CHANGES(READ_CHOICES(SYSTEM_FOLDER(P, NOW) + "/units"),
+                              READ_CHOICES(SYSTEM_FOLDER(P, TARGET) + "/units"));
+  USE_SYSTEM(P, TARGET);
+  ANALYSIS("System " + TEXT_OF(TARGET) + " in use");
+'END'
+
+'PROCEDURE' LIST_SYSTEMS(P : PLACES);
+'BEGIN'
+  HEADING("SYSTEMS");
+  'LET' NOW := CURRENT(P);
+  'LET' ALL := SYSTEMS(P);
+  'FOR' 'EACH' N 'IN' ALL 'DO' 'BEGIN'
+    'LET' SIZE := COUNT(READ_CHOICES(SYSTEM_FOLDER(P, N) + "/units"));
+    READING(TEXT_OF(N), TEXT_OF(SIZE) + ('IF' SIZE = 1 'THEN' " unit" 'ELSE' " units")
+            + ('IF' N = NOW 'THEN' ", in use" 'ELSE' ""));
+  'END'
+  'IF' COUNT(ALL) = 0 'THEN' ANALYSIS("None yet; cybrpk switch makes one") 'ELSE' PRINT("");
+'END'
+
+-- Write a first description, if there isn't one.
+'PROCEDURE' BEGIN_SYSTEM;
+'BEGIN'
+  'LET' FILE := SYSTEM_FILE();
+  'IF' EXISTS(FILE) 'THEN' 'REFUSE' FILE + ". Already there";
+  MUST(["mkdir", "-p", "--", FOLDER_PART(FILE)], FOLDER_PART(FILE) + ". Can't be made");
+  WRITE_FILE(FILE, "-- The whole of this machine. Change it, then run: cybrpk switch\n--\n"
+    + "-- Everything LOGIC 66 can do works in here: names, conditions, loops,\n"
+    + "-- functions, and other files brought in with 'USE'.\n\n"
+    + "'SYSTEM' MONDAS;\n  'CONTAINS' FIGLET;\n'END'\n");
+  HEADING("SYSTEM");
+  READING("Made", FILE);
+  ANALYSIS("Change it, then run: cybrpk switch");
+'END'

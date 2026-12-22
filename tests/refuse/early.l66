@@ -1,0 +1,4 @@
+'LET' A := EARLY();
+'LET' B := "b";
+'FUNCTION' EARLY : 'TEXT'; 'BEGIN' 'ANSWER' B; 'END'
+'PROGRAM' P; 'BEGIN' PRINT(A); 'END'

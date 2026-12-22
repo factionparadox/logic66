@@ -1,0 +1,10 @@
+-- A part that a system can use. Its own FONTS is made first, and a name of
+-- its own that matches one of the system's is no trouble.
+'LET' TERMINAL := "foot";
+
+'PROCEDURE' DESK(COLUMNS : 'NUMBER');
+'BEGIN'
+  'LET' FONTS := COLUMNS;
+  contains terminal, mondas_wc;
+  'IF' FONTS > 5 'THEN' 'CONTAINS' "wide";
+'END'

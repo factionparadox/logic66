@@ -1,0 +1,206 @@
+-- Reports, finding units by name, and fetching them with all they need.
+
+'USE' "cache.l66";
+
+-- ---- Reports ----
+
+'PROCEDURE' HEADING(TITLE : 'TEXT');
+'BEGIN'
+  'LET' LINE := "";
+  'FOR' I := 1 'TO' LENGTH(TITLE) 'DO' LINE := LINE + "-";
+  PRINT("");
+  PRINT(" " + TITLE);
+  PRINT(" " + LINE);
+  PRINT("");
+'END'
+
+-- "    Name.      value"
+'PROCEDURE' READING(NAME : 'TEXT', VALUE : 'TEXT');
+'BEGIN'
+  'LET' LINE := "    " + NAME + ".";
+  'WHILE' LENGTH(LINE) < 15 'DO' LINE := LINE + " ";
+  PRINT(LINE + VALUE);
+'END'
+
+'PROCEDURE' ANALYSIS(FINDING : 'TEXT');
+'BEGIN'
+  PRINT("    Analysis.");
+  PRINT("               " + FINDING);
+  PRINT("");
+'END'
+
+'FUNCTION' SIZE_TEXT(SIZE : 'NUMBER') : 'TEXT';
+'BEGIN'
+  'IF' SIZE < 1000 'THEN' 'ANSWER' TEXT_OF(SIZE) + " B";
+  'IF' SIZE < 1_000_000 'THEN' 'ANSWER' TEXT_OF((SIZE + 500) / 1000) + " kB";
+  'LET' TENTHS := (SIZE + 50_000) / 100_000;
+  'ANSWER' TEXT_OF(TENTHS / 10) + "." + TEXT_OF(TENTHS 'MOD' 10) + " MB";
+'END'
+
+-- The name and version, without the 32 letters.
+'FUNCTION' PLAIN_NAME(STORE_NAME : 'TEXT') : 'TEXT';
+'BEGIN'
+  'ANSWER' SLICE(STORE_NAME, 34, LENGTH(STORE_NAME) - 33);
+'END'
+
+-- ---- Finding a unit by name ----
+
+'PROCEDURE' GET_NAMES(P : PLACES);
+'BEGIN'
+  'LET' NEW := P.ROOT + "/work/names";
+  READING("Names", P.NAMES);
+  DOWNLOAD(P.NAMES, NEW + ".xz");
+  CLEAR(NEW);
+  MUST(["xz", "--decompress", "--quiet", "--", NEW + ".xz"], "Names. Can't be unpressed");
+  MOVE(NEW, P.ROOT + "/names");
+'END'
+
+-- Every store name in the list that WANTED could mean: "hello" finds
+-- hello-2.12.2 but not hello-2.12.2-man or hello-wayland-1; "hello-2.12.2" and
+-- a full store name find exactly that.
+'FUNCTION' MATCHES(P : PLACES, WANTED : 'TEXT') : 'LIST' 'OF' 'TEXT';
+'BEGIN'
+  'LET' FOUND := 'LIST' 'OF' 'TEXT';
+  'IF' IS_STORE_NAME(WANTED) 'THEN' 'ANSWER' [WANTED];
+  'LET' LIST_OF_NAMES := READ_FILE(P.ROOT + "/names");
+  'LET' MARK := "-" + WANTED;
+  'LET' PLACE := FIND(LIST_OF_NAMES, MARK, 1);
+  'WHILE' PLACE > 0 'DO' 'BEGIN'
+    'LET' AFTER := PLACE + LENGTH(MARK);
+    'LET' STOP := FIND(LIST_OF_NAMES, "\n", AFTER);
+    'IF' STOP = 0 'THEN' STOP := LENGTH(LIST_OF_NAMES) + 1;
+    'IF' PLACE > 43 'THEN' 'BEGIN'
+      -- "/nix/store/", then the 32 letters, must come just before.
+      'IF' SLICE(LIST_OF_NAMES, PLACE - 43, 11) = "/nix/store/" 'THEN' 'BEGIN'
+        'LET' NAME := SLICE(LIST_OF_NAMES, PLACE - 32, STOP - PLACE + 32);
+        'LET' REST := SLICE(LIST_OF_NAMES, AFTER, STOP - AFTER);
+        'IF' IS_STORE_NAME(NAME) 'AND' (REST = "" 'OR' IS_VERSION(REST)) 'THEN' 'ADD' NAME 'TO' FOUND;
+      'END'
+    'END'
+    PLACE := FIND(LIST_OF_NAMES, MARK, STOP);
+  'END'
+  'ANSWER' FOUND;
+'END'
+
+-- Is this a dash and a version, with nothing after it like "-man" or "-dev"?
+'FUNCTION' IS_VERSION(REST : 'TEXT') : 'TRUTH';
+'BEGIN'
+  'IF' LENGTH(REST) < 2 'THEN' 'ANSWER' 'FALSE';
+  'IF' BYTE_AT(REST, 1) <> 45 'OR' BYTE_AT(REST, 2) < 48 'OR' BYTE_AT(REST, 2) > 57 'THEN' 'ANSWER' 'FALSE';
+  'LET' PIECES := SPLIT(REST, "-");
+  'FOR' I := 3 'TO' COUNT(PIECES) 'DO' 'BEGIN'
+    -- "2-unstable-2026-01-05" is still a version
+    'LET' PIECE := PIECES[I];
+    'IF' PIECE <> "unstable" 'THEN' 'BEGIN'
+      'IF' PIECE = "" 'THEN' 'ANSWER' 'FALSE';
+      'IF' BYTE_AT(PIECE, 1) < 48 'OR' BYTE_AT(PIECE, 1) > 57 'THEN' 'ANSWER' 'FALSE';
+    'END'
+  'END'
+  'ANSWER' 'TRUE';
+'END'
+
+-- ---- Fetching ----
+
+'FUNCTION' HOLDS(NAMES : 'LIST' 'OF' 'TEXT', WANTED : 'TEXT') : 'TRUTH';
+'BEGIN'
+  'FOR' 'EACH' NAME 'IN' NAMES 'DO' 'IF' NAME = WANTED 'THEN' 'ANSWER' 'TRUE';
+  'ANSWER' 'FALSE';
+'END'
+
+-- UNITS and everything they need, and everything those need. Each page is
+-- proved before what it says is followed. Units that are known to be complete
+-- are not followed any further.
+'FUNCTION' EVERYTHING(P : PLACES, UNITS : 'LIST' 'OF' UNIT) : 'LIST' 'OF' UNIT;
+'BEGIN'
+  'LET' KNOWN := 'LIST' 'OF' 'TEXT';
+  'FOR' 'EACH' U 'IN' UNITS 'DO' 'ADD' U.STORE_NAME 'TO' KNOWN;
+  'LET' AT := 1;
+  'WHILE' AT <= COUNT(UNITS) 'DO' 'BEGIN'
+    'IF' 'NOT' COMPLETE(P, UNITS[AT].STORE_NAME) 'THEN' 'FOR' 'EACH' NAME 'IN' UNITS[AT].NEEDS 'DO'
+      'IF' 'NOT' HOLDS(KNOWN, NAME) 'THEN' 'BEGIN'
+        'ADD' NAME 'TO' KNOWN;
+        'IF' 'NOT' COMPLETE(P, NAME) 'THEN' 'ADD' LOOK_UP(P, NAME) 'TO' UNITS;
+      'END'
+    AT := AT + 1;
+  'END'
+  'ANSWER' UNITS;
+'END'
+
+-- Choose which of several units with the same name is for this computer. The
+-- list doesn't say, so look inside them.
+'FUNCTION' CHOOSE(P : PLACES, NAMES : 'LIST' 'OF' 'TEXT', WANTED : 'TEXT') : UNIT;
+'BEGIN'
+  'FOR' 'EACH' NAME 'IN' NAMES 'DO'
+    'IF' PLAIN_NAME(NAME) <> PLAIN_NAME(NAMES[1]) 'THEN' 'BEGIN'
+      -- The same one may be listed again for other processors: show it once.
+      'LET' SHOWN := 'LIST' 'OF' 'TEXT';
+      'FOR' 'EACH' OTHER 'IN' NAMES 'DO'
+        'IF' 'NOT' HOLDS(SHOWN, PLAIN_NAME(OTHER)) 'THEN' 'BEGIN'
+          'ADD' PLAIN_NAME(OTHER) 'TO' SHOWN;
+          READING("Found", PLAIN_NAME(OTHER));
+        'END'
+      'REFUSE' WANTED + ". More than one version; ask for one of these";
+    'END'
+  'FOR' 'EACH' NAME 'IN' NAMES 'DO' 'BEGIN'
+    'LET' U := LOOK_UP(P, NAME);
+    'IF' COUNT(NAMES) = 1 'THEN' 'ANSWER' U;
+    'LET' SORT := PROCESSOR(ARCHIVE_OF(P, U));
+    'IF' SORT = 62 'OR' SORT = 0 'THEN' 'ANSWER' U;
+    READING("Passed by", NAME + ", for another processor");
+  'END'
+  'REFUSE' WANTED + ". Nothing for this processor";
+'END'
+
+-- Is NAME something that could be the name of a unit?
+'FUNCTION' IS_UNIT_NAME(NAME : 'TEXT') : 'TRUTH';
+'BEGIN'
+  'IF' LENGTH(NAME) = 0 'OR' LENGTH(NAME) > 244 'THEN' 'ANSWER' 'FALSE';
+  -- Store names follow the same rule after their first 33 letters.
+  'ANSWER' IS_STORE_NAME("00000000000000000000000000000000-" + NAME) 'AND' BYTE_AT(NAME, 1) <> 46 'AND' BYTE_AT(NAME, 1) <> 45;
+'END'
+
+-- The unit that WANTED stands for, proved.
+'FUNCTION' SETTLE(P : PLACES, WANTED : 'TEXT') : UNIT;
+'BEGIN'
+  'IF' 'NOT' IS_STORE_NAME(WANTED) 'AND' 'NOT' EXISTS(P.ROOT + "/names") 'THEN' GET_NAMES(P);
+  'LET' FOUND := MATCHES(P, WANTED);
+  'IF' COUNT(FOUND) = 0 'THEN' 'REFUSE' WANTED + ". Unknown";
+  'ANSWER' CHOOSE(P, FOUND, WANTED);
+'END'
+
+-- Everything in and under UNITS that isn't in the store yet.
+'FUNCTION' WHAT_IS_MISSING(P : PLACES, UNITS : 'LIST' 'OF' UNIT) : 'LIST' 'OF' UNIT;
+'BEGIN'
+  'LET' MISSING := 'LIST' 'OF' UNIT;
+  'FOR' 'EACH' U 'IN' EVERYTHING(P, UNITS) 'DO'
+    'IF' 'NOT' STORED(P, U.STORE_NAME) 'THEN' 'ADD' U 'TO' MISSING;
+  'ANSWER' MISSING;
+'END'
+
+'FUNCTION' WEIGHT_OF(UNITS : 'LIST' 'OF' UNIT) : 'NUMBER';
+'BEGIN'
+  'LET' WEIGHT := 0;
+  'FOR' 'EACH' U 'IN' UNITS 'DO' WEIGHT := WEIGHT + U.DOWNLOAD;
+  'ANSWER' WEIGHT;
+'END'
+
+-- Fetch, prove and store every one of UNITS. The last found is the deepest, so
+-- go backwards: by the time a unit is stored, most of what it needs is there.
+'PROCEDURE' GET_UNITS(P : PLACES, UNITS : 'LIST' 'OF' UNIT);
+'BEGIN'
+  'LET' SIZE := COUNT(UNITS);
+  'FOR' DONE := 1 'TO' SIZE 'DO' 'BEGIN'
+    'LET' U := UNITS[SIZE + 1 - DONE];
+    STORE(P, U, ARCHIVE_OF(P, U));
+    READING(TEXT_OF(DONE) + " n " + TEXT_OF(SIZE), PLAIN_NAME(U.STORE_NAME) + "  " + SIZE_TEXT(U.SIZE));
+  'END'
+  'IF' SIZE > 0 'THEN' PRINT("");
+'END'
+
+-- A unit in the store may still lack something it needs, if fetching stopped
+-- half-way. It is marked once all of it is there.
+'FUNCTION' COMPLETE(P : PLACES, STORE_NAME : 'TEXT') : 'TRUTH';
+'BEGIN' 'ANSWER' EXISTS(P.ROOT + "/complete/" + STORE_NAME); 'END'
+
+'PROCEDURE' MARK_COMPLETE(P : PLACES, STORE_NAME : 'TEXT');
+'BEGIN' WRITE_FILE(P.ROOT + "/complete/" + STORE_NAME, ""); 'END'

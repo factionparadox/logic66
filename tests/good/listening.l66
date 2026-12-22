@@ -1,0 +1,26 @@
+-- Listening to other programs, listing folders, and shared names.
+'LET' NAME := "shared";
+'LET' LONGER := NAME + "!";
+'PROCEDURE' TRY(WORDS : 'LIST' 'OF' 'TEXT');
+'BEGIN' 'ATTEMPT' PRINT("[" + OUTPUT_OF(WORDS) + "]") 'REFUSED' R 'DO' PRINT(R); 'END'
+'PROGRAM' LISTENING;
+'BEGIN'
+  SAY("one "); SAY(""); PRINT("line " + LONGER);
+  TRY(["echo", "a  b"]); TRY(["true"]); TRY(["false"]); TRY(["sh", "-c", "echo x; exit 3"]);
+  TRY(["no-such-command"]); TRY(["printf", "\\377"]); TRY('LIST' 'OF' 'TEXT');
+  PRINT(TEXT_OF(LENGTH(OUTPUT_OF(["sh", "-c", "head -c 300000 /dev/zero | tr '\\0' x"]))));
+  'FOR' I := 1 'TO' 1500 'DO' 'ATTEMPT' TRY(["/no/such"]) 'REFUSED' R 'DO' PRINT(R);
+  'LET' FOLDER := OUTPUT_OF(["mktemp", "-d"]);
+  FOLDER := SLICE(FOLDER, 1, LENGTH(FOLDER) - 1);
+  'FOR' I := 1 'TO' 900 'DO' WRITE_FILE(FOLDER + "/file-" + TEXT_OF(I), "");
+  WRITE_FILE(FOLDER + "/...", ""); WRITE_FILE(BYTES_OF(FOLDER + "/") + BYTE(229), "");
+  'LET' LETTERS := 0;
+  'FOR' 'EACH' N 'IN' NAMES_IN(FOLDER) 'DO' LETTERS := LETTERS + LENGTH(N);
+  PRINT(TEXT_OF(COUNT(NAMES_IN(FOLDER))) + " " + TEXT_OF(LETTERS));
+  PRINT(TEXT_OF(COMMAND(["rm", "-r", FOLDER])));
+  'ATTEMPT' PRINT(TEXT_OF(COUNT(NAMES_IN(FOLDER + "x")))) 'REFUSED' R 'DO' PRINT("gone");
+  'ATTEMPT' PRINT(TEXT_OF(KEY())) 'REFUSED' R 'DO' PRINT(R);
+  PRINT(TEXT_OF(BYTE_AT(PROGRAM_PLACE(), 1)));
+  STOP(0);
+  PRINT("never");
+'END'

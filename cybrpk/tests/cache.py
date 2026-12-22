@@ -136,6 +136,12 @@ publish(store_name("two-1.0"), {})
 publish(store_name("two-2.0"), {})
 publish(store_name("two-unstable-3"), {})
 
+# For systems: one with a program that hello has too, and one that is replaced
+# by a newer version in the second list of names.
+publish(store_name("clash-1"), {"bin": {"hi": ("file", b"another", True), b"\xe5": ("file", b"", True)}})
+publish(store_name("later-1"), {"bin": {"later": ("file", b"1", True)}})
+later = publish(store_name("later-2"), {"bin": {"later": ("file", b"2", True)}}, listed=False)
+
 # Units that must be refused.
 plain = {"a": ("file", b"plain", False)}
 publish(store_name("forged-1"), plain, key=other_key)
@@ -168,6 +174,9 @@ publish(store_name("hollow-1"), None, archive=word("nix-archive-1") + word("("))
 
 listing = "".join("/nix/store/%s\n" % n for n in names)
 with open(out + "/store-paths.xz", "wb") as f:
+    f.write(run("xz", "-c", input=listing.encode()))
+listing = listing.replace(store_name("later-1"), later)
+with open(out + "/newer.xz", "wb") as f:
     f.write(run("xz", "-c", input=listing.encode()))
 with open(out + "/key", "w") as f:
     f.write(good_public)

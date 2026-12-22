@@ -31,7 +31,7 @@ Sections marked **Planned** are designed but not built. Section 9 lists the stat
 
 **The plain form.** Quotes and capitals are optional when typing. `if`, `If` and `'IF'` all mean `'IF'`, and `screen_rate` means `SCREEN_RATE`. `l66 tidy` rewrites a file in the proper form. The compiler accepts both.
 
-**Reserved words.** A keyword can't be used as a name. The exception is the words that only belong to packages and systems, such as `NEEDS` and `VERSION`: without quotes, these are ordinary names.
+**Reserved words.** A keyword can't be used as a name. The exception is the words that only belong to packages and systems, such as `CONTAINS` and `VERSION`: without quotes, these are ordinary names.
 
 **One name, one value.** The name of a value can't be reused while the first is still in sight. It may match the name of a procedure, function or record, because only those are followed by brackets.
 
@@ -163,6 +163,16 @@ A file that can be run has one `'PROGRAM'`, which is where it starts. Procedures
 - `'BEGIN' ... 'END'` groups several statements into one.
 - Every path through a function must reach an `'ANSWER'`, and an answer can't be ignored. The compiler checks both.
 
+### Shared names
+
+A `'LET'` outside everything else makes a name that the whole program can use and nothing can change:
+
+```
+'LET' LIMIT := 5 * 60;
+```
+
+These are worked out once, before the program starts, in the order they are written. Those in a file brought in by `'USE'` come first. Using one too early is rejected, or refuses if it happens inside a function.
+
 ### Refusing
 
 `'REFUSE'` is how anything fails. It stops the procedure, and the one that called it, and so on upwards, until something handles it:
@@ -187,6 +197,8 @@ The name is taken from where the file that says it is. Each file is brought in o
 | Name | What it does |
 |---|---|
 | `PRINT(text)` | Prints a line |
+| `SAY(text)` | Prints without ending the line |
+| `KEY()` | Waits for one key, without Enter, and gives its number |
 | `TEXT_OF(value)` | Turns a number or a truth into text. Bytes become text too, if they are UTF-8, and refuse if not |
 | `BYTES_OF(text)` | The bytes that make up a text |
 | `COUNT(list)` | How many items a list holds |
@@ -203,13 +215,17 @@ The name is taken from where the file that says it is. Each file is brought in o
 | `MAKE_RUNNABLE(name)` | Lets a file be run as a program |
 | `MOVE(name, new name)` | Moves or renames, in one step |
 | `EXISTS(name)` | Whether anything has that name |
+| `NAMES_IN(folder)` | A list of the names in a folder, as bytes, in no particular order |
 | `SETTING(name)` | Something from the program's surroundings, such as `HOME` |
 | `ARGUMENTS()` | The words given to the program when it was started |
 | `COMMAND(list of text)` | Runs another program, waits, and gives its exit code |
+| `OUTPUT_OF(list of text)` | The same, but gives what the program printed, and refuses unless it ended with 0 |
+| `PROGRAM_PLACE()` | The full name of the file this program is in |
+| `STOP(number)` | Ends the program at once, with that exit code |
 
 File names may be text or bytes, because Linux allows names that are not UTF-8.
 
-`COMMAND` hands over each word exactly as it is. No shell is involved, so nothing in a word can be mistaken for an instruction.
+`COMMAND` and `OUTPUT_OF` hand over each word exactly as it is. No shell is involved, so nothing in a word can be mistaken for an instruction.
 
 `lib/text.l66` adds `FIND`, `STARTS`, `ENDS`, `SPLIT`, `JOINED`, `TRIM`, `BLANK` and `NUMBER_OF`. It is written in LOGIC 66.
 
@@ -225,9 +241,36 @@ Outside code can break LOGIC 66's promises, so these declarations are kept toget
 
 ## 6. Packages and systems
 
-**Planned.**
+### Systems
 
-A **package** is a recipe:
+A **system** is a whole machine, described in one file and whatever that file uses. It takes the place of `'PROGRAM'`, and everything else in the language works inside it:
+
+```
+'USE' "desk.l66";
+
+'LET' LAPTOP := 'TRUE';
+'LET' FONTS  := ["eb-garamond", "dejavu-fonts"];
+
+'SYSTEM' MONDAS;
+  'CONTAINS' FIREFOX, FISH, GNOME_THEMES;
+  'CONTAINS' FONTS;
+  'IF' LAPTOP 'THEN' 'CONTAINS' POWERTOP;
+  DESK();                       -- a procedure in desk.l66
+'END'
+```
+
+- **`'CONTAINS'` adds units**, and can be used any number of times, in any file. Asking for the same unit twice is not a mistake.
+- **A bare name is a unit**, in small letters with dashes for underscores: `GNOME_THEMES` is `gnome-themes`. If a value has that name, the value is used instead: text, or a list of text.
+- **Any other name goes in double quotes**: `'CONTAINS' "hello-2.12.3";`
+- **`'CONTAINS'` can be in a procedure or function**, so one file can offer parts for another to call. A program that is not a system can't use it.
+
+Compiling and running the file prints its description, one unit on each line, with the file and line that asked for it. `PRINT` goes to the error output instead, so notes don't get mixed in.
+
+**Descriptions are sealed.** cybrpk runs a description with no files, network, settings, keyboard or other programs. The same description therefore always means the same thing. Exact versions are kept beside it, in a lock: see `cybrpk/README.md`.
+
+### Still to come
+
+**Planned.** Services, settings for programs, modules with options, and packages built from recipes:
 
 ```
 'PACKAGE' EXAMPLE;
@@ -237,19 +280,9 @@ A **package** is a recipe:
   'NEEDS'    WAYLAND, PIXMAN;
   'BUILD'    "meson setup out --prefix=$OUT", "ninja -C out install";
 'END'
-```
 
-An **assimilated** package is taken from nixpkgs as it stands:
-
-```
-'ASSIMILATE' FIREFOX, FOOT 'FROM' NIXPKGS;
-```
-
-A **system** is the whole machine:
-
-```
 'SYSTEM' MONDAS;
-  'CONTAINS' FOOT, FIREFOX, MONDAS_WC;
+  'CONTAINS' EXAMPLE;
 
   'SERVICE' WIRELESS;
     'RUN'  "iwd";
@@ -262,9 +295,7 @@ A **system** is the whole machine:
 
 A service runs for as long as its `'WHILE'` is true. If it stops by itself, init starts it again. If it keeps stopping, init leaves it stopped and reports a fault.
 
-**Descriptions are sealed.** While a package or system is being worked out, it can't read the clock, the network, or any file it hasn't named. The same description therefore always means the same thing. Every download needs a checksum, or it is rejected.
-
-Package names from nixpkgs that don't fit the rules for names are written as text: `"gnome-themes"`.
+Every download needs a checksum, or it is rejected.
 
 ## 7. Reports
 
@@ -295,7 +326,7 @@ A refusal that nothing handled:
 | Command | What it does |
 |---|---|
 | `l66 check FILE` | Finds mistakes without building anything |
-| `l66 build FILE` | Makes a program |
+| `l66 build FILE [AS]` | Makes a program, called `AS` if that is given |
 | `l66 run FILE ...` | Builds it and runs it, handing it any words that follow |
 | `l66 tidy FILE` | Puts in the capitals and quotes, and changes nothing else |
 
@@ -309,7 +340,7 @@ Building the tool needs a C compiler and `make`. `make` builds it and cybrpk, an
 |---|---|---|
 | 1 | A compiler written in C: sections 1 to 3, 5, 7 and 8 | Nearly done: `'EXTERNAL'` and comparing lists remain |
 | 2 | Facts, rules and events: section 4 | |
-| 3 | Packages and systems: section 6, with cybrpk written in LOGIC 66 | cybrpk has begun: see `cybrpk/README.md` |
+| 3 | Packages and systems: section 6, with cybrpk written in LOGIC 66 | `'SYSTEM'` and `'CONTAINS'` work, and cybrpk builds systems from them: see `cybrpk/README.md` |
 | 4 | The compiler rewritten in LOGIC 66, compiled by stage 1 | |
 | 5 | That compiler compiles itself twice, and the two results match byte for byte | |
 

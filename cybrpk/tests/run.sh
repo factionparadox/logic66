@@ -30,13 +30,13 @@ says() {
     else fail "$name (ended with $got)"; fi
 }
 
-says "try before fetch" 1 "hello. Not fetched yet" "$cybrpk" try hello
+says "try before fetch" 1 "hello. Not in the system, and not fetched" "$cybrpk" try hello
 says "fetch"            0 "3 n 3."                 "$cybrpk" fetch hello
 says "fetch again"      0 "Download.  0 B"         "$cybrpk" fetch hello
 says "exact version"    0 "Found.     two-2.0"     "$cybrpk" fetch two-2.0
 says "several versions" 1 "two. More than one version" "$cybrpk" fetch two
 says "unknown"          1 "nothing. Unknown"       "$cybrpk" fetch nothing
-says "try outside"      1 "Not fetched yet"        "$cybrpk" try ../names
+says "try outside"      1 "and not fetched"        "$cybrpk" try ../names
 if command -v bwrap > /dev/null && bwrap --ro-bind / / true 2> /dev/null; then
     says "try"            0 "Hello, world."          "$cybrpk" try hello
     says "try with words" 0 "a  b, world."           "$cybrpk" try hello "a  b"
@@ -71,6 +71,117 @@ ls "$CYBRPK_ROOT/nix/store" > "$work/after"
 cp "$work/after" "$work/out"
 if cmp -s "$work/before" "$work/after" && [ ! -e "$CYBRPK_ROOT/work/evil" ]; then pass
 else fail "something refused was stored"; fi
+
+# ---- Systems ----
+
+if command -v bwrap > /dev/null && bwrap --unshare-all --ro-bind / / true 2> /dev/null; then
+export CYBRPK_SYSTEM="$work/my machine/system.l66"
+root=$CYBRPK_ROOT lock="$work/my machine/system.lock"
+# A fresh root, so that everything has to be fetched.
+CYBRPK_ROOT="$work/systems"; export CYBRPK_ROOT; root=$CYBRPK_ROOT
+
+# describe LINE...: write the system file, with these as the system
+describe() { { echo "'SYSTEM' TEST;"; printf '%s\n' "$@"; echo "'END'"; } > "$CYBRPK_SYSTEM"; }
+# holds WHAT FILE TEXT, lacks WHAT NAME
+holds() { if grep -qF -- "$3" "$2" 2> /dev/null; then pass; else echo "$2" > "$work/out"; fail "$1"; fi; }
+lacks() { if [ -e "$2" ] || [ -h "$2" ]; then echo "$2" > "$work/out"; fail "$1"; else pass; fi; }
+# press KEY command...: run it on a terminal of its own, and press one key
+press() {
+    python3 - "$@" <<'PRESS'
+import os, pty, sys
+pid, screen = pty.fork()
+if pid == 0:
+    os.execvp(sys.argv[2], sys.argv[2:])
+seen, pressed = b"", False
+while True:
+    try:
+        more = os.read(screen, 4096)
+    except OSError:
+        break
+    if not more:
+        break
+    seen += more
+    if b"Y..N" in seen and not pressed:
+        os.write(screen, sys.argv[1].encode())
+        pressed = True
+print(seen.decode().replace("\r", ""))
+sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))
+PRESS
+}
+
+says "no file"          1 "cybrpk begin makes one"      "$cybrpk" switch
+says "begin"            0 "Made."                       "$cybrpk" begin
+says "begin twice"      1 "Already there"               "$cybrpk" begin
+says "begun file"       0 "figlet"                      ../l66 run "$CYBRPK_SYSTEM"
+says "no systems"       0 "None yet"                    "$cybrpk" systems
+says "nowhere to go"    1 "No earlier system"           "$cybrpk" back
+
+describe "'CONTAINS' HELLO, LATER;" "PRINT(\"a note\");"
+says "nobody to ask"    1 "Keyboard. Not there"         "$cybrpk" switch < /dev/null
+says "press n"          0 "Nothing was changed"         press n "$cybrpk" switch
+says "press Enter"      0 "Nothing was changed"         press "
+" "$cybrpk" switch
+lacks "n makes no system" "$root/current"
+lacks "n makes no lock"   "$lock"
+says "press y"          0 "System 1 in use"             press y "$cybrpk" switch
+holds "the lock"        "$lock"                         "-later-1"
+says "try system"       0 "Hello, world."               "$cybrpk" try hello
+says "nothing to do"    0 "system 1 already matches"    "$cybrpk" switch
+says "it is marked"     0 "2 units, in use"             "$cybrpk" systems
+
+describe "'LET' MORE := [\"clash\", \"hello\"];" "'CONTAINS' HELLO, LATER;" "'IF' COUNT(MORE) = 2 'THEN' 'CONTAINS' MORE;"
+says "add"              0 "Add.       clash-1"          "$cybrpk" switch yes
+says "still two"        0 "3 units, in use"             "$cybrpk" systems
+if [ "$(readlink "$root/current/bin/hi")" = "$(readlink "$root/systems/1/bin/hi")" ]; then pass; else fail "the first asked for wins"; fi
+says "back"             0 "System 1 in use"             "$cybrpk" back
+says "no further back"  1 "No earlier system"           "$cybrpk" back
+says "to a number"      0 "System 2 in use"             "$cybrpk" back 2
+says "unknown number"   1 "System 9. Unknown"           "$cybrpk" back 9
+says "not a number"     1 "System ../1. Unknown"        "$cybrpk" back ../1
+
+# The lock holds versions still until they are asked to move.
+CYBRPK_NAMES="file://$work/cache/newer.xz"; export CYBRPK_NAMES
+"$cybrpk" names > /dev/null
+says "locked"           0 "already matches"             "$cybrpk" switch
+says "update, n"        0 "Change.    later-1 to later-2" press n "$cybrpk" update
+holds "n keeps the lock" "$lock"                        "-later-1"
+says "update"           0 "System 3 in use"             "$cybrpk" update yes
+holds "update moves it" "$lock"                         "-later-2"
+describe "'CONTAINS' HELLO;"
+says "remove"           0 "Remove.    later-2"          "$cybrpk" switch yes
+describe
+says "empty"            0 "Units.     0"                "$cybrpk" switch yes
+rm -r "$root/complete" "$root/nix" "$root/systems" "$root/current"
+describe "'CONTAINS' HELLO;"
+says "from file and lock alone" 0 "System 1 in use"     "$cybrpk" switch yes
+says "and it runs"      0 "Hello, world."               "$cybrpk" try hello
+
+# Mistakes name the line, and leave everything as it was.
+describe "'CONTAINS' HELLO;" "'CONTAINS' NOTHING;"
+says "unknown unit"     1 "system.l66, line 3. nothing. Unknown" "$cybrpk" switch yes
+describe "'CONTAINS' \"a/../b\";"
+says "unsafe name"      1 "Not a unit's name"           "$cybrpk" switch yes
+describe "'CONTAINS' \"x\\ny\";"
+says "line in a name"   1 "Reason."                     "$cybrpk" switch yes
+describe "'CONTAINS' SPOILED;"
+says "spoiled unit"     1 "Checksum. False"             "$cybrpk" switch yes
+describe "'CONTAINS' 5;"
+says "mistake"          1 "Line.      2"                "$cybrpk" switch yes
+echo "'PROGRAM' P; 'BEGIN' PRINT(\"hello\"); 'END'" > "$CYBRPK_SYSTEM"
+says "not a system"     1 "not a 'SYSTEM'"              "$cybrpk" switch yes
+# A description is sealed: it sees no files, settings, programs or keyboard.
+describe "PRINT(READ_FILE(\"/etc/passwd\"));"
+says "sealed files"     1 "/etc/passwd. Not found"      "$cybrpk" switch yes
+describe "PRINT(SETTING(\"CYBRPK_KEY\"));"
+says "sealed settings"  1 "system.l66. Refused"         "$cybrpk" switch yes
+describe "PRINT(OUTPUT_OF([\"/bin/true\"]));"
+says "sealed programs"  1 "/bin/true. Not found"        "$cybrpk" switch yes
+describe "PRINT(TEXT_OF(KEY()));"
+says "sealed keyboard"  1 "Keyboard. Not there"         press y "$cybrpk" switch
+says "still in use"     0 "1 unit, in use"             "$cybrpk" systems
+else
+    echo "Passed over: whole systems (bwrap isn't usable here)"
+fi
 
 # The usual key must not believe this cache.
 unset CYBRPK_KEY

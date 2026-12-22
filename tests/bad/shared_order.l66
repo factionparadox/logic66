@@ -1,0 +1,2 @@
+-- 2|B is used before it is made
+'LET' A := B; 'LET' B := 1; 'PROGRAM' P; 'BEGIN' 'END'

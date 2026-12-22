@@ -1,0 +1,2 @@
+-- 2|A can't be changed here
+'LET' A := 1; 'PROGRAM' P; 'BEGIN' A := 2; 'END'
