@@ -28,13 +28,15 @@
 
 'LET' IN_MONDAS := EXISTS("/bin/mondas");
 'LET' BAR := TEXT_SIZE * 2;             -- the strip across the top
-'LET' ABOVE := NAME_SIZE * 7 / 4;       -- the room for a window's name
-'LET' GLYPH_SIZE := NAME_SIZE * 3 / 2;
-'LET' GLYPH_ROOM := NAME_SIZE * 2;
+'LET' ABOVE := NAME_SIZE * 9 / 4;       -- the room for a window's name
+'LET' GLYPH_SIZE := NAME_SIZE * 2;
+'LET' GLYPH_ROOM := NAME_SIZE * 5 / 2;
 
--- What can be done to a window with the pointer. Each is a mark that is on
--- switches everywhere: held where it is, all of it, and the 0 of something off.
-'LET' GLYPHS := ["⏸", "⛶", "⭘"];
+-- What can be done to a window with the pointer, as a circuit diagram would say it.
+-- Each is the same valve: holding its charge between two plates, driven open to
+-- every corner, and cut off to earth. They are in our own font, drawn by
+-- fonts/make.py, and need the space after them, being two characters wide.
+'LET' GLYPHS := [" ", " ", " "];
 -- What each does, and the key that does the same: shown when it is pointed at.
 'LET' GLYPH_WORDS := ["Suspend", "Whole screen", "Off"];
 'LET' GLYPH_KEYS := ["Down", "W", "Q"];
@@ -287,11 +289,11 @@
   COLOUR_WINDOW(W, 'IF' ID = FRONT 'THEN' BRIGHT 'ELSE' LINES, GROUND);
   'LET' TAKEN := (COUNT(GLYPHS) - FIRST + 1) * GLYPH_ROOM + 10;
   WRITE(WINDOW_LABEL(W, NAME_SIZE), NAME, COLOUR, ROOM - TAKEN - 14);
-  PUT_LABEL(WINDOW_LABEL(W, NAME_SIZE), 10, 6);
+  PUT_LABEL(WINDOW_LABEL(W, NAME_SIZE), 10, (ABOVE - NAME_SIZE) / 2);
   'FOR' N := FIRST 'TO' COUNT(GLYPHS) 'DO' 'BEGIN'
     'LET' G := WINDOW_CONTROL(W, N, GLYPH_SIZE);
     WRITE(G, GLYPHS[N], 'IF' POINTED = N 'AND' POINTED_IN = ID 'THEN' LIT 'ELSE' COLOUR, GLYPH_ROOM);
-    PUT_LABEL(G, ROOM - (COUNT(GLYPHS) - N + 1) * GLYPH_ROOM, (ABOVE - GLYPH_SIZE) / 2);
+    PUT_LABEL(G, ROOM - (COUNT(GLYPHS) - N + 1) * GLYPH_ROOM, (ABOVE - GLYPH_SIZE) / 2 + GLYPH_SIZE / 24);
   'END'
 'END'
 

@@ -79,9 +79,8 @@ def new_marks():
         "\u2713": shape((100, 650), (230, 760), (380, 560), (700, 1200), (830, 1130), (420, 300), (330, 300)),
         "\u25a0": box(150, 400, 750, 1000), "\u25cf": box(200, 450, 700, 950),
         "\u25b6": shape((200, 300), (200, 1100), (750, 700)), "\u25bc": shape((100, 950), (800, 950), (450, 400)),
-        # What can be done with a window, as switches everywhere are marked (IEC
-        # 60417 and Unicode have these): the two bars of something held where it is,
-        # the four corners of the whole screen, and the 0 of a switch that is off.
+        # The plain marks for these, as switches everywhere have them (IEC 60417):
+        # held where it is, the whole screen, off and on.
         "\u23f8": joined(box(150, 150, 350, 1250), box(550, 150, 750, 1250)),
         "\u26f6": joined(*[turned(joined(box(0, 1100, 330, 1250), box(0, 920, 150, 1250)), x, 0, 0, y, e, f)
                            for x, y, e, f in ((1, 1, 50, 0), (-1, 1, 850, 0), (1, -1, 50, 1400), (-1, -1, 850, 1400))]),
@@ -90,6 +89,54 @@ def new_marks():
         "\ufffd": op(box(100, 0, 800, 1400), box(250, 150, 650, 1250), PathOp.DIFFERENCE),
     }
     return marks
+
+
+def line(wide, *points):
+    """A conductor: a line through all of the points, with square ends."""
+    p = Path()
+    p.moveTo(*points[0])
+    for q in points[1:]:
+        p.lineTo(*q)
+    p.stroke(wide, LineCap.BUTT_CAP, LineJoin.MITER_JOIN, 4)
+    p.convertConicsToQuads()
+    return simplify(p)
+
+
+def controls():
+    """What can be done with a window, as a circuit diagram would say it. Each is drawn
+    over two characters, so write a space after it and it keeps to the grid.
+
+    All three are the same valve, with its envelope and its terminals. What is inside
+    says what becomes of the current:
+
+      held      two plates with a gap: the charge stays, and nothing flows
+      whole     a core that has driven the envelope apart, out to every corner
+      cut       the supply comes in where the envelope is broken, and goes to earth
+    """
+    T = 84                                      # a conductor, before the beam widens it
+    x, y, r, c = 900, 700, 640, 280             # the middle, half the width, and the cut corner
+    corner = [(-r + c, r), (r - c, r), (r, r - c), (r, -r + c), (r - c, -r), (-r + c, -r), (-r, -r + c), (-r, r - c)]
+    e = [(x + u, y + v) for u, v in corner]
+    lug = lambda u, v, w=90, h=90: box(x + u - w, y + v - h, x + u + w, y + v + h)
+
+    held = joined(line(T, (x, y + r), *e[1:], e[0], (x, y + r)),
+                  box(x - 300, y - 370, x - 130, y + 370), box(x + 130, y - 370, x + 300, y + 370),
+                  line(T, (x - 800, y), (x - 200, y)), line(T, (x + 200, y), (x + 800, y)),
+                  lug(-780, 0, 60, 170), lug(780, 0, 60, 170))
+
+    parts = [op(lug(0, 0, 230, 230), lug(0, 0, 70, 70), PathOp.DIFFERENCE)]
+    for a in (-1, 1):
+        for b in (-1, 1):
+            at = lambda u, v: (x + a * u, y + b * v)
+            parts.append(line(T, at(190, 190), at(600, 600)))
+            # a quarter of the envelope, further out
+            parts.append(line(T * 1.4, at(230, 800), at(430, 800), at(800, 430), at(800, 230)))
+    whole = joined(*parts)
+
+    cut = joined(line(T, (x + 250, y + r), *e[1:], e[0], (x - 250, y + r)),
+                 line(T, (x, y + 850), (x, y + 60)), lug(0, 840, 170, 60),
+                 box(x - 400, y - 20, x + 400, y + 90), box(x - 260, y - 230, x + 260, y - 120), box(x - 120, y - 440, x + 120, y - 330))
+    return {"\ue660": held, "\ue661": whole, "\ue662": cut}
 
 
 # These look like others that Anchor does have.
@@ -128,11 +175,18 @@ def make(style, across, along):
         names[ord(ch)] = names[ord(like)]
     font.setGlyphOrder(order + [n for n in paths if n not in order])
 
+    # These have thinner lines, so they get less of the beam's width.
+    ready = {}
+    for ch, p in controls().items():
+        ready["uni%04X" % ord(ch)] = heavier(p, across * 0.6, along)
+        names[ord(ch)] = "uni%04X" % ord(ch)
+    font.setGlyphOrder(font.getGlyphOrder() + list(ready))
+
     glyf = font["glyf"]
-    for name, p in paths.items():
+    for name, p in [*paths.items(), *ready.items()]:
         pen = TTGlyphPen(None)
         # A TrueType outline goes clockwise, and in quadratic curves.
-        simplify(heavier(p, across, along), clockwise=True).draw(Cu2QuPen(pen, 2.0))
+        simplify(p if name in ready else heavier(p, across, along), clockwise=True).draw(Cu2QuPen(pen, 2.0))
         glyf[name] = pen.glyph()
         glyf[name].recalcBounds(glyf)
         font["hmtx"][name] = (WIDE, getattr(glyf[name], "xMin", 0))

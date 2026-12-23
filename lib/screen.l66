@@ -232,14 +232,14 @@
 'LET' UNDERLINE := ESCAPE + "[0;4m";
 
 -- Draw the whole terminal at once, a text for each line, so that nothing flickers.
--- A line that is too long is cut off by the terminal instead of going on to the next.
+-- Each line is cleared before it is written, because clearing after a full one would
+-- take its last character. A line that is too long is cut off by the terminal instead of going on to the next.
 -- The mark for typing goes at LINE and COLUMN, or nowhere if LINE is 0.
 'PROCEDURE' DRAW_LINES(LINES_OF_IT : 'LIST' 'OF' 'TEXT', LINE : 'NUMBER', COLUMN : 'NUMBER');
 'BEGIN'
   'LET' WHOLE := ESCAPE + "[?2026h" + ESCAPE + "[?25l" + ESCAPE + "[?7l" + ESCAPE + "[H";
   'FOR' I := 1 'TO' COUNT(LINES_OF_IT) 'DO'
-    WHOLE := WHOLE + ('IF' I > 1 'THEN' "\n" + CHARACTER(13) 'ELSE' "") + PLAIN + LINES_OF_IT[I] + PLAIN + ESCAPE + "[K";
-  WHOLE := WHOLE + ESCAPE + "[J";
+    WHOLE := WHOLE + ('IF' I > 1 'THEN' "\n" + CHARACTER(13) 'ELSE' "") + PLAIN + ESCAPE + "[K" + LINES_OF_IT[I] + PLAIN;
   'IF' LINE > 0 'THEN' WHOLE := WHOLE + ESCAPE + "[" + TEXT_OF(LINE) + ";" + TEXT_OF(COLUMN) + "H" + ESCAPE + "[?25h";
   SAY(WHOLE + ESCAPE + "[?7h" + ESCAPE + "[?2026l");
 'END'

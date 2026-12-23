@@ -27,13 +27,15 @@ The board is six columns and never moves. Those are divisions of one screen, not
 | Alt Q | Closes the active window |
 | Alt Shift Q | Ends the compositor |
 
-At the end of a window's name are its controls. Pointing at one says what it does, and its key.
+At the end of a window's name are its controls, drawn as a circuit diagram would have them. All three are one valve, and what is inside says what becomes of the current. Pointing at one says what it does, and its key.
 
-| Glyph | From | What it does |
+| Control | Drawn as | What it does |
 |---|---|---|
-| ⏸ | The two bars on every machine that can be held where it is | Suspends |
-| ⛶ | The four corners of a frame | Whole screen |
-| ⭘ | IEC 60417, the 0 on a power switch | Off |
+| Held | Two plates with a gap between them: the charge stays, and nothing flows | Suspends |
+| Open | A core that has driven the envelope apart, out to every corner | Whole screen |
+| Cut | The supply comes in where the envelope is broken, and goes to earth | Off |
+
+They are three characters of Mondas Anchor, U+E660 to U+E662, and each is as wide as two letters.
 
 The brightness keys need `brightnessctl`, and the volume keys `wpctl`.
 
