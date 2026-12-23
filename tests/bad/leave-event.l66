@@ -1,0 +1,4 @@
+-- 3|Only a 'PROCEDURE' or a 'PROGRAM' can be left
+'FACT' A : 'TRUTH';
+'WHEN' A 'DO' 'LEAVE';
+'PROGRAM' P; 'BEGIN' A := 'TRUE'; 'END'

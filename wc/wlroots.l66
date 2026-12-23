@@ -16,9 +16,11 @@
   OPENED,         -- THE_WINDOW has something to show
   CLOSED,         -- THE_WINDOW has nothing to show, but may again
   WINDOW_GONE,    -- THE_WINDOW is finished with. END_WINDOW clears it away
-  PRESSED;        -- THE_WINDOW was clicked in
+  PRESSED,        -- THE_WINDOW was clicked in
+  RENAMED,        -- THE_WINDOW has another name
+  MINUTE;         -- another minute has begun
 
-'EXTERNAL' "wlroots-0.18", "wayland-server", "xkbcommon";
+'EXTERNAL' "wlroots-0.18", "wayland-server", "xkbcommon", "freetype2", "libdrm";
   'HEADER' "wlroots.h";
 
   'HANDLE' DISPLAY 'AS' "struct wl_display";
@@ -31,6 +33,7 @@
   'HANDLE' VIEW 'AS' "struct wlr_scene_output";
   'HANDLE' BLOCK 'AS' "struct wlr_scene_rect";
   'HANDLE' WINDOW 'AS' "struct window";
+  'HANDLE' LABEL 'AS' "struct label";
 
   -- Starting and stopping.
   'FUNCTION' NEW_DISPLAY : DISPLAY 'AS' "wl_display_create";
@@ -68,6 +71,7 @@
   -- that has the keys.
   'FUNCTION' BEGIN_KEYBOARD(K : KEYBOARD, LAYOUT : 'TEXT') : 'TRUTH' 'AS' "keyboard_ready";
   'FUNCTION' KEY_NAME : 'TEXT' 'AS' "current.text";
+  'FUNCTION' KEY_WRITES : 'TEXT' 'AS' "current.typed";      -- "" if it writes nothing
   'FUNCTION' IS_DOWN : 'TRUTH' 'AS' "current.key.state == WL_KEYBOARD_KEY_STATE_PRESSED";
   'FUNCTION' IS_HELD(MODIFIER : 'TEXT') : 'TRUTH' 'AS' "modifier_held";
   'PROCEDURE' PASS_KEY;
@@ -82,12 +86,30 @@
   'PROCEDURE' PUT_BLOCK(B : BLOCK, X : 'NUMBER' 'AS' "int", Y : 'NUMBER' 'AS' "int",
     WIDE : 'NUMBER' 'AS' "int", HIGH : 'NUMBER' 'AS' "int") 'AS' "block_put";
 
+  -- Lettering. A label holds as many lines as its words do, each cut short if it
+  -- would be wider than ROOM.
+  'FUNCTION' USE_FONT(FILE_NAME : 'TEXT') : 'TRUTH';
+  'FUNCTION' NEW_LABEL(S : SCENE, SIZE : 'NUMBER') : LABEL 'AS' "label_new(&S->tree, SIZE)";
+  'PROCEDURE' WRITE(L : LABEL, WORDS : 'TEXT', COLOUR : 'NUMBER', ROOM : 'NUMBER' 'AS' "int") 'AS' "label_write";
+  'PROCEDURE' PUT_LABEL(L : LABEL, X : 'NUMBER' 'AS' "int", Y : 'NUMBER' 'AS' "int") 'AS' "label_put";
+  'FUNCTION' LABEL_WIDTH(L : LABEL) : 'NUMBER' 'AS' "L->wide";
+
+  -- The time, such as 12:41, and a happening each minute.
+  'PROCEDURE' COUNT_MINUTES(D : DISPLAY);
+  'FUNCTION' CLOCK : 'TEXT' 'AS' "clock_now()";
+
   -- Windows. Each has a number of its own, never used again.
   'FUNCTION' WINDOW_ID(W : WINDOW) : 'NUMBER' 'AS' "W->id";
   'PROCEDURE' PUT_WINDOW(W : WINDOW, X : 'NUMBER' 'AS' "int", Y : 'NUMBER' 'AS' "int",
-    WIDE : 'NUMBER' 'AS' "int", HIGH : 'NUMBER' 'AS' "int") 'AS' "window_put";
+    WIDE : 'NUMBER' 'AS' "int", HIGH : 'NUMBER' 'AS' "int", ABOVE : 'NUMBER' 'AS' "int") 'AS' "window_put";
+  -- Show a dialog in the middle of another window. ABOVE is the room for its name.
+  'PROCEDURE' PUT_OVER(W : WINDOW, OTHER : WINDOW, ABOVE : 'NUMBER' 'AS' "int") 'AS' "window_over";
+  -- The window a dialog belongs to, or 0.
+  'FUNCTION' PARENT_ID(W : WINDOW) : 'NUMBER';
+  'FUNCTION' WINDOW_NAME(W : WINDOW) : 'TEXT';
+  'FUNCTION' WINDOW_LABEL(W : WINDOW, SIZE : 'NUMBER') : LABEL;
   'PROCEDURE' HIDE_WINDOW(W : WINDOW) 'AS' "window_hide";
-  'PROCEDURE' COLOUR_WINDOW(W : WINDOW, COLOUR : 'NUMBER') 'AS' "window_colour";
+  'PROCEDURE' COLOUR_WINDOW(W : WINDOW, EDGES : 'NUMBER', INSIDE : 'NUMBER') 'AS' "window_colour";
   'PROCEDURE' CLOSE_WINDOW(W : WINDOW) 'AS' "W->top ? wlr_xdg_toplevel_send_close(W->top) : (void)0";
   'PROCEDURE' END_WINDOW(W : WINDOW) 'AS' "window_end";
   -- After windows have moved: what is under the pointer may be different.

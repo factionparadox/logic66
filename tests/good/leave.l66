@@ -1,0 +1,23 @@
+-- Leaving a procedure, from inside anything.
+'PROCEDURE' LOOK(NAMES : 'LIST' 'OF' 'TEXT', WANTED : 'TEXT');
+'BEGIN'
+  'IF' COUNT(NAMES) = 0 'THEN' 'LEAVE';
+  'FOR' 'EACH' N 'IN' NAMES 'DO' 'ATTEMPT' 'BEGIN'
+    'LET' JOINED_UP := N + "!";
+    'IF' N = WANTED 'THEN' 'BEGIN' PRINT("Found " + JOINED_UP); 'LEAVE'; 'END'
+    'IF' N = "bad" 'THEN' 'REFUSE' "bad";
+  'END' 'REFUSED' WHY 'DO' 'BEGIN' PRINT(WHY); 'LEAVE'; 'END'
+  PRINT("Not there");
+'END'
+'PROGRAM' LEAVING;
+'BEGIN'
+  'LET' EMPTY := 'LIST' 'OF' 'TEXT';
+  LOOK(EMPTY, "a");
+  'FOR' I := 1 'TO' 100000 'DO' LOOK(EMPTY, "a" + "b");
+  LOOK(["a", "b", "bad"], "b");
+  LOOK(["a", "bad", "b"], "b");
+  LOOK(["a"], "b");
+  'ATTEMPT' 'REFUSE' "still " + "refuses" 'REFUSED' WHY 'DO' PRINT(WHY);
+  'IF' COUNT(EMPTY) = 0 'THEN' 'LEAVE';
+  PRINT("not reached");
+'END'

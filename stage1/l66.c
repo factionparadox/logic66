@@ -130,7 +130,7 @@ static const struct { const char *word; int stage, soft; } keywords[] = {
     {"PROGRAM",1,0},{"PROCEDURE",1,0},{"FUNCTION",1,0},{"BEGIN",1,0},
     {"END",1,0},{"LET",1,0},{"IF",1,0},{"THEN",1,0},{"ELSE",1,0},
     {"WHILE",1,0},{"DO",1,0},{"FOR",1,0},{"EACH",1,0},{"IN",1,0},{"TO",1,0},
-    {"ADD",1,0},{"ANSWER",1,0},{"REFUSE",1,0},{"ATTEMPT",1,0},{"REFUSED",1,0},
+    {"ADD",1,0},{"ANSWER",1,0},{"LEAVE",1,0},{"REFUSE",1,0},{"ATTEMPT",1,0},{"REFUSED",1,0},
     {"NOT",1,0},{"AND",1,0},{"OR",1,0},{"MOD",1,0},{"TRUE",1,0},{"FALSE",1,0},
     {"TRUTH",1,0},{"NUMBER",1,0},{"TEXT",1,0},{"LIST",1,0},{"OF",1,0},
     {"RECORD",1,0},{"USE",1,0},
@@ -429,7 +429,7 @@ enum {
     N_NOT, N_NEGATE, N_AND, N_OR, N_BINARY, N_CHOICE,
     N_FIELD, N_PLACE, N_LIST, N_EMPTY, N_MAKE, N_TABLE,
     N_BLOCK, N_LET, N_SET, N_ADD, N_DO, N_IF,           /* statements  */
-    N_WHILE, N_FOR, N_EACH, N_ANSWER, N_REFUSE, N_ATTEMPT,
+    N_WHILE, N_FOR, N_EACH, N_ANSWER, N_LEAVE, N_REFUSE, N_ATTEMPT,
     N_CONTAINS, N_UNIT, N_FILE, N_SERVICE,
     N_CASE, N_ARM, N_TAKE, N_WHEN, N_CHANGED,           /* N_CASE is a value too */
 };
@@ -1243,6 +1243,8 @@ static Node *parse_statement(int *semi)
     } else if (take_key("ANSWER")) {
         n = node(N_ANSWER, t->line);
         n->a = parse_value();
+    } else if (take_key("LEAVE")) {
+        n = node(N_LEAVE, t->line);
     } else if (take_key("REFUSE")) {
         n = node(N_REFUSE, t->line);
         n->a = parse_value();
@@ -3719,6 +3721,12 @@ static int gen_statement(Node *n)
         if (!here->answers)
             reject(n->line, "Only a 'FUNCTION' gives an answer");
         want(n->line, gen_value(n->a), here->answers, "The answer");
+        /* fall through */
+    case N_LEAVE:
+        if (n->what == N_LEAVE && here->answers)
+            reject(n->line, "A 'FUNCTION' has to give an 'ANSWER'");
+        if (n->what == N_LEAVE && (here < routine || here >= routine + nroutine || here->is_system || here->is_module))
+            reject(n->line, "Only a 'PROCEDURE' or a 'PROGRAM' can be left");
         if (nguard)                     /* leave every open 'ATTEMPT' */
             emit("\tmovq %d(%%rbp), %%rcx\n\tmovq %%rcx, rt_guard(%%rip)\n", guard[0]);
         emit("\tcall rt_leave\n\tleave\n\tret\n");

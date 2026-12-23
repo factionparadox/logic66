@@ -26,7 +26,7 @@ wc: wc/mondas-wc
 wc/xdg-shell-protocol.h:
 	wayland-scanner server-header "$$(pkg-config --variable=pkgdatadir wayland-protocols)/stable/xdg-shell/xdg-shell.xml" $@
 
-wc/mondas-wc: l66 $(wildcard wc/*.l66) wc/wlroots.h wc/xdg-shell-protocol.h $(wildcard lib/*.l66)
+wc/mondas-wc: l66 $(wildcard wc/*.l66) wc/wlroots.h wc/lettering.h wc/xdg-shell-protocol.h $(wildcard lib/*.l66)
 	./l66 build wc/mondas-wc.l66
 
 test: all

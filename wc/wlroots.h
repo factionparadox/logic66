@@ -49,6 +49,8 @@
 #include <wlr/util/log.h>
 #include <xkbcommon/xkbcommon.h>
 
+#include "lettering.h"
+
 /* ---- What has happened ---- */
 
 struct happening {
@@ -56,6 +58,7 @@ struct happening {
     int what;                   /* a position of HAPPENING                   */
     void *about;
     char text[64];              /* the name of a key                         */
+    char typed[16];             /* and what it writes                        */
     struct wlr_keyboard_key_event key;
     struct wlr_keyboard_modifiers held;     /* the modifiers at that moment  */
     uint32_t mods;
@@ -163,6 +166,9 @@ static void heard_key(struct wl_listener *l, void *data)
     strcpy(h->text, "?");
     if (k->xkb_state) {
         uint32_t code = key->keycode + 8;
+        if (xkb_state_key_get_utf8(k->xkb_state, code, h->typed, sizeof h->typed) < 1 || (unsigned char)*h->typed < 32
+            || *h->typed == 127)
+            *h->typed = 0;
         xkb_layout_index_t layout = xkb_state_key_get_layout(k->xkb_state, code);
         if (xkb_keymap_key_get_syms_by_level(k->keymap, code, layout, 0, &syms) > 0)
             xkb_keysym_get_name(syms[0], h->text, sizeof h->text);
@@ -279,7 +285,7 @@ static struct wlr_scene_rect *block_new(struct wlr_scene *s, long colour)
 static void block_put(struct wlr_scene_rect *b, int x, int y, int wide, int high)
 {
     wlr_scene_node_set_position(&b->node, x, y);
-    wlr_scene_rect_set_size(b, wide, high);
+    wlr_scene_rect_set_size(b, wide > 0 ? wide : 0, high > 0 ? high : 0);
 }
 
 /* Draw what has changed, and tell programs that they may draw again. */
@@ -304,21 +310,70 @@ static bool passed[KEY_CNT];                    /* keys the program knows of  */
 /* A window. It is ours, so it is still here after the program's part has gone:
    `top` is NULL then. */
 struct window {
+    struct wl_list link;                        /* in `windows`               */
     long id;
     struct wlr_xdg_toplevel *top;
     struct wlr_scene_tree *tree, *inside, *popups;
-    struct wlr_scene_rect *edge[4];             /* above, below, left, right  */
-    int x, y, wide, high;                       /* the inside                 */
-    bool is_open;
-    struct wl_listener opened, closed, commit, gone, maximize, fullscreen;
+    struct wlr_scene_rect *fill, *edge[4];      /* above, below, left, right  */
+    struct label *name;
+    int wide, high, above;                      /* the inside, and the room
+                                                   above it for the name      */
+    struct wlr_box all;                         /* where it is, edges included */
+    bool is_open, floats, asked_less;
+    struct window *over;                        /* what a dialog is in front of */
+    struct wl_listener opened, closed, commit, gone, maximize, fullscreen, title, app;
 };
+
+static struct wl_list windows = {&windows, &windows};
+
+enum { EDGE = 2 };
+
+/* Put a window's edges and everything inside them in their places. */
+static void window_frame(struct window *w, int x, int y, int wide, int high)
+{
+    w->all = (struct wlr_box){x, y, wide, high};
+    wlr_scene_node_set_position(&w->tree->node, x, y);
+    block_put(w->fill, 0, 0, wide, high);
+    block_put(w->edge[0], 0, 0, wide, EDGE);
+    block_put(w->edge[1], 0, high - EDGE, wide, EDGE);
+    block_put(w->edge[2], 0, 0, EDGE, high);
+    block_put(w->edge[3], wide - EDGE, 0, EDGE, high);
+    if (w->inside)
+        wlr_scene_node_set_position(&w->inside->node, EDGE, EDGE + w->above);
+    wlr_scene_node_set_position(&w->popups->node, EDGE, EDGE + w->above);
+}
+
+/* A dialog is as big as its program wants, in the middle of what it is over. */
+static void window_float(struct window *w)
+{
+    struct wlr_box *g = &w->top->base->current.geometry, room, in;
+    int wide = g->width + 2 * EDGE, high = g->height + 2 * EDGE + w->above;
+
+    wlr_output_layout_get_box(layout, NULL, &room);
+    /* One that wants nearly the whole screen is asked, once, to take less. */
+    int most_wide = room.width * 3 / 4, most_high = room.height * 3 / 4;
+    if (w->is_open && !w->asked_less && (g->width > most_wide || g->height > most_high)) {
+        w->asked_less = true;
+        wlr_xdg_toplevel_set_size(w->top, g->width < most_wide ? g->width : most_wide,
+                                  g->height < most_high ? g->height : most_high);
+    }
+    in = w->over && w->over->all.width > 0 ? w->over->all : room;
+    int x = in.x + (in.width - wide) / 2, y = in.y + (in.height - high) / 2;
+    if (x + wide > room.width)
+        x = room.width - wide;
+    if (y + high > room.height)
+        y = room.height - high;
+    window_frame(w, x > 0 ? x : 0, y > 0 ? y : 0, wide, high);
+}
 
 /* The program may be slow to take its size, or not want it. Never show more of it
    than there is room for. */
 static void window_fit(struct window *w)
 {
     struct wlr_box *g = &w->top->base->current.geometry;
-    if (w->wide > 0 && w->high > 0 && !wl_list_empty(&w->inside->children))
+    if (w->floats)
+        window_float(w);
+    else if (w->wide > 0 && w->high > 0 && !wl_list_empty(&w->inside->children))
         wlr_scene_subsurface_tree_set_clip(&w->inside->node, &(struct wlr_box){g->x, g->y, w->wide, w->high});
 }
 
@@ -378,7 +433,23 @@ static void window_gone(struct wl_listener *l, void *data)
     wl_list_remove(&w->gone.link);
     wl_list_remove(&w->maximize.link);
     wl_list_remove(&w->fullscreen.link);
+    wl_list_remove(&w->title.link);
+    wl_list_remove(&w->app.link);
     note(l66_HAPPENING_WINDOW_GONE, w);
+}
+
+static void window_title(struct wl_listener *l, void *data)
+{
+    struct window *w = wl_container_of(l, w, title);
+    (void)data;
+    note(l66_HAPPENING_RENAMED, w);
+}
+
+static void window_app(struct wl_listener *l, void *data)
+{
+    struct window *w = wl_container_of(l, w, app);
+    (void)data;
+    note(l66_HAPPENING_RENAMED, w);
 }
 
 static void new_window(struct wl_listener *l, void *data)
@@ -395,12 +466,14 @@ static void new_window(struct wl_listener *l, void *data)
     w->id = ++last;
     w->top = top;
     w->tree = wlr_scene_tree_create(&scene->tree);
+    w->tree->node.data = w;
+    wl_list_insert(&windows, &w->link);
+    w->fill = wlr_scene_rect_create(w->tree, 0, 0, (float[4]){0, 0, 0, 1});
     for (int i = 0; i < 4; i++)
         w->edge[i] = wlr_scene_rect_create(w->tree, 0, 0, (float[4]){0, 0, 0, 1});
     w->inside = wlr_scene_xdg_surface_create(w->tree, top->base);
     w->popups = wlr_scene_tree_create(w->tree);
     top->base->data = w->popups;                /* where its menus go         */
-    w->inside->node.data = w;
     wlr_scene_node_set_enabled(&w->tree->node, false);
 #define HEAR(ear, does, signal) (w->ear.notify = does, wl_signal_add(&(signal), &w->ear))
     HEAR(opened, window_opened, top->base->surface->events.map);
@@ -409,35 +482,70 @@ static void new_window(struct wl_listener *l, void *data)
     HEAR(gone, window_gone, top->events.destroy);
     HEAR(maximize, window_maximize, top->events.request_maximize);
     HEAR(fullscreen, window_fullscreen, top->events.request_fullscreen);
+    HEAR(title, window_title, top->events.set_title);
+    HEAR(app, window_app, top->events.set_app_id);
 #undef HEAR
     note(l66_HAPPENING_NEW_WINDOW, w);
 }
 
 /* Show a window here, edges included, and tell its program the size. */
-static void window_put(struct window *w, int x, int y, int wide, int high)
+static void window_put(struct window *w, int x, int y, int wide, int high, int above)
 {
-    const int edge = 2;
-    int in_wide = wide > 2 * edge ? wide - 2 * edge : 1, in_high = high > 2 * edge ? high - 2 * edge : 1;
+    int in_wide = wide > 2 * EDGE ? wide - 2 * EDGE : 1;
+    int in_high = high > 2 * EDGE + above ? high - 2 * EDGE - above : 1;
 
     if (!w->top || !w->top->base->initialized)
         return;
     wlr_scene_node_set_enabled(&w->tree->node, true);
-    wlr_scene_node_set_position(&w->tree->node, x, y);
-    block_put(w->edge[0], 0, 0, wide, edge);
-    block_put(w->edge[1], 0, high - edge, wide, edge);
-    block_put(w->edge[2], 0, 0, edge, high);
-    block_put(w->edge[3], wide - edge, 0, edge, high);
-    wlr_scene_node_set_position(&w->inside->node, edge, edge);
-    wlr_scene_node_set_position(&w->popups->node, edge, edge);
+    w->floats = false;
+    w->above = above;
+    window_frame(w, x, y, wide, high);
     if (w->wide != in_wide || w->high != in_high || !w->top->base->configured) {
         wlr_xdg_toplevel_set_size(w->top, in_wide, in_high);
         wlr_xdg_toplevel_set_tiled(w->top, WLR_EDGE_TOP | WLR_EDGE_BOTTOM | WLR_EDGE_LEFT | WLR_EDGE_RIGHT);
     }
-    w->x = x + edge;
-    w->y = y + edge;
     w->wide = in_wide;
     w->high = in_high;
     window_fit(w);
+}
+
+/* Show a dialog over another window, at the size its program wants. */
+static void window_over(struct window *w, struct window *over, int above)
+{
+    if (!w->top || !w->top->base->initialized)
+        return;
+    w->floats = true;
+    w->over = over == w ? NULL : over;
+    w->above = above;
+    wlr_scene_node_set_enabled(&w->tree->node, w->is_open);
+    if (!w->top->base->configured)
+        wlr_xdg_toplevel_set_size(w->top, 0, 0);
+    window_float(w);
+    wlr_scene_node_raise_to_top(&w->tree->node);
+}
+
+/* The window that a dialog belongs to. */
+static long parent_id(struct window *w)
+{
+    struct window *p;
+    if (w->top && w->top->parent)
+        wl_list_for_each(p, &windows, link)
+            if (p->top == w->top->parent)
+                return p->id;
+    return 0;
+}
+
+static const char *window_name(struct window *w)
+{
+    const char *n = w->top && w->top->title && *w->top->title ? w->top->title : w->top ? w->top->app_id : NULL;
+    return clean(n && *n ? n : "Untitled");
+}
+
+static struct label *window_label(struct window *w, long size)
+{
+    if (!w->name)
+        w->name = label_new(w->tree, size);
+    return w->name;
 }
 
 static void window_hide(struct window *w)
@@ -448,9 +556,11 @@ static void window_hide(struct window *w)
         wlr_xdg_surface_schedule_configure(w->top->base);
 }
 
-static void window_colour(struct window *w, long colour)
+static void window_colour(struct window *w, long colour, long fill)
 {
     float c[4];
+    colour_of(fill, c);
+    wlr_scene_rect_set_color(w->fill, c);
     colour_of(colour, c);
     for (int i = 0; i < 4; i++)
         wlr_scene_rect_set_color(w->edge[i], c);
@@ -458,7 +568,15 @@ static void window_colour(struct window *w, long colour)
 
 static void window_end(struct window *w)
 {
+    struct window *other;
+    wl_list_for_each(other, &windows, link)
+        if (other->over == w)
+            other->over = NULL;
+    wl_list_remove(&w->link);
     wlr_scene_node_destroy(&w->tree->node);
+    if (w->name)
+        free(w->name->words);
+    free(w->name);
     free(w);
 }
 
@@ -810,6 +928,36 @@ static struct wlr_scene_output *view_new(struct wlr_output *o)
     if (place && v)
         wlr_scene_output_layout_add_output(joined, place, v);
     return v;
+}
+
+/* ---- The time ---- */
+
+static struct wl_event_source *minute;
+
+static int minute_over(void *data)
+{
+    struct timespec now;
+    (void)data;
+    clock_gettime(CLOCK_REALTIME, &now);
+    wl_event_source_timer_update(minute, (int)((60 - now.tv_sec % 60) * 1000 - now.tv_nsec / 1000000) + 20);
+    note(l66_HAPPENING_MINUTE, NULL);
+    return 0;
+}
+
+static void count_minutes(struct wl_display *d)
+{
+    minute = wl_event_loop_add_timer(wl_display_get_event_loop(d), minute_over, NULL);
+    minute_over(NULL);
+}
+
+static const char *clock_now(void)
+{
+    static char out[16];
+    time_t now = time(NULL);
+    struct tm t;
+    localtime_r(&now, &t);
+    strftime(out, sizeof out, "%H:%M", &t);
+    return out;
 }
 
 /* Start a program: its words, one to a line. It belongs to nobody afterwards, and

@@ -310,6 +310,7 @@ A file that can be run has one `'PROGRAM'`, which is where it starts. Procedures
 - `'LET'` makes a new name. Its kind is worked out from the value.
 - `'WHILE' ... 'DO'`, `'FOR' 'EACH' ... 'IN' ... 'DO'` and `'FOR' I := 1 'TO' 10 'DO'` are the loops. `'FOR' 'EACH'` goes through a list, or the names in a table, as it was when the loop began.
 - `'BEGIN' ... 'END'` groups several statements into one.
+- `'LEAVE'` ends a procedure early, and a program too.
 - Every path through a function must reach an `'ANSWER'`, and an answer can't be ignored. The compiler checks both.
 
 ### Shared names
