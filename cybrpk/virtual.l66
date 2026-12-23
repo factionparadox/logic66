@@ -129,7 +129,7 @@
     + PACKED(4, "init", 33261, READ_BYTES(INIT), 0, 0);
   'LET' ORDER := "";
   'LET' N := 4;
-  'FOR' 'EACH' FILE 'IN' MODULE_FILES(K, ["virtio_pci", "9pnet_virtio", "9p"]) 'DO' 'BEGIN'
+  'FOR' 'EACH' FILE 'IN' MODULE_FILES(K, ["virtio_pci", "9pnet_virtio", "9p", "virtio_net", "af_packet"]) 'DO' 'BEGIN'
     'LET' PIECES := SPLIT(FILE, "/");
     'LET' NAME := SPLIT(PIECES[COUNT(PIECES)], ".")[1] + ".ko";
     N := N + 1;
@@ -178,7 +178,9 @@
   ANALYSIS('IF' HERE 'THEN' "Starting here. Ctrl-A, then X, ends it at once" 'ELSE' "Starting in a window");
 
   'LET' LINE := ["qemu-system-x86_64", "-name", "Mondas", "-accel", "kvm", "-accel", "tcg", "-cpu", "max",
-    "-m", "2048", "-smp", "2", "-nic", "none",
+    "-m", "2048", "-smp", "2",
+    -- A network of its own, where QEMU passes on what the machine asks for.
+    "-netdev", "user,id=net", "-device", "virtio-net-pci,netdev=net,romfile=",
     "-kernel", K.FILE, "-initrd", ARCHIVE,
     "-append", "quiet " + ('IF' HERE 'THEN' "console=ttyS0" 'ELSE' "console=tty0") + COLOURS,
     "-virtfs", LENT(P.ROOT + "/nix", "nix"),

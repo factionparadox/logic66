@@ -140,7 +140,7 @@ static const struct { const char *word; int stage, soft; } keywords[] = {
     {"SYSTEM",1,0},{"MODULE",1,0},{"OPTION",1,0},{"OVERRIDE",1,0},{"CONTAINS",1,1},{"FILE",1,1},
     {"PACKAGE",3,0},{"ASSIMILATE",3,0},
     {"VERSION",3,1},{"SOURCE",3,1},{"CHECKSUM",3,1},{"NEEDS",3,1},
-    {"BUILD",3,1},{"FROM",3,1},{"SERVICE",3,1},{"RUN",3,1},
+    {"BUILD",3,1},{"FROM",1,1},{"SERVICE",1,1},{"RUN",1,1},
 };
 #define NKEY ((int)(sizeof keywords / sizeof *keywords))
 
@@ -412,7 +412,7 @@ enum {
     N_FIELD, N_PLACE, N_LIST, N_EMPTY, N_MAKE,
     N_BLOCK, N_LET, N_SET, N_ADD, N_DO, N_IF,           /* statements  */
     N_WHILE, N_FOR, N_EACH, N_ANSWER, N_REFUSE, N_ATTEMPT,
-    N_CONTAINS, N_UNIT, N_FILE,
+    N_CONTAINS, N_UNIT, N_FILE, N_SERVICE,
 };
 
 typedef struct Node Node;
@@ -825,6 +825,61 @@ static Node *parse_contains(void)
     return n;
 }
 
+/* Take a word that is a keyword here, with or without its quotes. */
+static int take_word(const char *w)
+{
+    if ((now.kind != T_KEY && now.kind != T_NAME) || strcmp(now.s, w))
+        return 0;
+    now.kind = T_KEY;                   /* for tidy */
+    at++;
+    return 1;
+}
+
+/* Is this SERVICE, typed without its quotes? Only the keyword can come
+   straight before a name or text. */
+static int soft_service(void)
+{
+    Token *next = &src->tok[at + 1];
+    if (now.kind != T_NAME || strcmp(now.s, "SERVICE")
+        || (next->kind != T_TEXT && next->kind != T_NAME))
+        return 0;
+    now.kind = T_KEY;
+    return 1;
+}
+
+/* 'SERVICE' NAME; ['FROM' unit;] 'RUN' word, word, ...; 'END' */
+static Node *parse_service(void)
+{
+    Node *n = node(N_SERVICE, src->tok[at++].line);
+    Token *t = &now;
+
+    if (t->kind != T_NAME && t->kind != T_TEXT)
+        reject(blame(), "Expected a name for the service but found %s", say(t));
+    at++;
+    n->s = t->kind == T_NAME ? unit_name(t->s) : t->s;
+    n->len = t->kind == T_NAME ? strlen(n->s) : t->len;
+    expect_sign(";");
+    if (take_word("FROM")) {
+        Token *next = &src->tok[at + 1];
+        if (now.kind == T_NAME && next->kind == T_SIGN && !strcmp(next->s, ";")) {
+            n->a = node(N_UNIT, now.line);
+            n->a->s = src->tok[at++].s;
+        } else {
+            n->a = parse_value();
+        }
+        expect_sign(";");
+    }
+    if (!take_word("RUN"))
+        reject(blame(), "Expected 'RUN' and what the service runs, but found %s", say(&now));
+    do
+        add_to(n, parse_value());
+    while (take_sign(","));
+    expect_sign(";");
+    if (!take_key("END"))
+        reject(blame(), "Expected 'END' after what the service runs, but found %s", say(&now));
+    return n;
+}
+
 /* Is this CONTAINS, typed without its quotes? It is an ordinary name too, so
    look at what follows. If so, note that it is a keyword, for tidy. */
 static int soft_contains(void)
@@ -915,6 +970,9 @@ static Node *parse_statement(int *semi)
         n = parse_contains();
     } else if (is_key("PROGRAM")) {
         n = parse_settings();
+        *semi = 0;
+    } else if (soft_service() || is_key("SERVICE")) {
+        n = parse_service();
         *semi = 0;
     } else if (soft_file() || is_key("FILE")) {
         n = parse_file_given();
@@ -1090,6 +1148,7 @@ static const struct {
     {"MAKE_LINK",     2, {K_EITHER, K_EITHER},           K_NONE,   "rt_make_link"},
     {"MAKE_RUNNABLE", 1, {K_EITHER},                     K_NONE,   "rt_make_runnable"},
     {"MOVE",          2, {K_EITHER, K_EITHER},           K_NONE,   "rt_move"},
+    {"REMOVE",        1, {K_EITHER},                     K_NONE,   "rt_remove"},
     {"EXISTS",        1, {K_EITHER},                     K_TRUTH,  "rt_exists"},
     {"NAMES_IN",      1, {K_EITHER},                     K_LUMPS,  "rt_names_in"},
     {"SETTING",       1, {K_TEXT},                       K_TEXT,   "rt_setting"},
@@ -2155,19 +2214,60 @@ static void gen_file_given(Node *n)
     let_go(name);
 }
 
+/* A bare name where a unit is wanted is that unit, unless a value has it. */
+static void settle_unit(Node *u)
+{
+    if (u->what != N_UNIT)
+        return;
+    u->what = find_local(u->s) || find_shared(u->s)
+              || (here->is_module && find_option(here->name, u->s)) ? N_NAME : N_TEXT;
+    if (u->what == N_TEXT) {
+        u->s = unit_name(u->s);
+        u->len = strlen(u->s);
+    }
+}
+
+/* 'SERVICE': its name, the unit it is from, and the words that run it. All are
+   worked out first, so that nothing can interrupt the line that tells them. */
+static void gen_service(Node *n)
+{
+    int from = -1, *p = need(n->n * sizeof *p), *k = need(n->n * sizeof *k);
+
+    needs_system(n, "SERVICE");
+    if (n->a) {
+        settle_unit(n->a);
+        want(n->a->line, gen_value(n->a), K_TEXT, "The unit a service is from");
+        from = keep(K_TEXT);
+    }
+    for (int i = 0; i < n->n; i++) {
+        k[i] = gen_value(n->list[i]);
+        if (k[i] != K_TEXT && kind[k[i]].list_of != K_TEXT)
+            reject(n->list[i]->line, "'RUN' takes text or a list of text, but this is %s", kind[k[i]].say);
+        p[i] = keep(k[i]);
+    }
+    note(n->line);
+    emit("\tleaq rt_service_is(%%rip), %%rax\n\tcall rt_tell_where\n"
+         "\tleaq T%d(%%rip), %%rax\n\tcall rt_tell_safely\n", text_literal(n->s, n->len));
+    if (from >= 0)
+        emit("\tmovq %d(%%rbp), %%rax\n\tcall rt_tell_part\n", offset(from));
+    else
+        emit("\tleaq rt_empty(%%rip), %%rax\n\tcall rt_tell_part\n");
+    for (int i = 0; i < n->n; i++)
+        emit("\tmovq %d(%%rbp), %%rax\n\tcall %s\n", offset(p[i]),
+             k[i] == K_TEXT ? "rt_tell_part" : "rt_tell_parts");
+    emit("\tleaq rt_newline(%%rip), %%rax\n\tcall rt_tell\n");
+    for (int i = n->n - 1; i >= 0; i--)
+        let_go(p[i]);
+    if (from >= 0)
+        let_go(from);
+}
+
 static void gen_contains(Node *n)
 {
     needs_system(n, "CONTAINS");
     for (int i = 0; i < n->n; i++) {
         Node *u = n->list[i];
-        if (u->what == N_UNIT) {
-            u->what = find_local(u->s) || find_shared(u->s)
-                      || (here->is_module && find_option(here->name, u->s)) ? N_NAME : N_TEXT;
-            if (u->what == N_TEXT) {
-                u->s = unit_name(u->s);
-                u->len = strlen(u->s);
-            }
-        }
+        settle_unit(u);
         int k = gen_value(u);
         if (k != K_TEXT && kind[k].list_of != K_TEXT)
             reject(u->line, "'CONTAINS' takes text or a list of text, but this is %s", kind[k].say);
@@ -2256,6 +2356,10 @@ static int gen_statement(Node *n)
 
     case N_FILE:
         gen_file_given(n);
+        return 0;
+
+    case N_SERVICE:
+        gen_service(n);
         return 0;
 
     case N_DO:

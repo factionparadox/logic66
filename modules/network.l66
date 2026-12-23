@@ -1,0 +1,43 @@
+-- A network with a cable, or the one a virtual machine has.
+--
+-- Use it with:  'USE' "mondas/network.l66";
+
+'MODULE' NETWORK;
+  -- Whether to have it at all.
+  'OPTION' ENABLE := 'FALSE';
+  -- The network card. The first one is eth0.
+  'OPTION' CARD := "eth0";
+  -- The unit that holds udhcpc and ip.
+  'OPTION' TOOLS := "busybox";
+
+  'IF' ENABLE 'THEN' 'BEGIN'
+    -- udhcpc asks the network for an address. It leaves using one to this
+    -- script, which it runs with the news as its first word.
+    'PROGRAM' NETWORK;
+      'FILE' "news" := """
+          #!/bin/sh
+          case $1 in
+            deconfig)
+              busybox ip addr flush dev "$interface"
+              busybox ip link set lo up
+              busybox ip link set "$interface" up
+              ;;
+            bound|renew)
+              busybox ip addr flush dev "$interface"
+              busybox ip addr add "$ip/${mask:-24}" dev "$interface"
+              for r in $router; do
+                busybox ip route replace default via "$r" dev "$interface"
+                break
+              done
+              for d in $dns; do echo "nameserver $d"; done > /etc/resolv.conf
+              echo "Address. $ip"
+              ;;
+          esac
+          """;
+    'END'
+    'SERVICE' NETWORK;
+      'FROM' TOOLS;
+      'RUN' "busybox", "udhcpc", "-f", "-i", CARD, "-s", "/system/config/network/news";
+    'END'
+  'END'
+'END'

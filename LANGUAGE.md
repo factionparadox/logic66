@@ -224,6 +224,7 @@ The name is taken from where the file that says it is. Each file is brought in o
 | `MAKE_LINK(name, target)` | Makes a link called `name` that leads to `target` |
 | `MAKE_RUNNABLE(name)` | Lets a file be run as a program |
 | `MOVE(name, new name)` | Moves or renames, in one step |
+| `REMOVE(name)` | Removes a file or a link |
 | `EXISTS(name)` | Whether anything has that name |
 | `NAMES_IN(folder)` | A list of the names in a folder, as bytes, in no particular order |
 | `SETTING(name)` | Something from the program's surroundings, such as `HOME` |
@@ -239,7 +240,7 @@ These are for programs that look after others, such as init:
 
 | Name | What it does |
 |---|---|
-| `START(list of text, surroundings, terminal)` | Starts another program and carries on. Gives its number. The surroundings are texts such as `"HOME=/root"`, and it gets no others. The terminal can be `""` |
+| `START(list of text, surroundings, terminal)` | Starts another program and carries on. Gives its number. The surroundings are texts such as `"HOME=/root"`, and it gets no others. The terminal can be `""`, or a file for what the program prints |
 | `NEXT_EVENT(milliseconds)` | Sleeps until something happens, or that long; below 0 means for ever. Gives a list: a program's number and its exit code when one ends, 0 and a signal's number when this program is sent one, or nothing if the time ran out |
 | `SEND(number, signal)` | Sends a signal to a program, or to all of them for -1 |
 | `MOUNT(what, where, sort, options)` | Brings in a disk or a folder. Options that begin with `ro` make it read-only |
@@ -312,6 +313,32 @@ A **system** is a whole machine, described in one file and whatever that file us
 
 `cybrpk/README.md` says how programs find these files.
 
+### Services
+
+A **service** is a program that init keeps running for as long as the machine is on:
+
+```
+'SERVICE' NETWORK;
+  'FROM' BUSYBOX;
+  'RUN'  "busybox", "udhcpc", "-f", "-i", "eth0";
+'END'
+```
+
+- **`'RUN'`** gives the program and its words: text, or lists of text. No shell is involved.
+- **`'FROM'`** names the unit the program is in. The unit comes with the system, but its programs are not put among the ones people use. Without `'FROM'`, the program is one of the system's own.
+- **It must stay in the foreground.** Most programs that go into the background by themselves have an option not to.
+- A service can be in a module, a procedure or an `'IF'`, as anything else can.
+
+If one ends, init starts it again, waiting a little longer each time. If it ends five times in a row within 10 seconds of starting, init leaves it alone and calls it a fault. These commands are for use inside Mondas:
+
+| Command | What it does |
+|---|---|
+| `mondas services` | Lists the services, and whether each is running |
+| `mondas why NAME` | Says why one is or isn't running |
+| `mondas log NAME` | Shows what it has printed since the machine started |
+| `mondas stop NAME`, `mondas start NAME` | Stops it, or starts it again |
+| `mondas off`, `mondas restart` | Turns the machine off, or restarts it |
+
 ### Modules
 
 A **module** is a part of a system that can be adjusted without being read. It declares options, then does what they ask:
@@ -362,6 +389,7 @@ A module can set another's options. The system runs first, then the modules, wit
 | Module | What it gives |
 |---|---|
 | `mondas/machine.l66` | What a machine of its own needs: a name, a shell and everyday commands |
+| `mondas/network.l66` | A network with a cable, or a virtual machine's |
 | `mondas/readout.l66` | A readout of the machine, printed by fastfetch |
 
 ### The description
@@ -372,7 +400,7 @@ Compiling and running the file prints its description, one unit or file on each 
 
 ### Still to come
 
-**Planned.** Services, and packages built from recipes:
+**Planned.** Services that depend on facts, and packages built from recipes:
 
 ```
 'PACKAGE' EXAMPLE;
@@ -395,7 +423,7 @@ Compiling and running the file prints its description, one unit or file on each 
 'END'
 ```
 
-A service runs for as long as its `'WHILE'` is true. If it stops by itself, init starts it again. If it keeps stopping, init leaves it stopped and reports a fault.
+A service will run for as long as its `'WHILE'` is true.
 
 Every download needs a checksum, or it is rejected.
 
@@ -443,7 +471,7 @@ Building the tool needs a C compiler and `make`. `make` builds it and cybrpk, an
 |---|---|---|
 | 1 | A compiler written in C: sections 1 to 3, 5, 7 and 8 | Nearly done: `'EXTERNAL'` and comparing lists remain |
 | 2 | Facts, rules and events: section 4 | |
-| 3 | Packages and systems: section 6, with cybrpk written in LOGIC 66 | `'SYSTEM'`, `'CONTAINS'`, settings for programs and modules work, and cybrpk builds systems from them: see `cybrpk/README.md` |
+| 3 | Packages and systems: section 6, with cybrpk written in LOGIC 66 | `'SYSTEM'`, `'CONTAINS'`, settings for programs, services and modules work, and cybrpk builds systems from them: see `cybrpk/README.md` |
 | 4 | The compiler rewritten in LOGIC 66, compiled by stage 1 | |
 | 5 | That compiler compiles itself twice, and the two results match byte for byte | |
 

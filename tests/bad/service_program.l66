@@ -1,0 +1,2 @@
+-- 2|'SERVICE' only means
+'PROGRAM' P; 'BEGIN' 'SERVICE' A; 'RUN' "a"; 'END' 'END'

@@ -1,4 +1,5 @@
 -- Starting programs without waiting, and hearing what becomes of them.
+'USE' "../../lib/text.l66";
 'PROGRAM' EVENTS;
 'BEGIN'
   'LET' SURROUNDINGS := ["PATH=/usr/bin:/bin", "A=b c"];
@@ -24,6 +25,14 @@
   'ATTEMPT' P := START(["true"], SURROUNDINGS, "/no/terminal") 'REFUSED' WHY 'DO' PRINT(WHY);
   PRINT(OUTPUT_OF(["echo", "still well"]) + TEXT_OF(COUNT(NEXT_EVENT(0))));
   'FOR' I := 1 'TO' 300 'DO' 'BEGIN' P := START(["true"], 'LIST' 'OF' 'TEXT', "") + NEXT_EVENT(-1)[2]; 'END'
+  -- what a program prints can go to the end of a file, and it reads nothing
+  'LET' LOG := TRIM(OUTPUT_OF(["mktemp"]));
+  WRITE_FILE(LOG, "first\n");
+  P := START(["sh", "-c", "echo out; echo err >&2; cat"], SURROUNDINGS, LOG);
+  PRINT(TEXT_OF(NEXT_EVENT(-1)[2]) + READ_FILE(LOG));
+  REMOVE(LOG);
+  PRINT(TEXT_OF(EXISTS(LOG)));
+  'ATTEMPT' REMOVE(LOG) 'REFUSED' WHY 'DO' PRINT("gone");
   'ATTEMPT' MOUNT("x", "/no/place", "tmpfs", "ro") 'REFUSED' WHY 'DO' PRINT(WHY);
   'ATTEMPT' LOAD_MODULE("/no/module") 'REFUSED' WHY 'DO' PRINT(WHY);
 'END'

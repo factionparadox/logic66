@@ -180,6 +180,26 @@ holds "its settings"    "$root/current/config/hello/a.ini" "the user"
 echo "GREET.TO_WHOM := \"x\"; 'END'" | cat "$CYBRPK_SYSTEM" - | sed "s/the user\"; 'END'/the user\";/" > "$work/two" && cp "$work/two" "$CYBRPK_SYSTEM"
 says "set twice"        1 "GREET.TO_WHOM is given differently in system.l66, line 3" "$cybrpk" switch yes
 
+# ---- Services ----
+
+describe "'CONTAINS' SPLIT;" "'SERVICE' GREETER; 'FROM' HELLO; 'RUN' \"hello\", \"a b\"; 'END'"
+says "programs in a part" 0 "Add.       split-1.0-bin"  "$cybrpk" switch yes
+says "a service"        0 "/bin/hello	a b"              cat "$root/current/services"
+if [ -h "$root/current/bin/hello" ]; then echo > "$work/out"; fail "a service's unit keeps to itself"; else pass; fi
+says "unit is marked"   0 "hello-2.12.2 service"        cat "$lock"
+describe "'CONTAINS' SPLIT, HELLO;" "'SERVICE' GREETER; 'FROM' HELLO; 'RUN' \"hello\", \"a c\"; 'END'"
+says "service changed"  0 "Change.    service greeter"  "$cybrpk" switch yes
+if [ -h "$root/current/bin/hello" ]; then pass; else echo > "$work/out"; fail "a unit for both is for people too"; fi
+describe "'CONTAINS' HELLO;" "'SERVICE' GREETER; 'RUN' \"nothing\"; 'END'"
+says "no such program"  1 "line 3. greeter has no program" "$cybrpk" switch yes
+describe "'SERVICE' A; 'RUN' \"/bin/x\"; 'END'" "'SERVICE' A; 'RUN' \"/bin/y\"; 'END'"
+says "services at odds" 1 "a is given differently in"   "$cybrpk" switch yes
+describe "'SERVICE' \"../x\"; 'RUN' \"/bin/x\"; 'END'"
+says "service's name"   1 "Not a service's name"        "$cybrpk" switch yes
+describe "'PROGRAM' A; 'FILE' \"run\" := \"#!/bin/sh\"; 'FILE' \"no\" := \"x\"; 'END'"
+"$cybrpk" switch yes > /dev/null
+if [ -x "$root/current/config/a/run" ] && [ ! -x "$root/current/config/a/no" ]; then pass; else echo > "$work/out"; fail "a script can be run"; fi
+
 # ---- A machine of its own ----
 
 says "not for a machine" 1 "see MACHINE.ENABLE"         "$cybrpk" vm
@@ -197,7 +217,7 @@ for name in deep:zst middle:xz 9pnet_virtio:gz 9p:; do
 done
 printf '%s\n' "a/9p.ko: a/middle.ko.xz a/deep.ko.zst" "a/x9p.ko: a/9p.ko" "a/9pnet_virtio.ko.gz: a/deep.ko.zst" \
     "a/middle.ko.xz: a/deep.ko.zst" "a/deep.ko.zst:" > "$modules/modules.dep"
-echo "a/virtio_pci.ko" > "$modules/modules.builtin"; echo kernel > "$work/kernel"
+printf "a/%s.ko\n" virtio_pci virtio_net af_packet > "$modules/modules.builtin"; echo kernel > "$work/kernel"
 export CYBRPK_KERNEL="$work/kernel" CYBRPK_MODULES="$modules"
 mkdir "$work/bin"; printf '#!/bin/sh\nprintf "%%s\\n" "$@"\n' > "$work/bin/qemu-system-x86_64"; chmod +x "$work/bin/qemu-system-x86_64"
 says "machine starts"   0 "mount_tag=nix,security_model=none,readonly=on" env PATH="$work/bin:$PATH" "$cybrpk" vm
@@ -217,6 +237,16 @@ if [ -n "$CYBRPK_TEST_KERNEL" ] && command -v qemu-system-x86_64 > /dev/null; th
     says "a real start"     0 "Hello, world."           python3 tests/machine.py "$cybrpk" '@Host. *telos[^>]*> ' \
         'hello\r@> ' 'touch /nix/x\r@Read-only' 'sleep 50\r@sleep 50' '\x03@> ' 'exit\r@> ' \
         'mondas restart\r@Restarting[^$]*Operational[^>]*> ' 'cat /etc/os-release\r@ID=mondas' 'mondas off\r@Turning off'
+    machine "MACHINE.SHELL_PROGRAM := \"sh\"; NETWORK.ENABLE := 'TRUE'; 'END' 'USE' \"mondas/network.l66\";" \
+        "'PROCEDURE' MORE; 'BEGIN' 'SERVICE' TICK; 'RUN' \"sh\", \"-c\", \"echo tick; exec sleep 1000\"; 'END'" \
+        "'SERVICE' BROKEN; 'RUN' \"sh\", \"-c\", \"exit 3\"; 'END'"
+    sed -i "s/'SYSTEM' TEST;/'SYSTEM' TEST; MORE();/" "$CYBRPK_SYSTEM"; "$cybrpk" switch yes > /dev/null
+    says "real services"    0 "Address. 10.0.2.15"      python3 tests/machine.py "$cybrpk" '@Services. *3[^>]*> ' \
+        'sleep 9; mondas services\r@broken. *fault' 'mondas why network\r@doing what' 'mondas log network\r@Address. 10' \
+        'mondas why broken\r@ended by itself, with 3' 'mondas stop tick\r@> ' 'mondas why tick\r@stopped by hand' \
+        'mondas start tick\r@> ' 'mondas why tick\r@State. *running' 'mondas why x\r@Not a service' \
+        'grep volun /proc/1/status; sleep 9; grep volun /proc/1/status\r@(voluntary_ctxt_switches:\s+\d+)[^>]*\1' \
+        'mondas off\r@Turning off'
     machine "MACHINE.SHELL_PROGRAM := \"nothing\";" > /dev/null
     sed -i 's/busybox/hello/g' "$CYBRPK_SYSTEM"; "$cybrpk" switch yes > /dev/null
     says "no shell"         1 "The system has no shell" python3 tests/machine.py "$cybrpk" "@can't go on" '@never'

@@ -8,6 +8,7 @@
 --   systems/3/bin        a link to every program in it
 --   systems/3/files      the name of every settings file it gives
 --   systems/3/config     those files
+--   systems/3/services   what init is to keep running
 --   current              a link to the system in use
 
 'USE' "names.l66";
@@ -16,9 +17,10 @@
 'RECORD' WISH;
   NAME  : 'TEXT';
   WHERE : 'TEXT';       -- such as "system.l66, line 12"
+  SHOWN : 'TRUTH';      -- are its programs for people, or only for a service?
 'END'
 
--- One settings file, and where it is given.
+-- One settings file, or one service, and where it is given.
 'RECORD' GIVEN;
   NAME  : 'TEXT';       -- such as "foot/foot.ini"
   WHOLE : 'TEXT';
@@ -27,14 +29,16 @@
 
 -- All that a description says.
 'RECORD' DESCRIPTION;
-  WISHES : 'LIST' 'OF' WISH;
-  FILES  : 'LIST' 'OF' GIVEN;
+  WISHES   : 'LIST' 'OF' WISH;
+  FILES    : 'LIST' 'OF' GIVEN;
+  SERVICES : 'LIST' 'OF' GIVEN;     -- the unit it is from, then its words
 'END'
 
 -- A name, and the unit it stands for.
 'RECORD' CHOICE;
   NAME       : 'TEXT';
   STORE_NAME : 'TEXT';
+  SHOWN      : 'TRUTH';
 'END'
 
 -- Where the description is kept. The person's own files stay out of cybrpk's
@@ -109,6 +113,20 @@
   'ANSWER' 'FALSE';
 'END'
 
+-- WISHES with one more, unless it is there already: asking twice is no mistake.
+-- A unit wanted both by a person and by a service is for the person too.
+'FUNCTION' WITH_WISH(WISHES : 'LIST' 'OF' WISH, W : WISH) : 'LIST' 'OF' WISH;
+'BEGIN'
+  'IF' 'NOT' IS_UNIT_NAME(W.NAME) 'THEN' 'REFUSE' W.WHERE + ". Not a unit's name: " + W.NAME;
+  'FOR' I := 1 'TO' COUNT(WISHES) 'DO'
+    'IF' WISHES[I].NAME = W.NAME 'THEN' 'BEGIN'
+      WISHES[I].SHOWN := WISHES[I].SHOWN 'OR' W.SHOWN;
+      'ANSWER' WISHES;
+    'END'
+  'ADD' W 'TO' WISHES;
+  'ANSWER' WISHES;
+'END'
+
 'FUNCTION' READ_SYSTEM(P : PLACES) : DESCRIPTION;
 'BEGIN'
   'LET' FILE := SYSTEM_FILE();
@@ -129,15 +147,23 @@
 
   'LET' WISHES := 'LIST' 'OF' WISH;
   'LET' FILES := 'LIST' 'OF' GIVEN;
+  'LET' SERVICES := 'LIST' 'OF' GIVEN;
   'FOR' 'EACH' LINE 'IN' SPLIT(SAID, "\n") 'DO'
     'IF' LINE <> "" 'THEN' 'BEGIN'
       'LET' PARTS := SPLIT(LINE, CHARACTER(9));
       'IF' COUNT(PARTS) = 4 'AND' PARTS[1] = "contains" 'THEN' 'BEGIN'
-        'LET' W := WISH(NAME := PARTS[4], WHERE := PARTS[2] + ", line " + PARTS[3]);
-        'IF' 'NOT' IS_UNIT_NAME(W.NAME) 'THEN' 'REFUSE' W.WHERE + ". Not a unit's name: " + W.NAME;
-        'LET' KNOWN := 'FALSE';           -- asking twice is no mistake
-        'FOR' 'EACH' OTHER 'IN' WISHES 'DO' 'IF' OTHER.NAME = W.NAME 'THEN' KNOWN := 'TRUE';
-        'IF' 'NOT' KNOWN 'THEN' 'ADD' W 'TO' WISHES;
+        WISHES := WITH_WISH(WISHES, WISH(NAME := PARTS[4], WHERE := PARTS[2] + ", line " + PARTS[3], SHOWN := 'TRUE'));
+      'END'
+      'ELSE' 'IF' COUNT(PARTS) >= 6 'AND' PARTS[1] = "service" 'THEN' 'BEGIN'
+        'LET' WHERE := PARTS[2] + ", line " + PARTS[3];
+        'IF' 'NOT' IS_UNIT_NAME(PARTS[4]) 'THEN' 'REFUSE' WHERE + ". Not a service's name: " + PARTS[4];
+        'IF' PARTS[6] = "" 'THEN' 'REFUSE' WHERE + ". " + PARTS[4] + " has nothing to run";
+        'LET' WHOLE := PARTS[5];
+        'FOR' I := 6 'TO' COUNT(PARTS) 'DO' WHOLE := WHOLE + CHARACTER(9) + PARTS[I];
+        'IF' PARTS[5] <> "" 'THEN'
+          WISHES := WITH_WISH(WISHES, WISH(NAME := PARTS[5], WHERE := WHERE, SHOWN := 'FALSE'));
+        'LET' S := GIVEN(NAME := PARTS[4], WHOLE := WHOLE, WHERE := WHERE);
+        'IF' 'NOT' ALREADY_GIVEN(SERVICES, S) 'THEN' 'ADD' S 'TO' SERVICES;
       'END'
       'ELSE' 'IF' COUNT(PARTS) = 5 'AND' PARTS[1] = "file" 'THEN' 'BEGIN'
         'LET' F := GIVEN(NAME := UNMARKED(PARTS[4]), WHOLE := UNMARKED(PARTS[5]),
@@ -147,13 +173,14 @@
       'END'
       'ELSE' 'REFUSE' FILE + ". Is a 'PROGRAM', not a 'SYSTEM'";
     'END'
-  'ANSWER' DESCRIPTION(WISHES := WISHES, FILES := FILES);
+  'ANSWER' DESCRIPTION(WISHES := WISHES, FILES := FILES, SERVICES := SERVICES);
 'END'
 
 -- ---- The lock ----
 --
 -- One line for each name: the name, a space, and the exact unit it stands for.
--- With the description, it says everything about a system.
+-- With the description, it says everything about a system. A unit whose programs
+-- are only for a service has "service" after it.
 
 'FUNCTION' READ_CHOICES(FILE : 'TEXT') : 'LIST' 'OF' CHOICE;
 'BEGIN'
@@ -162,9 +189,11 @@
   'FOR' 'EACH' LINE 'IN' SPLIT(READ_FILE(FILE), "\n") 'DO'
     'IF' LINE <> "" 'THEN' 'BEGIN'
       'LET' PARTS := SPLIT(LINE, " ");
-      'IF' COUNT(PARTS) <> 2 'THEN' 'REFUSE' FILE + ". Damaged";
+      'LET' SHOWN := COUNT(PARTS) = 2;
+      'IF' 'NOT' SHOWN 'THEN'
+        'IF' COUNT(PARTS) <> 3 'OR' PARTS[COUNT(PARTS)] <> "service" 'THEN' 'REFUSE' FILE + ". Damaged";
       'IF' 'NOT' IS_UNIT_NAME(PARTS[1]) 'OR' 'NOT' IS_STORE_NAME(PARTS[2]) 'THEN' 'REFUSE' FILE + ". Damaged";
-      'ADD' CHOICE(NAME := PARTS[1], STORE_NAME := PARTS[2]) 'TO' CHOICES;
+      'ADD' CHOICE(NAME := PARTS[1], STORE_NAME := PARTS[2], SHOWN := SHOWN) 'TO' CHOICES;
     'END'
   'ANSWER' CHOICES;
 'END'
@@ -173,7 +202,7 @@
 'PROCEDURE' WRITE_CHOICES(FILE : 'TEXT', CHOICES : 'LIST' 'OF' CHOICE);
 'BEGIN'
   'LET' WHOLE := "";
-  'FOR' 'EACH' C 'IN' CHOICES 'DO' WHOLE := WHOLE + C.NAME + " " + C.STORE_NAME + "\n";
+  'FOR' 'EACH' C 'IN' CHOICES 'DO' WHOLE := WHOLE + C.NAME + " " + C.STORE_NAME + ('IF' C.SHOWN 'THEN' "\n" 'ELSE' " service\n");
   WRITE_FILE(FILE + ".new", WHOLE);
   MOVE(FILE + ".new", FILE);
 'END'
@@ -202,9 +231,59 @@
       'IF' 'NOT' EXISTS(INSIDE) 'THEN' MAKE_FOLDER(INSIDE);
     'END'
     WRITE_FILE(FOLDER + "/config/" + F.NAME, F.WHOLE);
+    'IF' STARTS(F.WHOLE, "#!") 'THEN' MAKE_RUNNABLE(FOLDER + "/config/" + F.NAME);    -- a script
     NAMES := NAMES + F.NAME + "\n";
   'END'
   WRITE_FILE(FOLDER + "/files", NAMES);
+'END'
+
+-- ---- Services ----
+--
+-- A line for each, with tabs between: its name, the full name of its program,
+-- and the words that follow. Tabs and new lines within a word are marked, as
+-- they are in a description.
+
+'FUNCTION' READ_SERVICES(FOLDER : 'TEXT') : 'LIST' 'OF' GIVEN;
+'BEGIN'
+  'LET' SERVICES := 'LIST' 'OF' GIVEN;
+  'IF' 'NOT' EXISTS(FOLDER + "/services") 'THEN' 'ANSWER' SERVICES;
+  'FOR' 'EACH' LINE 'IN' SPLIT(READ_FILE(FOLDER + "/services"), "\n") 'DO'
+    'IF' LINE <> "" 'THEN' 'BEGIN'
+      'LET' NAME := SPLIT(LINE, CHARACTER(9))[1];
+      'ADD' GIVEN(NAME := NAME, WHOLE := SLICE(LINE, LENGTH(NAME) + 2, LENGTH(LINE) - LENGTH(NAME) - 1), WHERE := "") 'TO' SERVICES;
+    'END'
+  'ANSWER' SERVICES;
+'END'
+
+-- Find each service's program: in the unit it is from, or else among those of
+-- the system.
+'FUNCTION' SETTLE_SERVICES(SERVICES : 'LIST' 'OF' GIVEN, CHOICES : 'LIST' 'OF' CHOICE) : 'LIST' 'OF' GIVEN;
+'BEGIN'
+  'FOR' I := 1 'TO' COUNT(SERVICES) 'DO' 'BEGIN'
+    'LET' PARTS := SPLIT(SERVICES[I].WHOLE, CHARACTER(9));
+    'LET' WHOLE := PARTS[2];
+    'IF' 'NOT' STARTS(WHOLE, "/") 'THEN'
+      WHOLE := ('IF' PARTS[1] = "" 'THEN' "/system/bin/" 'ELSE' "/nix/store/" + CHOSEN(CHOICES, PARTS[1]) + "/bin/") + WHOLE;
+    'FOR' K := 3 'TO' COUNT(PARTS) 'DO' WHOLE := WHOLE + CHARACTER(9) + PARTS[K];
+    SERVICES[I].WHOLE := WHOLE;
+  'END'
+  'ANSWER' SERVICES;
+'END'
+
+-- Write them for init, once each is known to have a program to run.
+'PROCEDURE' WRITE_SERVICES(P : PLACES, FOLDER : 'TEXT', SERVICES : 'LIST' 'OF' GIVEN);
+'BEGIN'
+  'LET' WHOLE := "";
+  'FOR' 'EACH' S 'IN' SERVICES 'DO' 'BEGIN'
+    'LET' PROGRAM_NAME := SPLIT(S.WHOLE, CHARACTER(9))[1];
+    'LET' HERE := PROGRAM_NAME;
+    'IF' STARTS(HERE, "/system/") 'THEN' HERE := FOLDER + SLICE(HERE, 8, LENGTH(HERE) - 7)
+    'ELSE' 'IF' STARTS(HERE, "/nix/") 'THEN' HERE := P.ROOT + HERE;
+    'IF' HERE <> PROGRAM_NAME 'AND' 'NOT' EXISTS(HERE) 'THEN'
+      'REFUSE' S.WHERE + ". " + S.NAME + " has no program: " + PROGRAM_NAME + " isn't there";
+    WHOLE := WHOLE + S.NAME + CHARACTER(9) + S.WHOLE + "\n";
+  'END'
+  WRITE_FILE(FOLDER + "/services", WHOLE);
 'END'
 
 -- The store name chosen for NAME, or nothing: "".
@@ -277,7 +356,7 @@
 'PROCEDURE' LINK_PROGRAMS(P : PLACES, CHOICES : 'LIST' 'OF' CHOICE, FOLDER : 'TEXT');
 'BEGIN'
   MAKE_FOLDER(FOLDER + "/bin");
-  'FOR' 'EACH' C 'IN' CHOICES 'DO' 'BEGIN'
+  'FOR' 'EACH' C 'IN' CHOICES 'DO' 'IF' C.SHOWN 'THEN' 'BEGIN'
     'LET' BIN := "/nix/store/" + C.STORE_NAME + "/bin";
     'IF' EXISTS(P.ROOT + BIN) 'THEN'
       'FOR' 'EACH' NAME 'IN' NAMES_IN(P.ROOT + BIN) 'DO' 'BEGIN'
@@ -291,7 +370,8 @@
 
 -- Put a system together and give its number. It is made to one side, so a
 -- number always means a finished system.
-'FUNCTION' BUILD_SYSTEM(P : PLACES, CHOICES : 'LIST' 'OF' CHOICE, FILES : 'LIST' 'OF' GIVEN) : 'NUMBER';
+'FUNCTION' BUILD_SYSTEM(P : PLACES, CHOICES : 'LIST' 'OF' CHOICE, FILES : 'LIST' 'OF' GIVEN,
+                      SERVICES : 'LIST' 'OF' GIVEN) : 'NUMBER';
 'BEGIN'
   'LET' ALL := SYSTEMS(P);
   'LET' N := 'IF' COUNT(ALL) = 0 'THEN' 1 'ELSE' ALL[COUNT(ALL)] + 1;
@@ -302,6 +382,7 @@
   WRITE_CHOICES(ASIDE + "/units", CHOICES);
   WRITE_FILES(ASIDE, FILES);
   LINK_PROGRAMS(P, CHOICES, ASIDE);
+  WRITE_SERVICES(P, ASIDE, SERVICES);
   MOVE(ASIDE, SYSTEM_FOLDER(P, N));
   'ANSWER' N;
 'END'
@@ -331,6 +412,12 @@
     'IF' BEFORE = "" 'THEN' READING("Add", PLAIN_NAME(C.STORE_NAME))
     'ELSE' 'IF' BEFORE <> C.STORE_NAME 'THEN'
       READING("Change", PLAIN_NAME(BEFORE) + " to " + PLAIN_NAME(C.STORE_NAME));
+    'IF' BEFORE = C.STORE_NAME 'THEN'
+      'FOR' 'EACH' O 'IN' OLD 'DO'
+        'IF' O.NAME = C.NAME 'AND' O.SHOWN <> C.SHOWN 'THEN' 'BEGIN'
+          READING("Change", PLAIN_NAME(BEFORE) + ('IF' C.SHOWN 'THEN' ", now for anyone to use" 'ELSE' ", now only for a service"));
+          CHANGES := CHANGES + 1;
+        'END'
     'IF' BEFORE <> C.STORE_NAME 'THEN' CHANGES := CHANGES + 1;
   'END'
   'FOR' 'EACH' C 'IN' OLD 'DO'
@@ -341,8 +428,8 @@
   'ANSWER' CHANGES;
 'END'
 
--- The same for settings files.
-'FUNCTION' SHOW_FILE_CHANGES(OLD : 'LIST' 'OF' GIVEN, NEW : 'LIST' 'OF' GIVEN) : 'NUMBER';
+-- The same for settings files and services: SORT_OF_IT says which.
+'FUNCTION' SHOW_FILE_CHANGES(SORT_OF_IT : 'TEXT', OLD : 'LIST' 'OF' GIVEN, NEW : 'LIST' 'OF' GIVEN) : 'NUMBER';
 'BEGIN'
   'LET' CHANGES := 0;
   'FOR' 'EACH' F 'IN' NEW 'DO' 'BEGIN'
@@ -350,7 +437,7 @@
     'FOR' 'EACH' OTHER 'IN' OLD 'DO'
       'IF' OTHER.NAME = F.NAME 'THEN' SORT := 'IF' OTHER.WHOLE = F.WHOLE 'THEN' "" 'ELSE' "Change";
     'IF' SORT <> "" 'THEN' 'BEGIN'
-      READING(SORT, "file " + F.NAME);
+      READING(SORT, SORT_OF_IT + " " + F.NAME);
       CHANGES := CHANGES + 1;
     'END'
   'END'
@@ -358,7 +445,7 @@
     'LET' KEPT := 'FALSE';
     'FOR' 'EACH' OTHER 'IN' NEW 'DO' 'IF' OTHER.NAME = F.NAME 'THEN' KEPT := 'TRUE';
     'IF' 'NOT' KEPT 'THEN' 'BEGIN'
-      READING("Remove", "file " + F.NAME);
+      READING("Remove", SORT_OF_IT + " " + F.NAME);
       CHANGES := CHANGES + 1;
     'END'
   'END'
@@ -390,7 +477,7 @@
       'REFUSED' WHY 'DO' 'REFUSE' W.WHERE + ". " + WHY;
     'END'
     'ELSE' 'IF' 'NOT' COMPLETE(P, STORE_NAME) 'THEN' 'ADD' LOOK_UP(P, STORE_NAME) 'TO' FIRST;
-    'ADD' CHOICE(NAME := W.NAME, STORE_NAME := STORE_NAME) 'TO' CHOICES;
+    'ADD' CHOICE(NAME := W.NAME, STORE_NAME := STORE_NAME, SHOWN := W.SHOWN) 'TO' CHOICES;
   'END'
 
   'LET' NOW := CURRENT(P);
@@ -398,8 +485,11 @@
   'IF' NOW > 0 'THEN' OLD := READ_CHOICES(P.ROOT + "/current/units");
   READING("Units", TEXT_OF(COUNT(CHOICES)));
   'IF' COUNT(SAID.FILES) > 0 'THEN' READING("Files", TEXT_OF(COUNT(SAID.FILES)));
+  'IF' COUNT(SAID.SERVICES) > 0 'THEN' READING("Services", TEXT_OF(COUNT(SAID.SERVICES)));
   'LET' CHANGES := SHOW_CHANGES(OLD, CHOICES);
-  CHANGES := CHANGES + SHOW_FILE_CHANGES(READ_FILES(P.ROOT + "/current"), SAID.FILES);
+  'LET' SERVICES := SETTLE_SERVICES(SAID.SERVICES, CHOICES);
+  CHANGES := CHANGES + SHOW_FILE_CHANGES("file", READ_FILES(P.ROOT + "/current"), SAID.FILES)
+           + SHOW_FILE_CHANGES("service", READ_SERVICES(P.ROOT + "/current"), SERVICES);
   'IF' CHANGES = 0 'AND' NOW > 0 'THEN' 'BEGIN'
     WRITE_CHOICES(LOCK_FILE(), CHOICES);
     ANALYSIS("Nothing to change; system " + TEXT_OF(NOW) + " already matches");
@@ -415,7 +505,7 @@
     'ELSE' 'BEGIN'
       GET_UNITS(P, MISSING);
       'FOR' 'EACH' U 'IN' FIRST 'DO' MARK_COMPLETE(P, U.STORE_NAME);
-      'LET' N := BUILD_SYSTEM(P, CHOICES, SAID.FILES);
+      'LET' N := BUILD_SYSTEM(P, CHOICES, SAID.FILES, SERVICES);
       -- The lock comes before the switch: if this stops between the two,
       -- running it again carries on to the same system.
       WRITE_CHOICES(LOCK_FILE(), CHOICES);
@@ -437,7 +527,9 @@
   -- READ_CHOICES gives nothing for system 0, which is right: there is none.
   'LET' CHANGES := SHOW_CHANGES(READ_CHOICES(SYSTEM_FOLDER(P, NOW) + "/units"),
                               READ_CHOICES(SYSTEM_FOLDER(P, TARGET) + "/units"));
-  CHANGES := CHANGES + SHOW_FILE_CHANGES(READ_FILES(SYSTEM_FOLDER(P, NOW)), READ_FILES(SYSTEM_FOLDER(P, TARGET)));
+  CHANGES := CHANGES
+    + SHOW_FILE_CHANGES("file", READ_FILES(SYSTEM_FOLDER(P, NOW)), READ_FILES(SYSTEM_FOLDER(P, TARGET)))
+    + SHOW_FILE_CHANGES("service", READ_SERVICES(SYSTEM_FOLDER(P, NOW)), READ_SERVICES(SYSTEM_FOLDER(P, TARGET)));
   USE_SYSTEM(P, TARGET);
   ANALYSIS("System " + TEXT_OF(TARGET) + " in use");
 'END'

@@ -1,0 +1,3 @@
+service	services.l66	10	listen-here		sshd	-D	-e	a b\tc
+service	services.l66	14	Odd	x-1	/bin/y
+service	services.l66	5	network	busybox-static	udhcpc	-i	eth0

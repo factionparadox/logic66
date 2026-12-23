@@ -146,10 +146,14 @@ later = publish(store_name("later-2"), {"bin": {"later": ("file", b"2", True)}},
 # program that needs nothing else.
 try:
     busybox = read("/usr/bin/busybox" if os.path.exists("/usr/bin/busybox") else "/bin/busybox")
-    tools = {name: ("link", "busybox") for name in "sh ls cat ps sleep uname mount touch dmesg stty id tty env".split()}
+    tools = {name: ("link", "busybox") for name in "sh ls cat grep ps sleep uname mount touch dmesg stty id tty env".split()}
     publish(store_name("busybox-1"), {"bin": {"busybox": ("file", busybox, True), **tools}})
 except OSError:
     pass
+
+# A unit in two parts, with its programs in the second.
+publish(store_name("split-1.0"), {"lib": {}})
+publish(store_name("split-1.0-bin"), {"bin": {"split": ("file", b"", True)}}, needs=[store_name("split-1.0")])
 
 # Units that must be refused.
 plain = {"a": ("file", b"plain", False)}

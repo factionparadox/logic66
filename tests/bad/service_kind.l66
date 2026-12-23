@@ -1,0 +1,2 @@
+-- 2|'RUN' takes text or a list
+'SYSTEM' S; 'SERVICE' A; 'RUN' "a", 5; 'END' 'END'

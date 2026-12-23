@@ -20,7 +20,7 @@ It takes units from nixpkgs, proves them, and builds whole systems from a descri
 
 `switch` and `update` ask one question, answered with a single key. Only `y` and `n` are answers, and keys typed before the question don't count. `cybrpk switch yes` doesn't ask.
 
-A unit's name can be given as a name (`hello`), a name and version (`hello-2.12.3`), or a full store name. If a name has more than one version, cybrpk lists them and stops.
+A unit's name can be given as a name (`hello`), a name and version (`hello-2.12.3`), or a full store name. If a name has more than one version, cybrpk lists them and stops. nixpkgs keeps the programs of some units in a part of their own, such as `curl-8.23.0-bin`; cybrpk finds that part by itself.
 
 ## Systems
 
@@ -53,6 +53,7 @@ If two units have a program of the same name, the one asked for first is used, a
 Files given in a `'PROGRAM'` block are kept in the system itself, so they change and go back with it. In `cybrpk shell` and `cybrpk try` they are in `/system/config`, and `XDG_CONFIG_DIRS` leads programs there.
 
 - Programs that follow `XDG_CONFIG_DIRS` find their settings by themselves: foot, kitty and fastfetch, for example. Others have to be told, such as `-c /system/config/NAME/FILE`.
+- A file that begins with `#!` can be run as a script.
 - A program's own file in `~/.config` comes first, if there is one. cybrpk never changes anything there.
 
 ## The shell
@@ -86,7 +87,11 @@ Everything else works as usual: files, the network and the screen. So a program 
 
 It needs QEMU: the packages `qemu-system-x86` and, for the window, `qemu-system-gui`. Without the right to use `/dev/kvm` it still works, but slowly.
 
-There is no network, sound or graphical screen in it yet, and the only user is root.
+With `NETWORK.ENABLE`, from `mondas/network.l66`, it gets a network through QEMU: it can reach out, and nothing outside can reach in. Secure addresses (`https`) don't work yet, because the machine has no certificates.
+
+Services only run there. `cybrpk shell` doesn't start them.
+
+There is no sound or graphical screen in it yet, and the only user is root.
 
 ## What it needs
 
@@ -145,5 +150,5 @@ With `CYBRPK_TEST_KERNEL` and `CYBRPK_TEST_MODULES` naming a kernel and its modu
 - Graphics drivers for programs run in the shell.
 - Building units from recipes, and changing how they are built.
 - Removing systems and units that are no longer wanted.
-- Users and services, choosing a system when the machine starts, and a kernel of its own.
+- Users, choosing a system when the machine starts, and a kernel of its own.
 - Starting from a real disk.

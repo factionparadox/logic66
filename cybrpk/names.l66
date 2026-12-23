@@ -115,6 +115,12 @@
         'END'
       'REFUSE' WANTED + ". More than one version; ask for one of these";
     'END'
+  -- nixpkgs splits some units, and keeps the programs in a part called "-bin".
+  -- That part is the one to have; it needs the others, so they come with it.
+  'IF' 'NOT' IS_STORE_NAME(WANTED) 'THEN' 'BEGIN'
+    'LET' PROGRAMS := MATCHES(P, PLAIN_NAME(NAMES[1]) + "-bin");
+    'IF' COUNT(PROGRAMS) > 0 'THEN' NAMES := PROGRAMS;
+  'END'
   'FOR' 'EACH' NAME 'IN' NAMES 'DO' 'BEGIN'
     'LET' U := LOOK_UP(P, NAME);
     'IF' COUNT(NAMES) = 1 'THEN' 'ANSWER' U;

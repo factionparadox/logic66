@@ -76,6 +76,7 @@
 	TEXT rt_ended, ". Ended with "
 	TEXT rt_contains_is, "contains\t"
 	TEXT rt_file_is, "file\t"
+	TEXT rt_service_is, "service\t"
 	TEXT rt_slash, "/"
 	TEXT rt_safe_slash, "\\\\"
 	TEXT rt_safe_tab, "\\t"
@@ -87,6 +88,7 @@
 	TEXT rt_reason_is, "\n    Reason.    "
 	TEXT rt_tail, "\n\n"
 rt_signals:	.quad 0x14A03		# SIGHUP, INT, USR1, USR2, TERM and CHLD
+rt_nothing:	.asciz "/dev/null"
 rt_self:	.asciz "/proc/self/exe"
 rt_path_name:	.ascii "PATH="
 rt_usual_path:	.asciz "/usr/local/bin:/usr/bin:/bin"
@@ -439,6 +441,30 @@ rt_file_given:
 	call rt_tell
 	popq %r13
 	popq %r12
+	popq %rbx
+	ret
+
+# Tell the text in %rax as another part of the line, after a tab.
+rt_tell_part:
+	pushq %rax
+	leaq rt_tab(%rip), %rax
+	call rt_tell
+	popq %rax
+	jmp rt_tell_safely
+
+# The same for every text in the list in %rax.
+rt_tell_parts:
+	pushq %rbx
+	pushq %r12
+	movq %rax, %rbx
+	xorl %r12d, %r12d
+1:	cmpq (%rbx), %r12
+	jae 2f
+	movq 16(%rbx,%r12,8), %rax
+	call rt_tell_part
+	incq %r12
+	jmp 1b
+2:	popq %r12
 	popq %rbx
 	ret
 
@@ -1466,6 +1492,13 @@ rt_make_link:
 	movl $88, %edx			# symlink
 	jmp rt_on_file
 
+# REMOVE(name): remove a file or a link. A folder has to be left alone.
+rt_remove:
+	call rt_name
+	leaq 8(%rax), %rdi
+	movl $87, %edx			# unlink
+	jmp rt_on_file
+
 # MOVE(name, new name)
 rt_move:
 	pushq %rcx
@@ -1761,7 +1794,7 @@ rt_command:
 	cmpq $0, (%rdi)
 	je 35f
 	addq $8, %rdi			# with this as its terminal
-	movl $2, %esi			# to read and write
+	movl $0x402, %esi		# to read and write, always at the end
 	xorl %edx, %edx
 	movl $2, %eax			# open
 	syscall
@@ -1784,6 +1817,22 @@ rt_command:
 	movl $0x540E, %esi		# TIOCSCTTY: Ctrl-C and the rest go to it
 	xorl %edx, %edx
 	movl $16, %eax			# ioctl
+	syscall
+	cmpq $-25, %rax			# ENOTTY: it is a file, for what it prints,
+	jne 35f				# so give it nothing to read
+	leaq rt_nothing(%rip), %rdi
+	xorl %esi, %esi
+	movl $2, %eax			# open
+	syscall
+	testq %rax, %rax
+	jle 35f
+	pushq %rax
+	movl %eax, %edi
+	xorl %esi, %esi
+	movl $33, %eax			# dup2
+	syscall
+	popq %rdi
+	movl $3, %eax			# close
 	syscall
 35:	movq $-2, %r15
 	popq %rdi
@@ -1937,7 +1986,8 @@ rt_command:
 
 # START(list of text, surroundings, terminal): start another program and carry
 # on. Gives its number. The surroundings are texts like "HOME=/root", and it
-# gets no others. If a terminal is named, the program has it to itself.
+# gets no others. If a terminal is named, the program has it to itself. A file
+# may be named in its place, and what the program prints is added to that.
 rt_start:
 	pushq %rbx
 	pushq %r12

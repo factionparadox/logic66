@@ -7,8 +7,13 @@
 --
 -- Started by anyone else, it is the command that asks for an end:
 --
---   mondas off         turn the machine off
---   mondas restart     start it again
+--   mondas off             turn the machine off
+--   mondas restart         start it again
+--   mondas services        list the services, and whether each is running
+--   mondas why NAME        say why a service is or isn't running
+--   mondas log NAME        show what a service has printed
+--   mondas stop NAME       stop a service, until it is started
+--   mondas start NAME      start one that was stopped, or is at fault
 
 'USE' "../lib/report.l66";
 'USE' "../lib/text.l66";
@@ -50,6 +55,9 @@
   PLACE("pts", "/dev/pts", "devpts", "mode=620,ptmxmode=666");
   PLACE("shm", "/dev/shm", "tmpfs", "mode=1777");
   PLACE("run", "/run", "tmpfs", "mode=755");
+  -- What services print goes here. It can't grow to fill the memory.
+  PLACE("log", "/run/log", "tmpfs", "mode=755,size=8m");
+  MAKE_FOLDER("/run/requests");
   PLACE("tmp", "/tmp", "tmpfs", "mode=1777");
 'END'
 
@@ -112,6 +120,169 @@
                          "XDG_CONFIG_DIRS=/system/config", "PS1=\\w> "], SCREEN);
 'END'
 
+-- ---- Services ----
+
+-- A service is in one of these states:
+--
+--   waiting     about to be started, at DUE
+--   running     its program is P
+--   stopping    it was asked to stop, and will be made to at DUE
+--   stopped     someone stopped it
+--   fault       it kept ending, so it is left alone
+--
+-- Only this program changes them. The commands read them from /run/services,
+-- which is written whenever one changes.
+'RECORD' SERVICE_OF;
+  NAME    : 'TEXT';
+  WORDS   : 'LIST' 'OF' 'TEXT';
+  STATE   : 'TEXT';
+  P       : 'NUMBER';
+  DUE     : 'NUMBER';           -- all times are hundredths since the start
+  SINCE   : 'NUMBER';
+  STARTS_OF_IT : 'NUMBER';
+  SHORT_LIVES  : 'NUMBER';      -- how many in a row ended within 10 seconds
+  LAST    : 'TEXT';             -- how it ended last time
+'END'
+
+-- Undo the marks that keep words apart in the system's list of services.
+'FUNCTION' UNMARKED(MARKED : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' WHOLE := "";
+  'LET' MARK_BEFORE := 'FALSE';
+  'LET' FROM_HERE := 1;
+  'FOR' I := 1 'TO' LENGTH(MARKED) 'DO' 'BEGIN'
+    'LET' B := BYTE_AT(MARKED, I);
+    'IF' MARK_BEFORE 'THEN' 'BEGIN'
+      WHOLE := WHOLE + ('IF' B = 110 'THEN' "\n" 'ELSE' 'IF' B = 116 'THEN' "\t" 'ELSE' CHARACTER(B));
+      FROM_HERE := I + 1;
+      MARK_BEFORE := 'FALSE';
+    'END'
+    'ELSE' 'IF' B = 92 'THEN' 'BEGIN'
+      WHOLE := WHOLE + SLICE(MARKED, FROM_HERE, I - FROM_HERE);
+      MARK_BEFORE := 'TRUE';
+    'END'
+  'END'
+  'ANSWER' WHOLE + SLICE(MARKED, FROM_HERE, LENGTH(MARKED) - FROM_HERE + 1);
+'END'
+
+'FUNCTION' READ_SERVICES : 'LIST' 'OF' SERVICE_OF;
+'BEGIN'
+  'LET' SERVICES := 'LIST' 'OF' SERVICE_OF;
+  'IF' 'NOT' EXISTS("/system/services") 'THEN' 'ANSWER' SERVICES;
+  'FOR' 'EACH' LINE 'IN' SPLIT(READ_FILE("/system/services"), "\n") 'DO'
+    'IF' LINE <> "" 'THEN' 'BEGIN'
+      'LET' PARTS := SPLIT(LINE, "\t");
+      'LET' WORDS := 'LIST' 'OF' 'TEXT';
+      'FOR' I := 2 'TO' COUNT(PARTS) 'DO' 'ADD' UNMARKED(PARTS[I]) 'TO' WORDS;
+      'ADD' SERVICE_OF(NAME := PARTS[1], WORDS := WORDS, STATE := "waiting", P := 0, DUE := 0, SINCE := AGE(),
+                     STARTS_OF_IT := 0, SHORT_LIVES := 0, LAST := "") 'TO' SERVICES;
+    'END'
+  'ANSWER' SERVICES;
+'END'
+
+'PROCEDURE' TELL_SERVICES(SERVICES : 'LIST' 'OF' SERVICE_OF);
+'BEGIN'
+  'LET' WHOLE := "";
+  'FOR' 'EACH' S 'IN' SERVICES 'DO'
+    WHOLE := WHOLE + JOINED([S.NAME, S.STATE, TEXT_OF(S.P), TEXT_OF(S.SINCE), TEXT_OF(S.STARTS_OF_IT),
+                             S.WORDS[1], S.LAST], "\t") + "\n";
+  WRITE_FILE("/run/services.new", WHOLE);
+  MOVE("/run/services.new", "/run/services");
+'END'
+
+-- Start one. A service finds the other programs of its own unit first.
+'FUNCTION' STARTED(S : SERVICE_OF) : SERVICE_OF;
+'BEGIN'
+  'LET' FOLDER := S.WORDS[1];
+  'WHILE' LENGTH(FOLDER) > 0 'AND' 'NOT' ENDS(FOLDER, "/") 'DO' FOLDER := SLICE(FOLDER, 1, LENGTH(FOLDER) - 1);
+  'LET' LOG := "/run/log/" + S.NAME;
+  S.SINCE := AGE();
+  S.STARTS_OF_IT := S.STARTS_OF_IT + 1;
+  'ATTEMPT' 'BEGIN'
+    'IF' 'NOT' EXISTS(LOG) 'THEN' WRITE_FILE(LOG, "");
+    S.P := START(S.WORDS, ["HOME=/", "PATH=" + FOLDER + ":/system/bin:/bin", "XDG_CONFIG_DIRS=/system/config"], LOG);
+    S.STATE := "running";
+  'END'
+  'REFUSED' WHY 'DO' S := ENDED(S, WHY);
+  'ANSWER' S;
+'END'
+
+-- What to do about one that has ended. It is started again, a little later each
+-- time; after five short lives in a row, it is left alone.
+'FUNCTION' ENDED(S : SERVICE_OF, HOW : 'TEXT') : SERVICE_OF;
+'BEGIN'
+  'LET' NOW := AGE();
+  S.LAST := HOW;
+  S.P := 0;
+  'IF' S.STATE = "stopping" 'THEN' S.STATE := "stopped"
+  'ELSE' 'BEGIN'
+    S.SHORT_LIVES := 'IF' NOW - S.SINCE < 1000 'THEN' S.SHORT_LIVES + 1 'ELSE' 0;
+    S.STATE := 'IF' S.SHORT_LIVES >= 5 'THEN' "fault" 'ELSE' "waiting";
+    S.DUE := NOW + S.SHORT_LIVES * 50;
+  'END'
+  S.SINCE := NOW;
+  'ANSWER' S;
+'END'
+
+-- Do whatever is due.
+'FUNCTION' ATTENDED(SERVICES : 'LIST' 'OF' SERVICE_OF) : 'LIST' 'OF' SERVICE_OF;
+'BEGIN'
+  'LET' NOW := AGE();
+  'FOR' I := 1 'TO' COUNT(SERVICES) 'DO'
+    'IF' SERVICES[I].DUE <= NOW 'THEN' 'BEGIN'
+      'IF' SERVICES[I].STATE = "waiting" 'THEN' SERVICES[I] := STARTED(SERVICES[I])
+      'ELSE' 'IF' SERVICES[I].STATE = "stopping" 'THEN' 'BEGIN'
+        SEND(-SERVICES[I].P, 9);
+        SERVICES[I].DUE := NOW + 500;
+      'END'
+    'END'
+  'ANSWER' SERVICES;
+'END'
+
+-- How many milliseconds until something is due, or -1 if nothing is.
+'FUNCTION' TIME_LEFT(SERVICES : 'LIST' 'OF' SERVICE_OF) : 'NUMBER';
+'BEGIN'
+  'LET' NOW := AGE();
+  'LET' LEFT := -1;
+  'FOR' 'EACH' S 'IN' SERVICES 'DO'
+    'IF' S.STATE = "waiting" 'OR' S.STATE = "stopping" 'THEN' 'BEGIN'
+      'LET' ITS := 'IF' S.DUE > NOW 'THEN' (S.DUE - NOW) * 10 'ELSE' 0;
+      'IF' LEFT < 0 'OR' ITS < LEFT 'THEN' LEFT := ITS;
+    'END'
+  'ANSWER' LEFT;
+'END'
+
+-- Do what the commands have asked for. Each request is a file with the name of
+-- a service, which says "start" or "stop".
+'FUNCTION' HEEDED(SERVICES : 'LIST' 'OF' SERVICE_OF) : 'LIST' 'OF' SERVICE_OF;
+'BEGIN'
+  'FOR' I := 1 'TO' COUNT(SERVICES) 'DO' 'BEGIN'
+    'LET' FILE := "/run/requests/" + SERVICES[I].NAME;
+    'IF' EXISTS(FILE) 'THEN' 'BEGIN'
+      'LET' WANTED := READ_FILE(FILE);
+      REMOVE(FILE);
+      'LET' STATE := SERVICES[I].STATE;
+      'IF' WANTED = "stop" 'AND' STATE = "running" 'THEN' 'BEGIN'
+        SERVICES[I].STATE := "stopping";
+        SERVICES[I].SINCE := AGE();
+        SERVICES[I].DUE := AGE() + 500;
+        SEND(-SERVICES[I].P, 15);
+      'END'
+      'ELSE' 'IF' WANTED = "stop" 'AND' STATE = "waiting" 'THEN' 'BEGIN'
+        SERVICES[I].STATE := "stopped";
+        SERVICES[I].SINCE := AGE();
+      'END'
+      'ELSE' 'IF' WANTED = "start" 'AND' (STATE = "stopped" 'OR' STATE = "fault") 'THEN' 'BEGIN'
+        SERVICES[I].STATE := "waiting";
+        SERVICES[I].SINCE := AGE();
+        SERVICES[I].SHORT_LIVES := 0;
+        SERVICES[I].DUE := 0;
+      'END'
+    'END'
+  'END'
+  'ANSWER' SERVICES;
+'END'
+
 -- ---- Ending ----
 
 -- Ask every program to stop, give them three seconds, then insist.
@@ -169,30 +340,42 @@
   READING("System", TRIM(READ_FILE("/system/number")));
   READING("Host", HOST);
   READING("Shell", 'IF' SHELL = "" 'THEN' "False" 'ELSE' SHELL);
+  'LET' SERVICES := READ_SERVICES();
+  READING("Services", TEXT_OF(COUNT(SERVICES)));
   'IF' SHELL = "" 'THEN' 'REFUSE' "The system has no shell";
   'LET' TOOK := AGE();
   ANALYSIS("Operational after " + TEXT_OF(TOOK / 100) + "." + TEXT_OF(TOOK 'MOD' 100 / 10)
            + " s. mondas off turns it off");
-  WATCH(SHELL, TERMINAL());
+  WATCH(SERVICES, SHELL, TERMINAL());
 'END'
 
--- Keep a shell open, and act on whatever happens. This never ends.
-'PROCEDURE' WATCH(SHELL : 'TEXT', SCREEN : 'TEXT');
+-- Keep the services and a shell going, and act on whatever happens. This never
+-- ends.
+'PROCEDURE' WATCH(SERVICES : 'LIST' 'OF' SERVICE_OF, SHELL : 'TEXT', SCREEN : 'TEXT');
 'BEGIN'
   'LET' OPENED := AGE();
   'LET' SHORT_LIVES := 0;
+  SERVICES := ATTENDED(SERVICES);
+  TELL_SERVICES(SERVICES);
   'LET' P := OPEN_SHELL(SHELL, SCREEN);
   'WHILE' 'TRUE' 'DO' 'BEGIN'
-    'LET' E := NEXT_EVENT(-1);
-    'IF' E[1] = 0 'AND' E[2] = 15 'THEN' FINISH('FALSE');
-    'IF' E[1] = 0 'AND' E[2] = 2 'THEN' FINISH('TRUE');
-    'IF' E[1] = P 'THEN' 'BEGIN'
-      -- A shell that ends as soon as it starts would do so for ever.
-      SHORT_LIVES := 'IF' AGE() - OPENED < 100 'THEN' SHORT_LIVES + 1 'ELSE' 0;
-      'IF' SHORT_LIVES = 5 'THEN' 'REFUSE' "The shell keeps ending, with " + TEXT_OF(E[2]);
-      OPENED := AGE();
-      P := OPEN_SHELL(SHELL, SCREEN);
+    'LET' E := NEXT_EVENT(TIME_LEFT(SERVICES));
+    'IF' COUNT(E) = 2 'THEN' 'BEGIN'
+      'IF' E[1] = 0 'AND' E[2] = 15 'THEN' FINISH('FALSE');
+      'IF' E[1] = 0 'AND' E[2] = 2 'THEN' FINISH('TRUE');
+      'IF' E[1] = 0 'AND' E[2] = 10 'THEN' SERVICES := HEEDED(SERVICES);
+      'IF' E[1] = P 'THEN' 'BEGIN'
+        -- A shell that ends as soon as it starts would do so for ever.
+        SHORT_LIVES := 'IF' AGE() - OPENED < 100 'THEN' SHORT_LIVES + 1 'ELSE' 0;
+        'IF' SHORT_LIVES = 5 'THEN' 'REFUSE' "The shell keeps ending, with " + TEXT_OF(E[2]);
+        OPENED := AGE();
+        P := OPEN_SHELL(SHELL, SCREEN);
+      'END'
+      'FOR' I := 1 'TO' COUNT(SERVICES) 'DO'
+        'IF' E[1] > 0 'AND' SERVICES[I].P = E[1] 'THEN' SERVICES[I] := ENDED(SERVICES[I], TEXT_OF(E[2]));
     'END'
+    SERVICES := ATTENDED(SERVICES);
+    TELL_SERVICES(SERVICES);
   'END'
 'END'
 
@@ -210,26 +393,118 @@
   'END'
 'END'
 
--- Ask the first program for an end. On any other system the first program is
--- something else, which must be left alone.
-'PROCEDURE' ASK(WHAT : 'TEXT');
+-- ---- The commands ----
+
+'PROCEDURE' HELP;
 'BEGIN'
-  'LET' SIGNAL := 'IF' WHAT = "off" 'THEN' 15 'ELSE' 'IF' WHAT = "restart" 'THEN' 2 'ELSE' 0;
-  'IF' SIGNAL = 0 'THEN' 'BEGIN'
-    PRINT("mondas off         turn the machine off");
-    PRINT("mondas restart     start it again");
+  PRINT("mondas off             turn the machine off");
+  PRINT("mondas restart         start it again");
+  PRINT("mondas services        list the services, and whether each is running");
+  PRINT("mondas why NAME        say why a service is or isn't running");
+  PRINT("mondas log NAME        show what a service has printed");
+  PRINT("mondas stop NAME       stop a service, until it is started");
+  PRINT("mondas start NAME      start one that was stopped, or is at fault");
+'END'
+
+-- "3 min 12 s", from hundredths of a second.
+'FUNCTION' TIME_TEXT(TIME : 'NUMBER') : 'TEXT';
+'BEGIN'
+  'LET' S := TIME / 100;
+  'IF' S < 60 'THEN' 'ANSWER' TEXT_OF(S) + " s";
+  'IF' S < 3600 'THEN' 'ANSWER' TEXT_OF(S / 60) + " min " + TEXT_OF(S 'MOD' 60) + " s";
+  'ANSWER' TEXT_OF(S / 3600) + " h " + TEXT_OF(S 'MOD' 3600 / 60) + " min";
+'END'
+
+-- The parts of a service's line in /run/services: see TELL_SERVICES.
+'FUNCTION' ABOUT_SERVICE(NAME : 'TEXT') : 'LIST' 'OF' 'TEXT';
+'BEGIN'
+  'FOR' 'EACH' LINE 'IN' SPLIT(READ_FILE("/run/services"), "\n") 'DO'
+    'IF' STARTS(LINE, NAME + "\t") 'THEN' 'ANSWER' SPLIT(LINE, "\t");
+  'REFUSE' NAME + ". Not a service here; mondas services lists them";
+'END'
+
+'PROCEDURE' LIST_SERVICES;
+'BEGIN'
+  HEADING("SERVICES");
+  'LET' NONE := 'TRUE';
+  'FOR' 'EACH' LINE 'IN' SPLIT(READ_FILE("/run/services"), "\n") 'DO'
+    'IF' LINE <> "" 'THEN' 'BEGIN'
+      'LET' S := SPLIT(LINE, "\t");
+      READING(S[1], S[2] + ", " + TIME_TEXT(AGE() - NUMBER_OF(S[4])));
+      NONE := 'FALSE';
+    'END'
+  'IF' NONE 'THEN' ANALYSIS("The system has none") 'ELSE' PRINT("");
+'END'
+
+-- How a program ended, in words: a number, or the reason it never began.
+'FUNCTION' ENDING(LAST : 'TEXT') : 'TEXT';
+'BEGIN'
+  'ATTEMPT' 'BEGIN'
+    'LET' CODE := NUMBER_OF(LAST);
+    'ANSWER' 'IF' CODE > 128 'THEN' "ended by signal " + TEXT_OF(CODE - 128) 'ELSE' "ended by itself, with " + LAST;
   'END'
-  'ELSE' 'BEGIN'
-    'IF' 'NOT' EXISTS("/etc/os-release") 'THEN' 'REFUSE' "This is not Mondas";
-    'IF' FIND(READ_FILE("/etc/os-release"), "ID=mondas\n", 1) = 0 'THEN' 'REFUSE' "This is not Mondas";
-    SEND(1, SIGNAL);
+  'REFUSED' WHY 'DO' 'ANSWER' "couldn't be started: " + LAST;
+'END'
+
+'PROCEDURE' SAY_WHY(NAME : 'TEXT');
+'BEGIN'
+  'LET' S := ABOUT_SERVICE(NAME);
+  HEADING(NAME);
+  READING("Running", 'IF' S[3] = "0" 'THEN' "False" 'ELSE' "True");
+  READING("State", S[2] + ", " + TIME_TEXT(AGE() - NUMBER_OF(S[4])));
+  READING("Program", S[6]);
+  'IF' S[3] <> "0" 'THEN' READING("Number", S[3]);
+  READING("Starts", S[5]);
+  'IF' S[7] <> "" 'THEN' READING("Before", ENDING(S[7]));
+  'LET' LINES := SPLIT(TRIM(READ_FILE("/run/log/" + NAME)), "\n");
+  'IF' LINES[COUNT(LINES)] <> "" 'THEN' READING("Printed", LINES[COUNT(LINES)]);
+  ANALYSIS('IF' S[2] = "running" 'THEN' "It is doing what the system asks"
+      'ELSE' 'IF' S[2] = "fault" 'THEN' "It ended 5 times in a row within 10 s of starting. mondas start " + NAME + " tries again"
+      'ELSE' 'IF' S[2] = "stopped" 'THEN' "It was stopped by hand. mondas start " + NAME + " starts it"
+      'ELSE' 'IF' S[2] = "stopping" 'THEN' "It was asked to stop, and has 5 s to do so"
+      'ELSE' "It ended, and is about to be started again");
+'END'
+
+-- Leave a request for the first program, and wake it.
+'PROCEDURE' REQUEST(NAME : 'TEXT', WANTED : 'TEXT');
+'BEGIN'
+  'LET' S := ABOUT_SERVICE(NAME);
+  WRITE_FILE("/run/request", WANTED);
+  MOVE("/run/request", "/run/requests/" + NAME);
+  SEND(1, 10);
+'END'
+
+-- On any other system the first program is something else, which must be left
+-- alone.
+'PROCEDURE' ASK(WORDS : 'LIST' 'OF' 'TEXT');
+'BEGIN'
+  'LET' WHAT := 'IF' COUNT(WORDS) = 0 'THEN' "" 'ELSE' WORDS[1];
+  'LET' NAME := 'IF' COUNT(WORDS) = 2 'THEN' WORDS[2] 'ELSE' "";
+  'LET' MONDAS := EXISTS("/etc/os-release");
+  'IF' MONDAS 'THEN' MONDAS := FIND(READ_FILE("/etc/os-release"), "ID=mondas\n", 1) > 0;
+  'IF' WHAT = "" 'OR' COUNT(WORDS) > 2 'THEN' HELP()
+  'ELSE' 'IF' 'NOT' MONDAS 'THEN' 'REFUSE' "This is not Mondas"
+  'ELSE' 'IF' WHAT = "off" 'AND' NAME = "" 'THEN' SEND(1, 15)
+  'ELSE' 'IF' WHAT = "restart" 'AND' NAME = "" 'THEN' SEND(1, 2)
+  'ELSE' 'IF' WHAT = "services" 'AND' NAME = "" 'THEN' LIST_SERVICES()
+  'ELSE' 'IF' WHAT = "why" 'AND' NAME <> "" 'THEN' SAY_WHY(NAME)
+  'ELSE' 'IF' WHAT = "log" 'AND' NAME <> "" 'THEN' 'BEGIN'
+    'LET' S := ABOUT_SERVICE(NAME);
+    SAY(READ_FILE("/run/log/" + NAME));
   'END'
+  'ELSE' 'IF' (WHAT = "start" 'OR' WHAT = "stop") 'AND' NAME <> "" 'THEN' REQUEST(NAME, WHAT)
+  'ELSE' HELP();
 'END'
 
 'PROGRAM' INIT;
 'BEGIN'
   'LET' WORDS := ARGUMENTS();
   -- The kernel starts this before there is a /proc.
-  'IF' EXISTS("/proc/1") 'THEN' ASK('IF' COUNT(WORDS) = 1 'THEN' WORDS[1] 'ELSE' "")
+  'IF' EXISTS("/proc/1") 'THEN'
+    'ATTEMPT' ASK(WORDS)
+    'REFUSED' WHY 'DO' 'BEGIN'
+      PRINT("mondas. " + WHY);
+      STOP(1);
+    'END'
   'ELSE' 'ATTEMPT' BE_FIRST() 'REFUSED' WHY 'DO' FAIL(WHY);
 'END'

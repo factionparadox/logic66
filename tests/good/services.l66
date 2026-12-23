@@ -1,0 +1,16 @@
+-- Services, from a system and from a module.
+'MODULE' NET;
+  'OPTION' CARD := "eth0";
+  'OPTION' BUSYBOX := "busybox-static";
+  service network; from busybox; run "udhcpc", "-i", card; end
+'END'
+'PROCEDURE' LISTENER(SERVICE : 'TEXT', RUN : 'LIST' 'OF' 'TEXT');
+'BEGIN'
+  SERVICE := SERVICE + "d";
+  'SERVICE' LISTEN_HERE; 'RUN' SERVICE, RUN, "a b\tc"; 'END'
+'END'
+'SYSTEM' S;
+  LISTENER("ssh", ["-D", "-e"]);
+  'IF' 'TRUE' 'THEN' 'SERVICE' "Odd"; 'FROM' "x-1"; 'RUN' "/bin/y"; 'END'
+  'ELSE' 'SERVICE' NEVER; 'FROM' FOO_BAR; 'RUN' "z"; 'END'
+'END'
