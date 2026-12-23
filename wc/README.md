@@ -32,11 +32,7 @@ A new window takes the largest free run of columns, up to three. If there are no
 
 The strip along the top says how much of the board is in use, what is suspended, the battery and the time.
 
-The terminal uses Anchor too if the font is installed:
-
-```
-install -Dt ~/.local/share/fonts fonts/Anchor.ttf
-```
+Programs started from it get the same lettering, and a GTK theme to match, for GTK 3 and 4. That comes from `share/` and nothing is installed, so they look as they always did on any other desktop. Programs made with libadwaita bring a look of their own.
 
 - `board.l66` holds these rules, and nothing about drawing.
 - `mondas-wc.l66` is the compositor: what is known, what follows from it, and what each key does. Colours, the terminal and the modifier are at the top.

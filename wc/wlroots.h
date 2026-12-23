@@ -1037,9 +1037,26 @@ static void main_screen(struct wlr_output *o)
     scale = o->scale;
 }
 
+/* Have a program look like the rest. This is all in its surroundings, so nothing
+   is installed, and the same program on another desktop looks as it always did. */
+static void dress(const char *share)
+{
+    char words[4096];
+    const char *was = getenv("XDG_DATA_DIRS");
+    snprintf(words, sizeof words, "%s:%s", share, was && *was ? was : "/usr/local/share:/usr/share");
+    setenv("XDG_DATA_DIRS", words, 1);
+    snprintf(words, sizeof words, "%s/fonts.conf", share);
+    setenv("FONTCONFIG_FILE", words, 1);
+    setenv("GTK_THEME", "Mondas", 1);
+    setenv("QT_QPA_PLATFORMTHEME", "gtk3", 1);          /* Qt follows GTK */
+    setenv("GTK_OVERLAY_SCROLLING", "0", 1);
+    setenv("GDK_BACKEND", "wayland", 1);
+    setenv("MOZ_ENABLE_WAYLAND", "1", 1);
+}
+
 /* Start a program: its words, one to a line. It belongs to nobody afterwards, and
    goes on by itself. Gives false if it couldn't be started. */
-static bool run_words(const char *words)
+static bool run_words(const char *words, const char *share)
 {
     char *copy = strdup(words), *word[64], *rest;
     int n = 0, end[2], failed = 0;
@@ -1059,6 +1076,7 @@ static bool run_words(const char *words)
             sigprocmask(SIG_SETMASK, &none, NULL);
             setsid();
             unsetenv("DISPLAY");                /* not the desktop around us  */
+            dress(share);
             execvp(word[0], word);
             failed = errno;
             if (write(end[1], &failed, sizeof failed) < 0)

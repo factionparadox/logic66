@@ -12,7 +12,7 @@
 'LET' GROUND := 0x0E2350;
 'LET' LINES  := 0x24438C;           -- between the columns, and round quiet windows
 'LET' DIM    := 0x5C86CC;
-'LET' BRIGHT := 0xB4D6FF;
+'LET' BRIGHT := 0xA0CEFF;
 -- The key that goes with every command. In a window, Super belongs to the desktop
 -- around it.
 'LET' ON_SCREEN := "Super";
@@ -74,7 +74,7 @@
 'RULE' RIGHT_WORDS := ('IF' POWER = "" 'THEN' "" 'ELSE' "Power. " + POWER + "   ") + "Time. " + TIME;
 
 'WHEN' 'CHANGED' ACTIVE_NOW 'DO' FRONT := TOP_OF(ACTIVE_NOW);
-'WHEN' 'CHANGED' FRONT 'DO' HAND_OVER_KEYS();
+'WHEN' 'CHANGED' FRONT 'DO' HAND_OVER_KEYS();     -- and then drawn, below
 'WHEN' 'CHANGED' BOARD_NOW 'DO' LAY_OUT();
 'WHEN' 'CHANGED' DIALOGS 'DO' LAY_OUT();
 'WHEN' 'CHANGED' FRONT 'DO' LAY_OUT();
@@ -294,18 +294,28 @@
 
 'FUNCTION' TERMINAL : 'LIST' 'OF' 'TEXT';
 'BEGIN'
-  'LET' WORDS := ["foot", "--log-level=error", "--override=colors.background=0e2350",
-    "--override=colors.foreground=b4d6ff"];
-  -- The same lettering, if the font has been installed.
-  'LET' FOUND := "";
-  'ATTEMPT' FOUND := OUTPUT_OF(["fc-list", "Anchor", "family"]) 'REFUSED' WHY 'DO' FOUND := "";
-  'IF' FOUND <> "" 'THEN' 'ADD' "--font=Anchor:pixelsize=20" 'TO' WORDS;
+  'ANSWER' ["foot", "--log-level=error", "--font=Mondas Anchor:pixelsize=" + TEXT_OF(NAME_SIZE + 2),
+    "--override=colors.background=0e2350", "--override=colors.foreground=a0ceff"]
+    + SHADES();
+'END'
+
+-- Every colour a program in the terminal can ask for, as a shade of blue. The
+-- brighter eight follow the first.
+'FUNCTION' SHADES : 'LIST' 'OF' 'TEXT';
+'BEGIN'
+  'LET' WORDS := 'LIST' 'OF' 'TEXT';
+  'LET' FIRST := ["16306a", "7fa9ff", "8cc4ff", "b8dcff", "6f9ce6", "7898e0", "74b4f0", "a0ceff"];
+  'LET' BRIGHTER := ["3a5fae", "a8c6ff", "b4dcff", "dcf0ff", "7ea8ee", "9cb8ff", "9cd0ff", "e4f2ff"];
+  'FOR' I := 1 'TO' 8 'DO' 'BEGIN'
+    'ADD' "--override=colors.regular" + TEXT_OF(I - 1) + "=" + FIRST[I] 'TO' WORDS;
+    'ADD' "--override=colors.bright" + TEXT_OF(I - 1) + "=" + BRIGHTER[I] 'TO' WORDS;
+  'END'
   'ANSWER' WORDS;
 'END'
 
 'PROCEDURE' START_PROGRAM(WORDS : 'LIST' 'OF' 'TEXT');
 'BEGIN'
-  'IF' 'NOT' RUN_WORDS(JOINED(WORDS, "\n")) 'THEN' MESSAGE := "Refused. " + WORDS[1] + " is not here";
+  'IF' 'NOT' RUN_WORDS(JOINED(WORDS, "\n"), OWN_FOLDER() + "/share") 'THEN' MESSAGE := "Refused. " + WORDS[1] + " is not here";
 'END'
 
 -- Every program there is, in order.
@@ -482,7 +492,7 @@
 'PROGRAM' MONDAS_WC;
 'BEGIN'
   LOG_ERRORS();
-  'LET' FONT := OWN_FOLDER() + "/../fonts/Anchor.ttf";
+  'LET' FONT := OWN_FOLDER() + "/../fonts/MondasAnchor-Regular.ttf";
   'IF' 'NOT' USE_FONT(FONT) 'THEN' 'REFUSE' "Font. " + FONT + " can't be used";
   'LET' WC := NEW_DISPLAY();
   'LET' BACK := NEW_BACKEND(WC);
@@ -519,8 +529,9 @@
       'OF' HAPPENING.NEW_WINDOW 'THEN' 'ADD' THE_WINDOW() 'TO' WINDOWS;
       'OF' HAPPENING.ASKING 'THEN' TAKE_IN(THE_WINDOW());
       'OF' HAPPENING.OPENED 'THEN' 'BEGIN'
-        LAY_OUT();
+        -- In this order, since dialogs have to end up in front.
         HAND_OVER_KEYS();
+        LAY_OUT();
       'END'
       'OF' HAPPENING.CLOSED 'THEN' LET_GO(THE_WINDOW());
       'OF' HAPPENING.RENAMED 'THEN' RENAMINGS := RENAMINGS + 1;

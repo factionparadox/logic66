@@ -1,0 +1,239 @@
+/*
+ * Mondas: one colour, square corners, and no shading. A thing is an outline, and
+ * is filled in when it is on, chosen or pressed.
+ */
+@define-color ground #0e2350;
+@define-color raised #142d64;
+@define-color line   #2f56a8;
+@define-color dim    #5c86cc;
+@define-color bright #a0ceff;
+
+/* The names that programs look for. */
+@define-color theme_bg_color @ground;
+@define-color theme_fg_color @bright;
+@define-color theme_base_color @ground;
+@define-color theme_text_color @bright;
+@define-color theme_selected_bg_color @bright;
+@define-color theme_selected_fg_color @ground;
+@define-color insensitive_bg_color @ground;
+@define-color insensitive_fg_color @dim;
+@define-color insensitive_base_color @ground;
+@define-color theme_unfocused_bg_color @ground;
+@define-color theme_unfocused_fg_color @dim;
+@define-color theme_unfocused_base_color @ground;
+@define-color theme_unfocused_text_color @dim;
+@define-color theme_unfocused_selected_bg_color @dim;
+@define-color theme_unfocused_selected_fg_color @ground;
+@define-color borders @line;
+@define-color unfocused_borders @line;
+@define-color link_color @bright;
+@define-color warning_color @bright;
+@define-color error_color @bright;
+@define-color success_color @bright;
+
+* {
+  font-family: "Mondas Anchor", monospace;
+  font-size: 18px;
+  font-weight: normal;
+  color: inherit;
+  background-image: none;
+  border-radius: 0;
+  border-color: @line;
+  box-shadow: none;
+  text-shadow: none;
+  -gtk-icon-style: symbolic;
+  -gtk-icon-shadow: none;
+  caret-color: @bright;
+  transition: none;
+}
+
+window, dialog, .background { background-color: @ground; color: @bright; }
+*:disabled { color: @dim; }
+*:backdrop { -gtk-icon-shadow: none; }
+decoration, window.csd, .window-frame { box-shadow: none; border: none; margin: 0; }
+separator { background-color: @line; min-width: 1px; min-height: 1px; }
+frame > border, .frame { border: 1px solid @line; }
+
+/* ---- Buttons ---- */
+
+button {
+  border: 1px solid @dim;
+  background-color: @ground;
+  color: @bright;
+  padding: 2px 10px;
+  min-height: 24px;
+}
+button:hover { background-color: @raised; border-color: @bright; }
+button:active, button:checked { background-color: @bright; border-color: @bright; color: @ground; }
+button:disabled { border-color: @line; color: @dim; background-color: @ground; }
+button:checked:disabled { background-color: @dim; color: @ground; }
+button:checked:disabled * { color: @ground; }
+button.suggested-action, button.default { border: 2px solid @bright; }
+button.flat, toolbar button, headerbar button.titlebutton, notebook button, menubutton.flat > button {
+  border-color: transparent;
+}
+button.flat:hover, toolbar button:hover, notebook button:hover { border-color: @bright; }
+button.link { border-color: transparent; text-decoration: underline; }
+.linked:not(.vertical) > button:not(:first-child) { border-left-width: 0; }
+buttonbox button, .dialog-action-area button { margin: 4px; }
+
+/* ---- Switches: the filled half is the side it is on ---- */
+
+switch {
+  border: 1px solid @dim;
+  background-color: @ground;
+  min-width: 52px;
+  min-height: 24px;
+  padding: 2px;
+}
+switch slider { min-width: 24px; min-height: 18px; background-color: @dim; border: none; margin: 0; }
+switch image { opacity: 0; }
+switch:checked { border-color: @bright; }
+switch:checked slider { background-color: @bright; }
+
+check, radio {
+  border: 1px solid @dim;
+  background-color: @ground;
+  min-width: 14px;
+  min-height: 14px;
+  margin: 2px 6px 2px 2px;
+  padding: 0;
+  -gtk-icon-source: none;
+}
+check:hover, radio:hover { border-color: @bright; }
+/* On: a solid block with a gap round it. */
+check:checked, radio:checked {
+  border-color: @bright;
+  background-color: @bright;
+  box-shadow: inset 0 0 0 3px @ground;
+}
+check:indeterminate, radio:indeterminate { background-color: @dim; box-shadow: inset 0 0 0 5px @ground; }
+
+/* ---- Where things are typed ---- */
+
+entry, spinbutton, .entry {
+  border: 1px solid @dim;
+  background-color: @ground;
+  color: @bright;
+  padding: 2px 8px;
+  min-height: 24px;
+}
+entry:focus, spinbutton:focus-within { border-color: @bright; }
+spinbutton entry { border: none; }
+spinbutton button { border: none; border-left: 1px solid @dim; padding: 0 6px; }
+entry image, entry placeholder { color: @dim; }
+textview, textview text, .view, iconview { background-color: @ground; color: @bright; }
+textview border { background-color: @ground; color: @dim; }
+
+selection, *:selected, entry selection, textview text selection, label selection,
+.view:selected, iconview:selected, row:selected, row:selected:backdrop, .view:selected:backdrop {
+  background-color: @bright;
+  color: @ground;
+}
+row:selected *, .view:selected * { color: @ground; }
+
+/* ---- Bars and menus ---- */
+
+headerbar, .titlebar, toolbar, menubar, .menubar, actionbar, searchbar > revealer > box, statusbar, .statusbar {
+  background-color: @ground;
+  color: @bright;
+  border: none;
+  border-bottom: 1px solid @line;
+  padding: 2px 6px;
+  min-height: 28px;
+}
+statusbar, .statusbar, actionbar { border-bottom: none; border-top: 1px solid @line; }
+headerbar .title { font-weight: normal; }
+headerbar .subtitle { color: @dim; }
+
+menubar, .menubar { padding: 0; }
+menubar > menuitem, menubar > item { padding: 2px 10px; }
+menubar > menuitem:hover, menubar > item:hover, menubar > item:selected { background-color: @bright; color: @ground; }
+
+menu, .menu, .context-menu, popover, popover.background, popover > contents, popover.background > contents {
+  background-color: @ground;
+  color: @bright;
+  border: 2px solid @bright;
+  padding: 2px 0;
+  box-shadow: none;
+}
+menu menuitem, menuitem, modelbutton { padding: 2px 12px; min-height: 22px; }
+menu menuitem:hover, .context-menu menuitem:hover, modelbutton:hover, modelbutton:selected {
+  background-color: @bright;
+  color: @ground;
+}
+menuitem:hover *, modelbutton:hover * { color: @ground; }
+menu separator { margin: 3px 0; }
+accelerator { color: @dim; }
+menuitem:hover accelerator { color: @ground; }
+menuitem check, menuitem radio { margin: 0 6px 0 0; }
+
+tooltip, tooltip.background { background-color: @ground; color: @bright; border: 1px solid @bright; padding: 2px 6px; }
+tooltip * { background-color: transparent; }
+
+/* What opens something. */
+arrow, combobox arrow, expander, .expander-icon {
+  min-width: 14px;
+  min-height: 14px;
+  -gtk-icon-source: -gtk-icontheme("pan-down-symbolic");
+}
+menuitem arrow, expander, expander title > arrow { -gtk-icon-source: -gtk-icontheme("pan-end-symbolic"); }
+expander:checked, expander title > expander:checked { -gtk-icon-source: -gtk-icontheme("pan-down-symbolic"); }
+menu > arrow.top { -gtk-icon-source: -gtk-icontheme("pan-up-symbolic"); }
+
+/* ---- Pages, lists and tables ---- */
+
+notebook { background-color: @ground; }
+notebook > header { background-color: @ground; border: none; border-bottom: 1px solid @line; }
+notebook > header tab { padding: 2px 12px; color: @dim; border: 1px solid transparent; min-height: 24px; }
+notebook > header tab:hover { color: @bright; }
+notebook > header tab:checked { color: @bright; border-color: @line; border-bottom: 3px solid @bright; }
+
+list, listbox, listview, treeview.view, columnview { background-color: @ground; color: @bright; border-color: @line; }
+row:hover, treeview.view:hover { background-color: @raised; }
+row:selected:hover { background-color: @bright; }
+treeview.view header button, columnview header button {
+  border: none;
+  border-bottom: 2px solid @dim;
+  border-right: 1px solid @line;
+  color: @dim;
+  padding: 2px 8px;
+}
+.sidebar, placessidebar, stacksidebar { background-color: @ground; border-right: 1px solid @line; }
+paned > separator { background-color: @line; min-width: 2px; min-height: 2px; }
+expander { color: @bright; }
+
+/* ---- How far along ---- */
+
+scrollbar { background-color: @ground; border: none; }
+scrollbar slider { background-color: @line; border: 2px solid @ground; min-width: 8px; min-height: 8px; margin: 0; }
+scrollbar slider:hover, scrollbar slider:active { background-color: @bright; }
+scrollbar button { min-width: 0; min-height: 0; padding: 0; border: none; }
+
+progressbar trough, levelbar trough, scale trough {
+  border: 1px solid @dim;
+  background-color: @ground;
+  min-height: 12px;
+  min-width: 12px;
+  padding: 2px;
+}
+progressbar progress, levelbar block.filled, scale highlight { background-color: @bright; border: none; min-height: 12px; min-width: 2px; }
+levelbar block { min-width: 8px; margin: 0 1px; background-color: transparent; }
+scale slider { background-color: @bright; border: 2px solid @ground; min-width: 12px; min-height: 22px; margin: -8px 0; }
+scale marks, scale value { color: @dim; }
+spinner { color: @bright; }
+
+/* ---- Messages: a warning is filled in ---- */
+
+infobar, infobar > revealer > box, .info, .warning, .error, .question {
+  background-color: @ground;
+  color: @bright;
+  border-color: @bright;
+}
+infobar { border-top: 1px solid @bright; border-bottom: 1px solid @bright; }
+infobar.warning > revealer > box, infobar.error > revealer > box { background-color: @bright; color: @ground; }
+infobar.warning label, infobar.error label { color: @ground; }
+.dim-label, .subtitle { color: @dim; }
+.title-1, .title-2, .large-title { font-size: 26px; }
+calendar { border: 1px solid @line; }
+calendar.header { border-bottom: 1px solid @bright; }

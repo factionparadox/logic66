@@ -50,7 +50,8 @@
   -- Close every program's windows, and then everything else.
   'PROCEDURE' FINISH(D : DISPLAY, B : BACKEND);
   -- Start a program, given as words on lines of their own. False if it can't be.
-  'FUNCTION' RUN_WORDS(WORDS : 'TEXT') : 'TRUTH';
+  -- SHARE is the folder that holds the theme and fonts.conf.
+  'FUNCTION' RUN_WORDS(WORDS : 'TEXT', SHARE : 'TEXT') : 'TRUTH';
 
   -- What happens.
   'PROCEDURE' LISTEN_FOR_SCREENS(B : BACKEND);

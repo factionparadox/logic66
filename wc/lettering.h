@@ -1,6 +1,6 @@
 /*
- * Lettering, as a caption generator's looks on a tube: a little heavier than it
- * was drawn, with a blue bloom round it. A label is drawn once, when its words
+ * Lettering, as a caption generator's looks on a tube: soft at the edges, with a
+ * blue bloom round it. The font has the weight of the beam in it already. A label is drawn once, when its words
  * change, and costs nothing after that.
  */
 #ifndef MONDAS_LETTERING_H
@@ -9,7 +9,6 @@
 #include <drm_fourcc.h>
 #include <ft2build.h>
 #include FT_FREETYPE_H
-#include FT_OUTLINE_H
 #include <wlr/interfaces/wlr_buffer.h>
 
 static FT_Face face;
@@ -111,6 +110,17 @@ static void blur_line(uint8_t *a, uint8_t *copy, int n, int step, int r)
     }
 }
 
+/* Blur a whole picture, both ways, as often as asked. */
+static void blur(uint8_t *a, uint8_t *copy, int wide, int high, int r, int times)
+{
+    while (r > 0 && times--) {
+        for (int y = 0; y < high; y++)
+            blur_line(a + y * wide, copy, wide, 1, r);
+        for (int x = 0; x < wide; x++)
+            blur_line(a + x, copy, high, wide, r);
+    }
+}
+
 static struct label *label_new(struct wlr_scene_tree *in, long size)
 {
     struct label *l = calloc(1, sizeof *l);
@@ -147,7 +157,7 @@ static void label_write(struct label *l, const char *words, long colour, int roo
     FT_Set_Pixel_Sizes(face, 0, (unsigned)dots);
     room = (int)(room * scale);
     int step = FT_Load_Char(face, '0', FT_LOAD_NO_BITMAP) ? 0 : (int)((face->glyph->advance.x + 32) >> 6);
-    int down = dots * 5 / 4, most = step > 0 ? room / step : 0, lines = 1, longest = 0, n = 0;
+    int down = dots * 11 / 10, most = step > 0 ? room / step : 0, lines = 1, longest = 0, n = 0;
     for (const char *s = words; *s;) {
         uint32_t c = next_character(&s);
         if (c == '\n')
@@ -200,8 +210,6 @@ static void label_write(struct label *l, const char *words, long colour, int roo
             c = ' ';
         if (!FT_Load_Char(face, nearest(c), FT_LOAD_NO_BITMAP | FT_LOAD_NO_HINTING)) {
             FT_GlyphSlot g = face->glyph;
-            if (g->format == FT_GLYPH_FORMAT_OUTLINE)
-                FT_Outline_Embolden(&g->outline, dots * 64 / 40);
             if (!FT_Render_Glyph(g, FT_RENDER_MODE_NORMAL)) {
                 int x0 = margin + column * step + g->bitmap_left;
                 int y0 = margin + row * down + dots * 7 / 8 - g->bitmap_top;
@@ -217,19 +225,15 @@ static void label_write(struct label *l, const char *words, long colour, int roo
         column++;
     }
 
+    blur(ink, line, wide, high, dots / 48, 1);          /* the spot isn't a sharp one */
     memcpy(glow, ink, size);
-    int r = dots / 10 + 1;
-    for (int pass = 0; pass < 2; pass++) {
-        for (int y = 0; y < high; y++)
-            blur_line(glow + y * wide, line, wide, 1, r);
-        for (int x = 0; x < wide; x++)
-            blur_line(glow + x, line, high, wide, r);
-    }
+    blur(glow, line, wide, high, dots / 12 + 1, 3);     /* and it lights the glass    */
     int red = (int)(colour >> 16 & 255), green = (int)(colour >> 8 & 255), blue = (int)(colour & 255);
     for (size_t i = 0; i < size; i++) {
-        int a = ink[i], g = glow[i] * green / 255 * (255 - a) / 255;    /* dim letters bloom less */
-        uint32_t A = (uint32_t)(a + g), R = (uint32_t)((red * a + 0x2c * g) / 255),
-                 G = (uint32_t)((green * a + 0x5c * g) / 255), B = (uint32_t)((blue * a + 0xf0 * g) / 255);
+        int a = ink[i], lit = glow[i] * green / 128;                    /* dim letters bloom less */
+        int g = (lit > 255 ? 255 : lit) * (255 - a) / 255 * 7 / 8;
+        uint32_t A = (uint32_t)(a + g), R = (uint32_t)((red * a + 0x16 * g) / 255),
+                 G = (uint32_t)((green * a + 0x52 * g) / 255), B = (uint32_t)((blue * a + 0xd2 * g) / 255);
         p->pixel[i] = A << 24 | R << 16 | G << 8 | B;
     }
     free(ink);

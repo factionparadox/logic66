@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=X-GNOME-Metatheme
+Name=Mondas
+Comment=Text, numbers, switches and buttons, in one colour
+
+[X-GNOME-Metatheme]
+GtkTheme=Mondas

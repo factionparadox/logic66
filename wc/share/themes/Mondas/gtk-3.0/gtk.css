@@ -1,0 +1,5 @@
+@import url("../common.css");
+
+/* GTK 3 only draws this on what has the keys. */
+* { outline: 1px dashed @bright; outline-offset: -3px; }
+treeview.view { outline-color: @line; }
