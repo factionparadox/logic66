@@ -7,7 +7,7 @@ make wc
 wc/mondas-wc
 ```
 
-Started from a text console it has the whole screen, and its key is Super. Ctrl Alt F1 and so on still change to other consoles. Started from another desktop it opens in a window there, and its key is Alt. The keys below are written with Alt.
+Started from a text console it has the whole screen, and its key is Super. Ctrl Alt F1 and so on still change to other consoles. Started from another desktop it opens in a window there, and its key is Alt. That window has no bar or buttons of the other desktop's round it. On Xfce, hold Alt and drag to move it, or drag with the right button to change its size. The keys below are written with Alt.
 
 The board is six columns and never moves. Those are divisions of one screen, not six screens: a window holds as many of them as it needs, next to each other, or is suspended and holds none. Six divides into halves, thirds and sixths. `COLUMNS`, at the top of `board.l66`, changes it.
 

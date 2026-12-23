@@ -25,7 +25,7 @@
   POINTED,        -- the pointer is on THE_CONTROL, or on none if that is 0
   KEYS_FREE;      -- something that took the keys for a moment has gone
 
-'EXTERNAL' "wlroots-0.18", "wayland-server", "xkbcommon", "freetype2", "libdrm", "libinput";
+'EXTERNAL' "wlroots-0.18", "xcb", "wayland-server", "xkbcommon", "freetype2", "libdrm", "libinput";
   'HEADER' "wlroots.h";
 
   'HANDLE' DISPLAY 'AS' "struct wl_display";

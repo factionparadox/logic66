@@ -23,6 +23,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <wayland-server-core.h>
+#include <xcb/xcb.h>
 #include <wlr/backend.h>
 #include <wlr/backend/libinput.h>
 #include <wlr/backend/multi.h>
@@ -281,10 +282,63 @@ static bool switch_console(long n)
     return session && n > 0 && n < 64 && wlr_session_change_vt(session, (unsigned)n);
 }
 
+static xcb_atom_t atom(xcb_connection_t *x, const char *name)
+{
+    xcb_intern_atom_reply_t *r = xcb_intern_atom_reply(x, xcb_intern_atom(x, 0, (uint16_t)strlen(name), name), NULL);
+    xcb_atom_t a = r ? r->atom : XCB_ATOM_NONE;
+    free(r);
+    return a;
+}
+
+/* On another desktop, ask it not to put a bar and buttons of its own round our
+   window. wlroots has no way to say this, so it is said directly: the window is the
+   one with our title. This is tried until the desktop knows of the window, for up
+   to three seconds. */
+static struct wl_event_source *bare_timer;
+static int bare_tries;
+
+static int bare_window(void *data)
+{
+    xcb_connection_t *x = data;
+    xcb_window_t root = xcb_setup_roots_iterator(xcb_get_setup(x)).data->root;
+    xcb_atom_t hints = atom(x, "_MOTIF_WM_HINTS"), name = atom(x, "_NET_WM_NAME");
+    xcb_get_property_reply_t *all = xcb_get_property_reply(x,
+        xcb_get_property(x, 0, root, atom(x, "_NET_CLIENT_LIST"), XCB_ATOM_WINDOW, 0, 4096), NULL);
+    bool found = false;
+
+    for (int i = 0; all && i < xcb_get_property_value_length(all) / 4; i++) {
+        xcb_window_t w = ((xcb_window_t *)xcb_get_property_value(all))[i];
+        xcb_get_property_reply_t *r = xcb_get_property_reply(x,
+            xcb_get_property(x, 0, w, name, XCB_ATOM_ANY, 0, 64), NULL);
+        if (r && xcb_get_property_value_length(r) == 9 && !memcmp(xcb_get_property_value(r), "MONDAS WC", 9)) {
+            const uint32_t none[5] = {2, 0, 0, 0, 0};       /* only the decorations are meant: none */
+            xcb_change_property(x, XCB_PROP_MODE_REPLACE, w, hints, hints, 32, 5, none);
+            found = true;
+        }
+        free(r);
+    }
+    free(all);
+    xcb_flush(x);
+    if (!found && ++bare_tries < 60) {
+        wl_event_source_timer_update(bare_timer, 50);
+        return 0;
+    }
+    xcb_get_input_focus_reply_t *done = xcb_get_input_focus_reply(x, xcb_get_input_focus(x), NULL);
+    free(done);                                             /* it has all arrived */
+    xcb_disconnect(x);
+    return 0;
+}
+
 static void screen_title(struct wlr_output *o, const char *title)
 {
-    if (wlr_output_is_x11(o))
+    if (wlr_output_is_x11(o)) {
         wlr_x11_output_set_title(o, title);
+        xcb_connection_t *x = bare_timer ? NULL : xcb_connect(NULL, NULL);
+        if (x && !xcb_connection_has_error(x)) {
+            bare_timer = wl_event_loop_add_timer(o->event_loop, bare_window, x);
+            wl_event_source_timer_update(bare_timer, 1);
+        }
+    }
     else if (wlr_output_is_wl(o))
         wlr_wl_output_set_title(o, title);
 }
