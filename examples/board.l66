@@ -1,0 +1,36 @@
+-- A small fixed board, to show switches, tables, rules and events together.
+-- Nothing here is drawn by hand: windows are opened, and the rest follows.
+
+'USE' "../lib/report.l66";
+'USE' "../lib/text.l66";
+
+'SWITCH' MODE := ACTIVE, SUSPENDED;
+
+'FACT' WINDOWS := 'TABLE' 'OF' 'NUMBER';         -- each window, and its column
+'FACT' SCREEN  := MODE.ACTIVE;
+
+'RULE' FREE := 6 - COUNT(WINDOWS);
+'RULE' BAR  := 'CASE' SCREEN
+                 'OF' MODE.ACTIVE    'THEN' TEXT_OF(COUNT(WINDOWS)) + " of 6 in use"
+                 'OF' MODE.SUSPENDED 'THEN' "Suspended"
+               'END';
+
+'WHEN' 'CHANGED' BAR 'DO' READING("Board", BAR);
+'WHEN' FREE = 0 'DO' ANALYSIS("No free place. The next window is refused");
+
+'PROCEDURE' OPEN(NAME : 'TEXT');
+'BEGIN'
+  'IF' FREE = 0 'THEN' 'REFUSE' NAME + ". No free place";
+  WINDOWS[NAME] := COUNT(WINDOWS) + 1;
+'END'
+
+'PROGRAM' BOARD;
+'BEGIN'
+  HEADING("BOARD");
+  'FOR' 'EACH' NAME 'IN' ["foot", "fish", "firefox", "figlet", "curl", "logic"] 'DO' OPEN(NAME);
+  'ATTEMPT' OPEN("one more") 'REFUSED' WHY 'DO' READING("Refused", WHY);
+  'TAKE' "curl" 'FROM' WINDOWS;
+  SCREEN := MODE.SUSPENDED;
+  SCREEN := MODE.ACTIVE;
+  'FOR' 'EACH' NAME 'IN' WINDOWS 'DO' READING(NAME, "column " + TEXT_OF(WINDOWS[NAME]));
+'END'

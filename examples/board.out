@@ -1,0 +1,22 @@
+
+ BOARD
+ -----
+
+    Board.     1 of 6 in use
+    Board.     2 of 6 in use
+    Board.     3 of 6 in use
+    Board.     4 of 6 in use
+    Board.     5 of 6 in use
+    Board.     6 of 6 in use
+    Analysis.
+               No free place. The next window is refused
+
+    Refused.   one more. No free place
+    Board.     5 of 6 in use
+    Board.     Suspended
+    Board.     5 of 6 in use
+    figlet.    column 4
+    firefox.   column 3
+    fish.      column 2
+    foot.      column 1
+    logic.     column 6
