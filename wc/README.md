@@ -3,9 +3,13 @@
 A Wayland compositor with a fixed board, written in LOGIC 66 on wlroots 0.18. Everything it shows is text, in the BBC's Anchor lettering, as it looked on a tube.
 
 ```
+make needs
+make
 make wc
 wc/mondas-wc
 ```
+
+`make needs` installs everything it is built with and uses, on Debian 13, MX 25 and the like. It only has to be done once.
 
 Started from a text console it has the whole screen, and its key is Super. Ctrl Alt F1 and so on still change to other consoles. Started from another desktop it opens in a window there, and its key is Alt. That window has no bar or buttons of the other desktop's round it. On Xfce, hold Alt and drag to move it, or drag with the right button to change its size. The keys below are written with Alt.
 

@@ -23,6 +23,13 @@ init/init: l66 init/init.l66 $(wildcard lib/*.l66)
 apps/%: apps/%.l66 l66 $(wildcard lib/*.l66)
 	./l66 build $<
 
+# Everything that Mondas WC is built with and uses, on Debian 13, MX 25 and the like.
+NEEDS = build-essential pkg-config libwlroots-0.18-dev libxcb1-dev libxcb-ewmh-dev libxcb-icccm4-dev \
+	libwayland-dev wayland-protocols libxkbcommon-dev libfreetype-dev libdrm-dev libinput-dev \
+	xwayland foot
+needs:
+	sudo apt-get install -y $(NEEDS)
+
 # Not part of `all`, since not everyone has wlroots.
 wc: wc/mondas-wc
 
@@ -52,4 +59,4 @@ test: all
 clean:
 	rm -f l66 cybrpk/cybrpk init/init apps/files apps/edit wc/mondas-wc wc/xdg-shell-protocol.h wc/share/qt?/styles/mondas.so
 
-.PHONY: all wc qt test clean
+.PHONY: all needs wc qt test clean
