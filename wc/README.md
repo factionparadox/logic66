@@ -15,7 +15,7 @@ wc/mondas-wc
 
 Started from a text console it has the whole screen, and its key is Super. Ctrl Alt F1 and so on still change to other consoles. Started from another desktop it opens in a window there, and its key is Alt. That window has no bar or buttons of the other desktop's round it. On Xfce, hold Alt and drag to move it, or drag with the right button to change its size. The keys below are written with Alt.
 
-The board is six columns and never moves. Those are divisions of one screen, not six screens: a window holds as many of them as it needs, next to each other, or is suspended and holds none. Six divides into halves, thirds and sixths. `COLUMNS`, at the top of `board.l66`, changes it.
+The board is a register: a line of columns, numbered from 1, that has no end. The screen shows six at a time. A window holds up to six of them next to each other, and its first column is its address. It keeps that until it is told to move, whatever else opens or closes.
 
 | Keys | What they do |
 |---|---|
@@ -23,15 +23,34 @@ The board is six columns and never moves. Those are divisions of one screen, not
 | Alt F | Opens the files, in `apps/files.l66` |
 | Alt E | Opens the editor, in `apps/edit.l66` |
 | Alt R | Asks what to run. Tab completes the name |
-| Alt Left, Alt Right | Makes the next window along the active one |
-| Alt 1 to Alt 6 | Makes the window holding that column the active one |
+| Alt G, Alt Tab | Opens the register: every window, its columns, and how much memory its program has to itself. The arrows and Enter go to one, and Delete closes it. The last notices are under it |
+| Alt and a number | Goes to that column: Alt held for 1 and then 4 goes to 14. If nothing holds it, the next window opens there |
+| Alt Shift and a number | Sends the active window there |
+| Alt Left, Alt Right | Makes the next window along the active one, however far away it is |
+| Alt Page Up, Alt Page Down | Moves along by a whole screen. Alt with a wheel, or three fingers on a touchpad, moves along by columns |
+| Alt Home, Alt End | Goes to the beginning, or to the last window |
 | Alt Shift Left, Alt Shift Right | Moves the active window a column, or past the window in the way |
 | Alt =, Alt - | Gives the active window a column more, or fewer |
 | Alt Down | Suspends the active window |
-| Alt Up | Brings back the one suspended the longest |
+| Alt Up | Brings back the one suspended last, to its old address |
 | Alt W | Gives the active window the whole screen, and takes it back |
+| Alt X | Locks. The first time, it asks for a code to lock with |
 | Alt Q | Closes the active window |
 | Alt Shift Q | Ends the compositor |
+| Print | Keeps a picture of the screen in `~/Pictures`, with `grim` |
+
+A new window opens at the column that was gone to, or in the most room there is on the screen, up to three columns. If there is less than two, it gets the next free three further along. A program can also have an address of its own.
+
+## Settings
+
+`~/.config/mondas/wc` has a line for each, and so does the system, in `DESKTOP`:
+
+```
+address firefox 7      the column that a program's windows open at
+blank 10               minutes with nothing touched before the screen goes off, or 0
+```
+
+With a code to lock with, it also locks before the screen goes off and before the machine sleeps. The code is kept in `~/.config/mondas/code`, as what `crypt` makes of it. Removing that file means there is none.
 
 At the end of a window's name are its controls, drawn as a circuit diagram would have them. All three are one valve, and what is inside says what becomes of the current. Pointing at one says what it does, and its key.
 
@@ -47,7 +66,7 @@ The brightness keys need `brightnessctl`, and the volume keys `wpctl`.
 
 On a fine screen everything is enlarged to suit. `ENLARGE`, at the top of `mondas-wc.l66`, sets it by hand. With several screens, the board is on the first, and the others are blank.
 
-A new window takes the largest free run of columns, up to three. If there are none free, it takes half of the active window's. If that has only one, the new window waits, suspended. A dialog doesn't take columns: it sits in front of the window it belongs to. When a window closes, its columns are left free and nothing else moves.
+A dialog doesn't take columns: it sits in front of the window it belongs to. When a window closes, its columns are left free and nothing else moves.
 
 ## Programs with windows
 

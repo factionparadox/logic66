@@ -8,7 +8,7 @@ tidy-?.l66
 /cybrpk/cybrpk
 /init/init
 /wc/mondas-wc
-/wc/xdg-shell-protocol.h
+/wc/*-protocol.h
 /wc/share/qt?/
 /apps/files
 /apps/edit

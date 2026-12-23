@@ -12,6 +12,8 @@
 #define MONDAS_WC_H
 
 #define WLR_USE_UNSTABLE
+#include <crypt.h>
+#include <dbus/dbus.h>
 #include <errno.h>
 #include <libinput.h>
 #include <fcntl.h>
@@ -36,22 +38,32 @@
 #include <wlr/render/wlr_renderer.h>
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_cursor.h>
+#include <wlr/types/wlr_cursor_shape_v1.h>
+#include <wlr/types/wlr_data_control_v1.h>
 #include <wlr/types/wlr_data_device.h>
 #include <wlr/types/wlr_fractional_scale_v1.h>
+#include <wlr/types/wlr_idle_inhibit_v1.h>
+#include <wlr/types/wlr_idle_notify_v1.h>
 #include <wlr/types/wlr_input_device.h>
 #include <wlr/types/wlr_keyboard.h>
 #include <wlr/types/wlr_output.h>
 #include <wlr/types/wlr_output_layout.h>
 #include <wlr/types/wlr_pointer.h>
+#include <wlr/types/wlr_pointer_constraints_v1.h>
+#include <wlr/types/wlr_pointer_gestures_v1.h>
 #include <wlr/types/wlr_primary_selection.h>
 #include <wlr/types/wlr_primary_selection_v1.h>
+#include <wlr/types/wlr_relative_pointer_v1.h>
 #include <wlr/types/wlr_scene.h>
+#include <wlr/types/wlr_screencopy_v1.h>
 #include <wlr/types/wlr_seat.h>
 #include <wlr/types/wlr_server_decoration.h>
+#include <wlr/types/wlr_single_pixel_buffer_v1.h>
 #include <wlr/types/wlr_subcompositor.h>
 #include <wlr/types/wlr_switch.h>
 #include <wlr/types/wlr_viewporter.h>
 #include <wlr/types/wlr_xcursor_manager.h>
+#include <wlr/types/wlr_xdg_activation_v1.h>
 #include <wlr/types/wlr_xdg_decoration_v1.h>
 #include <wlr/types/wlr_xdg_output_v1.h>
 #include <wlr/types/wlr_xdg_shell.h>
@@ -74,7 +86,8 @@ struct happening {
     void *about;
     char text[64];              /* the name of a key                         */
     char typed[16];             /* and what it writes                        */
-    long number;                /* which control                             */
+    char words[400];            /* a notice                                  */
+    long number;                /* which control, or how many columns        */
     struct wlr_keyboard_key_event key;
     struct wlr_keyboard_modifiers held;     /* the modifiers at that moment  */
     uint32_t mods;
@@ -95,6 +108,8 @@ static struct happening *note(int what, void *about)
     wl_list_insert(waiting.prev, &h->link);
     return h;
 }
+
+static void awake(void);                /* somebody is there: see daily.h    */
 
 /* ---- Ears: one for each thing listened to ---- */
 
@@ -172,6 +187,7 @@ static void heard_key(struct wl_listener *l, void *data)
     struct ear *e = wl_container_of(l, e, heard);
     struct wlr_keyboard *k = e->about;
     struct wlr_keyboard_key_event *key = data;
+    awake();
     struct happening *h = note(e->what, k);
     const xkb_keysym_t *syms;
 
@@ -196,8 +212,10 @@ static void heard_modifiers(struct wl_listener *l, void *data)
     struct ear *e = wl_container_of(l, e, heard);
     struct happening *h = note(e->what, e->about);
     (void)data;
-    if (h)
+    if (h) {
         h->held = ((struct wlr_keyboard *)e->about)->modifiers;
+        h->mods = wlr_keyboard_get_modifiers(e->about);
+    }
 }
 
 static void listen_for_screens(struct wlr_backend *b)
@@ -459,6 +477,9 @@ static bool show(struct wlr_scene_output *v)
 /* ---- What programs are offered ---- */
 
 static struct wlr_scene *scene;
+/* Every window, menu and tip is in here, so that all can be put away at once. What
+   is put away can't be seen, clicked or typed in. */
+static struct wlr_scene_tree *programs;
 static struct wlr_seat *seat;
 static struct wlr_cursor *cursor;
 static struct wlr_xcursor_manager *pointers;
@@ -699,7 +720,7 @@ static struct window *window_new(void)
     if (!w)
         return NULL;
     w->id = ++last;
-    w->tree = wlr_scene_tree_create(&scene->tree);
+    w->tree = wlr_scene_tree_create(programs);
     w->tree->node.data = w;
     wl_list_insert(&windows, &w->link);
     w->fill = wlr_scene_rect_create(w->tree, 0, 0, (float[4]){0, 0, 0, 1});
@@ -907,7 +928,7 @@ static void popup_commit(struct wl_listener *l, void *data)
     struct wlr_scene_tree *at = p->popup->base->data;
     struct wlr_box room;
     int x, y;
-    while (at->node.parent && at->node.parent != &scene->tree && at->node.parent->node.parent != &scene->tree)
+    while (at->node.parent && at->node.parent != programs && at->node.parent->node.parent != programs)
         at = at->node.parent;
     wlr_scene_node_coords(&at->node, &x, &y);
     wlr_output_layout_get_box(layout, wlr_output_layout_output_at(layout, x, y), &room);
@@ -996,12 +1017,21 @@ static void new_trim(struct wl_listener *l, void *data)
     wl_signal_add(&t->d->events.destroy, &t->gone);
 }
 
+static uint32_t milliseconds(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (uint32_t)(t.tv_sec * 1000 + t.tv_nsec / 1000000);
+}
+
+#include "daily.h"
+
 /* ---- The pointer ---- */
 
 /* The surface under the pointer, and the window it is part of. */
 static struct wlr_surface *under(double *x, double *y, struct window **w)
 {
-    struct wlr_scene_node *n = wlr_scene_node_at(&scene->tree.node, cursor->x, cursor->y, x, y);
+    struct wlr_scene_node *n = wlr_scene_node_at(&programs->node, cursor->x, cursor->y, x, y);
     struct wlr_scene_surface *s = n && n->type == WLR_SCENE_NODE_BUFFER
         ? wlr_scene_surface_try_from_buffer(wlr_scene_buffer_from_node(n)) : NULL;
     *w = NULL;
@@ -1014,20 +1044,13 @@ static struct wlr_surface *under(double *x, double *y, struct window **w)
 static long control_under(struct window **w)
 {
     double x, y;
-    struct wlr_scene_node *n = wlr_scene_node_at(&scene->tree.node, cursor->x, cursor->y, &x, &y);
+    struct wlr_scene_node *n = wlr_scene_node_at(&programs->node, cursor->x, cursor->y, &x, &y);
     if (n && n->parent && (*w = n->parent->node.data))
         for (int i = 0; i < CONTROLS; i++)
             if ((*w)->control[i] && &(*w)->control[i]->shown->node == n)
                 return i + 1;
     *w = NULL;
     return 0;
-}
-
-static uint32_t milliseconds(void)
-{
-    struct timespec t;
-    clock_gettime(CLOCK_MONOTONIC, &t);
-    return (uint32_t)(t.tv_sec * 1000 + t.tv_nsec / 1000000);
 }
 
 /* Tell the program under the pointer where it is. This is done here, without a
@@ -1059,6 +1082,12 @@ static void pointer_moved(struct wl_listener *l, void *data)
 {
     struct wlr_pointer_motion_event *e = data;
     (void)l;
+    awake();
+    if (relative)
+        wlr_relative_pointer_manager_v1_send_relative_motion(relative, seat, (uint64_t)e->time_msec * 1000,
+            e->delta_x, e->delta_y, e->unaccel_dx, e->unaccel_dy);
+    if (kept)                           /* it stays where it is */
+        return;
     wlr_cursor_move(cursor, &e->pointer->base, e->delta_x, e->delta_y);
     pointer_look(e->time_msec);
 }
@@ -1067,6 +1096,7 @@ static void pointer_put(struct wl_listener *l, void *data)
 {
     struct wlr_pointer_motion_absolute_event *e = data;
     (void)l;
+    awake();
     wlr_cursor_warp_absolute(cursor, &e->pointer->base, e->x, e->y);
     pointer_look(e->time_msec);
 }
@@ -1077,6 +1107,7 @@ static void pointer_button(struct wl_listener *l, void *data)
     double x, y;
     struct window *w;
     (void)l;
+    awake();
     if (e->state == WL_POINTER_BUTTON_STATE_PRESSED) {
         long n = control_under(&w);
         if (n) {
@@ -1095,6 +1126,9 @@ static void pointer_axis(struct wl_listener *l, void *data)
 {
     struct wlr_pointer_axis_event *e = data;
     (void)l;
+    awake();
+    if (wheel_for_us(e))
+        return;
     wlr_seat_pointer_notify_axis(seat, e->time_msec, e->orientation, e->delta, e->delta_discrete, e->source,
                                  e->relative_direction);
 }
@@ -1215,6 +1249,7 @@ static void keys_to(struct window *w)
     memset(passed, 0, sizeof passed);
     if (!s) {
         wlr_seat_keyboard_notify_clear_focus(seat);
+        keep_pointer(NULL);
         return;
     }
     wlr_scene_node_raise_to_top(&w->tree->node);
@@ -1226,6 +1261,7 @@ static void keys_to(struct window *w)
     }
     struct wlr_keyboard *k = wlr_seat_get_keyboard(seat);
     wlr_seat_keyboard_notify_enter(seat, s, NULL, 0, k ? &k->modifiers : NULL);
+    keep_pointer(s);
 }
 
 /* ---- Programs that use X11 ---- */
@@ -1256,7 +1292,7 @@ static void loose_opened(struct wl_listener *l, void *data)
 {
     struct loose *o = wl_container_of(l, o, opened);
     (void)data;
-    o->tree = wlr_scene_subsurface_tree_create(&scene->tree, o->x->surface);
+    o->tree = wlr_scene_subsurface_tree_create(programs, o->x->surface);
     if (o->tree)
         wlr_scene_node_set_position(&o->tree->node, o->x->x, o->x->y);
     if (wlr_xwayland_or_surface_wants_focus(o->x)) {
@@ -1463,6 +1499,7 @@ static const char *offer(struct wl_display *d, struct wlr_backend *b, struct wlr
     int n = 0;
 
     scene = s;
+    programs = wlr_scene_tree_create(&s->tree);
     wlr_renderer_init_wl_display(r, d);
     struct wlr_compositor *compositor = wlr_compositor_create(d, 5, r);
     wlr_subcompositor_create(d);
@@ -1496,6 +1533,7 @@ static const char *offer(struct wl_display *d, struct wlr_backend *b, struct wlr
     HEAR(asked_selection, seat->events.request_set_selection);
     HEAR(asked_primary, seat->events.request_set_primary_selection);
 #undef HEAR
+    offer_the_rest(d);
     static struct wl_listener drag = {.notify = asked_drag};
     wl_signal_add(&seat->events.request_start_drag, &drag);
     const char *name = wl_display_add_socket_auto(d);

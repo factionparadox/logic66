@@ -1,26 +1,33 @@
 -- The board: which window has which columns. There is nothing here about drawing,
 -- so it can be tested by itself.
 --
--- The board is as wide as the screen and never moves. A window holds a run of
--- columns next to each other, or is suspended and holds none. Nothing changes
--- place unless it was asked to, except that a new window with nowhere to go
--- takes half the columns of the active one.
+-- The board is a register: a line of columns, numbered from 1, that has no end. The
+-- screen shows some of them at a time. A window holds a run of columns next to each
+-- other, and the first is its address. It keeps that until it is told to move:
+-- others opening and closing never change it. A window can also be suspended, and
+-- then it holds none.
 
-'LET' COLUMNS := 6;
+-- How many columns the screen shows. No window can be wider.
+'LET' SEEN_AT_ONCE := 6;
+-- How many a new window gets, if there is room.
+'LET' USUAL_WIDTH := 3;
 
 'RECORD' PLACE;
   ID    : 'NUMBER';
   FIRST : 'NUMBER';       -- its first column, from 1, or 0 if it is suspended
   WIDE  : 'NUMBER';       -- how many columns it holds
+  WAS   : 'NUMBER';       -- while it is suspended, its first column before that
 'END'
 
 'RECORD' BOARD;
   PLACES : 'LIST' 'OF' PLACE;
   ACTIVE : 'NUMBER';      -- the ID of the active window, or 0
+  FROM_COLUMN : 'NUMBER'; -- the first column the screen shows
+  AT     : 'NUMBER';      -- a free column that was gone to, where the next window opens, or 0
 'END'
 
 'FUNCTION' EMPTY_BOARD : BOARD;
-'BEGIN' 'ANSWER' BOARD(PLACES := 'LIST' 'OF' PLACE, ACTIVE := 0); 'END'
+'BEGIN' 'ANSWER' BOARD(PLACES := 'LIST' 'OF' PLACE, ACTIVE := 0, FROM_COLUMN := 1, AT := 0); 'END'
 
 -- ---- Looking ----
 
@@ -31,7 +38,7 @@
   'ANSWER' 0;
 'END'
 
--- The window that holds a column, or 0. There is nothing beyond the edges.
+-- The window that holds a column, or 0.
 'FUNCTION' HOLDER(B : BOARD, COLUMN : 'NUMBER') : 'NUMBER';
 'BEGIN'
   'FOR' 'EACH' P 'IN' B.PLACES 'DO'
@@ -40,71 +47,144 @@
 'END'
 
 'FUNCTION' IS_FREE(B : BOARD, COLUMN : 'NUMBER') : 'TRUTH';
-'BEGIN' 'ANSWER' COLUMN >= 1 'AND' COLUMN <= COLUMNS 'AND' HOLDER(B, COLUMN) = 0; 'END'
+'BEGIN' 'ANSWER' COLUMN >= 1 'AND' HOLDER(B, COLUMN) = 0; 'END'
 
 'FUNCTION' IS_SUSPENDED(B : BOARD, ID : 'NUMBER') : 'TRUTH';
 'BEGIN' 'ANSWER' B.PLACES[WHERE_IS(B, ID)].FIRST = 0; 'END'
+
+-- The last column that anything holds, or 0. Everything after it is free.
+'FUNCTION' LAST_HELD(B : BOARD) : 'NUMBER';
+'BEGIN'
+  'LET' LAST := 0;
+  'FOR' 'EACH' P 'IN' B.PLACES 'DO' 'IF' P.FIRST > 0 'AND' P.FIRST + P.WIDE - 1 > LAST 'THEN' LAST := P.FIRST + P.WIDE - 1;
+  'ANSWER' LAST;
+'END'
+
+-- How many columns are free one after another from this one on, up to MOST.
+'FUNCTION' FREE_FROM(B : BOARD, COLUMN : 'NUMBER', MOST : 'NUMBER') : 'NUMBER';
+'BEGIN'
+  'LET' N := 0;
+  'WHILE' N < MOST 'AND' IS_FREE(B, COLUMN + N) 'DO' N := N + 1;
+  'ANSWER' N;
+'END'
+
+-- The windows in the order of their columns, and then those that are suspended.
+'FUNCTION' IN_ORDER(B : BOARD) : 'LIST' 'OF' PLACE;
+'BEGIN' 'ANSWER' SORTED(B.PLACES, COMES_FIRST); 'END'
+
+'FUNCTION' COMES_FIRST(P : PLACE, Q : PLACE) : 'TRUTH';
+'BEGIN'
+  'IF' (P.FIRST = 0) <> (Q.FIRST = 0) 'THEN' 'ANSWER' Q.FIRST = 0;
+  'ANSWER' P.FIRST < Q.FIRST;
+'END'
+
+-- ---- What the screen shows ----
+
+-- Move along as little as is needed for these columns to be on the screen.
+'FUNCTION' SHOWING(B : BOARD, FIRST : 'NUMBER', MANY : 'NUMBER') : BOARD;
+'BEGIN'
+  'IF' FIRST + MANY > B.FROM_COLUMN + SEEN_AT_ONCE 'THEN' B.FROM_COLUMN := FIRST + MANY - SEEN_AT_ONCE;
+  'IF' FIRST < B.FROM_COLUMN 'THEN' B.FROM_COLUMN := FIRST;
+  'ANSWER' B;
+'END'
+
+-- The same for the active window, whatever has happened to it.
+'FUNCTION' FOLLOWED(B : BOARD) : BOARD;
+'BEGIN'
+  'IF' B.ACTIVE = 0 'THEN' 'ANSWER' B;
+  'LET' P := B.PLACES[WHERE_IS(B, B.ACTIVE)];
+  B.AT := 0;
+  'ANSWER' SHOWING(B, P.FIRST, P.WIDE);
+'END'
+
+-- Move along by so many columns, and leave the windows alone.
+'FUNCTION' MOVED_ALONG(B : BOARD, STEP : 'NUMBER') : BOARD;
+'BEGIN'
+  'LET' C := B.FROM_COLUMN + STEP;
+  B.FROM_COLUMN := 'IF' C < 1 'THEN' 1 'ELSE' C;
+  'ANSWER' B;
+'END'
 
 -- ---- Changing ----
 
 'FUNCTION' CHOSEN(B : BOARD, ID : 'NUMBER') : BOARD;
 'BEGIN'
-  'IF' ID <> 0 'THEN' B.ACTIVE := ID;
-  'ANSWER' B;
+  'IF' ID = 0 'THEN' 'ANSWER' B;
+  B.ACTIVE := ID;
+  'ANSWER' FOLLOWED(B);
 'END'
 
--- Give a window the largest free place, but no more than half the board. If there
--- is none, half of the active window's. If that has only one column, it waits,
--- suspended.
-'FUNCTION' PLACED(B : BOARD, ID : 'NUMBER') : BOARD;
+-- Go to a column. Whatever holds it becomes active. If nothing does, no window is,
+-- and the next one opens there.
+'FUNCTION' GONE_TO(B : BOARD, COLUMN : 'NUMBER') : BOARD;
 'BEGIN'
-  'LET' FIRST := 0;
+  'IF' COLUMN < 1 'THEN' 'ANSWER' B;
+  'IF' HOLDER(B, COLUMN) <> 0 'THEN' 'ANSWER' CHOSEN(B, HOLDER(B, COLUMN));
+  B.ACTIVE := 0;
+  B.AT := COLUMN;
+  'ANSWER' SHOWING(B, COLUMN, FREE_FROM(B, COLUMN, USUAL_WIDTH));
+'END'
+
+-- Give a window a place, and make it active. ADDRESS is the column it should have,
+-- or 0 for any. If that is held by another, it gets the first free after it. For any,
+-- it is the column that was gone to, or else the most room there is on the screen,
+-- if that is two columns or more, or else the first full width after the active one.
+-- There is always one of those, since the board has no end.
+'FUNCTION' PLACED(B : BOARD, ID : 'NUMBER', ADDRESS : 'NUMBER') : BOARD;
+'BEGIN'
+  'LET' FIRST := 'IF' ADDRESS > 0 'THEN' ADDRESS 'ELSE' 'IF' B.AT > 0 'AND' IS_FREE(B, B.AT) 'THEN' B.AT 'ELSE' 0;
   'LET' WIDE := 0;
-  'LET' RUN := 0;
-  'FOR' C := 1 'TO' COLUMNS 'DO' 'BEGIN'
-    RUN := 'IF' IS_FREE(B, C) 'THEN' RUN + 1 'ELSE' 0;
-    'IF' RUN > WIDE 'THEN' 'BEGIN'
-      WIDE := RUN;
-      FIRST := C - RUN + 1;
+  'IF' FIRST > 0 'THEN' 'BEGIN'
+    'WHILE' 'NOT' IS_FREE(B, FIRST) 'DO' FIRST := FIRST + 1;
+    WIDE := FREE_FROM(B, FIRST, USUAL_WIDTH);
+  'END'
+  'ELSE' 'BEGIN'
+    'FOR' C := B.FROM_COLUMN 'TO' B.FROM_COLUMN + SEEN_AT_ONCE - 2 'DO' 'BEGIN'
+      'LET' LEFT_OF_IT := B.FROM_COLUMN + SEEN_AT_ONCE - C;
+      'LET' ROOM := FREE_FROM(B, C, 'IF' LEFT_OF_IT < USUAL_WIDTH 'THEN' LEFT_OF_IT 'ELSE' USUAL_WIDTH);
+      'IF' ROOM >= 2 'AND' ROOM > WIDE 'THEN' 'BEGIN' WIDE := ROOM; FIRST := C; 'END'
+    'END'
+    'IF' WIDE = 0 'THEN' 'BEGIN'
+      FIRST := B.FROM_COLUMN;
+      'IF' B.ACTIVE <> 0 'THEN' FIRST := B.PLACES[WHERE_IS(B, B.ACTIVE)].FIRST;
+      'WHILE' FREE_FROM(B, FIRST, USUAL_WIDTH) < USUAL_WIDTH 'DO' FIRST := FIRST + 1;
+      WIDE := USUAL_WIDTH;
     'END'
   'END'
-  'IF' WIDE > COLUMNS / 2 'THEN' WIDE := COLUMNS / 2;
-
-  'IF' WIDE = 0 'AND' B.ACTIVE <> 0 'THEN' 'BEGIN'
-    'LET' A := WHERE_IS(B, B.ACTIVE);
-    'LET' HALF := B.PLACES[A].WIDE / 2;
-    'IF' HALF > 0 'THEN' 'BEGIN'
-      B.PLACES[A].WIDE := B.PLACES[A].WIDE - HALF;
-      FIRST := B.PLACES[A].FIRST + B.PLACES[A].WIDE;
-      WIDE := HALF;
-    'END'
-  'END'
-
   'LET' I := WHERE_IS(B, ID);
-  'IF' I > 0 'THEN' 'BEGIN' 'IF' WIDE = 0 'THEN' 'ANSWER' B; 'TAKE' I 'FROM' B.PLACES; 'END'
-  'ADD' PLACE(ID := ID, FIRST := FIRST, WIDE := WIDE) 'TO' B.PLACES;
-  'IF' WIDE > 0 'THEN' B.ACTIVE := ID;
-  'ANSWER' B;
+  'IF' I > 0 'THEN' 'TAKE' I 'FROM' B.PLACES;
+  'ADD' PLACE(ID := ID, FIRST := FIRST, WIDE := WIDE, WAS := 0) 'TO' B.PLACES;
+  'ANSWER' CHOSEN(B, ID);
 'END'
 
 -- The window nearest to a column, looking left first, or 0.
 'FUNCTION' NEAREST(B : BOARD, COLUMN : 'NUMBER') : 'NUMBER';
 'BEGIN'
-  'FOR' AWAY := 0 'TO' COLUMNS 'DO' 'BEGIN'
+  'FOR' AWAY := 0 'TO' LAST_HELD(B) + COLUMN 'DO' 'BEGIN'
     'IF' HOLDER(B, COLUMN - AWAY) <> 0 'THEN' 'ANSWER' HOLDER(B, COLUMN - AWAY);
     'IF' HOLDER(B, COLUMN + AWAY) <> 0 'THEN' 'ANSWER' HOLDER(B, COLUMN + AWAY);
   'END'
   'ANSWER' 0;
 'END'
 
--- Without a window that closed. Its columns are free, and the others stay put.
+-- Without a window that closed. Its columns are free, and the others stay put. If
+-- it was the active one, the nearest that can be seen is active instead, or if there
+-- is none, no window is and its place is where the next one opens.
 'FUNCTION' WITHOUT(B : BOARD, ID : 'NUMBER') : BOARD;
 'BEGIN'
   'LET' I := WHERE_IS(B, ID);
   'IF' I = 0 'THEN' 'ANSWER' B;
   'LET' WAS := B.PLACES[I].FIRST;
   'TAKE' I 'FROM' B.PLACES;
-  'IF' B.ACTIVE = ID 'THEN' B.ACTIVE := NEAREST(B, WAS);
+  'IF' B.ACTIVE = ID 'THEN' 'BEGIN'
+    B.ACTIVE := 0;
+    'LET' OTHER := NEAREST(B, WAS);
+    'IF' OTHER <> 0 'THEN' 'BEGIN'
+      'LET' P := B.PLACES[WHERE_IS(B, OTHER)];
+      'IF' P.FIRST < B.FROM_COLUMN + SEEN_AT_ONCE 'AND' P.FIRST + P.WIDE > B.FROM_COLUMN 'THEN' 'ANSWER' CHOSEN(B, OTHER);
+    'END'
+    B.AT := WAS;
+  'END'
   'ANSWER' B;
 'END'
 
@@ -114,28 +194,37 @@
 'BEGIN'
   'LET' ID := B.ACTIVE;
   'IF' ID = 0 'THEN' 'ANSWER' B;
+  'LET' WAS := B.PLACES[WHERE_IS(B, ID)].FIRST;
   B := WITHOUT(B, ID);
-  'ADD' PLACE(ID := ID, FIRST := 0, WIDE := 0) 'TO' B.PLACES;
+  'ADD' PLACE(ID := ID, FIRST := 0, WIDE := 0, WAS := WAS) 'TO' B.PLACES;
   'ANSWER' B;
 'END'
 
--- Bring back the window that has been suspended the longest.
+-- Bring back a suspended window, to its old address or the first free after it.
+'FUNCTION' RESUMED_ONE(B : BOARD, ID : 'NUMBER') : BOARD;
+'BEGIN' 'ANSWER' PLACED(B, ID, B.PLACES[WHERE_IS(B, ID)].WAS); 'END'
+
+-- Bring back the one that was suspended last.
 'FUNCTION' RESUMED(B : BOARD) : BOARD;
 'BEGIN'
-  'FOR' 'EACH' P 'IN' B.PLACES 'DO' 'IF' P.FIRST = 0 'THEN' 'ANSWER' PLACED(B, P.ID);
-  'ANSWER' B;
+  'LET' ID := 0;
+  'FOR' 'EACH' P 'IN' B.PLACES 'DO' 'IF' P.FIRST = 0 'THEN' ID := P.ID;
+  'ANSWER' 'IF' ID = 0 'THEN' B 'ELSE' RESUMED_ONE(B, ID);
 'END'
 
--- Make the next window to the left (-1) or right (1) the active one.
+-- Make the next window to the left (-1) or right (1) the active one, however far
+-- away it is.
 'FUNCTION' BESIDE(B : BOARD, STEP : 'NUMBER') : BOARD;
 'BEGIN'
-  'IF' B.ACTIVE = 0 'THEN' 'ANSWER' B;
-  'LET' C := B.PLACES[WHERE_IS(B, B.ACTIVE)].FIRST;
-  'WHILE' C >= 1 'AND' C <= COLUMNS 'DO' 'BEGIN'
+  'LET' C := 'IF' B.ACTIVE <> 0 'THEN' B.PLACES[WHERE_IS(B, B.ACTIVE)].FIRST 'ELSE' 'IF' B.AT > 0 'THEN' B.AT 'ELSE' B.FROM_COLUMN;
+  'LET' LAST := LAST_HELD(B);
+  -- From beyond the last, begin at the last.
+  'IF' STEP < 0 'AND' C > LAST + 1 'THEN' C := LAST + 1;
+  'WHILE' C >= 1 'AND' C <= LAST + 1 'DO' 'BEGIN'
     'IF' HOLDER(B, C) <> 0 'AND' HOLDER(B, C) <> B.ACTIVE 'THEN' 'ANSWER' CHOSEN(B, HOLDER(B, C));
     C := C + STEP;
   'END'
-  'ANSWER' B;
+  'ANSWER' FOLLOWED(B);
 'END'
 
 -- Move it one column left (-1) or right (1). If another window is in the way, they
@@ -153,7 +242,21 @@
     B.PLACES[A].FIRST := 'IF' STEP < 0 'THEN' Q.FIRST 'ELSE' P.FIRST + Q.WIDE;
     B.PLACES[OTHER].FIRST := 'IF' STEP < 0 'THEN' Q.FIRST + P.WIDE 'ELSE' P.FIRST;
   'END'
-  'ANSWER' B;
+  'ANSWER' FOLLOWED(B);
+'END'
+
+-- Send it to an address, or the first free after that.
+'FUNCTION' SENT_TO(B : BOARD, COLUMN : 'NUMBER') : BOARD;
+'BEGIN'
+  'IF' B.ACTIVE = 0 'OR' COLUMN < 1 'THEN' 'ANSWER' B;
+  'LET' ID := B.ACTIVE;
+  'LET' P := B.PLACES[WHERE_IS(B, ID)];
+  'TAKE' WHERE_IS(B, ID) 'FROM' B.PLACES;
+  P.FIRST := COLUMN;
+  'WHILE' 'NOT' IS_FREE(B, P.FIRST) 'DO' P.FIRST := P.FIRST + 1;
+  P.WIDE := FREE_FROM(B, P.FIRST, P.WIDE);
+  'ADD' P 'TO' B.PLACES;
+  'ANSWER' FOLLOWED(B);
 'END'
 
 -- One more column, from the right if that is free, or else from the left.
@@ -162,13 +265,14 @@
   'IF' B.ACTIVE = 0 'THEN' 'ANSWER' B;
   'LET' A := WHERE_IS(B, B.ACTIVE);
   'LET' P := B.PLACES[A];
+  'IF' P.WIDE >= SEEN_AT_ONCE 'THEN' 'ANSWER' B;
   'IF' IS_FREE(B, P.FIRST + P.WIDE) 'THEN' P.WIDE := P.WIDE + 1
   'ELSE' 'IF' IS_FREE(B, P.FIRST - 1) 'THEN' 'BEGIN'
     P.FIRST := P.FIRST - 1;
     P.WIDE := P.WIDE + 1;
   'END'
   B.PLACES[A] := P;
-  'ANSWER' B;
+  'ANSWER' FOLLOWED(B);
 'END'
 
 -- One column fewer, from the right.
@@ -177,5 +281,5 @@
   'IF' B.ACTIVE = 0 'THEN' 'ANSWER' B;
   'LET' A := WHERE_IS(B, B.ACTIVE);
   'IF' B.PLACES[A].WIDE > 1 'THEN' B.PLACES[A].WIDE := B.PLACES[A].WIDE - 1;
-  'ANSWER' B;
+  'ANSWER' FOLLOWED(B);
 'END'

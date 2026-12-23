@@ -225,9 +225,11 @@ static void label_write(struct label *l, const char *words, long colour, int roo
         column++;
     }
 
-    blur(ink, line, wide, high, dots / 48, 1);          /* the spot isn't a sharp one */
+    /* The beam is as wide for a large mark as for a heading. */
+    int beam = dots < (int)(48 * scale) ? dots : (int)(48 * scale);
+    blur(ink, line, wide, high, beam / 48, 1);          /* the spot isn't a sharp one */
     memcpy(glow, ink, size);
-    blur(glow, line, wide, high, dots / 12 + 1, 3);     /* and it lights the glass    */
+    blur(glow, line, wide, high, beam / 12 + 1, 3);     /* and it lights the glass    */
     int red = (int)(colour >> 16 & 255), green = (int)(colour >> 8 & 255), blue = (int)(colour & 255);
     for (size_t i = 0; i < size; i++) {
         int a = ink[i], lit = glow[i] * green / 128;                    /* dim letters bloom less */

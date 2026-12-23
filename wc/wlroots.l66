@@ -23,9 +23,11 @@
   WHOLE_ASKED,    -- THE_WINDOW wants the whole screen, or not: WANTS_WHOLE says
   CONTROL,        -- THE_CONTROL of THE_WINDOW was pressed
   POINTED,        -- the pointer is on THE_CONTROL, or on none if that is 0
+  ALONG,          -- a wheel or three fingers moved the board along by THE_CONTROL columns
+  NOTICE,         -- a program has something to say: THE_NOTICE
   KEYS_FREE;      -- something that took the keys for a moment has gone
 
-'EXTERNAL' "wlroots-0.18", "xcb", "wayland-server", "xkbcommon", "freetype2", "libdrm", "libinput";
+'EXTERNAL' "wlroots-0.18", "dbus-1", "libcrypt", "xcb", "wayland-server", "xkbcommon", "freetype2", "libdrm", "libinput";
   'HEADER' "wlroots.h";
 
   'HANDLE' DISPLAY 'AS' "struct wl_display";
@@ -134,7 +136,24 @@
   'FUNCTION' WINDOW_CONTROL(W : WINDOW, N : 'NUMBER', SIZE : 'NUMBER') : LABEL;
   'FUNCTION' THE_CONTROL : 'NUMBER' 'AS' "current.number";
   'FUNCTION' ITS_ID : 'NUMBER' 'AS' "current.about ? ((struct window *)current.about)->id : 0";
+  -- What its program calls itself, such as "firefox", and how many megabytes it has.
+  'FUNCTION' WINDOW_CLASS(W : WINDOW) : 'TEXT';
+  'FUNCTION' WINDOW_MEMORY(W : WINDOW) : 'NUMBER';
   'PROCEDURE' END_WINDOW(W : WINDOW) 'AS' "window_end";
+  -- Put every window away, or bring them back. The board behind them stays.
+  'PROCEDURE' SHOW_PROGRAMS(SHOWN : 'TRUTH') 'AS' "programs_shown";
+  -- The key that commands go with: a wheel turned with it moves the board along.
+  'PROCEDURE' USE_MODIFIER(NAME : 'TEXT');
+
+  -- How long nothing has been touched for, in seconds. It is 0 during a film.
+  'FUNCTION' IDLE_SECONDS : 'NUMBER';
+  'PROCEDURE' TURN_SCREENS(ON : 'TRUTH') 'AS' "screens_turn";      -- touching anything turns them on
+  -- A code to lock with, as it is kept, and whether another is the same.
+  'FUNCTION' CODE_KEPT_AS(CODE : 'TEXT') : 'TEXT';
+  'FUNCTION' CODE_MATCHES(CODE : 'TEXT', KEPT_AS : 'TEXT') : 'TRUTH';
+  -- Show what programs have to say, if nobody else does.
+  'FUNCTION' HEAR_NOTICES(D : DISPLAY) : 'TRUTH';
+  'FUNCTION' THE_NOTICE : 'TEXT' 'AS' "clean(current.words)";
   -- After windows have moved: what is under the pointer may be different.
   'PROCEDURE' LOOK_AGAIN 'AS' "pointer_look(milliseconds())";
 'END'

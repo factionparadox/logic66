@@ -139,6 +139,27 @@ def controls():
     return {"\ue660": held, "\ue661": whole, "\ue662": cut}
 
 
+def world():
+    """The mark of Mondas: a world with an M cut through it to the bottom, 1900 across
+    and around the point 0, 0. This is the plain one, for small sizes."""
+    r, c = 950, 420
+    disc = shape((-r + c, r), (r - c, r), (r, r - c), (r, -r + c), (r - c, -r), (-r + c, -r), (-r, -r + c), (-r, r - c))
+    letter = shape((-540, -1000), (-540, 600), (-300, 600), (0, 170), (300, 600), (540, 600), (540, -1000),
+                   (300, -1000), (300, 210), (0, -215), (-300, 210), (-300, -1000))
+    return op(disc, letter, PathOp.DIFFERENCE)
+
+
+def mark():
+    """The whole one. Mondas was the twin of another world: one half is lit, the other is
+    only an outline, and the M joins them."""
+    whole, right = world(), box(0, -1000, 1000, 1000)
+    edge = Path(whole)
+    edge.stroke(170, LineCap.BUTT_CAP, LineJoin.MITER_JOIN, 4)
+    edge.convertConicsToQuads()
+    hollow = op(whole, simplify(edge), PathOp.INTERSECTION)
+    return simplify(joined(op(whole, right, PathOp.DIFFERENCE), op(hollow, right, PathOp.INTERSECTION)))
+
+
 # These look like others that Anchor does have.
 SAME = {"\u2018": "'", "\u2019": "'", "\u201b": "'", "\u201c": '"', "\u201d": '"', "\u201a": ",", "\u2039": "<",
         "\u203a": ">", "\u00a0": " ", "\u2009": " ", "\u202f": " ", "\u2002": " ", "\u2003": " "}
@@ -180,6 +201,10 @@ def make(style, across, along):
     for ch, p in controls().items():
         ready["uni%04X" % ord(ch)] = heavier(p, across * 0.6, along)
         names[ord(ch)] = "uni%04X" % ord(ch)
+    # The mark of Mondas, whole and plain. The lettering has softened neither.
+    for code, p in ((0xE666, mark()), (0xE667, simplify(world()))):
+        ready["uni%04X" % code] = turned(p, 0.93, 0, 0, 0.93, 900, 700)
+        names[code] = "uni%04X" % code
     font.setGlyphOrder(font.getGlyphOrder() + list(ready))
 
     glyf = font["glyf"]
@@ -221,5 +246,6 @@ def make(style, across, along):
     font.save(os.path.join(HERE, "MondasAnchor-%s.ttf" % style))
 
 
-for style, (across, along) in WEIGHTS.items():
-    make(style, across, along)
+if __name__ == "__main__":
+    for style, (across, along) in WEIGHTS.items():
+        make(style, across, along)

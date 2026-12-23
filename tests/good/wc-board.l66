@@ -1,14 +1,19 @@
 -- The rules of the compositor's board.
 'USE' "../../wc/board.l66";
 
--- The board as text: which window has each column, * for the active one, and then
--- those that are suspended.
+-- The board as text: the columns the screen shows, between [ and ], and on to the
+-- last that is held. Each is the window that has it, * for the active one, and + where
+-- the next will open. Then come those that are suspended.
 'PROCEDURE' DRAW(WHAT : 'TEXT', B : BOARD);
 'BEGIN'
   'LET' LINE := "";
-  'FOR' C := 1 'TO' COLUMNS 'DO'
-    LINE := LINE + ('IF' HOLDER(B, C) = 0 'THEN' " ." 'ELSE'
-      ('IF' HOLDER(B, C) = B.ACTIVE 'THEN' "*" 'ELSE' " ") + TEXT_OF(HOLDER(B, C)));
+  'LET' LAST := LAST_HELD(B);
+  'IF' LAST < B.FROM_COLUMN + SEEN_AT_ONCE - 1 'THEN' LAST := B.FROM_COLUMN + SEEN_AT_ONCE - 1;
+  'FOR' C := 1 'TO' LAST 'DO'
+    LINE := LINE + ('IF' C = B.FROM_COLUMN 'THEN' " [" 'ELSE' "")
+      + ('IF' HOLDER(B, C) = 0 'THEN' ('IF' C = B.AT 'THEN' " +" 'ELSE' " .") 'ELSE'
+      ('IF' HOLDER(B, C) = B.ACTIVE 'THEN' "*" 'ELSE' " ") + TEXT_OF(HOLDER(B, C)))
+      + ('IF' C = B.FROM_COLUMN + SEEN_AT_ONCE - 1 'THEN' " ]" 'ELSE' "");
   'FOR' 'EACH' P 'IN' B.PLACES 'DO' 'IF' P.FIRST = 0 'THEN' LINE := LINE + " (" + TEXT_OF(P.ID) + ")";
   PRINT(LINE + "   " + WHAT);
 'END'
@@ -16,36 +21,46 @@
 -- What must always be so, whatever has been done.
 'PROCEDURE' INSPECT(B : BOARD);
 'BEGIN'
-  'LET' HELD := 0;
   'FOR' 'EACH' P 'IN' B.PLACES 'DO' 'BEGIN'
     'IF' (P.FIRST = 0) <> (P.WIDE = 0) 'THEN' 'REFUSE' "Half suspended";
-    'IF' P.FIRST > 0 'AND' P.FIRST + P.WIDE - 1 > COLUMNS 'THEN' 'REFUSE' "Over the edge";
+    'IF' P.FIRST < 0 'OR' P.WIDE > SEEN_AT_ONCE 'THEN' 'REFUSE' "Over the edge";
     'FOR' C := P.FIRST 'TO' P.FIRST + P.WIDE - 1 'DO' 'IF' HOLDER(B, C) <> P.ID 'THEN' 'REFUSE' "Two in one column";
-    HELD := HELD + P.WIDE;
   'END'
-  'IF' HELD > COLUMNS 'THEN' 'REFUSE' "Too much held";
-  'IF' (B.ACTIVE = 0) <> (HELD = 0) 'THEN' 'REFUSE' "No active window";
+  'IF' B.FROM_COLUMN < 1 'THEN' 'REFUSE' "Before the beginning";
   'IF' B.ACTIVE <> 0 'THEN' 'IF' IS_SUSPENDED(B, B.ACTIVE) 'THEN' 'REFUSE' "Active but suspended";
+'END'
+
+-- Nothing but the window that was meant may have changed its address.
+'PROCEDURE' COMPARE(WAS : BOARD, NOW : BOARD, BUT : 'NUMBER');
+'BEGIN'
+  'FOR' 'EACH' P 'IN' WAS.PLACES 'DO' 'IF' P.ID <> BUT 'THEN' 'BEGIN'
+    'LET' I := WHERE_IS(NOW, P.ID);
+    'IF' I = 0 'THEN' 'REFUSE' "Lost one";
+    'IF' NOW.PLACES[I].FIRST <> P.FIRST 'OR' NOW.PLACES[I].WIDE <> P.WIDE 'THEN' 'REFUSE' "Moved another";
+  'END'
 'END'
 
 'PROGRAM' WC_BOARD;
 'BEGIN'
   'LET' B := EMPTY_BOARD();      DRAW("empty", B);
-  B := PLACED(B, 1);             DRAW("one opens", B);
+  B := PLACED(B, 1, 0);          DRAW("one opens", B);
   B := WIDER(B);                 DRAW("wider", B);
-  B := PLACED(B, 2);             DRAW("two opens", B);
-  B := PLACED(B, 3);             DRAW("three opens, and halves it", B);
-  B := PLACED(B, 4);             DRAW("four has nowhere to go", B);
+  B := PLACED(B, 2, 0);          DRAW("two opens in what is left", B);
+  B := PLACED(B, 3, 0);          DRAW("three opens further on", B);
+  B := PLACED(B, 4, 12);         DRAW("four has an address", B);
   B := BESIDE(BESIDE(B, -1), -1); DRAW("twice left", B);
-  B := BESIDE(B, -1);            DRAW("no further", B);
-  B := RESUMED(B);               DRAW("four comes back", B);
-  B := CARRIED(B, 1);            DRAW("carried right", B);
-  B := CARRIED(B, -1);           DRAW("and back", B);
-  B := SUSPENDED(B);             DRAW("suspended", B);
+  B := BESIDE(BESIDE(B, -1), -1); DRAW("no further", B);
+  B := MOVED_ALONG(B, 6);        DRAW("a screen along", B);
+  B := GONE_TO(B, 20);           DRAW("gone to twenty", B);
+  B := PLACED(B, 5, 0);          DRAW("five opens there", B);
+  B := CARRIED(B, -1);           DRAW("carried left", B);
+  B := SENT_TO(B, 8);            DRAW("sent to eight, which is held", B);
+  B := SUSPENDED(CHOSEN(B, 1));  DRAW("one is suspended", B);
+  B := RESUMED(BESIDE(B, 1));    DRAW("and comes back to its address", B);
   B := WITHOUT(B, 1);            DRAW("one closes", B);
-  B := CARRIED(CHOSEN(B, 2), -1); DRAW("two carried left", B);
-  B := NARROWER(B);              DRAW("no narrower", B);
-  B := WITHOUT(WITHOUT(WITHOUT(B, 2), 3), 4); DRAW("all gone", B);
+  B := CARRIED(B, 1);            DRAW("two carried past three", B);
+  B := CARRIED(CHOSEN(B, 4), -1); DRAW("four carried past five", B);
+  B := WITHOUT(WITHOUT(WITHOUT(WITHOUT(B, 2), 3), 5), 4); DRAW("all gone", B);
 
   -- Many things in no sensible order.
   'LET' SEED := 66;
@@ -53,17 +68,29 @@
   'FOR' I := 1 'TO' 20000 'DO' 'BEGIN'
     SEED := (SEED * 1103515245 + 12345) 'MOD' 2147483648;
     'LET' N := SEED / 65536;
-    'CASE' N 'MOD' 11
-      'OF' 0, 1 'THEN' 'IF' COUNT(B.PLACES) < 9 'THEN' 'BEGIN' LAST := LAST + 1; B := PLACED(B, LAST); 'END'
-      'OF' 2 'THEN' 'IF' COUNT(B.PLACES) > 0 'THEN' B := WITHOUT(B, B.PLACES[N / 11 'MOD' COUNT(B.PLACES) + 1].ID);
-      'OF' 3 'THEN' B := SUSPENDED(B);
+    'LET' WAS := B;
+    'CASE' N 'MOD' 14
+      'OF' 0, 1 'THEN' 'IF' COUNT(B.PLACES) < 12 'THEN' 'BEGIN'
+        LAST := LAST + 1;
+        B := PLACED(B, LAST, 'IF' N / 14 'MOD' 3 = 0 'THEN' N / 42 'MOD' 30 + 1 'ELSE' 0);
+        COMPARE(WAS, B, LAST);
+      'END'
+      'OF' 2 'THEN' 'IF' COUNT(B.PLACES) > 0 'THEN' 'BEGIN'
+        'LET' ID := B.PLACES[N / 14 'MOD' COUNT(B.PLACES) + 1].ID;
+        B := WITHOUT(B, ID);
+        COMPARE(WAS, B, ID);
+      'END'
+      'OF' 3 'THEN' 'BEGIN' B := SUSPENDED(B); COMPARE(WAS, B, WAS.ACTIVE); 'END'
       'OF' 4 'THEN' B := RESUMED(B);
       'OF' 5 'THEN' B := BESIDE(B, 1);
       'OF' 6 'THEN' B := BESIDE(B, -1);
       'OF' 7 'THEN' B := CARRIED(B, 1);
       'OF' 8 'THEN' B := CARRIED(B, -1);
-      'OF' 9 'THEN' B := WIDER(B);
-      'OF' 10 'THEN' B := NARROWER(B);
+      'OF' 9 'THEN' 'BEGIN' B := WIDER(B); COMPARE(WAS, B, B.ACTIVE); 'END'
+      'OF' 10 'THEN' 'BEGIN' B := NARROWER(B); COMPARE(WAS, B, B.ACTIVE); 'END'
+      'OF' 11 'THEN' 'BEGIN' B := GONE_TO(B, N / 14 'MOD' 40); COMPARE(WAS, B, 0); 'END'
+      'OF' 12 'THEN' 'BEGIN' B := SENT_TO(B, N / 14 'MOD' 40); COMPARE(WAS, B, B.ACTIVE); 'END'
+      'OF' 13 'THEN' 'BEGIN' B := MOVED_ALONG(B, N / 14 'MOD' 13 - 6); COMPARE(WAS, B, 0); 'END'
     'END'
     INSPECT(B);
   'END'

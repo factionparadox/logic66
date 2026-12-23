@@ -28,7 +28,7 @@ apps/%: apps/%.l66 l66 $(wildcard lib/*.l66)
 # Everything that Mondas WC is built with and uses, on Debian 13, MX 25 and the like.
 NEEDS = build-essential pkg-config libwlroots-0.18-dev libxcb1-dev libxcb-ewmh-dev libxcb-icccm4-dev \
 	libwayland-dev wayland-protocols libxkbcommon-dev libfreetype-dev libdrm-dev libinput-dev \
-	xwayland foot
+	libdbus-1-dev libcrypt-dev xwayland foot grim
 needs:
 	sudo apt-get install -y $(NEEDS)
 
@@ -37,11 +37,12 @@ wc: wc/mondas-wc
 
 desktop: all wc
 
-# wlroots' own headers ask for this one, which is made from the protocol itself.
-wc/xdg-shell-protocol.h:
-	wayland-scanner server-header "$$(pkg-config --variable=pkgdatadir wayland-protocols)/stable/xdg-shell/xdg-shell.xml" $@
+# wlroots' own headers ask for these, which are made from the protocols themselves.
+PROTOCOLS = wc/xdg-shell-protocol.h wc/cursor-shape-v1-protocol.h wc/pointer-constraints-unstable-v1-protocol.h
+wc/%-protocol.h:
+	wayland-scanner server-header "$$(find "$$(pkg-config --variable=pkgdatadir wayland-protocols)" -name '$*.xml')" $@
 
-wc/mondas-wc: l66 $(wildcard wc/*.l66) wc/wlroots.h wc/lettering.h wc/xdg-shell-protocol.h $(wildcard lib/*.l66)
+wc/mondas-wc: l66 $(wildcard wc/*.l66) wc/wlroots.h wc/daily.h wc/lettering.h $(PROTOCOLS) $(wildcard lib/*.l66)
 	./l66 build wc/mondas-wc.l66
 
 # The look for Qt programs. Each half needs that version's files for building with.
@@ -61,6 +62,6 @@ test: all
 	cybrpk/tests/run.sh
 
 clean:
-	rm -f l66 cybrpk/cybrpk init/init apps/files apps/edit wc/mondas-wc wc/xdg-shell-protocol.h wc/share/qt?/styles/mondas.so
+	rm -f l66 cybrpk/cybrpk init/init apps/files apps/edit wc/mondas-wc wc/*-protocol.h wc/share/qt?/styles/mondas.so
 
 .PHONY: all needs wc desktop qt test clean
