@@ -1,0 +1,37 @@
+-- [] is an empty list of whatever kind its place wants.
+'RECORD' BOX;
+  THINGS : 'LIST' 'OF' 'NUMBER';
+'END'
+
+'FUNCTION' HOW_MANY(L : 'LIST' 'OF' 'TEXT') : 'NUMBER';
+'BEGIN'
+  'ANSWER' COUNT(L);
+'END'
+
+'FUNCTION' NONE_OF(SOME : 'LIST' 'OF' 'TEXT') : 'LIST' 'OF' 'TEXT';
+'BEGIN'
+  'IF' SOME = [] 'THEN' 'ANSWER' ["was empty"];
+  'ANSWER' [];
+'END'
+
+'PROGRAM' P;
+'BEGIN'
+  'LET' NAMES := ["a", "b"];
+  PRINT(TEXT_OF(HOW_MANY(NAMES)));
+  NAMES := [];
+  PRINT(TEXT_OF(HOW_MANY(NAMES)));
+  PRINT(TEXT_OF(HOW_MANY([])));
+  'ADD' "c" 'TO' NAMES;
+  PRINT(NAMES[1]);
+  PRINT(TEXT_OF(COUNT(NONE_OF(NAMES))));
+  PRINT(NONE_OF([])[1]);
+  'LET' B := BOX(THINGS := []);
+  'ADD' 5 'TO' B.THINGS;
+  PRINT(TEXT_OF(B.THINGS[1]));
+  B.THINGS := B.THINGS + [];
+  PRINT(TEXT_OF(COUNT(B.THINGS)));
+  'LET' T := ["x" : 1];
+  T := [];
+  PRINT(TEXT_OF(COUNT(T)));
+  PRINT(TEXT_OF(COUNT('IF' HOW_MANY(NAMES) = 1 'THEN' NAMES 'ELSE' [])));
+'END'

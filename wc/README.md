@@ -22,6 +22,7 @@ The board is a register: a line of columns, numbered from 1, that has no end. Th
 | Alt Return | Opens a terminal (`foot`) |
 | Alt F | Opens the files, in `apps/files.l66` |
 | Alt E | Opens the editor, in `apps/edit.l66` |
+| Alt N | Opens the networks, in `apps/link.l66` |
 | Alt R | Asks what to run. Tab completes the name |
 | Alt G, Alt Tab | Opens the register: every window, its columns, and how much memory its program has to itself. The arrows and Enter go to one, and Delete closes it. The last notices are under it |
 | Alt and a number | Goes to that column: Alt held for 1 and then 4 goes to 14. If nothing holds it, the next window opens there |

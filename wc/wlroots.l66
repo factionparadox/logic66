@@ -47,7 +47,9 @@
   'FUNCTION' NEW_BACKEND(D : DISPLAY) : BACKEND 'AS' "backend_new";
   -- Show another console: only when it isn't in a window.
   'FUNCTION' SWITCH_CONSOLE(N : 'NUMBER') : 'TRUTH';
-  'FUNCTION' NEW_RENDERER(B : BACKEND) : RENDERER 'AS' "wlr_renderer_autocreate";
+  -- With the graphics card if its drivers are here, or else with the processor.
+  'FUNCTION' NEW_RENDERER(B : BACKEND) : RENDERER 'AS' "renderer_new";
+  'FUNCTION' DRAWN_BY(R : RENDERER) : 'TEXT';
   'FUNCTION' NEW_ALLOCATOR(B : BACKEND, R : RENDERER) : ALLOCATOR 'AS' "wlr_allocator_autocreate";
   'FUNCTION' IN_A_WINDOW(B : BACKEND) : 'TRUTH';
   'FUNCTION' START_BACKEND(B : BACKEND) : 'TRUTH' 'AS' "wlr_backend_start";

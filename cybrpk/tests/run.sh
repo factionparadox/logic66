@@ -225,7 +225,7 @@ says "no longer waits"  0 "Remove.    while a"          "$cybrpk" switch yes
 
 says "not for a machine" 1 "see MACHINE.ENABLE"         "$cybrpk" vm
 # machine LINE...: write a system for one, with these as well
-machine() { { echo "'USE' \"mondas/machine.l66\"; 'SYSTEM' TEST; MACHINE.ENABLE := 'TRUE'; MACHINE.HOST_NAME := \"telos\";"
+machine() { { echo "'USE' \"mondas/machine.l66\"; 'SYSTEM' TEST; MACHINE.ENABLE := 'TRUE'; MACHINE.HOST_NAME := \"telos\"; MACHINE.EVERYDAY := [];"
     echo "MACHINE.SHELL := \"busybox\"; MACHINE.TOOLS := [\"busybox\"];"; printf '%s\n' "$@"; echo "'END'"; } > "$CYBRPK_SYSTEM"; }
 if grep -q busybox "$CYBRPK_ROOT/names"; then
 machine "MACHINE.SHELL_PROGRAM := \"sh\"; 'CONTAINS' HELLO;"

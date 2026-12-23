@@ -10,7 +10,7 @@
 CC     ?= cc
 CFLAGS ?= -O2 -Wall -Wextra
 
-all: l66 cybrpk/cybrpk init/init apps/files apps/edit
+all: l66 cybrpk/cybrpk init/init apps/files apps/edit apps/link
 
 # runtime.s is held inside l66, so a change to either needs a new build.
 l66: stage1/l66.c stage1/runtime.s
@@ -28,7 +28,7 @@ apps/%: apps/%.l66 l66 $(wildcard lib/*.l66)
 # Everything that Mondas WC is built with and uses, on Debian 13, MX 25 and the like.
 NEEDS = build-essential pkg-config libwlroots-0.18-dev libxcb1-dev libxcb-ewmh-dev libxcb-icccm4-dev \
 	libwayland-dev wayland-protocols libxkbcommon-dev libfreetype-dev libdrm-dev libinput-dev \
-	libdbus-1-dev libcrypt-dev xwayland foot grim
+	libdbus-1-dev libcrypt-dev libegl-mesa0 libgl1-mesa-dri xkb-data xwayland foot grim
 needs:
 	sudo apt-get install -y $(NEEDS)
 
@@ -62,6 +62,6 @@ test: all
 	cybrpk/tests/run.sh
 
 clean:
-	rm -f l66 cybrpk/cybrpk init/init apps/files apps/edit wc/mondas-wc wc/*-protocol.h wc/share/qt?/styles/mondas.so
+	rm -f l66 cybrpk/cybrpk init/init apps/files apps/edit apps/link wc/mondas-wc wc/*-protocol.h wc/share/qt?/styles/mondas.so
 
 .PHONY: all needs wc desktop qt test clean

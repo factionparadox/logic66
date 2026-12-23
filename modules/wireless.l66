@@ -1,0 +1,35 @@
+-- Networks without a cable. The app "link", on Super N, finds them and joins them,
+-- and what it has joined is remembered.
+--
+-- Use it with:  'USE' "mondas/wireless.l66";
+
+'USE' "network.l66";
+
+'MODULE' WIRELESS;
+  -- Whether to have it at all.
+  'OPTION' ENABLE := 'FALSE';
+  -- The card. The first one is wlan0.
+  'OPTION' CARD := "wlan0";
+  -- The unit that joins networks.
+  'OPTION' JOINER := "wpa_supplicant";
+  -- Where the networks that were joined are kept, with what lets this machine in.
+  -- Only the administrator can read it.
+  'OPTION' KEPT := "/home/.mondas/links.conf";
+
+  'IF' ENABLE 'THEN' 'BEGIN'
+    'IF' 'NOT' NETWORK.ENABLE 'THEN' 'REFUSE' "WIRELESS. Needs the rest of the network; see NETWORK.ENABLE";
+    'CONTAINS' JOINER;                          -- for wpa_cli, which the app uses
+    'SERVICE' WIRELESS;
+      -- It waits for the card, which may take a moment to be found.
+      'RUN'   "/bin/sh", "-c", "umask 077; mkdir -p \"${1%/*}\"; [ -e \"$1\" ] || printf 'ctrl_interface=DIR=/run/wpa_supplicant GROUP=wheel\\nupdate_config=1\\n' > \"$1\"; "
+                + "[ -e \"/sys/class/net/$2\" ] || { echo \"There is no $2\"; exit 1; }; exec wpa_supplicant -c \"$1\" -i \"$2\" -D nl80211,wext", "wireless", KEPT, CARD;
+      'MAKES' "/run/wpa_supplicant/" + CARD;
+    'END'
+    -- Asks the network for an address, and goes on asking if it has none.
+    'SERVICE' WIRELESS_ADDRESS;
+      'FROM'  NETWORK.TOOLS;
+      'RUN'   "busybox", "udhcpc", "-f", "-t", "3", "-T", "2", "-A", "5", "-i", CARD, "-s", "/system/config/network/news";
+      'WHILE' 'READY' WIRELESS;
+    'END'
+  'END'
+'END'

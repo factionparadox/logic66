@@ -651,15 +651,19 @@
     'END'
   'REFUSED' WHY 'DO' LAYOUT := "us";
   'ANSWER' "-- The whole of this machine. Change it, then run: cybrpk switch\n\n"
-    + "'USE' \"mondas/desktop.l66\";\n'USE' \"mondas/network.l66\";\n\n"
+    + "'USE' \"mondas/desktop.l66\";\n'USE' \"mondas/sound.l66\";\n'USE' \"mondas/wireless.l66\";\n'USE' \"mondas/power.l66\";\n'USE' \"mondas/readout.l66\";\n\n"
     + "'SYSTEM' MONDAS;\n"
     + "  MACHINE.ENABLE   := 'TRUE';\n"
     + "  MACHINE.USER     := \"" + WHO + "\";\n"
     + "  DESKTOP.ENABLE   := 'TRUE';\n"
     + "  DESKTOP.KEYBOARD := \"" + LAYOUT + "\";\n"
-    + "  NETWORK.ENABLE   := 'TRUE';\n\n"
+    + "  SOUND.ENABLE     := 'TRUE';\n"
+    + "  NETWORK.ENABLE   := 'TRUE';\n"
+    + "  WIRELESS.ENABLE  := 'TRUE';\n"
+    + "  POWER.ENABLE     := 'TRUE';\n"
+    + "  READOUT.ENABLE   := 'TRUE';\n\n"
     + "  -- Programs to have. Any name in nixpkgs can go here.\n"
-    + "  'CONTAINS' FASTFETCH;\n'END'\n";
+    + "  'CONTAINS' FIREFOX;\n'END'\n";
 'END'
 
 -- Write a first description. If there is one already, it is kept under another

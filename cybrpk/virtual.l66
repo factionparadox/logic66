@@ -203,17 +203,28 @@
   ANALYSIS('IF' HERE 'THEN' "Starting here. Ctrl-A, then X, ends it at once" 'ELSE' "Starting in a window");
 
   'LET' LINE := ["qemu-system-x86_64", "-name", "Mondas", "-accel", "kvm", "-accel", "tcg", "-cpu", "max",
-    "-m", "2048", "-smp", "2",
+    "-m", "4096", "-smp", "2",
     -- A network of its own, where QEMU passes on what the machine asks for.
     "-netdev", "user,id=net", "-device", "virtio-net-pci,netdev=net,romfile=",
     "-kernel", K.FILE, "-initrd", ARCHIVE,
-    "-append", "quiet " + ('IF' HERE 'THEN' "console=ttyS0" 'ELSE' "console=tty0 mondas.screen=" + SCREEN_SIZE()) + COLOURS,
+    "-append", "quiet net.ifnames=0 " + ('IF' HERE 'THEN' "console=ttyS0" 'ELSE' "console=tty0 mondas.screen=" + SCREEN_SIZE()) + COLOURS,
     "-virtfs", LENT(P.ROOT + "/nix", "nix"),
     "-virtfs", LENT(SYSTEM_FOLDER(P, NOW), "system"),
     -- The rest of the kernel, for whatever looks after devices to load from.
     "-virtfs", LENT(K.MODULES, "modules"),
     -- A screen and a pointer that a desktop can use.
     "-vga", "none", "-device", "virtio-vga", "-device", "virtio-tablet-pci"];
+  -- Sound, by whichever way of playing it QEMU has here.
+  'IF' 'NOT' HERE 'THEN' 'ATTEMPT' 'BEGIN'
+    'LET' WAYS := SPLIT(OUTPUT_OF(["qemu-system-x86_64", "-audio", "driver=help"]), "\n");
+    'LET' SESSION := SETTING_OR("XDG_RUNTIME_DIR", "/nowhere");
+    -- QEMU won't start at all with one that doesn't answer.
+    'LET' WAY := 'IF' "pipewire" 'IN' WAYS 'AND' EXISTS(SESSION + "/pipewire-0") 'THEN' "pipewire"
+      'ELSE' 'IF' "pa" 'IN' WAYS 'AND' EXISTS(SESSION + "/pulse/native") 'THEN' "pa" 'ELSE' "none";
+    LINE := LINE + ["-audio", "driver=" + SETTING_OR("CYBRPK_SOUND", WAY) + ",model=hda"];
+    READING("Sound", 'IF' WAY = "none" 'THEN' "None" 'ELSE' "True");
+  'END'
+  'REFUSED' WHY 'DO' READING("Sound", "None");
   -- Where the person in the machine keeps their files. This is the one folder it can
   -- write in. Who owns what is only noted beside each file, so nothing in it gets
   -- any rights out here.

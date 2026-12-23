@@ -94,13 +94,15 @@ With `NETWORK.ENABLE`, from `mondas/network.l66`, it gets a network through QEMU
 
 Services only run there. `cybrpk shell` doesn't start them.
 
-There is no sound in it yet, and the processor draws the desktop, since no unit has graphics drivers so far.
+Sound goes to this computer's PipeWire or PulseAudio, if one of them is running. The window has no 3D of its own, so the processor draws the desktop there.
 
 ## Units made here
 
 `mondas-wc` isn't fetched. cybrpk makes it from the folder it is in: Mondas WC, files and edit, with the lettering, the names of the keys, and every library they need, copied from this computer. The compositor is linked again to look for those in the store and nowhere else, so nothing in the unit depends on where it runs. `make desktop` builds what it is made from.
 
 Its 32 letters stand for everything it was made from, so changing any of that and running `cybrpk switch` makes a new one. It doesn't follow the lock, and another computer may make a slightly different one.
+
+`mondas-mesa` is made in the same way, from this computer's Mesa: the graphics drivers that Mondas WC draws with. Programs from nixpkgs use the Mesa of nixpkgs, which suits their libraries. Both are only for graphics that Mesa drives, such as Intel's and AMD's, and not NVIDIA's own driver.
 
 ## What it needs
 
@@ -147,6 +149,7 @@ Units from nixpkgs expect to live in `/nix/store`. `cybrpk try` uses `bwrap` to 
 | `CYBRPK_KERNEL` | The running kernel, in `/boot` |
 | `CYBRPK_MODULES` | Its folder in `/lib/modules` |
 | `CYBRPK_ALSO` | More kernel modules for `cybrpk vm`, such as `test_power`, a pretend battery |
+| `CYBRPK_SOUND` | How `cybrpk vm` plays sound, in QEMU's words; `none` for not at all |
 | `CYBRPK_CACHE` | `https://cache.nixos.org` |
 | `CYBRPK_NAMES` | `https://channels.nixos.org/nixos-unstable/store-paths.xz` |
 | `CYBRPK_KEY` | The public key of `cache.nixos.org` |

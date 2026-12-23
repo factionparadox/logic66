@@ -14,15 +14,24 @@
   'OPTION' SHELL := "bash-interactive";
   -- The shell's program in that unit.
   'OPTION' SHELL_PROGRAM := "bash";
-  -- The everyday commands: ls, cp, cat and so on.
+  -- The unit the kernel asks for its parts, when it finds it needs another. Without
+  -- one, some hardware is only half there: a sound card without its codec, say.
+  'OPTION' LOADER := "kmod";
+  -- The commands no machine should be without: ls, cp, cat and so on.
   'OPTION' TOOLS := ["coreutils"];
+  -- The rest of what is expected at a terminal, for a machine that is used every day.
+  -- An empty list leaves them out.
+  'OPTION' EVERYDAY := ["gnused", "gnugrep", "gawk", "findutils", "diffutils", "less",
+                        "nano", "gnutar", "gzip", "xz", "procps", "util-linux", "ncurses",
+                        "which", "file", "curl"];
 
   'IF' ENABLE 'THEN' 'BEGIN'
-    'CONTAINS' SHELL, TOOLS;
+    'CONTAINS' SHELL, TOOLS, EVERYDAY, LOADER;
     -- init reads this. See init/init.l66.
     'PROGRAM' MONDAS;
       'FILE' "machine" := "host " + HOST_NAME + "\nshell " + SHELL_PROGRAM + "\n"
         + ('IF' USER = "" 'THEN' "" 'ELSE' "user " + USER + "\n");
+      'FILE' "modprobe" := PLACE_OF(LOADER) + "/bin/modprobe\n";
     'END'
   'END'
 'END'

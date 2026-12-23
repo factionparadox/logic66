@@ -1,0 +1,279 @@
+-- LINK: finds networks without a cable, and joins them.
+--
+-- Usage: link
+--
+-- It asks wpa_supplicant for everything, through wpa_cli, and that remembers what has
+-- been joined. In Mondas, WIRELESS.ENABLE sets it up.
+
+'USE' "../lib/screen.l66";
+
+'RECORD' STATION;
+  NAME   : 'TEXT';              -- as it is shown
+  RAW    : 'TEXT';              -- as wpa_cli writes it, with anything unusual marked
+  SIGNAL : 'NUMBER';            -- from 0 to 100
+  LOCKED : 'TRUTH';             -- does it want a password?
+  KNOWN  : 'NUMBER';            -- its number among those that are remembered, or -1
+'END'
+
+'FACT' STATIONS := 'LIST' 'OF' STATION;
+'FACT' AT := 1;
+'FACT' TOP := 1;
+'FACT' JOINED_TO := "";         -- the name of the one it is on, or ""
+'FACT' STATE := "";             -- in the words of wpa_supplicant
+'FACT' ADDRESS := "";
+'FACT' MESSAGE := "";
+'FACT' OPEN := 'TRUE';
+
+-- ---- Asking ----
+
+-- Ask wpa_cli something, and give what it says.
+'FUNCTION' TOLD(WORDS : 'LIST' 'OF' 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' SAID := TRIM(OUTPUT_OF(["sh", "-c", "wpa_cli \"$@\" 2>&1", "link"] + WORDS));
+  -- It begins by saying which card it chose.
+  'IF' STARTS(SAID, "Selected interface") 'THEN' 'BEGIN'
+    'LET' STOP := FIND(SAID, "\n", 1);
+    SAID := 'IF' STOP = 0 'THEN' "" 'ELSE' SLICE(SAID, STOP + 1, LENGTH(SAID) - STOP);
+  'END'
+  'IF' FIND(SAID + " ", "Failed to connect", 1) > 0 'THEN' 'REFUSE' "No wireless card here, or nothing looks after it";
+  'ANSWER' SAID;
+'END'
+
+'PROCEDURE' MUST_BE_OK(WORDS : 'LIST' 'OF' 'TEXT');
+'BEGIN' 'IF' TOLD(WORDS) <> "OK" 'THEN' 'REFUSE' "It would not take that"; 'END'
+
+-- A name as wpa_cli writes it: \" and \\ stand for themselves, and \x with two
+-- digits for a byte.
+'FUNCTION' UNMARKED(RAW : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' WHOLE := BYTES_OF("");
+  'LET' I := 1;
+  'WHILE' I <= LENGTH(RAW) 'DO' 'BEGIN'
+    'LET' B := BYTE_AT(RAW, I);
+    'LET' N := 'IF' B = 92 'AND' I < LENGTH(RAW) 'THEN' BYTE_AT(RAW, I + 1) 'ELSE' 0;
+    'IF' N = 120 'AND' I + 3 <= LENGTH(RAW) 'THEN' 'BEGIN'
+      WHOLE := WHOLE + BYTE((FIND("0123456789abcdef", SLICE(RAW, I + 2, 1), 1) - 1) * 16 + FIND("0123456789abcdef", SLICE(RAW, I + 3, 1), 1) - 1);
+      I := I + 4;
+    'END'
+    'ELSE' 'IF' N > 0 'THEN' 'BEGIN' WHOLE := WHOLE + BYTE(N); I := I + 2; 'END'
+    'ELSE' 'BEGIN' WHOLE := WHOLE + BYTE(B); I := I + 1; 'END'
+  'END'
+  'ATTEMPT' 'ANSWER' SHOWABLE(TEXT_OF(WHOLE)) 'REFUSED' WHY 'DO' 'ANSWER' SHOWABLE(RAW);
+'END'
+
+-- The same bytes as hexadecimal digits, which is how to give it a name that could
+-- have anything in it.
+'FUNCTION' IN_HEX(RAW : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' DIGITS := "";
+  'LET' I := 1;
+  'WHILE' I <= LENGTH(RAW) 'DO' 'BEGIN'
+    'LET' B := BYTE_AT(RAW, I);
+    'LET' N := 'IF' B = 92 'AND' I < LENGTH(RAW) 'THEN' BYTE_AT(RAW, I + 1) 'ELSE' 0;
+    'IF' N = 120 'AND' I + 3 <= LENGTH(RAW) 'THEN' 'BEGIN' DIGITS := DIGITS + SLICE(RAW, I + 2, 2); I := I + 4; 'END'
+    'ELSE' 'BEGIN'
+      'LET' V := 'IF' N > 0 'THEN' N 'ELSE' B;
+      DIGITS := DIGITS + SLICE("0123456789abcdef", V / 16 + 1, 1) + SLICE("0123456789abcdef", V 'MOD' 16 + 1, 1);
+      I := I + ('IF' N > 0 'THEN' 2 'ELSE' 1);
+    'END'
+  'END'
+  'ANSWER' DIGITS;
+'END'
+
+-- Read everything again: what is in reach, what is remembered, and how things are.
+'PROCEDURE' READ_ALL;
+'BEGIN'
+  'LET' CHOSEN := 'IF' COUNT(STATIONS) > 0 'THEN' STATIONS[AT].RAW 'ELSE' "";
+  STATE := "";
+  ADDRESS := "";
+  JOINED_TO := "";
+  'FOR' 'EACH' LINE 'IN' SPLIT(TOLD(["status"]), "\n") 'DO' 'BEGIN'
+    'IF' STARTS(LINE, "wpa_state=") 'THEN' STATE := SLICE(LINE, 11, LENGTH(LINE) - 10);
+    'IF' STARTS(LINE, "ip_address=") 'THEN' ADDRESS := SLICE(LINE, 12, LENGTH(LINE) - 11);
+    'IF' STARTS(LINE, "ssid=") 'THEN' JOINED_TO := SLICE(LINE, 6, LENGTH(LINE) - 5);
+  'END'
+  -- "0 <tab> name <tab> any <tab> [CURRENT]", after a line of headings
+  'LET' KNOWN := 'TABLE' 'OF' 'NUMBER';
+  'FOR' 'EACH' LINE 'IN' SPLIT(TOLD(["list_networks"]), "\n") 'DO' 'BEGIN'
+    'LET' PARTS := SPLIT(LINE, "\t");
+    'IF' COUNT(PARTS) >= 3 'THEN' KNOWN[PARTS[2]] := NUMBER_OF(PARTS[1]);
+  'END'
+  -- "address <tab> 2412 <tab> -46 <tab> [WPA2-PSK-CCMP][ESS] <tab> name", likewise
+  'LET' BEST := 'TABLE' 'OF' STATION;
+  'FOR' 'EACH' LINE 'IN' SPLIT(TOLD(["scan_results"]), "\n") 'DO' 'BEGIN'
+    'LET' PARTS := SPLIT(LINE, "\t");
+    'IF' COUNT(PARTS) >= 5 'THEN' 'IF' TRIM(PARTS[5]) <> "" 'AND' 'NOT' STARTS(PARTS[5], "\\x00") 'THEN' 'BEGIN'
+      'LET' LEVEL := (NUMBER_OF(PARTS[3]) + 90) * 2;                       -- -90 is hardly there, -40 is beside it
+      LEVEL := 'IF' LEVEL < 1 'THEN' 1 'ELSE' 'IF' LEVEL > 100 'THEN' 100 'ELSE' LEVEL;
+      'LET' S := STATION(NAME := UNMARKED(PARTS[5]), RAW := PARTS[5], SIGNAL := LEVEL,
+        LOCKED := FIND(PARTS[4], "WPA", 1) > 0 'OR' FIND(PARTS[4], "WEP", 1) > 0 'OR' FIND(PARTS[4], "SAE", 1) > 0,
+        KNOWN := 'IF' PARTS[5] 'IN' KNOWN 'THEN' KNOWN[PARTS[5]] 'ELSE' -1);
+      -- One name can come from several places. Only the strongest counts.
+      'LET' WEAKER := 'FALSE';
+      'IF' S.RAW 'IN' BEST 'THEN' WEAKER := BEST[S.RAW].SIGNAL >= S.SIGNAL;
+      'IF' 'NOT' WEAKER 'THEN' BEST[S.RAW] := S;
+    'END'
+  'END'
+  'LET' FOUND := 'LIST' 'OF' STATION;
+  'FOR' 'EACH' NAME 'IN' BEST 'DO' 'ADD' BEST[NAME] 'TO' FOUND;
+  STATIONS := SORTED(FOUND, NEARER);
+  AT := 1;
+  'FOR' I := 1 'TO' COUNT(STATIONS) 'DO' 'IF' STATIONS[I].RAW = CHOSEN 'THEN' AT := I;
+'END'
+
+-- The one it is on first, then those that are remembered, then the strongest.
+'FUNCTION' NEARER(A : STATION, B : STATION) : 'TRUTH';
+'BEGIN'
+  'IF' (A.RAW = JOINED_TO) <> (B.RAW = JOINED_TO) 'THEN' 'ANSWER' A.RAW = JOINED_TO;
+  'IF' (A.KNOWN >= 0) <> (B.KNOWN >= 0) 'THEN' 'ANSWER' A.KNOWN >= 0;
+  'IF' A.SIGNAL <> B.SIGNAL 'THEN' 'ANSWER' A.SIGNAL > B.SIGNAL;
+  'ANSWER' A.NAME < B.NAME;
+'END'
+
+-- ---- Drawing ----
+
+'FUNCTION' STATE_WORDS : 'TEXT';
+'BEGIN'
+  'ANSWER' 'CASE' STATE
+    'OF' "COMPLETED"    'THEN' "Joined. " + UNMARKED(JOINED_TO) + "   Address. " + ('IF' ADDRESS = "" 'THEN' "Asking" 'ELSE' ADDRESS)
+    'OF' "SCANNING"     'THEN' "Looking"
+    'OF' "ASSOCIATING", "ASSOCIATED", "AUTHENTICATING", "4WAY_HANDSHAKE", "GROUP_HANDSHAKE" 'THEN' "Joining. " + UNMARKED(JOINED_TO)
+    'OF' "INTERFACE_DISABLED" 'THEN' "The card is off"
+    'OF' ""             'THEN' "Not known"
+    'OTHERWISE' "Not joined" 'END';
+'END'
+
+'FUNCTION' MARKS(LEVEL : 'NUMBER') : 'TEXT';
+'BEGIN'
+  'LET' WHOLE := "";
+  'FOR' I := 1 'TO' 10 'DO' WHOLE := WHOLE + ('IF' LEVEL >= I * 10 - 5 'THEN' "|" 'ELSE' ".");
+  'ANSWER' WHOLE;
+'END'
+
+'PROCEDURE' DRAW(ASKING : 'TEXT');
+'BEGIN'
+  'LET' HIGH := TERMINAL_SIZE()[1];
+  'LET' WIDE := TERMINAL_SIZE()[2];
+  'LET' MANY := 'IF' HIGH < 8 'THEN' 1 'ELSE' HIGH - 7;
+  'IF' AT < TOP 'THEN' TOP := AT;
+  'IF' AT >= TOP + MANY 'THEN' TOP := AT - MANY + 1;
+  'LET' FOR_NAME := WIDE - 32;
+  'LET' LINES := 'LIST' 'OF' 'TEXT';
+  'ADD' STRONG + FITTED(" LINK   " + STATE_WORDS(), WIDE) 'TO' LINES;
+  'ADD' FAINT + REPEATED("─", WIDE) 'TO' LINES;
+  'ADD' FAINT + FITTED(" Name", FOR_NAME) + " Signal          Wants" 'TO' LINES;
+  'FOR' I := TOP 'TO' TOP + MANY - 1 'DO'
+    'IF' I > COUNT(STATIONS) 'THEN' 'ADD' 'IF' I = 1 'THEN' " Nothing in reach yet" 'ELSE' "" 'TO' LINES
+    'ELSE' 'BEGIN'
+      'LET' S := STATIONS[I];
+      'LET' WORDS := FITTED(" " + S.NAME, FOR_NAME) + " " + FITTED_RIGHT(TEXT_OF(S.SIGNAL), 3) + " " + MARKS(S.SIGNAL) + "  "
+        + FITTED('IF' S.RAW = JOINED_TO 'AND' STATE = "COMPLETED" 'THEN' "Joined" 'ELSE' 'IF' S.KNOWN >= 0 'THEN' "Remembered"
+                 'ELSE' 'IF' S.LOCKED 'THEN' "A password" 'ELSE' "Nothing", 13);
+      'ADD' ('IF' I = AT 'THEN' FILLED 'ELSE' 'IF' S.KNOWN >= 0 'THEN' STRONG 'ELSE' PLAIN) + WORDS 'TO' LINES;
+    'END'
+  'ADD' FAINT + REPEATED("─", WIDE) 'TO' LINES;
+  'LET' SAID := " " + ('IF' ASKING <> "" 'THEN' ASKING 'ELSE' MESSAGE);
+  'ADD' STRONG + FITTED(SAID, WIDE) 'TO' LINES;
+  'ADD' "" 'TO' LINES;
+  'ADD' " " + KEY_STRIP(["Enter", "Join", "F5", "Look again", "F6", "Leave", "F8", "Forget", "F10", "Off"], WIDE - 1) 'TO' LINES;
+  DRAW_LINES(LINES, 'IF' ASKING <> "" 'THEN' MANY + 5 'ELSE' 0, LETTERS(SAID) + 1);
+'END'
+
+-- Ask for a password. It is shown, since a mistake in one is hard to find and there is
+-- no harm in seeing it on one's own screen. Gives "" for Escape.
+'FUNCTION' PASSWORD_FOR(NAME : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' TYPED := "";
+  'WHILE' 'TRUE' 'DO' 'BEGIN'
+    DRAW("Password for " + NAME + ". " + TYPED);
+    'FOR' 'EACH' P 'IN' NEXT_PRESS(-1) 'DO' 'BEGIN'
+      'IF' P.NAME = "Enter" 'THEN' 'ANSWER' TYPED;
+      'IF' P.NAME = "Escape" 'OR' P.NAME = "Ctrl C" 'THEN' 'ANSWER' "";
+      TYPED := TYPED_INTO(TYPED, P);
+    'END'
+  'END'
+  'ANSWER' "";
+'END'
+
+-- ---- Doing ----
+
+'PROCEDURE' JOIN;
+'BEGIN'
+  'IF' COUNT(STATIONS) = 0 'THEN' 'LEAVE';
+  'LET' S := STATIONS[AT];
+  'IF' S.KNOWN >= 0 'THEN' 'BEGIN'
+    MUST_BE_OK(["select_network", TEXT_OF(S.KNOWN)]);
+    MUST_BE_OK(["enable_network", "all"]);              -- the others can still be used elsewhere
+    MESSAGE := "Joining. " + S.NAME;
+    'LEAVE';
+  'END'
+  'LET' PASSWORD := "";
+  'IF' S.LOCKED 'THEN' 'BEGIN'
+    PASSWORD := PASSWORD_FOR(S.NAME);
+    'IF' PASSWORD = "" 'THEN' 'LEAVE';
+    'IF' LENGTH(PASSWORD) < 8 'OR' LENGTH(PASSWORD) > 63 'THEN' 'REFUSE' "A password has from 8 to 63 characters";
+  'END'
+  'LET' N := TOLD(["add_network"]);
+  'ATTEMPT' 'BEGIN'
+    MUST_BE_OK(["set_network", N, "ssid", IN_HEX(S.RAW)]);
+    'IF' S.LOCKED 'THEN' 'BEGIN'
+      MUST_BE_OK(["set_network", N, "psk", "\"" + PASSWORD + "\""]);
+      -- Either way of proving it, so that it works with old ones and new.
+      'IF' TOLD(["set_network", N, "key_mgmt", "WPA-PSK WPA-PSK-SHA256 SAE"]) <> "OK" 'THEN' MUST_BE_OK(["set_network", N, "key_mgmt", "WPA-PSK"]);
+      'IF' TOLD(["set_network", N, "ieee80211w", "1"]) <> "OK" 'THEN' MESSAGE := "";
+    'END'
+    'ELSE' MUST_BE_OK(["set_network", N, "key_mgmt", "NONE"]);
+    MUST_BE_OK(["select_network", N]);
+    MUST_BE_OK(["enable_network", "all"]);
+    MUST_BE_OK(["save_config"]);
+  'END'
+  'REFUSED' WHY 'DO' 'BEGIN'
+    'LET' SAID := TOLD(["remove_network", N]);
+    'REFUSE' WHY;
+  'END'
+  MESSAGE := "Joining. " + S.NAME;
+'END'
+
+'PROCEDURE' FORGET;
+'BEGIN'
+  'IF' COUNT(STATIONS) = 0 'THEN' 'LEAVE';
+  'LET' S := STATIONS[AT];
+  'IF' S.KNOWN < 0 'THEN' 'REFUSE' S.NAME + ". Not remembered";
+  MUST_BE_OK(["remove_network", TEXT_OF(S.KNOWN)]);
+  MUST_BE_OK(["save_config"]);
+  MESSAGE := "Forgotten. " + S.NAME;
+'END'
+
+'PROCEDURE' ACT_ON(P : PRESS);
+'BEGIN'
+  'IF' P.NAME <> "" 'THEN' MESSAGE := "";
+  'LET' N := COUNT(STATIONS);
+  'CASE' P.NAME
+    'OF' "Up", "Wheel Up"     'THEN' 'IF' AT > 1 'THEN' AT := AT - 1;
+    'OF' "Down", "Wheel Down" 'THEN' 'IF' AT < N 'THEN' AT := AT + 1;
+    'OF' "Home"  'THEN' AT := 1;
+    'OF' "End"   'THEN' 'IF' N > 0 'THEN' AT := N;
+    'OF' "Click" 'THEN' 'IF' P.LINE >= 4 'AND' TOP + P.LINE - 4 <= N 'THEN' AT := TOP + P.LINE - 4;
+    'OF' "Enter" 'THEN' JOIN();
+    'OF' "F5"    'THEN' 'BEGIN' MESSAGE := "Looking"; 'LET' SAID := TOLD(["scan"]); 'END'
+    'OF' "F6"    'THEN' 'BEGIN' MUST_BE_OK(["disconnect"]); MESSAGE := "Left"; 'END'
+    'OF' "F8"    'THEN' FORGET();
+    'OF' "F10", "Escape", "Ctrl C", "Ctrl Q" 'THEN' OPEN := 'FALSE';
+    'OTHERWISE' 'BEGIN' 'END'
+  'END'
+'END'
+
+'PROGRAM' LINK;
+'BEGIN'
+  'LET' SAID := "";
+  'ATTEMPT' SAID := TOLD(["scan"]) 'REFUSED' WHY 'DO' MESSAGE := "Refused. " + WHY;
+  TAKE_TERMINAL();
+  TITLED("Link");
+  'WHILE' OPEN 'DO' 'BEGIN'
+    'ATTEMPT' READ_ALL() 'REFUSED' WHY 'DO' MESSAGE := "Refused. " + WHY;
+    DRAW("");
+    -- Look again every two seconds, since the air changes by itself.
+    'FOR' 'EACH' P 'IN' NEXT_PRESS(2000) 'DO' 'ATTEMPT' ACT_ON(P) 'REFUSED' WHY 'DO' MESSAGE := "Refused. " + WHY;
+  'END'
+  GIVE_TERMINAL_BACK();
+'END'

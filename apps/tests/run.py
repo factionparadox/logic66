@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Drives files and edit through a terminal, as somebody at the keys would, and
+"""Drives files, edit and link through a terminal, as somebody at the keys would, and
 looks at what that did to the files. Needs nothing but Python itself."""
 import os, pty, select, shutil, signal, struct, fcntl, tempfile, termios, time
 
@@ -184,6 +184,39 @@ t.press(F10)
 t.wait(b"nothing", 0.3)
 check("off", t.ended)
 
+# ---- link, with something that answers as wpa_cli does ----
+
+put("fake/wpa_cli", r"""#!/bin/sh
+echo "Selected interface 'wlan0'"
+printf '%s\n' "$*" >> "$HOME/asked"
+case $1 in
+  status) printf 'bssid=aa\nssid=Home \\"5\\"\nwpa_state=COMPLETED\nip_address=192.168.1.4\n' ;;
+  list_networks) printf 'network id / ssid / bssid / flags\n0\tHome \\"5\\"\tany\t[CURRENT]\n3\tcaf\\xc3\\xa9\tany\t\n' ;;
+  scan_results) printf 'bssid / frequency / signal level / flags / ssid\n'
+    printf 'aa\t2412\t-50\t[WPA2-PSK-CCMP][ESS]\tHome \\"5\\"\nbb\t2412\t-80\t[WPA2-PSK-CCMP][ESS]\tHome \\"5\\"\n'
+    printf 'cc\t5180\t-66\t[WPA2-SAE-CCMP][ESS]\tcaf\\xc3\\xa9\nee\t5180\t-81\t[WPA2-PSK-CCMP][ESS]\tNext door\n' ;;
+  add_network) echo 7 ;;
+  *) echo OK ;;
+esac
+""")
+os.chmod(path("fake/wpa_cli"), 0o755)
+os.environ["PATH"] = path("fake") + ":" + os.environ["PATH"]
+t = Terminal("link")
+check("what it is on, once", t.seen.count(b'Home "5"') == 2 and b"192.168.1.4" in t.seen)
+check("names as they are written", "caf\u00e9".encode() in t.seen)
+t.press(b"\x1b[F", "\r", "short\r")
+check("a password too short", b"8 to 63" in t.seen and "add_network" not in get("home/asked"))
+t.press("\r", "pass\"word1\r")
+check("join", 'set_network 7 ssid 4e65787420646f6f72\n' in get("home/asked") and 'psk "pass"word1"' in get("home/asked")
+      and "save_config" in get("home/asked"))
+t.press(b"\x1b[H", b"\x1b[B", "\r")
+check("one that is remembered needs no password", "select_network 3" in get("home/asked"))
+t.press(F8)
+check("forget", "remove_network 3" in get("home/asked"))
+t.press(F10)
+t.wait(b"nothing", 0.3)
+check("link off", t.ended)
+
 shutil.rmtree(ROOT)
-print(f"files and edit. Passed. {passed}   Failed. {failed}")
+print(f"files, edit and link. Passed. {passed}   Failed. {failed}")
 raise SystemExit(failed > 0)

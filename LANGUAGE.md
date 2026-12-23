@@ -67,7 +67,7 @@ Sections marked **Planned** are designed but not built. Section 9 lists the stat
 
 ```
 'LET' NAMES := ["foot", "fcft"];
-'LET' NONE  := 'LIST' 'OF' 'TEXT';      -- an empty list needs its kind
+'LET' NONE  := 'LIST' 'OF' 'TEXT';      -- a new empty list needs its kind
 
 'ADD' "pixman" 'TO' NAMES;
 NAMES[1] := "firefox";
@@ -77,6 +77,7 @@ PRINT(NAMES[3]);
 'IF' "fcft" 'IN' NAMES 'THEN' ...
 NAMES := NAMES + ["wayland"];           -- two lists as one
 NAMES := SLICE(NAMES, 2, 1);            -- one item, from place 2
+NAMES := [];                            -- and none, of the kind it already is
 NAMES := SORTED(NAMES);
 ```
 
@@ -400,6 +401,7 @@ These are for programs that look after others, such as init:
 | `MOUNT(what, where, sort, options)` | Brings in a disk or a folder. Options that begin with `ro` make it read-only |
 | `LOAD_MODULE(name)` | Gives the kernel a part of itself from a file |
 | `HOST_NAME(text)` | Names the computer |
+| `SET_LIMIT(limit, amount)` | The most of something that this program and those it starts may have, by the kernel's number: 7 is open files, 14 real time |
 | `TAKE_RESTART_KEYS()` | Has Ctrl-Alt-Delete send a signal to the first program |
 | `POWER_OFF()`, `RESTART()` | Puts everything on its disk, then ends or restarts the machine |
 
@@ -604,8 +606,12 @@ A module can set another's options. The system runs first, then the modules, wit
 |---|---|
 | `mondas/facts.l66` | What init knows by itself: the battery and the network |
 | `mondas/machine.l66` | What a machine of its own needs: a name, a shell and everyday commands |
+| `mondas/desktop.l66` | Mondas WC and all it stands on: devices, seats, graphics drivers, lettering, the bus that programs talk over |
 | `mondas/network.l66` | A network with a cable, or a virtual machine's |
-| `mondas/readout.l66` | A readout of the machine, printed by fastfetch |
+| `mondas/wireless.l66` | Networks without a cable. `link`, or Super N, finds and joins them |
+| `mondas/sound.l66` | Sound, by PipeWire |
+| `mondas/power.l66` | Slower and cooler on the battery, faster on the mains, by a rule |
+| `mondas/readout.l66` | A readout of the machine beside the mark of Mondas, printed by fastfetch |
 
 ### The description
 

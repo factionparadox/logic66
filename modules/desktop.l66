@@ -7,18 +7,35 @@
 
 'USE' "machine.l66";
 
+-- Where a person's programs meet while the machine is on. init has one person, whose
+-- number is 1000.
+'LET' SESSION := "/run/user/1000";
+
 'MODULE' DESKTOP;
   -- Whether to have it at all.
   'OPTION' ENABLE := 'FALSE';
   -- What is written on the keys: "us", "gb", "de" and so on.
   'OPTION' KEYBOARD := "us";
+  -- Programs that always open at the same column, each like "firefox 7".
+  'OPTION' ADDRESSES := 'LIST' 'OF' 'TEXT';
+  -- How many minutes with nothing touched before the screen goes off. 0 for never.
+  'OPTION' BLANK_AFTER := 10;
   -- The unit that the compositor is in. This one is made by cybrpk itself, from the
-  -- folder it is in.
+  -- folder it is in, and so are its drivers.
   'OPTION' SOURCE := "mondas-wc";
+  'OPTION' SOURCE_GRAPHICS := "mondas-mesa";
   -- The compositor, and the words it takes.
   'OPTION' RUNS := ["mondas-wc"];
   -- The unit that holds the terminal it opens.
   'OPTION' TERMINAL := "foot";
+  -- What its keys use: pictures of the screen, brightness, and pausing what plays.
+  'OPTION' HELPERS := ["grim", "brightnessctl", "playerctl", "wl-clipboard"];
+  -- Graphics drivers for every other program. "" for none.
+  'OPTION' GRAPHICS := "mesa";
+  -- Lettering for whatever Mondas Anchor doesn't have.
+  'OPTION' FONTS := ["noto-fonts", "noto-fonts-color-emoji"];
+  -- The unit that lets programs talk to each other.
+  'OPTION' BUS := "dbus";
   -- Settings for it and all it starts, each like NAME=value.
   'OPTION' SETTINGS := 'LIST' 'OF' 'TEXT';
   -- The unit that looks after devices: it gives each to the right group, and has
@@ -31,11 +48,38 @@
   'OPTION' SEATS := "seatd";
 
   'IF' ENABLE 'THEN' 'BEGIN'
-    'CONTAINS' SOURCE, TERMINAL;
-    -- init reads these. See init/init.l66.
+    'CONTAINS' SOURCE, TERMINAL, HELPERS;
+    'LET' WC_SETTINGS := "blank " + TEXT_OF(BLANK_AFTER) + "\n";
+    'FOR' 'EACH' A 'IN' ADDRESSES 'DO' WC_SETTINGS := WC_SETTINGS + "address " + A + "\n";
+    'LET' FOLDERS := "";
+    'FOR' 'EACH' F 'IN' FONTS 'DO' FOLDERS := FOLDERS + "  <dir>" + PLACE_OF(F) + "/share/fonts</dir>\n";
+    -- init and the compositor read these.
     'PROGRAM' MONDAS;
       'FILE' "devices"  := PLACE_OF(DEVICES) + "\n";
       'FILE' "keyboard" := "XKBLAYOUT=\"" + KEYBOARD + "\"\n";
+      'FILE' "wc"       := WC_SETTINGS;
+      'FILE' "fonts.conf" := "<?xml version=\"1.0\"?>\n<!DOCTYPE fontconfig SYSTEM \"urn:fontconfig:fonts.dtd\">\n<fontconfig>\n"
+        + FOLDERS + "</fontconfig>\n";
+      'FILE' "bus.conf" := """
+        <!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
+          "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+        <busconfig>
+          <type>session</type>
+          <listen>unix:path=/run/user/1000/bus</listen>
+          <auth>EXTERNAL</auth>
+          <standard_session_servicedirs/>
+          <policy context="default">
+            <allow send_destination="*" eavesdrop="true"/>
+            <allow eavesdrop="true"/>
+            <allow own="*"/>
+          </policy>
+        </busconfig>
+        """;
+    'END'
+    'IF' GRAPHICS <> "" 'THEN' 'BEGIN'
+      'PROGRAM' MONDAS;
+        'FILE' "graphics" := PLACE_OF(GRAPHICS) + "\n";
+      'END'
     'END'
     'IF' MACHINE.USER = "" 'THEN' 'REFUSE' "DESKTOP. Needs someone to belong to; see MACHINE.USER";
     'SERVICE' DEVICES;
@@ -62,16 +106,32 @@
       'WHILE' 'READY' DEVICES_FOUND;
       'MAKES' "/run/seatd.sock";
     'END'
+    -- Let the person change how bright the screen and the keys are.
+    'SERVICE' LIGHTS;
+      'RUN'   "/bin/sh", "-c", "for f in /sys/class/backlight/*/brightness /sys/class/leds/*kbd*/brightness; do [ -e \"$f\" ] && chgrp video \"$f\" && chmod g+w \"$f\"; done; true";
+      'WHILE' 'READY' DEVICES_FOUND;
+      'ONCE';
+    'END'
+    'SERVICE' BUS;
+      'FROM'  BUS;
+      'RUN'   "dbus-daemon", "--nofork", "--config-file=/system/config/mondas/bus.conf";
+      'AS'    MACHINE.USER;
+      'MAKES' SESSION + "/bus";
+    'END'
     'SERVICE' DESKTOP;
       'FROM'  SOURCE;
       'RUN'   RUNS;
       'AS'    MACHINE.USER;
-      -- The processor draws everything for now; no unit has graphics drivers yet.
-      'WITH'  "LIBSEAT_BACKEND=seatd", "WLR_RENDERER=pixman",
+      -- It draws with the graphics card if it can, and otherwise with the processor.
+      'WITH'  "LIBSEAT_BACKEND=seatd",
+              "__EGL_VENDOR_LIBRARY_FILENAMES=" + PLACE_OF(SOURCE_GRAPHICS) + "/share/egl.json",
+              "GBM_BACKENDS_PATH=" + PLACE_OF(SOURCE_GRAPHICS) + "/lib/gbm",
               "XKB_CONFIG_ROOT=" + PLACE_OF(SOURCE) + "/share/X11/xkb",
               "XLOCALEDIR=" + PLACE_OF(SOURCE) + "/share/X11/locale",
               "TERMINFO_DIRS=" + PLACE_OF(SOURCE) + "/share/terminfo:",
-              "LANG=C.UTF-8", "LOCPATH=" + PLACE_OF(SOURCE) + "/lib/locale", SETTINGS;
+              "LANG=C.UTF-8", "LOCPATH=" + PLACE_OF(SOURCE) + "/lib/locale",
+              "DBUS_SESSION_BUS_ADDRESS=unix:path=" + SESSION + "/bus", SETTINGS;
+      -- It doesn't wait for the bus, since it can be used without one.
       'WHILE' 'READY' SEATS;
     'END'
   'END'

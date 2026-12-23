@@ -151,6 +151,9 @@ try:
 except OSError:
     pass
 
+# What the kernel asks for its parts: here one that has none.
+publish(store_name("kmod-34"), {"bin": {"modprobe": ("file", b"#!/bin/sh\nexit 1\n", True)}})
+
 # A unit in two parts, with its programs in the second.
 publish(store_name("split-1.0"), {"lib": {}})
 publish(store_name("split-0.3"), {"lib": {}})      # unrelated, with the same name

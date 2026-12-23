@@ -1,6 +1,6 @@
-# Files and edit
+# Files, edit and link
 
-Two programs for the terminal, written in LOGIC 66. `make` builds them. In Mondas WC they are Super F and Super E, or Alt in a window. They also work in any other terminal.
+Three programs for the terminal, written in LOGIC 66. `make` builds them. In Mondas WC they are Super F, Super E and Super N, or Alt in a window. They also work in any other terminal.
 
 ## Files
 
@@ -35,4 +35,20 @@ The keys are along the bottom, and are the ones most editors have. Shift with a 
 - Copying reaches other programs too, if the terminal allows it. Pasting from them is the terminal's own key: Ctrl Shift V in `foot`.
 - It edits UTF-8 text only. Wide characters, as in Chinese, are counted as one place, so lines with them are drawn askew.
 
-`tests/run.py` works both as somebody at the keys would.
+## Link
+
+`apps/link`
+
+Finds networks without a cable, strongest first, and joins them. It asks `wpa_supplicant` for everything, through `wpa_cli`, and that has to be running: in Mondas, `WIRELESS.ENABLE` sees to it. Elsewhere, whatever already looks after the network should be left to it.
+
+| Keys | What they do |
+|---|---|
+| Enter | Joins one, asking for its password the first time. It is remembered |
+| F5 | Looks again |
+| F6 | Leaves the network it is on |
+| F8 | Forgets one |
+| F10 | Off |
+
+It can't join the sort that wants a name as well as a password, as a university's does.
+
+`tests/run.py` works them as somebody at the keys would.

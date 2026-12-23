@@ -163,6 +163,18 @@
   'IF' EXISTS("/system/bin/sh") 'THEN' MAKE_LINK("/bin/sh", "/system/bin/sh");
   'IF' EXISTS("/system/bin/env") 'THEN' MAKE_LINK("/usr/bin/env", "/system/bin/env");
   HOST_NAME(HOST);
+  -- Sound mustn't wait its turn, so programs may ask to go first: to be 11 nicer than
+  -- most to themselves, to run in real time, and to keep memory from being put aside.
+  -- And 1024 open files are too few for a browser.
+  SET_LIMIT(13, 31);
+  SET_LIMIT(14, 88);
+  SET_LIMIT(8, 67_108_864);
+  SET_LIMIT(7, 65_536);
+  -- What the kernel runs when it finds it needs another part of itself.
+  'IF' EXISTS("/system/config/mondas/modprobe") 'THEN' 'BEGIN'
+    WRITE_FILE("/proc/sys/kernel/modprobe", TRIM(READ_FILE("/system/config/mondas/modprobe")));
+    MAKE_FOLDER("/etc/modprobe.d");
+  'END'
   -- What looks after devices wants its rules here. The file says where its unit is.
   'IF' EXISTS("/system/config/mondas/devices") 'THEN' 'BEGIN'
     'LET' UNIT := TRIM(READ_FILE("/system/config/mondas/devices"));
@@ -171,6 +183,9 @@
     MAKE_LINK("/etc/udev/rules.d", 'IF' EXISTS(RULES) 'THEN' RULES 'ELSE' UNIT + "/lib/udev/rules.d");
     MAKE_LINK("/var/lib/udev/hwdb.bin", UNIT + "/var/lib/udev/hwdb.bin");
   'END'
+  -- Graphics drivers, where every program from nixpkgs looks for them.
+  'IF' EXISTS("/system/config/mondas/graphics") 'THEN'
+    MAKE_LINK("/run/opengl-driver", TRIM(READ_FILE("/system/config/mondas/graphics")));
   -- What is written on the keys, where programs with windows look.
   'IF' EXISTS("/system/config/mondas/keyboard") 'THEN' 'BEGIN'
     MAKE_FOLDER("/etc/default");

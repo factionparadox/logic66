@@ -1,0 +1,8 @@
+-- The kernel's limits go to the programs we start.
+'PROGRAM' LIMITS;
+'BEGIN'
+  SET_LIMIT(7, 100);
+  PRINT(OUTPUT_OF(["sh", "-c", "ulimit -n"]));
+  'ATTEMPT' SET_LIMIT(99, 1) 'REFUSED' WHY 'DO' PRINT(WHY);
+  'ATTEMPT' SET_LIMIT(7, -1) 'REFUSED' WHY 'DO' PRINT(WHY);
+'END'

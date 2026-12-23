@@ -814,8 +814,12 @@ static Node *parse_part(void)
         return n;
     } else if (take_sign("[")) {                /* [value, value, ...] */
         n = node(N_LIST, t->line);
-        if (is_sign("]"))
-            reject(t->line, "An empty list needs its kind, like 'LIST' 'OF' 'TEXT'");
+        if (take_sign("]")) {                   /* []: of whatever kind is wanted */
+            n->what = N_EMPTY;
+            n->num = 1;
+            depth--;
+            return n;
+        }
         do {
             add_to(n, parse_value());
             if (n->n == 1 && is_sign(":"))      /* [name : value, ...] */
@@ -1429,6 +1433,7 @@ static const struct {
     {"MOUNT",         4, {K_TEXT, K_TEXT, K_TEXT, K_TEXT}, K_NONE, "rt_mount"},
     {"LOAD_MODULE",   1, {K_TEXT},                       K_NONE,   "rt_load_module"},
     {"HOST_NAME",     1, {K_TEXT},                       K_NONE,   "rt_host_name"},
+    {"SET_LIMIT",     2, {K_NUMBER, K_NUMBER},           K_NONE,   "rt_set_limit"},
     {"TAKE_RESTART_KEYS", 0, {0},                        K_NONE,   "rt_take_keys"},
     {"POWER_OFF",     0, {0},                            K_NONE,   "rt_power_off"},
     {"RESTART",       0, {0},                            K_NONE,   "rt_restart"},
@@ -2256,6 +2261,7 @@ static void refuse_unless(const char *jump, const char *reason, int line)
 }
 
 static int gen_value(Node *n);
+static void gen_wanted(int line, Node *n, int wanted, const char *where);
 static int gen_case(Node *n, int *worth);
 
 /* The shape of a value, for the runtime. Lists: 1 for held items, 2 if not.
@@ -2285,7 +2291,7 @@ static int gen_make(Node *n)
             reject(n->list[i]->line, "%s has no field called %s", r->name, n->names[i]);
         if (from[f])
             reject(n->list[i]->line, "%s is given twice", n->names[i]);
-        want(n->list[i]->line, gen_value(n->list[i]), r->field_kind[f], n->names[i]);
+        gen_wanted(n->list[i]->line, n->list[i], r->field_kind[f], n->names[i]);
         from[f] = keep(r->field_kind[f]) + 1;
     }
     for (int f = 0; f < r->nfields; f++)
@@ -2535,7 +2541,7 @@ steps:
             p->kind = r->field_kind[f];
         } else {
             if (kind[p->kind].table_of) {
-                want(s->line, gen_value(s->b), K_TEXT, "A name in a table");
+                gen_wanted(s->line, s->b, K_TEXT, "A name in a table");
                 p->number[i] = keep(K_TEXT);
                 p->named[i] = 1;
                 p->kind = kind[p->kind].table_of;
@@ -2543,7 +2549,7 @@ steps:
             }
             if (!kind[p->kind].list_of)
                 reject(s->line, "Only a list has places, but this is %s", kind[p->kind].say);
-            want(s->line, gen_value(s->b), K_NUMBER, "A place in a list");
+            gen_wanted(s->line, s->b, K_NUMBER, "A place in a list");
             p->number[i] = keep(K_NUMBER);
             p->kind = kind[p->kind].list_of;
         }
@@ -2708,7 +2714,7 @@ static void hand_over(Node *n, const int *arg_kind, char **arg, const char *u, i
        held values belong to the routine being called. */
     int *p = need(n->n * sizeof(int));
     for (int i = 0; i < n->n; i++) {
-        want(n->list[i]->line, gen_value(n->list[i]), arg_kind[i], arg ? arg[i] : "What is given");
+        gen_wanted(n->list[i]->line, n->list[i], arg_kind[i], arg ? arg[i] : "What is given");
         p[i] = keep(arg_kind[i]);
     }
     for (int i = 0; i < n->n; i++) {
@@ -2728,6 +2734,20 @@ static void count_given(Node *n, const char *name, int wanted)
     if (n->n != wanted)
         reject(n->line, "%s takes %d value%s, but %d %s given", name, wanted,
                wanted == 1 ? "" : "s", n->n, n->n == 1 ? "was" : "were");
+}
+
+/* [] is of the kind that its place wants, when that is a list or a table. */
+static void empty_is(Node *n, int k)
+{
+    if (n->what == N_EMPTY && n->num && (kind[k].list_of || kind[k].table_of))
+        n->n = k;
+}
+
+/* A value where the kind is known. */
+static void gen_wanted(int line, Node *n, int wanted, const char *where)
+{
+    empty_is(n, wanted);
+    want(line, gen_value(n), wanted, where);
 }
 
 /* A call. Gives the kind of its answer, or K_NONE if it is a procedure. */
@@ -2782,6 +2802,7 @@ static int gen_binary(Node *n)
 {
     char *s = n->s;
     int ka = gen_value(n->a), a = keep(ka);
+    empty_is(n->b, ka);
     int kb = gen_value(n->b);
 
     if (!strcmp(s, "IN")) {                     /* value 'IN' list, name 'IN' table */
@@ -2907,26 +2928,28 @@ static int gen_value(Node *n)
     case N_LIST:
         return gen_list(n);
     case N_EMPTY:
-        k = find_kind(&n->of);
+        if (n->num && !n->n)
+            reject(n->line, "An empty list needs its kind, like 'LIST' 'OF' 'TEXT'");
+        k = n->num ? n->n : find_kind(&n->of);
         note(n->line);
         shape_of(k, "%rcx");
         emit("\txorl %%eax, %%eax\n\tcall rt_new_list\n");
         return k;
     case N_NOT:
-        want(n->line, gen_value(n->a), K_TRUTH, "What follows 'NOT'");
+        gen_wanted(n->line, n->a, K_TRUTH, "What follows 'NOT'");
         emit("\txorq $1, %%rax\n");
         return K_TRUTH;
     case N_NEGATE:
-        want(n->line, gen_value(n->a), K_NUMBER, "What follows -");
+        gen_wanted(n->line, n->a, K_NUMBER, "What follows -");
         emit("\tnegq %%rax\n");
         refuse_unless("jno", "rt_overflow", n->line);
         return K_NUMBER;
     case N_AND:
     case N_OR:                          /* stop as soon as the answer is known */
         l = nlabel++;
-        want(n->line, gen_value(n->a), K_TRUTH, "What is joined by 'AND' or 'OR'");
+        gen_wanted(n->line, n->a, K_TRUTH, "What is joined by 'AND' or 'OR'");
         emit("\ttestq %%rax, %%rax\n\t%s L%d\n", n->what == N_AND ? "je" : "jne", l);
-        want(n->line, gen_value(n->b), K_TRUTH, "What is joined by 'AND' or 'OR'");
+        gen_wanted(n->line, n->b, K_TRUTH, "What is joined by 'AND' or 'OR'");
         emit("L%d:\n", l);
         return K_TRUTH;
     case N_BINARY:
@@ -2934,9 +2957,10 @@ static int gen_value(Node *n)
     case N_CHOICE:
         l = nlabel;
         nlabel += 2;
-        want(n->line, gen_value(n->a), K_TRUTH, "What follows 'IF'");
+        gen_wanted(n->line, n->a, K_TRUTH, "What follows 'IF'");
         emit("\ttestq %%rax, %%rax\n\tje L%d\n", l);
         k = gen_value(n->b);
+        empty_is(n->c, k);
         emit("\tjmp L%d\nL%d:\n", l + 1, l);
         if (gen_value(n->c) != k)
             reject(n->line, "Both sides of a choice must be the same kind");
@@ -3005,7 +3029,7 @@ static int gen_case(Node *n, int *worth)
         Node *arm = n->list[i];
         int found = nlabel++, next = nlabel++;
         for (int v = 0; v < arm->n; v++) {
-            want(arm->list[v]->line, gen_value(arm->list[v]), k, "What follows 'OF'");
+            gen_wanted(arm->list[v]->line, arm->list[v], k, "What follows 'OF'");
             if (is_held(k)) {
                 int q = keep(k);
                 note(arm->list[v]->line);
@@ -3061,9 +3085,9 @@ static void needs_system(Node *n, const char *word)
 static void gen_file_given(Node *n)
 {
     needs_system(n, "FILE");
-    want(n->a->line, gen_value(n->a), K_TEXT, "A file's name");
+    gen_wanted(n->a->line, n->a, K_TEXT, "A file's name");
     int name = keep(K_TEXT);
-    want(n->b->line, gen_value(n->b), K_TEXT, "What a file holds");
+    gen_wanted(n->b->line, n->b, K_TEXT, "What a file holds");
     int whole = keep(K_TEXT);
     note(n->line);
     emit("\tleaq T%d(%%rip), %%rax\n\tmovq %d(%%rbp), %%rcx\n\tmovq %d(%%rbp), %%rdx\n\tcall rt_file_given\n",
@@ -3446,7 +3470,7 @@ static void gen_settling(void)
         emit("\tcmpq $0, rt_begun(%%rip)\n\tje 1f\n");
         emit_changed(n->a);
         emit("\ttestq %%rax, %%rax\n\tje L%d\n1:\n", l);
-        want(n->line, gen_value(n->a), K_TRUTH, "What follows 'WHEN'");
+        gen_wanted(n->line, n->a, K_TRUTH, "What follows 'WHEN'");
         if (!memchr(facts_in(n->a), 1, nfact + 1))
             reject(n->line, "This depends on no fact, so it can never become true");
         emit("\txchgq %%rax, E_%d(%%rip)\n\ttestq %%rax, %%rax\n\tjne L%d\n"
@@ -3533,7 +3557,7 @@ static void gen_service(Node *n)
     needs_system(n, "SERVICE");
     if (n->a) {
         settle_unit(n->a);
-        want(n->a->line, gen_value(n->a), K_TEXT, "The unit a service is from");
+        gen_wanted(n->a->line, n->a, K_TEXT, "The unit a service is from");
         from = keep(K_TEXT);
     }
     for (int i = 0; i < n->n; i++) {
@@ -3568,7 +3592,7 @@ static void gen_service(Node *n)
             hw[nhow] = c->s;
             hk[nhow] = -1;
             if (c->num) {               /* 'EVERY': as so many seconds */
-                want(c->line, gen_value(c->list[0]), K_NUMBER, "What follows 'EVERY'");
+                gen_wanted(c->line, c->list[0], K_NUMBER, "What follows 'EVERY'");
                 emit("\timulq $%lld, %%rax\n\tcall rt_number_text\n", (long long)c->num);
                 hk[nhow] = K_TEXT;
             } else if (c->n) {
@@ -3685,7 +3709,7 @@ static int gen_statement(Node *n)
 
     case N_SET:
         if ((o = named_option(n->a))) {
-            want(n->line, gen_value(n->b), o->kind, o->full);
+            gen_wanted(n->line, n->b, o->kind, o->full);
             note(n->line);
             emit("\tleaq O_%s(%%rip), %%rcx\n\tmovl $%d, %%edx\n\tcall %s\n", o->full,
                  how_compared(o->kind), n->num ? "rt_option_override" : "rt_option_set");
@@ -3696,7 +3720,7 @@ static int gen_statement(Node *n)
         path = start_path(n->a, 1);
         if (gen_growing(n, path))
             return 0;
-        want(n->line, gen_value(n->b), path->kind, "What is put here");
+        gen_wanted(n->line, n->b, path->kind, "What is put here");
         if (path->fact && !path->n) {
             gen_fact_put(path->fact, n->line);
             emit("\tcall u_settling\n");
@@ -3721,7 +3745,7 @@ static int gen_statement(Node *n)
         if (!kind[path->kind].list_of && !kind[path->kind].table_of)
             reject(n->line, "'TAKE' takes something out of a list or a table, but this is %s", kind[path->kind].say);
         k = kind[path->kind].list_of ? K_NUMBER : K_TEXT;
-        want(n->line, gen_value(n->b), k, k == K_TEXT ? "The name to take out of a table" : "The place to take out of a list");
+        gen_wanted(n->line, n->b, k, k == K_TEXT ? "The name to take out of a table" : "The place to take out of a list");
         p = keep(k);
         finish_path(path, 1);
         note(n->line);
@@ -3742,7 +3766,7 @@ static int gen_statement(Node *n)
             if (!kind[o->kind].list_of)
                 reject(n->line, "'ADD' puts something in a list, but %s is %s", o->full, kind[o->kind].say);
             k = kind[o->kind].list_of;
-            want(n->line, gen_value(n->b), k, "What is added");
+            gen_wanted(n->line, n->b, k, "What is added");
             p = keep(k);
             note(n->line);
             emit("\tleaq O_%s(%%rip), %%rax\n\tleaq %d(%%rbp), %%rcx\n\tmovl $%d, %%edx\n\tcall rt_option_add\n",
@@ -3754,7 +3778,7 @@ static int gen_statement(Node *n)
         if (!kind[path->kind].list_of)
             reject(n->line, "'ADD' puts something in a list, but this is %s", kind[path->kind].say);
         k = kind[path->kind].list_of;
-        want(n->line, gen_value(n->b), k, "What is added");
+        gen_wanted(n->line, n->b, k, "What is added");
         p = keep(k);
         finish_path(path, 1);
         note(n->line);
@@ -3783,7 +3807,7 @@ static int gen_statement(Node *n)
     case N_IF:
         l = nlabel;
         nlabel += 2;
-        want(n->line, gen_value(n->a), K_TRUTH, "What follows 'IF'");
+        gen_wanted(n->line, n->a, K_TRUTH, "What follows 'IF'");
         emit("\ttestq %%rax, %%rax\n\tje L%d\n", l);
         a = gen_statement(n->b);
         if (!a) forget(seen);
@@ -3799,7 +3823,7 @@ static int gen_statement(Node *n)
         l = nlabel;
         nlabel += 2;
         emit("L%d:\n", l);
-        want(n->line, gen_value(n->a), K_TRUTH, "What follows 'WHILE'");
+        gen_wanted(n->line, n->a, K_TRUTH, "What follows 'WHILE'");
         emit("\ttestq %%rax, %%rax\n\tje L%d\n", l + 1);
         if (!gen_statement(n->b)) forget(seen);
         nlocal = seen;
@@ -3809,9 +3833,9 @@ static int gen_statement(Node *n)
     case N_FOR:                         /* both ends are worked out once */
         l = nlabel;
         nlabel += 2;
-        want(n->line, gen_value(n->a), K_NUMBER, "Where 'FOR' starts");
+        gen_wanted(n->line, n->a, K_NUMBER, "Where 'FOR' starts");
         a = keep(K_NUMBER);
-        want(n->line, gen_value(n->b), K_NUMBER, "Where 'FOR' stops");
+        gen_wanted(n->line, n->b, K_NUMBER, "Where 'FOR' stops");
         take_back(a, "%rcx");
         p = new_local(n->s, K_NUMBER, 1, n->line);
         q = new_place(0);               /* a nameless place for the far end */
@@ -3855,7 +3879,7 @@ static int gen_statement(Node *n)
     case N_ANSWER:
         if (!here->answers)
             reject(n->line, "Only a 'FUNCTION' gives an answer");
-        want(n->line, gen_value(n->a), here->answers, "The answer");
+        gen_wanted(n->line, n->a, here->answers, "The answer");
         /* fall through */
     case N_LEAVE:
         if (n->what == N_LEAVE && here->answers)
@@ -3868,7 +3892,7 @@ static int gen_statement(Node *n)
         return 1;
 
     case N_REFUSE:
-        want(n->line, gen_value(n->a), K_TEXT, "The reason");
+        gen_wanted(n->line, n->a, K_TEXT, "The reason");
         note(n->line);
         emit("\tjmp rt_refuse\n");
         return 1;

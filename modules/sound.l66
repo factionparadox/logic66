@@ -1,0 +1,45 @@
+-- Sound, by PipeWire. It also plays for programs that expect PulseAudio.
+--
+-- Use it with:  'USE' "mondas/sound.l66";
+--
+-- It belongs to the person at the machine, and needs the desktop for its devices and
+-- its bus.
+
+'USE' "desktop.l66";
+
+'MODULE' SOUND;
+  -- Whether to have it at all.
+  'OPTION' ENABLE := 'FALSE';
+  -- The unit that carries sound, and the one that decides where it goes.
+  'OPTION' CARRIER := "pipewire";
+  'OPTION' DIRECTOR := "wireplumber";
+
+  'IF' ENABLE 'THEN' 'BEGIN'
+    'IF' 'NOT' DESKTOP.ENABLE 'THEN' 'REFUSE' "SOUND. Needs the desktop; see DESKTOP.ENABLE";
+    -- For pw-play and its like, and for wpctl, which the volume keys use.
+    'CONTAINS' CARRIER, DIRECTOR;
+    'LET' AROUND := ["DBUS_SESSION_BUS_ADDRESS=unix:path=" + SESSION + "/bus"];
+    'SERVICE' SOUND;
+      'FROM'  CARRIER;
+      'RUN'   "pipewire";
+      'AS'    MACHINE.USER;
+      'WITH'  AROUND;
+      'WHILE' 'READY' DEVICES_FOUND 'AND' 'READY' BUS;
+      'MAKES' SESSION + "/pipewire-0";
+    'END'
+    'SERVICE' SOUND_DIRECTOR;
+      'FROM'  DIRECTOR;
+      'RUN'   "wireplumber";
+      'AS'    MACHINE.USER;
+      'WITH'  AROUND;
+      'WHILE' 'READY' SOUND;
+    'END'
+    'SERVICE' SOUND_PULSE;
+      'FROM'  CARRIER;
+      'RUN'   "pipewire-pulse";
+      'AS'    MACHINE.USER;
+      'WITH'  AROUND;
+      'WHILE' 'READY' SOUND;
+    'END'
+  'END'
+'END'

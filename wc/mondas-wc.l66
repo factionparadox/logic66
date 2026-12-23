@@ -58,6 +58,7 @@
 'FACT' PAGE_NOW := PAGE.WINDOWS_OF_IT;  -- what is over the board
 'FACT' PICKED := 1;                     -- the line chosen in the register
 'FACT' GOING := "";                     -- the digits of a column, while the modifier is held
+'FACT' HEARS := 'FALSE';                 -- do programs' notices come here?
 'FACT' NOTICE := "";                    -- what a program has just said
 'FACT' NOTICE_AGE := 0;                 -- and for how many minutes it has been there
 'FACT' NOTICES := 'LIST' 'OF' 'TEXT';   -- the last few, newest first
@@ -80,6 +81,7 @@
 
 'FACT' TIME := "";
 'FACT' POWER := "";
+'FACT' LINK := "";                      -- what connects it to others, only in Mondas
 'FACT' RENAMINGS := 0;                  -- how often a window's name has changed
 'FACT' MESSAGE := "";                   -- until the next key
 
@@ -103,7 +105,7 @@
   'ELSE' 'IF' NOTICE <> "" 'THEN' "Notice. " + NOTICE
   'ELSE' "Columns. " + TEXT_OF(BOARD_NOW.FROM_COLUMN) + "-" + TEXT_OF(BOARD_NOW.FROM_COLUMN + SEEN_AT_ONCE - 1)
     + ELSEWHERE(BOARD_NOW) + SUSPENDED_WORDS(BOARD_NOW, WINDOWS, RENAMINGS);
-'RULE' RIGHT_WORDS := ('IF' POWER = "" 'THEN' "" 'ELSE' "Power. " + POWER + "   ") + "Time. " + TIME;
+'RULE' RIGHT_WORDS := ('IF' LINK = "" 'THEN' "" 'ELSE' "Link. " + LINK + "   ") + ('IF' POWER = "" 'THEN' "" 'ELSE' "Power. " + POWER + "   ") + "Time. " + TIME;
 
 'WHEN' 'CHANGED' ACTIVE_NOW 'DO' FRONT := TOP_OF(ACTIVE_NOW);
 'WHEN' 'CHANGED' FRONT 'DO' HAND_OVER_KEYS();     -- and then drawn, below
@@ -329,6 +331,7 @@
         "Run.       " + MODIFIER + " R",
         "Files.     " + MODIFIER + " F",
         "Edit.      " + MODIFIER + " E",
+        "Link.      " + MODIFIER + " N",
         "Register.  " + MODIFIER + " G",
         "Go to.     " + MODIFIER + " and a number",
         "End.       " + MODIFIER + " Shift Q",
@@ -464,12 +467,41 @@
   'ANSWER' "";
 'END'
 
+-- What this machine is connected by.
+'FUNCTION' LINK_WORDS : 'TEXT';
+'BEGIN'
+  'LET' WORDS := "None";
+  'ATTEMPT' 'FOR' 'EACH' RAW 'IN' NAMES_IN("/sys/class/net") 'DO' 'BEGIN'
+    'LET' NAME := TEXT_OF(RAW);
+    'IF' NAME <> "lo" 'AND' FIRST_LINE("/sys/class/net/" + NAME + "/carrier") = "1" 'THEN'
+      WORDS := 'IF' EXISTS("/sys/class/net/" + NAME + "/wireless") 'OR' STARTS(NAME, "wl") 'THEN' "Wireless" 'ELSE' "Cable";
+  'END'
+  'REFUSED' WHY 'DO' WORDS := "None";
+  'ANSWER' WORDS;
+'END'
+
 -- ---- Running programs ----
+
+-- What foot calls the part of its settings with the colours in. Version 1.26 gave it
+-- another name, and 1.28 forgot the old one.
+'FACT' COLOURS_CALLED := "";
+
+'PROCEDURE' ASK_FOOT;
+'BEGIN'
+  COLOURS_CALLED := "colors";
+  'ATTEMPT' 'BEGIN'
+    -- "foot version: 1.28.0 ..."
+    'LET' PARTS := SPLIT(SPLIT(OUTPUT_OF(["foot", "--version"]), " ")[3], ".");
+    'IF' NUMBER_OF(PARTS[1]) > 1 'OR' NUMBER_OF(PARTS[2]) >= 26 'THEN' COLOURS_CALLED := "colors-dark";
+  'END'
+  'REFUSED' WHY 'DO' COLOURS_CALLED := "colors";
+'END'
 
 'FUNCTION' TERMINAL : 'LIST' 'OF' 'TEXT';
 'BEGIN'
+  'IF' COLOURS_CALLED = "" 'THEN' ASK_FOOT();
   'ANSWER' ["foot", "--log-level=error", "--font=Mondas Anchor:pixelsize=" + TEXT_OF(NAME_SIZE + 2),
-    "--override=colors.background=0e2350", "--override=colors.foreground=a0ceff"]
+    "--override=" + COLOURS_CALLED + ".background=0e2350", "--override=" + COLOURS_CALLED + ".foreground=a0ceff"]
     + SHADES();
 'END'
 
@@ -489,8 +521,8 @@
   'LET' FIRST := ["16306a", "7fa9ff", "8cc4ff", "b8dcff", "6f9ce6", "7898e0", "74b4f0", "a0ceff"];
   'LET' BRIGHTER := ["3a5fae", "a8c6ff", "b4dcff", "dcf0ff", "7ea8ee", "9cb8ff", "9cd0ff", "e4f2ff"];
   'FOR' I := 1 'TO' 8 'DO' 'BEGIN'
-    'ADD' "--override=colors.regular" + TEXT_OF(I - 1) + "=" + FIRST[I] 'TO' WORDS;
-    'ADD' "--override=colors.bright" + TEXT_OF(I - 1) + "=" + BRIGHTER[I] 'TO' WORDS;
+    'ADD' "--override=" + COLOURS_CALLED + ".regular" + TEXT_OF(I - 1) + "=" + FIRST[I] 'TO' WORDS;
+    'ADD' "--override=" + COLOURS_CALLED + ".bright" + TEXT_OF(I - 1) + "=" + BRIGHTER[I] 'TO' WORDS;
   'END'
   'ANSWER' WORDS;
 'END'
@@ -663,6 +695,7 @@
     'END'
     'OF' "f"      'THEN' START_PROGRAM(IN_TERMINAL("files", "Files"));
     'OF' "e"      'THEN' START_PROGRAM(IN_TERMINAL("edit", "Edit"));
+    'OF' "n"      'THEN' START_PROGRAM(IN_TERMINAL("link", "Link"));
     'OF' "Left"   'THEN' BOARD_NOW := 'IF' SHIFT 'THEN' CARRIED(BOARD_NOW, -1) 'ELSE' BESIDE(BOARD_NOW, -1);
     'OF' "Right"  'THEN' BOARD_NOW := 'IF' SHIFT 'THEN' CARRIED(BOARD_NOW, 1) 'ELSE' BESIDE(BOARD_NOW, 1);
     'OF' "equal"  'THEN' BOARD_NOW := WIDER(BOARD_NOW);
@@ -861,10 +894,11 @@
   USE_MODIFIER(MODIFIER);
   READ_SETTINGS();
   -- In a window, the desktop outside shows them.
-  'IF' MODIFIER = ON_SCREEN 'THEN' 'IF' HEAR_NOTICES(WC) 'THEN' READING("Notices", "Heard");
+  'IF' MODIFIER = ON_SCREEN 'THEN' HEARS := HEAR_NOTICES(WC);
 
   HEADING("MONDAS WC");
   READING("Name", NAME);
+  READING("Drawn by", DRAWN_BY(DRAWER));
   READING("End", MODIFIER + ", Shift and Q");
 
   'WHILE' OPEN 'DO'
@@ -883,6 +917,9 @@
             TURN_SCREENS('FALSE');
           'END'
         POWER := POWER_WORDS();
+        'IF' IN_MONDAS 'THEN' LINK := LINK_WORDS();
+        -- The bus may not have been there yet.
+        'IF' MODIFIER = ON_SCREEN 'AND' 'NOT' HEARS 'THEN' HEARS := HEAR_NOTICES(WC);
       'END'
 
       'OF' HAPPENING.LID_CLOSED 'THEN' 'IF' IN_MONDAS 'THEN' SLEEP();

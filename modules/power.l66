@@ -1,0 +1,50 @@
+-- Using as little power as possible, and as little as that when there is only the
+-- battery. What decides is a rule like any other, so "mondas why saving" explains it.
+--
+-- Use it with:  'USE' "mondas/power.l66";
+
+'USE' "facts.l66";
+
+'RULE' SAVING := ON_BATTERY;
+
+'MODULE' POWER;
+  -- Whether to have it at all.
+  'OPTION' ENABLE := 'FALSE';
+  -- How the processor weighs power against speed, on the battery and off it: one of
+  -- "power", "balance_power", "balance_performance" and "performance".
+  'OPTION' ON_BATTERY_IT_IS := "power";
+  'OPTION' OTHERWISE_IT_IS := "balance_performance";
+  -- The same for the whole machine, where it has a say: "low-power", "balanced" and
+  -- "performance".
+  'OPTION' ON_BATTERY_ALL_IS := "low-power";
+  'OPTION' OTHERWISE_ALL_IS := "balanced";
+
+  'IF' ENABLE 'THEN' 'BEGIN'
+    'PROGRAM' POWER;
+      'FILE' "set" := """
+        #!/bin/sh
+        # set PROCESSOR MACHINE: each of these is only done where it is there to do.
+        put() { for f in $2; do [ -w "$f" ] && echo "$1" > "$f" 2> /dev/null; done; }
+        put "$1" "/sys/devices/system/cpu/cpu*/cpufreq/energy_performance_preference"
+        put "$2" "/sys/firmware/acpi/platform_profile"
+        # Whatever isn't being used sleeps. Mice and keyboards are left alone, since
+        # they lose what woke them.
+        put auto "/sys/bus/pci/devices/*/power/control"
+        put med_power_with_dipm "/sys/class/scsi_host/host*/link_power_management_policy"
+        put 1 "/sys/module/snd_hda_intel/parameters/power_save"
+        put 0 "/proc/sys/kernel/nmi_watchdog"
+        # Write to the disk in one go, now and then.
+        put 1500 "/proc/sys/vm/dirty_writeback_centisecs"
+        echo "Processor. $1   Machine. $2"
+        """;
+    'END'
+    'WHEN' SAVING 'RUN' "/system/config/power/set", ON_BATTERY_IT_IS, ON_BATTERY_ALL_IS;
+    'WHEN' 'NOT' SAVING 'RUN' "/system/config/power/set", OTHERWISE_IT_IS, OTHERWISE_ALL_IS;
+    -- And once at the beginning, for a machine that starts on its mains.
+    'SERVICE' POWER;
+      'RUN' "/system/config/power/set", OTHERWISE_IT_IS, OTHERWISE_ALL_IS;
+      'WHILE' 'NOT' SAVING;
+      'ONCE';
+    'END'
+  'END'
+'END'

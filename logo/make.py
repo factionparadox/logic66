@@ -36,16 +36,16 @@ def write(name, whole):
 def letters(path, wide, high):
     """The mark in half blocks: two dots to a character, one above the other. Each dot
     is on if the middle of it is inside the shape."""
-    dot = 1900 / wide
+    dot, tall = 1900 / wide, 1900 / high / 2    # a letter of Anchor is 9 by 22
     inside = lambda x, y: shapes.op(path, shapes.box(x - 1, y - 1, x + 1, y + 1), shapes.PathOp.INTERSECTION).area != 0
-    rows = [[inside(-950 + dot * (i + .5), 950 - dot * (j + .5)) for i in range(wide)] for j in range(high * 2)]
+    rows = [[inside(-950 + dot * (i + .5), 950 - tall * (j + .5)) for i in range(wide)] for j in range(high * 2)]
     return "\n".join("".join(" ▀▄█"[a + 2 * b] for a, b in zip(rows[2 * j], rows[2 * j + 1])).rstrip() for j in range(high)) + "\n"
 
 
 write("mondas.svg", svg(shapes.mark(), 1000))
 write("mondas-small.svg", svg(shapes.world(), 1000))
 write("mondas-tile.svg", svg(shapes.mark(), 1250, DEEP))
-write("mondas.txt", letters(shapes.mark(), 34, 17))
+write("mondas.txt", letters(shapes.mark(), 38, 15))
 try:
     import cairosvg
     cairosvg.svg2png(open(os.path.join(HERE, "mondas-tile.svg"), "rb").read(), write_to=os.path.join(HERE, "mondas-512.png"),

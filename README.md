@@ -1,2 +1,40 @@
-# logic66
+<p align="center"><img src="logo/mondas.svg" width="220" alt="The mark of Mondas: one world over another, joined by an M"></p>
+
+# Mondas
+
 "You belong to us. You shall be like us."
+
+An operating system in which one file says what the computer is, and everything that reads that file is written in one language, LOGIC 66.
+
+```
+'USE' "mondas/desktop.l66";
+
+'SYSTEM' MONDAS;
+  MACHINE.ENABLE := 'TRUE';
+  MACHINE.USER   := "kit";
+  DESKTOP.ENABLE := 'TRUE';
+
+  'CONTAINS' FIREFOX;
+'END'
+```
+
+| Part | What it is |
+|---|---|
+| [LOGIC 66](LANGUAGE.md) | The language, and `l66`, its compiler. It makes small programs that need nothing else |
+| [cybrpk](cybrpk/README.md) | The package manager. It reads the file above, fetches what it asks for from nixpkgs, proves it is what was signed, and keeps every earlier system to go back to |
+| [init](init/init.l66) | The first program. It starts services when what they wait for is true, and stops them when it isn't |
+| [Mondas WC](wc/README.md) | The desktop: a Wayland compositor on wlroots, with one endless line of numbered columns |
+| [files, edit and link](apps/README.md) | Files side by side, an editor, and networks |
+| [modules](modules) | Ready parts of a system: the desktop, sound, networks, power |
+
+## To try it
+
+On Debian 13, MX 25 and the like:
+
+```
+git clone https://github.com/factionparadox/logic66 && cd logic66
+make needs && make desktop
+cybrpk/cybrpk begin desktop && cybrpk/cybrpk switch && cybrpk/cybrpk vm
+```
+
+That opens it in a window, as a virtual machine. The file is `~/mondas/system.l66`, everything it asks for goes in `~/cybrpk`, and nothing else on the computer is changed, apart from the packages that `make needs` installs.

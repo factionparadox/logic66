@@ -26,7 +26,9 @@
 #include <time.h>
 #include <unistd.h>
 #include <wayland-server-core.h>
+#include <virtgpu_drm.h>
 #include <xcb/xcb.h>
+#include <xf86drm.h>
 #include <wlr/backend.h>
 #include <wlr/backend/drm.h>
 #include <wlr/backend/libinput.h>
@@ -35,6 +37,7 @@
 #include <wlr/backend/wayland.h>
 #include <wlr/backend/x11.h>
 #include <wlr/render/allocator.h>
+#include <wlr/render/pixman.h>
 #include <wlr/render/wlr_renderer.h>
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_cursor.h>
@@ -439,6 +442,38 @@ static bool keyboard_begin(struct wlr_keyboard *k, const char *layout)
     xkb_keymap_unref(map);
     xkb_context_unref(x);
     return ok;
+}
+
+/* A virtual machine can have a card that only shows pictures. Its driver would then
+   draw everything on the processor, and more slowly than we do. */
+static bool only_shows(int card)
+{
+    drmVersion *v = card >= 0 ? drmGetVersion(card) : NULL;
+    bool plain = false;
+    if (v && !strcmp(v->name, "virtio_gpu")) {
+        int can = 0;
+        struct drm_virtgpu_getparam ask = {.param = VIRTGPU_PARAM_3D_FEATURES, .value = (uint64_t)(uintptr_t)&can};
+        plain = drmIoctl(card, DRM_IOCTL_VIRTGPU_GETPARAM, &ask) || !can;
+    }
+    drmFreeVersion(v);
+    return plain;
+}
+
+static struct wlr_renderer *renderer_new(struct wlr_backend *b)
+{
+    if (only_shows(wlr_backend_get_drm_fd(b)))
+        setenv("WLR_RENDERER", "pixman", 0);
+    struct wlr_renderer *r = wlr_renderer_autocreate(b);
+    if (!r) {
+        setenv("WLR_RENDERER", "pixman", 1);
+        r = wlr_renderer_autocreate(b);
+    }
+    return r;
+}
+
+static const char *drawn_by(struct wlr_renderer *r)
+{
+    return wlr_renderer_is_pixman(r) ? "The processor" : "The graphics card";
 }
 
 static void colour_of(long colour, float to[4])
@@ -1626,6 +1661,11 @@ static void dress(const char *share)
     setenv("GDK_BACKEND", "wayland,x11", 1);
     setenv("ELECTRON_OZONE_PLATFORM_HINT", "auto", 1);
     setenv("MOZ_ENABLE_WAYLAND", "1", 1);
+    /* These lead to our own drivers and libraries, which are no good to others. */
+    unsetenv("__EGL_VENDOR_LIBRARY_FILENAMES");
+    unsetenv("GBM_BACKENDS_PATH");
+    unsetenv("WLR_RENDERER");
+    unsetenv("LIBSEAT_BACKEND");
     /* Our own programs can be called by name, after everything else that can. The
        editor is for whatever wants one, unless something has been chosen already. */
     was = getenv("PATH");

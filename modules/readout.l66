@@ -9,8 +9,8 @@
   'OPTION' PARTS := ["os", "kernel", "cpu", "memory", "battery", "uptime"];
   -- What goes between a name and its value.
   'OPTION' SEPARATOR := ".  ";
-  -- Whether to draw the computer's logo beside it.
-  'OPTION' LOGO := 'FALSE';
+  -- Whether to draw the mark of Mondas beside it: one world on another, and an M.
+  'OPTION' LOGO := 'TRUE';
 
   'IF' ENABLE 'THEN' 'BEGIN'
     'CONTAINS' FASTFETCH;
@@ -19,9 +19,13 @@
       SHOWN := SHOWN + ('IF' SHOWN = "" 'THEN' "" 'ELSE' ", ") + READOUT_QUOTED(PART);
     'PROGRAM' FASTFETCH;
       'FILE' "config.jsonc" := "{\n"
-        + ('IF' LOGO 'THEN' "" 'ELSE' "  \"logo\": { \"type\": \"none\" },\n")
+        + "  \"logo\": { \"type\": "
+        + ('IF' LOGO 'THEN' "\"file-raw\", \"source\": \"/system/config/fastfetch/mondas.txt\", "
+                          + "\"padding\": { \"right\": 3 }"
+           'ELSE' "\"none\"") + " },\n"
         + "  \"display\": { \"separator\": " + READOUT_QUOTED(SEPARATOR) + " },\n"
         + "  \"modules\": [" + SHOWN + "]\n}\n";
+      'IF' LOGO 'THEN' 'FILE' "mondas.txt" := READOUT_MARK();
     'END'
   'END'
 'END'
@@ -41,4 +45,25 @@
     'END'
   'END'
   'ANSWER' QUOTED + SLICE(PLAIN, FROM_HERE, LENGTH(PLAIN) - FROM_HERE + 1) + "\"";
+'END'
+
+-- The mark, as text. logo/make.py draws it, and logo/mondas.txt is the same.
+'FUNCTION' READOUT_MARK : 'TEXT';
+'BEGIN'
+  'ANSWER'
+    "      ▄▄███████████▀▀▀▀▀▀▀▀▀▀█▄▄\n" +
+    "    ▄██████████████           ▀▀█▄\n" +
+    " ▄▄████████████████    ▄████████ ▀█▄▄\n" +
+    "████████      ▀████  ▄█▀      ██   ▀██\n" +
+    "████████        ███▄██        ██    ██\n" +
+    "████████         ▀██▀         ██    ██\n" +
+    "████████     █▄        ▄█     ██    ██\n" +
+    "████████     ███      ███     ██    ██\n" +
+    "████████     ████▄  ▄█▀██     ██    ██\n" +
+    "████████     ███████▀  ██     ██    ██\n" +
+    "████████     ██████    ██     ██    ██\n" +
+    "████████     ██████    ██     ██   ▄██\n" +
+    " ▀▀█████     ██████    ██     ██ ▄█▀▀\n" +
+    "    ▀███     ██████    ██     ███▀\n" +
+    "      ▀▀     ██████▄▄▄▄██     ▀▀\n";
 'END'

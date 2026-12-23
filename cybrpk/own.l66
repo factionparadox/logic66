@@ -1,13 +1,19 @@
 -- Units that are made on this computer, from the folder cybrpk is in, and not
--- fetched. There is one so far: "mondas-wc", the compositor and what goes with it.
+-- fetched:
 --
--- It is built by this computer's own compiler, and takes every library it needs
+--   mondas-wc      the compositor and what goes with it
+--   mondas-mesa    this computer's graphics drivers, for the compositor
+--
+-- The first is built by this computer's own compiler, and takes every library it needs
 -- along with it, from this computer too. So nothing in it depends on where it
 -- runs, but another computer may make a slightly different one.
 
 'USE' "names.l66";
 
-'LET' OWN_UNITS := ["mondas-wc"];
+'LET' OWN_UNITS := ["mondas-wc", "mondas-mesa"];
+
+-- Where Debian and what comes from it keep libraries.
+'LET' LIBRARY_FOLDER := "/usr/lib/x86_64-linux-gnu";
 
 -- Where the parts of Mondas are: the folder above cybrpk's.
 'FUNCTION' MONDAS_FOLDER : 'TEXT';
@@ -56,15 +62,55 @@
 -- Make the unit called NAME, unless the store has the same one already. Gives its
 -- store name.
 'FUNCTION' MADE_HERE(P : PLACES, NAME : 'TEXT') : 'TEXT';
+'BEGIN' 'ANSWER' 'IF' NAME = "mondas-mesa" 'THEN' MADE_MESA(P) 'ELSE' MADE_WC(P); 'END'
+
+-- The graphics drivers. The compositor is made with this computer's libraries, so
+-- it needs drivers made with the same ones, and not those in nixpkgs.
+'FUNCTION' MADE_MESA(P : PLACES) : 'TEXT';
 'BEGIN'
+  'LET' DRIVER := LIBRARY_FOLDER + "/libEGL_mesa.so.0";
+  'LET' LOADER := LIBRARY_FOLDER + "/gbm/dri_gbm.so";           -- not there before Mesa 24.3
+  'IF' 'NOT' EXISTS(DRIVER) 'THEN' 'REFUSE' DRIVER + ". Not found; make needs installs it";
+  'LET' LIBRARIES := LIBRARIES_OF(DRIVER);
+  LIBRARIES["libEGL_mesa.so.0"] := DRIVER;
+  'IF' EXISTS(LOADER) 'THEN' 'BEGIN'
+    'LET' MORE := LIBRARIES_OF(LOADER);
+    'FOR' 'EACH' L 'IN' MORE 'DO' LIBRARIES[L] := MORE[L];
+  'END'
+  'LET' MADE_FROM := 'IF' EXISTS(LOADER) 'THEN' [LOADER] 'ELSE' 'LIST' 'OF' 'TEXT';
+  'FOR' 'EACH' L 'IN' LIBRARIES 'DO' 'ADD' LIBRARIES[L] 'TO' MADE_FROM;
+  'LET' STORE_NAME := MARK_OF(MADE_FROM) + "-mondas-mesa-1";
+  'IF' STORED(P, STORE_NAME) 'THEN' 'ANSWER' STORE_NAME;
+
+  READING("Making", "mondas-mesa");
+  'LET' ASIDE := P.ROOT + "/work/made";
+  CLEAR(ASIDE);
+  'FOR' 'EACH' FOLDER 'IN' ["", "/lib", "/lib/gbm", "/share"] 'DO' MAKE_FOLDER(ASIDE + FOLDER);
+  'FOR' 'EACH' L 'IN' LIBRARIES 'DO' COPY_TO(LIBRARIES[L], ASIDE + "/lib/" + L);
+  'IF' EXISTS(LOADER) 'THEN' COPY_TO(LOADER, ASIDE + "/lib/gbm/dri_gbm.so");
+  'IF' EXISTS("/usr/share/drirc.d") 'THEN' COPY_TO("/usr/share/drirc.d", ASIDE + "/share/drirc.d");
+  -- What tells libEGL that this is here.
+  WRITE_FILE(ASIDE + "/share/egl.json", "{\"file_format_version\": \"1.0.0\", \"ICD\": {\"library_path\": \"/nix/store/"
+    + STORE_NAME + "/lib/libEGL_mesa.so.0\"}}\n");
+  MOVE(ASIDE, P.ROOT + "/nix/store/" + STORE_NAME);
+  MARK_COMPLETE(P, STORE_NAME);
+  'ANSWER' STORE_NAME;
+'END'
+
+'FUNCTION' MADE_WC(P : PLACES) : 'TEXT';
+'BEGIN'
+  'LET' NAME := "mondas-wc";
+  -- Drivers look for what they need where the program that loads them does.
+  'LET' MESA := MADE_MESA(P);
   'LET' HERE := MONDAS_FOLDER();
   'LET' BUILT := HERE + "/wc/mondas-wc";
-  'FOR' 'EACH' FILE 'IN' [BUILT, HERE + "/apps/files", HERE + "/apps/edit", HERE + "/l66"] 'DO'
+  'FOR' 'EACH' FILE 'IN' [BUILT, HERE + "/apps/files", HERE + "/apps/edit", HERE + "/apps/link", HERE + "/l66"] 'DO'
     'IF' 'NOT' EXISTS(FILE) 'THEN' 'REFUSE' FILE + ". Not found; make desktop builds it";
   'LET' KEYS_OF_IT := "/usr/share/X11/xkb";             -- what every keyboard says
   'IF' 'NOT' EXISTS(KEYS_OF_IT) 'THEN' 'REFUSE' KEYS_OF_IT + ". Not found; it is in the package xkb-data";
   'LET' LIBRARIES := LIBRARIES_OF(BUILT);
-  'LET' MADE_FROM := [BUILT, HERE + "/wc/share", HERE + "/apps", HERE + "/fonts", KEYS_OF_IT, PROGRAM_PLACE()];
+  'LET' MADE_FROM := [BUILT, HERE + "/wc/share", HERE + "/apps", HERE + "/fonts", KEYS_OF_IT, HERE + "/logo", PROGRAM_PLACE(),
+                    P.ROOT + "/nix/store/" + MESA + "/share/egl.json"];
   'FOR' 'EACH' L 'IN' LIBRARIES 'DO' 'ADD' LIBRARIES[L] 'TO' MADE_FROM;
   'LET' STORE_NAME := MARK_OF(MADE_FROM) + "-" + NAME + "-1";
   'IF' STORED(P, STORE_NAME) 'THEN' 'ANSWER' STORE_NAME;
@@ -79,14 +125,15 @@
   -- Linked again, so as to look for all of those in the store and nowhere else.
   'LET' ITS := "/nix/store/" + STORE_NAME + "/lib";
   MUST([HERE + "/l66", "build", BUILT + ".l66", ASIDE + "/wc/mondas-wc", "-Wl,--dynamic-linker=" + ITS + "/ld.so",
-        "-Wl,--disable-new-dtags", "-Wl,-rpath," + ITS], NAME + ". Can't be built");
+        "-Wl,--disable-new-dtags", "-Wl,-rpath," + ITS + ":/nix/store/" + MESA + "/lib"], NAME + ". Can't be built");
   COPY_TO(HERE + "/wc/share", ASIDE + "/wc/share");
+  COPY_TO(HERE + "/logo", ASIDE + "/share/mondas");
   COPY_TO(KEYS_OF_IT, ASIDE + "/share/X11/xkb");
   -- And what keys pressed one after another make, such as ' and then e.
   'IF' EXISTS("/usr/share/X11/locale") 'THEN' COPY_TO("/usr/share/X11/locale", ASIDE + "/share/X11/locale");
   'FOR' 'EACH' FONT 'IN' ["MondasAnchor-Regular.ttf", "MondasAnchor-Bold.ttf"] 'DO'
     COPY_TO(HERE + "/fonts/" + FONT, ASIDE + "/fonts/" + FONT);
-  'FOR' 'EACH' APP 'IN' ["files", "edit"] 'DO' 'BEGIN'
+  'FOR' 'EACH' APP 'IN' ["files", "edit", "link"] 'DO' 'BEGIN'
     COPY_TO(HERE + "/apps/" + APP, ASIDE + "/apps/" + APP);
     MAKE_RUNNABLE(ASIDE + "/apps/" + APP);
     MAKE_LINK(ASIDE + "/bin/" + APP, "../apps/" + APP);

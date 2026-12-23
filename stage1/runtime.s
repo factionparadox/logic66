@@ -80,6 +80,7 @@
 	TEXT rt_screen_theirs, "\033[?2004l\033[?1006l\033[?1000l\033[0m\033[?25h\033[?1049l"
 	TEXT rt_no_groups, "FOR_USER. Takes from 1 to 32 groups"
 	TEXT rt_no_host, "Host name. Not allowed"
+	TEXT rt_no_limit, "Limit. Not allowed"
 	TEXT rt_no_power, "Power. Only the first program can change it"
 	TEXT rt_no_keyboard, "Keyboard. Not there"
 	TEXT rt_output_bytes, ". Printed something that is not UTF-8"
@@ -3463,6 +3464,28 @@ rt_host_name:
 	leaq rt_no_host(%rip), %rax
 	jmp rt_refuse
 1:	ret
+
+# SET_LIMIT(limit, amount): the most of something, by the kernel's number for it, that
+# this program and those it starts may have.
+rt_set_limit:
+	cmpq $15, %rax			# there are 16 of them
+	ja 1f
+	testq %rcx, %rcx
+	js 1f
+	pushq %rcx			# what they have, and the most they may ask for
+	pushq %rcx
+	movl %eax, %esi
+	xorl %edi, %edi			# this program
+	movq %rsp, %rdx
+	xorl %r10d, %r10d
+	movl $302, %eax			# prlimit64
+	syscall
+	addq $16, %rsp
+	testq %rax, %rax
+	je 2f
+1:	leaq rt_no_limit(%rip), %rax
+	jmp rt_refuse
+2:	ret
 
 # TAKE_RESTART_KEYS(): have Ctrl-Alt-Delete send SIGINT to the first program,
 # in place of restarting the computer at once.
