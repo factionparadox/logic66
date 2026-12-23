@@ -153,6 +153,7 @@ except OSError:
 
 # A unit in two parts, with its programs in the second.
 publish(store_name("split-1.0"), {"lib": {}})
+publish(store_name("split-0.3"), {"lib": {}})      # unrelated, with the same name
 publish(store_name("split-1.0-bin"), {"bin": {"split": ("file", b"", True)}}, needs=[store_name("split-1.0")])
 
 # Units that must be refused.

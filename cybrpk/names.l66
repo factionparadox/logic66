@@ -104,22 +104,29 @@
 -- list doesn't say, so look inside them.
 'FUNCTION' CHOOSE(P : PLACES, NAMES : 'LIST' 'OF' 'TEXT', WANTED : 'TEXT') : UNIT;
 'BEGIN'
+  -- The same one may be listed again for other processors: count it once.
+  'LET' VERSIONS := 'LIST' 'OF' 'TEXT';
   'FOR' 'EACH' NAME 'IN' NAMES 'DO'
-    'IF' PLAIN_NAME(NAME) <> PLAIN_NAME(NAMES[1]) 'THEN' 'BEGIN'
-      -- The same one may be listed again for other processors: show it once.
-      'LET' SHOWN := 'LIST' 'OF' 'TEXT';
-      'FOR' 'EACH' OTHER 'IN' NAMES 'DO'
-        'IF' 'NOT' HOLDS(SHOWN, PLAIN_NAME(OTHER)) 'THEN' 'BEGIN'
-          'ADD' PLAIN_NAME(OTHER) 'TO' SHOWN;
-          READING("Found", PLAIN_NAME(OTHER));
-        'END'
-      'REFUSE' WANTED + ". More than one version; ask for one of these";
-    'END'
+    'IF' 'NOT' HOLDS(VERSIONS, PLAIN_NAME(NAME)) 'THEN' 'ADD' PLAIN_NAME(NAME) 'TO' VERSIONS;
+
   -- nixpkgs splits some units, and keeps the programs in a part called "-bin".
   -- That part is the one to have; it needs the others, so they come with it.
-  'IF' 'NOT' IS_STORE_NAME(WANTED) 'THEN' 'BEGIN'
-    'LET' PROGRAMS := MATCHES(P, PLAIN_NAME(NAMES[1]) + "-bin");
-    'IF' COUNT(PROGRAMS) > 0 'THEN' NAMES := PROGRAMS;
+  -- It also settles which was meant when unrelated units share a name, as the
+  -- program curl does with a library for Haskell: only one has programs.
+  'LET' PROGRAMS := 'LIST' 'OF' 'TEXT';
+  'LET' WITH_PROGRAMS := 0;
+  'IF' 'NOT' IS_STORE_NAME(WANTED) 'THEN'
+    'FOR' 'EACH' V 'IN' VERSIONS 'DO' 'BEGIN'
+      'LET' PART := MATCHES(P, V + "-bin");
+      'IF' COUNT(PART) > 0 'THEN' 'BEGIN'
+        PROGRAMS := PART;
+        WITH_PROGRAMS := WITH_PROGRAMS + 1;
+      'END'
+    'END'
+  'IF' WITH_PROGRAMS = 1 'THEN' NAMES := PROGRAMS
+  'ELSE' 'IF' COUNT(VERSIONS) > 1 'THEN' 'BEGIN'
+    'FOR' 'EACH' V 'IN' VERSIONS 'DO' READING("Found", V);
+    'REFUSE' WANTED + ". More than one version; ask for one of these in full, such as \"" + VERSIONS[1] + "\"";
   'END'
   'FOR' 'EACH' NAME 'IN' NAMES 'DO' 'BEGIN'
     'LET' U := LOOK_UP(P, NAME);
