@@ -1,0 +1,28 @@
+# Mondas WC
+
+A Wayland compositor with a fixed board, written in LOGIC 66 on wlroots 0.18. For now it runs in a window on an X11 desktop.
+
+```
+make wc
+wc/mondas-wc
+```
+
+The board is six columns and never moves. A window holds a run of columns next to each other, or is suspended and holds none.
+
+| Keys | What they do |
+|---|---|
+| Alt Return | Opens a terminal (`foot`) |
+| Alt Left, Alt Right | Makes the next window along the active one |
+| Alt 1 to Alt 6 | Makes the window holding that column the active one |
+| Alt Shift Left, Alt Shift Right | Moves the active window a column, or past the window in the way |
+| Alt =, Alt - | Gives the active window a column more, or fewer |
+| Alt Down | Suspends the active window |
+| Alt Up | Brings back the one suspended the longest |
+| Alt Q | Closes the active window |
+| Alt Shift Q | Ends the compositor |
+
+A new window takes the largest free run of columns, up to three. If there are none free, it takes half of the active window's. If that has only one, the new window waits, suspended. When a window closes, its columns are left free and nothing else moves.
+
+- `board.l66` holds these rules, and nothing about drawing.
+- `mondas-wc.l66` is the compositor: what is known, what follows from it, and what each key does. Colours, the terminal and the modifier are at the top.
+- `wlroots.l66` declares what is used from C, and `wlroots.h` is the C that has to sit beside wlroots.

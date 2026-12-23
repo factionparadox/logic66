@@ -1,0 +1,17 @@
+ . . . . . .   empty
+*1*1*1 . . .   one opens
+*1*1*1*1 . .   wider
+ 1 1 1 1*2*2   two opens
+ 1 1 1 1 2*3   three opens, and halves it
+ 1 1 1 1 2*3 (4)   four has nowhere to go
+*1*1*1*1 2 3 (4)   twice left
+*1*1*1*1 2 3 (4)   no further
+ 1 1*4*4 2 3   four comes back
+ 1 1 2*4*4 3   carried right
+ 1 1*4*4 2 3   and back
+*1*1 . . 2 3 (4)   suspended
+ . . . .*2 3 (4)   one closes
+ . . .*2 . 3 (4)   two carried left
+ . . .*2 . 3 (4)   no narrower
+ . . . . . .   all gone
+Always sound

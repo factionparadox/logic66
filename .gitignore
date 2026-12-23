@@ -7,4 +7,5 @@
 tidy-?.l66
 /cybrpk/cybrpk
 /init/init
-/wc/blank
+/wc/mondas-wc
+/wc/xdg-shell-protocol.h

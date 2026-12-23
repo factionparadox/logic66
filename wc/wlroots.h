@@ -12,18 +12,40 @@
 #define MONDAS_WC_H
 
 #define WLR_USE_UNSTABLE
+#include <errno.h>
+#include <fcntl.h>
+#include <linux/input-event-codes.h>
+#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
 #include <wayland-server-core.h>
 #include <wlr/backend.h>
 #include <wlr/backend/multi.h>
 #include <wlr/backend/x11.h>
 #include <wlr/render/allocator.h>
 #include <wlr/render/wlr_renderer.h>
+#include <wlr/types/wlr_compositor.h>
+#include <wlr/types/wlr_cursor.h>
+#include <wlr/types/wlr_data_device.h>
 #include <wlr/types/wlr_input_device.h>
 #include <wlr/types/wlr_keyboard.h>
 #include <wlr/types/wlr_output.h>
+#include <wlr/types/wlr_output_layout.h>
+#include <wlr/types/wlr_pointer.h>
+#include <wlr/types/wlr_primary_selection.h>
+#include <wlr/types/wlr_primary_selection_v1.h>
 #include <wlr/types/wlr_scene.h>
+#include <wlr/types/wlr_seat.h>
+#include <wlr/types/wlr_server_decoration.h>
+#include <wlr/types/wlr_subcompositor.h>
+#include <wlr/types/wlr_viewporter.h>
+#include <wlr/types/wlr_xcursor_manager.h>
+#include <wlr/types/wlr_xdg_decoration_v1.h>
+#include <wlr/types/wlr_xdg_output_v1.h>
+#include <wlr/types/wlr_xdg_shell.h>
 #include <wlr/util/log.h>
 #include <xkbcommon/xkbcommon.h>
 
@@ -34,6 +56,9 @@ struct happening {
     int what;                   /* a position of HAPPENING                   */
     void *about;
     char text[64];              /* the name of a key                         */
+    struct wlr_keyboard_key_event key;
+    struct wlr_keyboard_modifiers held;     /* the modifiers at that moment  */
+    uint32_t mods;
 };
 
 static struct wl_list waiting = {&waiting, &waiting};
@@ -111,15 +136,6 @@ static void heard_new(struct wl_listener *l, void *data)
     note(e->what, data);
 }
 
-/* A new device. Only keyboards matter yet. */
-static void heard_device(struct wl_listener *l, void *data)
-{
-    struct wlr_input_device *d = data;
-    (void)l;
-    if (d->type == WLR_INPUT_DEVICE_KEYBOARD)
-        note(l66_HAPPENING_NEW_KEYBOARD, wlr_keyboard_from_input_device(d));
-}
-
 /* The window we are shown in was resized. That has to be answered on the spot. */
 static void heard_size(struct wl_listener *l, void *data)
 {
@@ -129,31 +145,42 @@ static void heard_size(struct wl_listener *l, void *data)
         note(e->what, e->about);
 }
 
+/* Every key is written down, going down and coming up. What it is for is decided
+   on the LOGIC 66 side, which passes on those it doesn't want. It is named as it
+   is without Shift, so that Shift can be told apart. */
 static void heard_key(struct wl_listener *l, void *data)
 {
     struct ear *e = wl_container_of(l, e, heard);
     struct wlr_keyboard *k = e->about;
     struct wlr_keyboard_key_event *key = data;
+    struct happening *h = note(e->what, k);
     const xkb_keysym_t *syms;
 
-    if (key->state != WL_KEYBOARD_KEY_STATE_PRESSED || !k->xkb_state)
+    if (!h)
         return;
-    int n = xkb_state_key_get_syms(k->xkb_state, key->keycode + 8, &syms);
-    for (int i = 0; i < n; i++) {
-        struct happening *h = note(l66_HAPPENING_KEY_DOWN, k);
-        if (h && xkb_keysym_get_name(syms[i], h->text, sizeof h->text) < 0)
-            strcpy(h->text, "?");
+    h->key = *key;
+    h->mods = wlr_keyboard_get_modifiers(k);
+    strcpy(h->text, "?");
+    if (k->xkb_state) {
+        uint32_t code = key->keycode + 8;
+        xkb_layout_index_t layout = xkb_state_key_get_layout(k->xkb_state, code);
+        if (xkb_keymap_key_get_syms_by_level(k->keymap, code, layout, 0, &syms) > 0)
+            xkb_keysym_get_name(syms[0], h->text, sizeof h->text);
     }
+}
+
+static void heard_modifiers(struct wl_listener *l, void *data)
+{
+    struct ear *e = wl_container_of(l, e, heard);
+    struct happening *h = note(e->what, e->about);
+    (void)data;
+    if (h)
+        h->held = ((struct wlr_keyboard *)e->about)->modifiers;
 }
 
 static void listen_for_screens(struct wlr_backend *b)
 {
     listen_to(l66_HAPPENING_NEW_SCREEN, b, &b->events.new_output, &b->events.destroy, heard_new);
-}
-
-static void listen_for_keyboards(struct wlr_backend *b)
-{
-    listen_to(l66_HAPPENING_NEW_KEYBOARD, b, &b->events.new_input, &b->events.destroy, heard_device);
 }
 
 static void listen_to_screen(struct wlr_output *s)
@@ -164,7 +191,8 @@ static void listen_to_screen(struct wlr_output *s)
 
 static void listen_to_keyboard(struct wlr_keyboard *k)
 {
-    listen_to(l66_HAPPENING_KEY_DOWN, k, &k->events.key, &k->base.events.destroy, heard_key);
+    listen_to(l66_HAPPENING_KEY, k, &k->events.key, &k->base.events.destroy, heard_key);
+    listen_to(l66_HAPPENING_MODIFIERS, k, &k->events.modifiers, &k->base.events.destroy, heard_modifiers);
 }
 
 /* Wait until something happens, and give the first. Nothing at all is done in the
@@ -221,22 +249,613 @@ static bool screen_begin(struct wlr_output *o, struct wlr_allocator *a, struct w
     return ok;
 }
 
-/* The layout comes from XKB_DEFAULT_LAYOUT until there is a setting for it. */
-static bool keyboard_begin(struct wlr_keyboard *k)
+static bool keyboard_begin(struct wlr_keyboard *k, const char *layout)
 {
     struct xkb_context *x = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
-    struct xkb_keymap *map = x ? xkb_keymap_new_from_names(x, NULL, XKB_KEYMAP_COMPILE_NO_FLAGS) : NULL;
+    struct xkb_rule_names names = {.layout = layout};
+    struct xkb_keymap *map = x ? xkb_keymap_new_from_names(x, &names, XKB_KEYMAP_COMPILE_NO_FLAGS) : NULL;
     bool ok = map && wlr_keyboard_set_keymap(k, map);
+    wlr_keyboard_set_repeat_info(k, 25, 600);
     xkb_keymap_unref(map);
     xkb_context_unref(x);
     return ok;
 }
 
-static struct wlr_scene_rect *block_new(struct wlr_scene *s, int wide, int high, long colour)
+static void colour_of(long colour, float to[4])
 {
-    return wlr_scene_rect_create(&s->tree, wide, high, (float[4]){
-        (float)(colour >> 16 & 255) / 255.0f, (float)(colour >> 8 & 255) / 255.0f,
-        (float)(colour & 255) / 255.0f, 1.0f});
+    to[0] = (float)(colour >> 16 & 255) / 255.0f;
+    to[1] = (float)(colour >> 8 & 255) / 255.0f;
+    to[2] = (float)(colour & 255) / 255.0f;
+    to[3] = 1.0f;
+}
+
+static struct wlr_scene_rect *block_new(struct wlr_scene *s, long colour)
+{
+    float c[4];
+    colour_of(colour, c);
+    return wlr_scene_rect_create(&s->tree, 0, 0, c);
+}
+
+static void block_put(struct wlr_scene_rect *b, int x, int y, int wide, int high)
+{
+    wlr_scene_node_set_position(&b->node, x, y);
+    wlr_scene_rect_set_size(b, wide, high);
+}
+
+/* Draw what has changed, and tell programs that they may draw again. */
+static bool show(struct wlr_scene_output *v)
+{
+    struct timespec now;
+    bool ok = wlr_scene_output_commit(v, NULL);
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    wlr_scene_output_send_frame_done(v, &now);
+    return ok;
+}
+
+/* ---- What programs are offered ---- */
+
+static struct wlr_scene *scene;
+static struct wlr_output_layout *layout;
+static struct wlr_seat *seat;
+static struct wlr_cursor *cursor;
+static struct wlr_xcursor_manager *pointers;
+static bool passed[KEY_CNT];                    /* keys the program knows of  */
+
+/* A window. It is ours, so it is still here after the program's part has gone:
+   `top` is NULL then. */
+struct window {
+    long id;
+    struct wlr_xdg_toplevel *top;
+    struct wlr_scene_tree *tree, *inside, *popups;
+    struct wlr_scene_rect *edge[4];             /* above, below, left, right  */
+    int x, y, wide, high;                       /* the inside                 */
+    bool is_open;
+    struct wl_listener opened, closed, commit, gone, maximize, fullscreen;
+};
+
+/* The program may be slow to take its size, or not want it. Never show more of it
+   than there is room for. */
+static void window_fit(struct window *w)
+{
+    struct wlr_box *g = &w->top->base->current.geometry;
+    if (w->wide > 0 && w->high > 0 && !wl_list_empty(&w->inside->children))
+        wlr_scene_subsurface_tree_set_clip(&w->inside->node, &(struct wlr_box){g->x, g->y, w->wide, w->high});
+}
+
+static void window_opened(struct wl_listener *l, void *data)
+{
+    struct window *w = wl_container_of(l, w, opened);
+    (void)data;
+    w->is_open = true;
+    note(l66_HAPPENING_OPENED, w);
+}
+
+static void window_closed(struct wl_listener *l, void *data)
+{
+    struct window *w = wl_container_of(l, w, closed);
+    (void)data;
+    w->is_open = false;
+    note(l66_HAPPENING_CLOSED, w);
+}
+
+static void window_commit(struct wl_listener *l, void *data)
+{
+    struct window *w = wl_container_of(l, w, commit);
+    (void)data;
+    if (w->top->base->initial_commit)           /* it is asking for its size  */
+        note(l66_HAPPENING_ASKING, w);
+    else
+        window_fit(w);
+}
+
+/* It may not choose its own size, but it has to be answered. */
+static void window_maximize(struct wl_listener *l, void *data)
+{
+    struct window *w = wl_container_of(l, w, maximize);
+    (void)data;
+    if (w->top->base->initialized)
+        wlr_xdg_surface_schedule_configure(w->top->base);
+}
+
+static void window_fullscreen(struct wl_listener *l, void *data)
+{
+    struct window *w = wl_container_of(l, w, fullscreen);
+    (void)data;
+    if (w->top->base->initialized)
+        wlr_xdg_surface_schedule_configure(w->top->base);
+}
+
+static void window_gone(struct wl_listener *l, void *data)
+{
+    struct window *w = wl_container_of(l, w, gone);
+    (void)data;
+    w->top = NULL;
+    w->is_open = false;
+    w->inside = NULL;                           /* wlroots clears that away   */
+    wl_list_remove(&w->opened.link);
+    wl_list_remove(&w->closed.link);
+    wl_list_remove(&w->commit.link);
+    wl_list_remove(&w->gone.link);
+    wl_list_remove(&w->maximize.link);
+    wl_list_remove(&w->fullscreen.link);
+    note(l66_HAPPENING_WINDOW_GONE, w);
+}
+
+static void new_window(struct wl_listener *l, void *data)
+{
+    static long last;
+    struct wlr_xdg_toplevel *top = data;
+    struct window *w = calloc(1, sizeof *w);
+    (void)l;
+
+    if (!w) {
+        wl_resource_post_no_memory(top->resource);
+        return;
+    }
+    w->id = ++last;
+    w->top = top;
+    w->tree = wlr_scene_tree_create(&scene->tree);
+    for (int i = 0; i < 4; i++)
+        w->edge[i] = wlr_scene_rect_create(w->tree, 0, 0, (float[4]){0, 0, 0, 1});
+    w->inside = wlr_scene_xdg_surface_create(w->tree, top->base);
+    w->popups = wlr_scene_tree_create(w->tree);
+    top->base->data = w->popups;                /* where its menus go         */
+    w->inside->node.data = w;
+    wlr_scene_node_set_enabled(&w->tree->node, false);
+#define HEAR(ear, does, signal) (w->ear.notify = does, wl_signal_add(&(signal), &w->ear))
+    HEAR(opened, window_opened, top->base->surface->events.map);
+    HEAR(closed, window_closed, top->base->surface->events.unmap);
+    HEAR(commit, window_commit, top->base->surface->events.commit);
+    HEAR(gone, window_gone, top->events.destroy);
+    HEAR(maximize, window_maximize, top->events.request_maximize);
+    HEAR(fullscreen, window_fullscreen, top->events.request_fullscreen);
+#undef HEAR
+    note(l66_HAPPENING_NEW_WINDOW, w);
+}
+
+/* Show a window here, edges included, and tell its program the size. */
+static void window_put(struct window *w, int x, int y, int wide, int high)
+{
+    const int edge = 2;
+    int in_wide = wide > 2 * edge ? wide - 2 * edge : 1, in_high = high > 2 * edge ? high - 2 * edge : 1;
+
+    if (!w->top || !w->top->base->initialized)
+        return;
+    wlr_scene_node_set_enabled(&w->tree->node, true);
+    wlr_scene_node_set_position(&w->tree->node, x, y);
+    block_put(w->edge[0], 0, 0, wide, edge);
+    block_put(w->edge[1], 0, high - edge, wide, edge);
+    block_put(w->edge[2], 0, 0, edge, high);
+    block_put(w->edge[3], wide - edge, 0, edge, high);
+    wlr_scene_node_set_position(&w->inside->node, edge, edge);
+    wlr_scene_node_set_position(&w->popups->node, edge, edge);
+    if (w->wide != in_wide || w->high != in_high || !w->top->base->configured) {
+        wlr_xdg_toplevel_set_size(w->top, in_wide, in_high);
+        wlr_xdg_toplevel_set_tiled(w->top, WLR_EDGE_TOP | WLR_EDGE_BOTTOM | WLR_EDGE_LEFT | WLR_EDGE_RIGHT);
+    }
+    w->x = x + edge;
+    w->y = y + edge;
+    w->wide = in_wide;
+    w->high = in_high;
+    window_fit(w);
+}
+
+static void window_hide(struct window *w)
+{
+    wlr_scene_node_set_enabled(&w->tree->node, false);
+    /* It still has to be told a size once, or it would wait for ever. */
+    if (w->top && w->top->base->initialized && !w->top->base->configured)
+        wlr_xdg_surface_schedule_configure(w->top->base);
+}
+
+static void window_colour(struct window *w, long colour)
+{
+    float c[4];
+    colour_of(colour, c);
+    for (int i = 0; i < 4; i++)
+        wlr_scene_rect_set_color(w->edge[i], c);
+}
+
+static void window_end(struct window *w)
+{
+    wlr_scene_node_destroy(&w->tree->node);
+    free(w);
+}
+
+/* ---- Menus: they belong to a window, and only wlroots needs to know ---- */
+
+struct popup {
+    struct wlr_xdg_popup *popup;
+    struct wl_listener commit, gone;
+};
+
+static void popup_commit(struct wl_listener *l, void *data)
+{
+    struct popup *p = wl_container_of(l, p, commit);
+    (void)data;
+    if (!p->popup->base->initial_commit)
+        return;
+    /* Keep it on the screen that its window is on. */
+    struct wlr_scene_tree *at = p->popup->base->data;
+    struct wlr_box room;
+    int x, y;
+    while (at->node.parent && at->node.parent != &scene->tree && at->node.parent->node.parent != &scene->tree)
+        at = at->node.parent;
+    wlr_scene_node_coords(&at->node, &x, &y);
+    wlr_output_layout_get_box(layout, wlr_output_layout_output_at(layout, x, y), &room);
+    room.x -= x;
+    room.y -= y;
+    if (room.width > 0)
+        wlr_xdg_popup_unconstrain_from_box(p->popup, &room);
+    wlr_xdg_surface_schedule_configure(p->popup->base);
+}
+
+static void popup_gone(struct wl_listener *l, void *data)
+{
+    struct popup *p = wl_container_of(l, p, gone);
+    (void)data;
+    wl_list_remove(&p->commit.link);
+    wl_list_remove(&p->gone.link);
+    free(p);
+}
+
+static void new_popup(struct wl_listener *l, void *data)
+{
+    struct wlr_xdg_popup *popup = data;
+    struct wlr_xdg_surface *parent = popup->parent ? wlr_xdg_surface_try_from_wlr_surface(popup->parent) : NULL;
+    struct popup *p = calloc(1, sizeof *p);
+    (void)l;
+
+    if (!p || !parent || !parent->data) {
+        free(p);
+        wlr_xdg_popup_destroy(popup);
+        return;
+    }
+    p->popup = popup;
+    popup->base->data = wlr_scene_xdg_surface_create(parent->data, popup->base);
+    p->commit.notify = popup_commit;
+    wl_signal_add(&popup->base->surface->events.commit, &p->commit);
+    p->gone.notify = popup_gone;
+    wl_signal_add(&popup->events.destroy, &p->gone);
+}
+
+/* We draw the edges, so programs shouldn't. */
+struct trim { struct wlr_xdg_toplevel_decoration_v1 *d; struct wl_listener commit, mode, gone; };
+
+static void trim_set(struct trim *t)
+{
+    if (t->d->toplevel->base->initialized)
+        wlr_xdg_toplevel_decoration_v1_set_mode(t->d, WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+}
+
+static void trim_commit(struct wl_listener *l, void *data)
+{
+    struct trim *t = wl_container_of(l, t, commit);
+    (void)data;
+    if (t->d->toplevel->base->initial_commit)
+        trim_set(t);
+}
+
+static void trim_mode(struct wl_listener *l, void *data)
+{
+    struct trim *t = wl_container_of(l, t, mode);
+    (void)data;
+    trim_set(t);
+}
+
+static void trim_gone(struct wl_listener *l, void *data)
+{
+    struct trim *t = wl_container_of(l, t, gone);
+    (void)data;
+    wl_list_remove(&t->commit.link);
+    wl_list_remove(&t->mode.link);
+    wl_list_remove(&t->gone.link);
+    free(t);
+}
+
+static void new_trim(struct wl_listener *l, void *data)
+{
+    struct trim *t = calloc(1, sizeof *t);
+    (void)l;
+    if (!t)
+        return;
+    t->d = data;
+    t->commit.notify = trim_commit;
+    wl_signal_add(&t->d->toplevel->base->surface->events.commit, &t->commit);
+    t->mode.notify = trim_mode;
+    wl_signal_add(&t->d->events.request_mode, &t->mode);
+    t->gone.notify = trim_gone;
+    wl_signal_add(&t->d->events.destroy, &t->gone);
+}
+
+/* ---- The pointer ---- */
+
+/* The surface under the pointer, and the window it is part of. */
+static struct wlr_surface *under(double *x, double *y, struct window **w)
+{
+    struct wlr_scene_node *n = wlr_scene_node_at(&scene->tree.node, cursor->x, cursor->y, x, y);
+    struct wlr_scene_surface *s = n && n->type == WLR_SCENE_NODE_BUFFER
+        ? wlr_scene_surface_try_from_buffer(wlr_scene_buffer_from_node(n)) : NULL;
+    *w = NULL;
+    for (struct wlr_scene_tree *t = n ? n->parent : NULL; t && !*w; t = t->node.parent)
+        *w = t->node.data;
+    return s ? s->surface : NULL;
+}
+
+static uint32_t milliseconds(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (uint32_t)(t.tv_sec * 1000 + t.tv_nsec / 1000000);
+}
+
+/* Tell the program under the pointer where it is. This is done here, without a
+   happening each time, because a mouse can move a thousand times a second. */
+static void pointer_look(uint32_t time)
+{
+    double x, y;
+    struct window *w;
+    struct wlr_surface *s = under(&x, &y, &w);
+    if (s) {
+        wlr_seat_pointer_notify_enter(seat, s, x, y);
+        wlr_seat_pointer_notify_motion(seat, time, x, y);
+    } else {
+        wlr_cursor_set_xcursor(cursor, pointers, "default");
+        wlr_seat_pointer_clear_focus(seat);
+    }
+}
+
+static void pointer_moved(struct wl_listener *l, void *data)
+{
+    struct wlr_pointer_motion_event *e = data;
+    (void)l;
+    wlr_cursor_move(cursor, &e->pointer->base, e->delta_x, e->delta_y);
+    pointer_look(e->time_msec);
+}
+
+static void pointer_put(struct wl_listener *l, void *data)
+{
+    struct wlr_pointer_motion_absolute_event *e = data;
+    (void)l;
+    wlr_cursor_warp_absolute(cursor, &e->pointer->base, e->x, e->y);
+    pointer_look(e->time_msec);
+}
+
+static void pointer_button(struct wl_listener *l, void *data)
+{
+    struct wlr_pointer_button_event *e = data;
+    double x, y;
+    struct window *w;
+    (void)l;
+    if (e->state == WL_POINTER_BUTTON_STATE_PRESSED && (under(&x, &y, &w), w))
+        note(l66_HAPPENING_PRESSED, w);
+    wlr_seat_pointer_notify_button(seat, e->time_msec, e->button, e->state);
+}
+
+static void pointer_axis(struct wl_listener *l, void *data)
+{
+    struct wlr_pointer_axis_event *e = data;
+    (void)l;
+    wlr_seat_pointer_notify_axis(seat, e->time_msec, e->orientation, e->delta, e->delta_discrete, e->source,
+                                 e->relative_direction);
+}
+
+static void pointer_frame(struct wl_listener *l, void *data)
+{
+    (void)l;
+    (void)data;
+    wlr_seat_pointer_notify_frame(seat);
+}
+
+static void asked_pointer(struct wl_listener *l, void *data)
+{
+    struct wlr_seat_pointer_request_set_cursor_event *e = data;
+    (void)l;
+    if (seat->pointer_state.focused_client == e->seat_client)
+        wlr_cursor_set_surface(cursor, e->surface, e->hotspot_x, e->hotspot_y);
+}
+
+static void asked_selection(struct wl_listener *l, void *data)
+{
+    struct wlr_seat_request_set_selection_event *e = data;
+    (void)l;
+    wlr_seat_set_selection(seat, e->source, e->serial);
+}
+
+static void asked_primary(struct wl_listener *l, void *data)
+{
+    struct wlr_seat_request_set_primary_selection_event *e = data;
+    (void)l;
+    wlr_seat_set_primary_selection(seat, e->source, e->serial);
+}
+
+static void asked_drag(struct wl_listener *l, void *data)
+{
+    struct wlr_seat_request_start_drag_event *e = data;
+    (void)l;
+    if (wlr_seat_validate_pointer_grab_serial(seat, e->origin, e->serial))
+        wlr_seat_start_pointer_drag(seat, e->drag, e->serial);
+    else
+        wlr_data_source_destroy(e->drag->source);
+}
+
+/* ---- Keys and what has them ---- */
+
+static void new_device(struct wl_listener *l, void *data)
+{
+    struct wlr_input_device *d = data;
+    (void)l;
+    if (d->type == WLR_INPUT_DEVICE_KEYBOARD)
+        note(l66_HAPPENING_NEW_KEYBOARD, wlr_keyboard_from_input_device(d));
+    else if (d->type == WLR_INPUT_DEVICE_POINTER)
+        wlr_cursor_attach_input_device(cursor, d);
+}
+
+static bool modifier_held(const char *name)
+{
+    uint32_t m = !strcmp(name, "Alt") ? WLR_MODIFIER_ALT : !strcmp(name, "Super") ? WLR_MODIFIER_LOGO
+               : !strcmp(name, "Shift") ? WLR_MODIFIER_SHIFT : !strcmp(name, "Control") ? WLR_MODIFIER_CTRL : 0;
+    if (!m)
+        l66_refuse("Modifier. Not one of Alt, Super, Shift and Control");
+    return current.mods & m;
+}
+
+/* A program is told of a key coming up only if it was told of it going down. */
+static void pass_key(void)
+{
+    uint32_t code = current.key.keycode;
+    bool down = current.key.state == WL_KEYBOARD_KEY_STATE_PRESSED;
+    if (code >= KEY_CNT || (!down && !passed[code]))
+        return;
+    passed[code] = down;
+    wlr_seat_set_keyboard(seat, current.about);
+    wlr_seat_keyboard_notify_key(seat, current.key.time_msec, code, current.key.state);
+}
+
+static void pass_modifiers(void)
+{
+    wlr_seat_set_keyboard(seat, current.about);
+    wlr_seat_keyboard_notify_modifiers(seat, &current.held);
+}
+
+/* Give the keys to a window's program, or to none. */
+static void keys_to(struct window *w)
+{
+    struct wlr_surface *s = w && w->is_open ? w->top->base->surface : NULL;
+
+    if (s && s == seat->keyboard_state.focused_surface)
+        return;
+    if (seat->keyboard_state.focused_surface) {
+        struct wlr_xdg_toplevel *t = wlr_xdg_toplevel_try_from_wlr_surface(seat->keyboard_state.focused_surface);
+        if (t && t->base->initialized)
+            wlr_xdg_toplevel_set_activated(t, false);
+    }
+    memset(passed, 0, sizeof passed);
+    if (!s) {
+        wlr_seat_keyboard_notify_clear_focus(seat);
+        return;
+    }
+    wlr_scene_node_raise_to_top(&w->tree->node);
+    wlr_xdg_toplevel_set_activated(w->top, true);
+    struct wlr_keyboard *k = wlr_seat_get_keyboard(seat);
+    wlr_seat_keyboard_notify_enter(seat, s, NULL, 0, k ? &k->modifiers : NULL);
+}
+
+static bool keyboard_ready(struct wlr_keyboard *k, const char *name)
+{
+    if (!keyboard_begin(k, name))
+        return false;
+    listen_to_keyboard(k);
+    wlr_seat_set_keyboard(seat, k);
+    return true;
+}
+
+/* ---- Putting it together ---- */
+
+/* Make everything that programs can ask for. Gives the name they find us by. */
+static const char *offer(struct wl_display *d, struct wlr_backend *b, struct wlr_renderer *r, struct wlr_scene *s)
+{
+    static struct wl_listener ear[12];
+    int n = 0;
+
+    scene = s;
+    wlr_renderer_init_wl_display(r, d);
+    wlr_compositor_create(d, 5, r);
+    wlr_subcompositor_create(d);
+    wlr_data_device_manager_create(d);
+    wlr_primary_selection_v1_device_manager_create(d);
+    wlr_viewporter_create(d);
+    layout = wlr_output_layout_create(d);
+    wlr_xdg_output_manager_v1_create(d, layout);
+    struct wlr_xdg_shell *shell = wlr_xdg_shell_create(d, 3);
+    struct wlr_xdg_decoration_manager_v1 *trims = wlr_xdg_decoration_manager_v1_create(d);
+    /* GTK asks in a way of its own whether to draw its edges. */
+    wlr_server_decoration_manager_set_default_mode(wlr_server_decoration_manager_create(d),
+                                                   WLR_SERVER_DECORATION_MANAGER_MODE_SERVER);
+    seat = wlr_seat_create(d, "seat0");
+    wlr_seat_set_capabilities(seat, WL_SEAT_CAPABILITY_KEYBOARD | WL_SEAT_CAPABILITY_POINTER);
+    cursor = wlr_cursor_create();
+    wlr_cursor_attach_output_layout(cursor, layout);
+    pointers = wlr_xcursor_manager_create(NULL, 24);
+#define HEAR(does, signal) (ear[n].notify = does, wl_signal_add(&(signal), &ear[n++]))
+    HEAR(new_window, shell->events.new_toplevel);
+    HEAR(new_popup, shell->events.new_popup);
+    HEAR(new_trim, trims->events.new_toplevel_decoration);
+    HEAR(new_device, b->events.new_input);
+    HEAR(pointer_moved, cursor->events.motion);
+    HEAR(pointer_put, cursor->events.motion_absolute);
+    HEAR(pointer_button, cursor->events.button);
+    HEAR(pointer_axis, cursor->events.axis);
+    HEAR(pointer_frame, cursor->events.frame);
+    HEAR(asked_pointer, seat->events.request_set_cursor);
+    HEAR(asked_selection, seat->events.request_set_selection);
+    HEAR(asked_primary, seat->events.request_set_primary_selection);
+#undef HEAR
+    static struct wl_listener drag = {.notify = asked_drag};
+    wl_signal_add(&seat->events.request_start_drag, &drag);
+    const char *name = wl_display_add_socket_auto(d);
+    if (name)
+        setenv("WAYLAND_DISPLAY", name, 1);
+    return name;
+}
+
+/* Add a screen to the right of any others, and the part of the scene it shows. */
+static struct wlr_scene_output *view_new(struct wlr_output *o)
+{
+    static struct wlr_scene_output_layout *joined;
+    if (!joined)
+        joined = wlr_scene_attach_output_layout(scene, layout);
+    struct wlr_output_layout_output *place = wlr_output_layout_add_auto(layout, o);
+    struct wlr_scene_output *v = wlr_scene_output_create(scene, o);
+    if (place && v)
+        wlr_scene_output_layout_add_output(joined, place, v);
+    return v;
+}
+
+/* Start a program: its words, one to a line. It belongs to nobody afterwards, and
+   goes on by itself. Gives false if it couldn't be started. */
+static bool run_words(const char *words)
+{
+    char *copy = strdup(words), *word[64], *rest;
+    int n = 0, end[2], failed = 0;
+
+    for (char *w = copy ? strtok_r(copy, "\n", &rest) : NULL; w && n < 63; w = strtok_r(NULL, "\n", &rest))
+        word[n++] = w;
+    word[n] = NULL;
+    if (!n || pipe2(end, O_CLOEXEC)) {
+        free(copy);
+        return false;
+    }
+    pid_t child = fork();
+    if (child == 0) {
+        if (fork() == 0) {
+            sigset_t none;
+            sigemptyset(&none);
+            sigprocmask(SIG_SETMASK, &none, NULL);
+            setsid();
+            unsetenv("DISPLAY");                /* not the desktop around us  */
+            execvp(word[0], word);
+            failed = errno;
+            if (write(end[1], &failed, sizeof failed) < 0)
+                _exit(126);
+        }
+        _exit(127);
+    }
+    close(end[1]);
+    if (child < 0 || read(end[0], &failed, sizeof failed) > 0)
+        failed = 1;
+    close(end[0]);
+    if (child > 0)
+        waitpid(child, NULL, 0);
+    free(copy);
+    return !failed;
+}
+
+static void finish(struct wl_display *d, struct wlr_backend *b)
+{
+    wl_display_destroy_clients(d);
+    wlr_backend_destroy(b);
+    wl_display_destroy(d);
 }
 
 #endif

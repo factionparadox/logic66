@@ -1,0 +1,207 @@
+-- Mondas WC: a compositor with a fixed board.
+--
+-- For now it opens as a window on another desktop.
+'USE' "../lib/text.l66";
+'USE' "../lib/report.l66";
+'USE' "board.l66";
+'USE' "wlroots.l66";
+
+-- ---- What can be changed ----
+
+'LET' BACKGROUND := 0x0A1A6B;
+'LET' LINES      := 0x1C318C;           -- between the columns
+'LET' QUIET_EDGE := 0x4A64B8;
+'LET' ACTIVE_EDGE := 0xC4D4FF;
+-- Super belongs to the desktop around it while this runs in a window.
+'LET' MODIFIER := "Alt";
+'LET' TERMINAL := ["foot", "--log-level=error", "--override=colors.background=0a1a6b", "--override=colors.foreground=c4d4ff"];
+
+-- ---- What is known ----
+
+'FACT' BOARD_NOW := EMPTY_BOARD();
+'FACT' WINDOWS := 'LIST' 'OF' WINDOW;   -- all of them, on the board or not
+'FACT' DIVIDERS := 'LIST' 'OF' BLOCK;   -- the lines between columns
+'FACT' WIDE, HIGH : 'NUMBER';           -- the screen
+'FACT' OPEN := 'TRUE';
+
+'RULE' ACTIVE_NOW := BOARD_NOW.ACTIVE;
+'RULE' READ_OUT :=
+  "Board.     " + TEXT_OF(HELD_COLUMNS(BOARD_NOW)) + " of " + TEXT_OF(COLUMNS) + " columns. Active. "
+  + ('IF' ACTIVE_NOW = 0 'THEN' "None" 'ELSE' TEXT_OF(ACTIVE_NOW)) + ". Suspended. " + TEXT_OF(COUNT_SUSPENDED(BOARD_NOW));
+
+-- ---- What follows from it ----
+
+'WHEN' 'CHANGED' BOARD_NOW 'DO' LAY_OUT();
+'WHEN' 'CHANGED' WIDE 'DO' LAY_OUT();
+'WHEN' 'CHANGED' HIGH 'DO' LAY_OUT();
+'WHEN' 'CHANGED' ACTIVE_NOW 'DO' HAND_OVER_KEYS();
+'WHEN' 'CHANGED' READ_OUT 'DO' PRINT("    " + READ_OUT);
+
+'FUNCTION' HELD_COLUMNS(B : BOARD) : 'NUMBER';
+'BEGIN'
+  'LET' N := 0;
+  'FOR' 'EACH' P 'IN' B.PLACES 'DO' N := N + P.WIDE;
+  'ANSWER' N;
+'END'
+
+'FUNCTION' COUNT_SUSPENDED(B : BOARD) : 'NUMBER';
+'BEGIN'
+  'LET' N := 0;
+  'FOR' 'EACH' P 'IN' B.PLACES 'DO' 'IF' P.FIRST = 0 'THEN' N := N + 1;
+  'ANSWER' N;
+'END'
+
+'FUNCTION' WINDOW_WITH(ID : 'NUMBER') : WINDOW;
+'BEGIN'
+  'FOR' 'EACH' W 'IN' WINDOWS 'DO' 'IF' WINDOW_ID(W) = ID 'THEN' 'ANSWER' W;
+  'REFUSE' "Window " + TEXT_OF(ID) + ". Unknown";
+'END'
+
+-- Where a column begins, across the screen. The last one ends where the seventh
+-- would begin.
+'FUNCTION' COLUMN_AT(C : 'NUMBER') : 'NUMBER';
+'BEGIN' 'ANSWER' WIDE * (C - 1) / COLUMNS; 'END'
+
+'PROCEDURE' LAY_OUT;
+'BEGIN'
+  'FOR' I := 1 'TO' COUNT(DIVIDERS) 'DO' PUT_BLOCK(DIVIDERS[I], COLUMN_AT(I + 1) - 1, 0, 2, HIGH);
+  'FOR' 'EACH' P 'IN' BOARD_NOW.PLACES 'DO' 'BEGIN'
+    'LET' W := WINDOW_WITH(P.ID);
+    COLOUR_WINDOW(W, 'IF' P.ID = BOARD_NOW.ACTIVE 'THEN' ACTIVE_EDGE 'ELSE' QUIET_EDGE);
+    'IF' P.FIRST = 0 'THEN' HIDE_WINDOW(W)
+    'ELSE' PUT_WINDOW(W, COLUMN_AT(P.FIRST), 0, COLUMN_AT(P.FIRST + P.WIDE) - COLUMN_AT(P.FIRST), HIGH);
+  'END'
+  LOOK_AGAIN();
+'END'
+
+'PROCEDURE' HAND_OVER_KEYS;
+'BEGIN'
+  'IF' BOARD_NOW.ACTIVE = 0 'THEN' KEYS_TO_NONE() 'ELSE' KEYS_TO(WINDOW_WITH(BOARD_NOW.ACTIVE));
+'END'
+
+-- ---- Keys ----
+
+'PROCEDURE' START_PROGRAM(WORDS : 'LIST' 'OF' 'TEXT');
+'BEGIN'
+  'IF' 'NOT' RUN_WORDS(JOINED(WORDS, "\n")) 'THEN' READING(WORDS[1], "Would not start. Is it installed?");
+'END'
+
+-- Do what a key is for. Gives false if it isn't for anything.
+'FUNCTION' COMMANDED(K : 'TEXT', SHIFT : 'TRUTH') : 'TRUTH';
+'BEGIN'
+  'CASE' K
+    'OF' "Return" 'THEN' START_PROGRAM(TERMINAL);
+    'OF' "Left"   'THEN' BOARD_NOW := 'IF' SHIFT 'THEN' CARRIED(BOARD_NOW, -1) 'ELSE' BESIDE(BOARD_NOW, -1);
+    'OF' "Right"  'THEN' BOARD_NOW := 'IF' SHIFT 'THEN' CARRIED(BOARD_NOW, 1) 'ELSE' BESIDE(BOARD_NOW, 1);
+    'OF' "equal"  'THEN' BOARD_NOW := WIDER(BOARD_NOW);
+    'OF' "minus"  'THEN' BOARD_NOW := NARROWER(BOARD_NOW);
+    'OF' "Down"   'THEN' BOARD_NOW := SUSPENDED(BOARD_NOW);
+    'OF' "Up"     'THEN' BOARD_NOW := RESUMED(BOARD_NOW);
+    'OF' "1", "2", "3", "4", "5", "6" 'THEN' BOARD_NOW := CHOSEN(BOARD_NOW, HOLDER(BOARD_NOW, NUMBER_OF(K)));
+    'OF' "q"      'THEN' 'IF' SHIFT 'THEN' OPEN := 'FALSE'
+      'ELSE' 'IF' BOARD_NOW.ACTIVE <> 0 'THEN' CLOSE_WINDOW(WINDOW_WITH(BOARD_NOW.ACTIVE));
+    'OTHERWISE' 'ANSWER' 'FALSE';
+  'END'
+  'ANSWER' 'TRUE';
+'END'
+
+'PROCEDURE' DEAL_WITH_KEY;
+'BEGIN'
+  'LET' OURS := 'FALSE';
+  'IF' IS_DOWN() 'AND' IS_HELD(MODIFIER) 'THEN' OURS := COMMANDED(KEY_NAME(), IS_HELD("Shift"));
+  'IF' 'NOT' OURS 'THEN' PASS_KEY();
+'END'
+
+-- The layout the rest of the computer uses, such as "gb".
+'FUNCTION' KEYBOARD_LAYOUT : 'TEXT';
+'BEGIN'
+  'LET' SETTINGS := "";
+  'ATTEMPT' SETTINGS := READ_FILE("/etc/default/keyboard") 'REFUSED' WHY 'DO' 'ANSWER' "us";
+  'FOR' 'EACH' LINE 'IN' SPLIT(SETTINGS, "\n") 'DO'
+    'IF' STARTS(LINE, "XKBLAYOUT=\"") 'AND' ENDS(LINE, "\"") 'AND' LENGTH(LINE) > 12 'THEN'
+      'ANSWER' SLICE(LINE, 12, LENGTH(LINE) - 12);
+  'ANSWER' "us";
+'END'
+
+-- ---- Starting ----
+
+'PROGRAM' MONDAS_WC;
+'BEGIN'
+  -- Without this wlroots would take over the whole screen.
+  'LET' DESKTOP := "";
+  'ATTEMPT' DESKTOP := SETTING("DISPLAY") 'REFUSED' WHY 'DO' DESKTOP := "";
+  'IF' DESKTOP = "" 'THEN' 'REFUSE' "Display. None. Start this from a desktop that uses X11";
+  LOG_ERRORS();
+  'LET' WC := NEW_DISPLAY();
+  'LET' BACK := NEW_BACKEND(WC);
+  'IF' 'NOT' IN_A_WINDOW(BACK) 'THEN' 'REFUSE' "Display. Not a desktop that uses X11";
+  'LET' DRAWER := NEW_RENDERER(BACK);
+  'LET' STORE := NEW_ALLOCATOR(BACK, DRAWER);
+  'LET' PICTURE := NEW_SCENE();
+  'LET' GROUND := NEW_BLOCK(PICTURE, BACKGROUND);
+  'FOR' I := 2 'TO' COLUMNS 'DO' 'ADD' NEW_BLOCK(PICTURE, LINES) 'TO' DIVIDERS;
+  'LET' NAME := OFFER(WC, BACK, DRAWER, PICTURE);
+  LISTEN_FOR_SCREENS(BACK);
+  'IF' 'NOT' START_BACKEND(BACK) 'THEN' 'REFUSE' "Display. Would not start";
+
+  HEADING("MONDAS WC");
+  READING("Name", NAME);
+  READING("Terminal", MODIFIER + " and Return");
+  READING("End", MODIFIER + ", Shift and Q");
+
+  'LET' VIEWS := 'LIST' 'OF' VIEW;
+  'WHILE' OPEN 'DO'
+    'CASE' NEXT(WC)
+      'OF' HAPPENING.NEW_SCREEN 'THEN' 'BEGIN'
+        'LET' S := THE_SCREEN();
+        'IF' 'NOT' BEGIN_SCREEN(S, STORE, DRAWER) 'THEN' 'REFUSE' SCREEN_NAME(S) + ". Would not start";
+        SET_TITLE(S, "MONDAS WC");
+        LISTEN_TO_SCREEN(S);
+        VIEWS := [NEW_VIEW(S)];
+        PUT_BLOCK(GROUND, 0, 0, SCREEN_WIDTH(S), SCREEN_HEIGHT(S));
+        WIDE := SCREEN_WIDTH(S);
+        HIGH := SCREEN_HEIGHT(S);
+      'END'
+      'OF' HAPPENING.RESIZED 'THEN' 'BEGIN'
+        PUT_BLOCK(GROUND, 0, 0, SCREEN_WIDTH(THE_SCREEN()), SCREEN_HEIGHT(THE_SCREEN()));
+        WIDE := SCREEN_WIDTH(THE_SCREEN());
+        HIGH := SCREEN_HEIGHT(THE_SCREEN());
+      'END'
+      'OF' HAPPENING.DRAW 'THEN' 'FOR' 'EACH' V 'IN' VIEWS 'DO'
+        'IF' 'NOT' SHOW(V) 'THEN' READING("Screen", "Could not be drawn");
+      -- The window it all runs in was closed.
+      'OF' HAPPENING.GONE 'THEN' OPEN := 'FALSE';
+
+      'OF' HAPPENING.NEW_KEYBOARD 'THEN'
+        'IF' 'NOT' BEGIN_KEYBOARD(THE_KEYBOARD(), KEYBOARD_LAYOUT()) 'THEN' 'REFUSE' "Keyboard. Its layout is not known";
+      'OF' HAPPENING.KEY 'THEN' DEAL_WITH_KEY();
+      'OF' HAPPENING.MODIFIERS 'THEN' PASS_MODIFIERS();
+
+      'OF' HAPPENING.NEW_WINDOW 'THEN' 'ADD' THE_WINDOW() 'TO' WINDOWS;
+      'OF' HAPPENING.ASKING 'THEN' BOARD_NOW := PLACED(BOARD_NOW, WINDOW_ID(THE_WINDOW()));
+      'OF' HAPPENING.OPENED 'THEN' HAND_OVER_KEYS();
+      'OF' HAPPENING.CLOSED 'THEN' BOARD_NOW := WITHOUT(BOARD_NOW, WINDOW_ID(THE_WINDOW()));
+      'OF' HAPPENING.WINDOW_GONE 'THEN' 'BEGIN'
+        'LET' W := THE_WINDOW();
+        BOARD_NOW := WITHOUT(BOARD_NOW, WINDOW_ID(W));
+        WINDOWS := OTHERS(WINDOWS, W);
+        END_WINDOW(W);
+      'END'
+      'OF' HAPPENING.PRESSED 'THEN'
+        'IF' WHERE_IS(BOARD_NOW, WINDOW_ID(THE_WINDOW())) > 0 'THEN'
+          BOARD_NOW := CHOSEN(BOARD_NOW, WINDOW_ID(THE_WINDOW()));
+      'OF' HAPPENING.NOTHING 'THEN' 'BEGIN' 'END'
+    'END'
+  ANALYSIS("Closed.");
+  FINISH(WC, BACK);
+'END'
+
+-- A list of windows without one of them.
+'FUNCTION' OTHERS(ALL_OF : 'LIST' 'OF' WINDOW, W : WINDOW) : 'LIST' 'OF' WINDOW;
+'BEGIN'
+  'FOR' I := 1 'TO' COUNT(ALL_OF) 'DO' 'IF' ALL_OF[I] = W 'THEN' 'BEGIN'
+    'TAKE' I 'FROM' ALL_OF;
+    'ANSWER' ALL_OF;
+  'END'
+  'ANSWER' ALL_OF;
+'END'

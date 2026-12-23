@@ -7,9 +7,16 @@
   NEW_SCREEN,     -- THE_SCREEN
   DRAW,           -- THE_SCREEN, which is ready for another picture
   RESIZED,        -- THE_SCREEN
+  GONE,           -- a screen or keyboard, no longer there: compare it with IS_ABOUT
   NEW_KEYBOARD,   -- THE_KEYBOARD
-  KEY_DOWN,       -- THE_KEYBOARD and THE_KEY
-  GONE;           -- something that was here is not: compare it with IS_ABOUT
+  KEY,            -- KEY_NAME, IS_DOWN and IS_HELD
+  MODIFIERS,      -- for PASS_MODIFIERS
+  NEW_WINDOW,     -- THE_WINDOW, which isn't to be seen yet
+  ASKING,         -- THE_WINDOW wants to know its size, and waits
+  OPENED,         -- THE_WINDOW has something to show
+  CLOSED,         -- THE_WINDOW has nothing to show, but may again
+  WINDOW_GONE,    -- THE_WINDOW is finished with. END_WINDOW clears it away
+  PRESSED;        -- THE_WINDOW was clicked in
 
 'EXTERNAL' "wlroots-0.18", "wayland-server", "xkbcommon";
   'HEADER' "wlroots.h";
@@ -23,6 +30,7 @@
   'HANDLE' SCENE 'AS' "struct wlr_scene";
   'HANDLE' VIEW 'AS' "struct wlr_scene_output";
   'HANDLE' BLOCK 'AS' "struct wlr_scene_rect";
+  'HANDLE' WINDOW 'AS' "struct window";
 
   -- Starting and stopping.
   'FUNCTION' NEW_DISPLAY : DISPLAY 'AS' "wl_display_create";
@@ -31,35 +39,57 @@
   'FUNCTION' NEW_ALLOCATOR(B : BACKEND, R : RENDERER) : ALLOCATOR 'AS' "wlr_allocator_autocreate";
   'FUNCTION' IN_A_WINDOW(B : BACKEND) : 'TRUTH';
   'FUNCTION' START_BACKEND(B : BACKEND) : 'TRUTH' 'AS' "wlr_backend_start";
-  'PROCEDURE' END_BACKEND(B : BACKEND) 'AS' "wlr_backend_destroy";
-  'PROCEDURE' END_DISPLAY(D : DISPLAY) 'AS' "wl_display_destroy";
   'PROCEDURE' LOG_ERRORS 'AS' "wlr_log_init(WLR_ERROR, NULL)";
+  -- Offer programs what they need. Gives the name they find the compositor by.
+  'FUNCTION' OFFER(D : DISPLAY, B : BACKEND, R : RENDERER, S : SCENE) : 'TEXT';
+  -- Close every program's windows, and then everything else.
+  'PROCEDURE' FINISH(D : DISPLAY, B : BACKEND);
+  -- Start a program, given as words on lines of their own. False if it can't be.
+  'FUNCTION' RUN_WORDS(WORDS : 'TEXT') : 'TRUTH';
 
   -- What happens.
-  'PROCEDURE' LISTEN_FOR_SCREENS(B : BACKEND) 'AS' "listen_for_screens";
-  'PROCEDURE' LISTEN_FOR_KEYBOARDS(B : BACKEND) 'AS' "listen_for_keyboards";
-  'PROCEDURE' LISTEN_TO_SCREEN(S : SCREEN) 'AS' "listen_to_screen";
-  'PROCEDURE' LISTEN_TO_KEYBOARD(K : KEYBOARD) 'AS' "listen_to_keyboard";
+  'PROCEDURE' LISTEN_FOR_SCREENS(B : BACKEND);
+  'PROCEDURE' LISTEN_TO_SCREEN(S : SCREEN);
   'FUNCTION' NEXT(D : DISPLAY) : HAPPENING 'AS' "wc_next";
   'FUNCTION' THE_SCREEN : SCREEN 'AS' "current.about";
   'FUNCTION' THE_KEYBOARD : KEYBOARD 'AS' "current.about";
-  'FUNCTION' THE_KEY : 'TEXT' 'AS' "current.text";
+  'FUNCTION' THE_WINDOW : WINDOW 'AS' "current.about";
   'FUNCTION' IS_ABOUT(S : SCREEN) : 'TRUTH' 'AS' "current.about == S";
 
-  -- Screens and keyboards.
+  -- Screens.
   'FUNCTION' BEGIN_SCREEN(S : SCREEN, A : ALLOCATOR, R : RENDERER) : 'TRUTH' 'AS' "screen_begin";
-  'FUNCTION' BEGIN_KEYBOARD(K : KEYBOARD) : 'TRUTH' 'AS' "keyboard_begin";
+  'FUNCTION' NEW_VIEW(S : SCREEN) : VIEW 'AS' "view_new";
   'PROCEDURE' SET_TITLE(S : SCREEN, TITLE : 'TEXT') 'AS' "wlr_x11_output_set_title";
   'FUNCTION' SCREEN_NAME(S : SCREEN) : 'TEXT' 'AS' "S->name";
   'FUNCTION' SCREEN_WIDTH(S : SCREEN) : 'NUMBER' 'AS' "S->width";
   'FUNCTION' SCREEN_HEIGHT(S : SCREEN) : 'NUMBER' 'AS' "S->height";
 
+  -- Keys. A key is named as it is without Shift. PASS_KEY gives it to the program
+  -- that has the keys.
+  'FUNCTION' BEGIN_KEYBOARD(K : KEYBOARD, LAYOUT : 'TEXT') : 'TRUTH' 'AS' "keyboard_ready";
+  'FUNCTION' KEY_NAME : 'TEXT' 'AS' "current.text";
+  'FUNCTION' IS_DOWN : 'TRUTH' 'AS' "current.key.state == WL_KEYBOARD_KEY_STATE_PRESSED";
+  'FUNCTION' IS_HELD(MODIFIER : 'TEXT') : 'TRUTH' 'AS' "modifier_held";
+  'PROCEDURE' PASS_KEY;
+  'PROCEDURE' PASS_MODIFIERS;
+  'PROCEDURE' KEYS_TO(W : WINDOW);
+  'PROCEDURE' KEYS_TO_NONE 'AS' "keys_to(NULL)";
+
   -- What is drawn. wlroots works out which parts have changed, and draws only those.
   'FUNCTION' NEW_SCENE : SCENE 'AS' "wlr_scene_create";
-  'FUNCTION' NEW_VIEW(S : SCENE, O : SCREEN) : VIEW 'AS' "wlr_scene_output_create";
-  'FUNCTION' SHOW(V : VIEW) : 'TRUTH' 'AS' "wlr_scene_output_commit(V, NULL)";
-  'FUNCTION' NEW_BLOCK(S : SCENE, WIDE : 'NUMBER' 'AS' "int", HIGH : 'NUMBER' 'AS' "int", COLOUR : 'NUMBER') : BLOCK
-    'AS' "block_new";
-  'PROCEDURE' SIZE_BLOCK(B : BLOCK, WIDE : 'NUMBER' 'AS' "int", HIGH : 'NUMBER' 'AS' "int")
-    'AS' "wlr_scene_rect_set_size";
+  'FUNCTION' SHOW(V : VIEW) : 'TRUTH';
+  'FUNCTION' NEW_BLOCK(S : SCENE, COLOUR : 'NUMBER') : BLOCK 'AS' "block_new";
+  'PROCEDURE' PUT_BLOCK(B : BLOCK, X : 'NUMBER' 'AS' "int", Y : 'NUMBER' 'AS' "int",
+    WIDE : 'NUMBER' 'AS' "int", HIGH : 'NUMBER' 'AS' "int") 'AS' "block_put";
+
+  -- Windows. Each has a number of its own, never used again.
+  'FUNCTION' WINDOW_ID(W : WINDOW) : 'NUMBER' 'AS' "W->id";
+  'PROCEDURE' PUT_WINDOW(W : WINDOW, X : 'NUMBER' 'AS' "int", Y : 'NUMBER' 'AS' "int",
+    WIDE : 'NUMBER' 'AS' "int", HIGH : 'NUMBER' 'AS' "int") 'AS' "window_put";
+  'PROCEDURE' HIDE_WINDOW(W : WINDOW) 'AS' "window_hide";
+  'PROCEDURE' COLOUR_WINDOW(W : WINDOW, COLOUR : 'NUMBER') 'AS' "window_colour";
+  'PROCEDURE' CLOSE_WINDOW(W : WINDOW) 'AS' "W->top ? wlr_xdg_toplevel_send_close(W->top) : (void)0";
+  'PROCEDURE' END_WINDOW(W : WINDOW) 'AS' "window_end";
+  -- After windows have moved: what is under the pointer may be different.
+  'PROCEDURE' LOOK_AGAIN 'AS' "pointer_look(milliseconds())";
 'END'

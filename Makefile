@@ -20,16 +20,20 @@ init/init: l66 init/init.l66 $(wildcard lib/*.l66)
 	./l66 build init/init.l66
 
 # Not part of `all`, since not everyone has wlroots.
-wc: wc/blank
+wc: wc/mondas-wc
 
-wc/blank: l66 $(wildcard wc/*.l66) wc/wlroots.h $(wildcard lib/*.l66)
-	./l66 build wc/blank.l66
+# wlroots' own headers ask for this one, which is made from the protocol itself.
+wc/xdg-shell-protocol.h:
+	wayland-scanner server-header "$$(pkg-config --variable=pkgdatadir wayland-protocols)/stable/xdg-shell/xdg-shell.xml" $@
+
+wc/mondas-wc: l66 $(wildcard wc/*.l66) wc/wlroots.h wc/xdg-shell-protocol.h $(wildcard lib/*.l66)
+	./l66 build wc/mondas-wc.l66
 
 test: all
 	tests/run.sh
 	cybrpk/tests/run.sh
 
 clean:
-	rm -f l66 cybrpk/cybrpk init/init wc/blank
+	rm -f l66 cybrpk/cybrpk init/init wc/mondas-wc wc/xdg-shell-protocol.h
 
 .PHONY: all wc test clean

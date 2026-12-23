@@ -1,0 +1,71 @@
+-- The rules of the compositor's board.
+'USE' "../../wc/board.l66";
+
+-- The board as text: which window has each column, * for the active one, and then
+-- those that are suspended.
+'PROCEDURE' DRAW(WHAT : 'TEXT', B : BOARD);
+'BEGIN'
+  'LET' LINE := "";
+  'FOR' C := 1 'TO' COLUMNS 'DO'
+    LINE := LINE + ('IF' HOLDER(B, C) = 0 'THEN' " ." 'ELSE'
+      ('IF' HOLDER(B, C) = B.ACTIVE 'THEN' "*" 'ELSE' " ") + TEXT_OF(HOLDER(B, C)));
+  'FOR' 'EACH' P 'IN' B.PLACES 'DO' 'IF' P.FIRST = 0 'THEN' LINE := LINE + " (" + TEXT_OF(P.ID) + ")";
+  PRINT(LINE + "   " + WHAT);
+'END'
+
+-- What must always be so, whatever has been done.
+'PROCEDURE' INSPECT(B : BOARD);
+'BEGIN'
+  'LET' HELD := 0;
+  'FOR' 'EACH' P 'IN' B.PLACES 'DO' 'BEGIN'
+    'IF' (P.FIRST = 0) <> (P.WIDE = 0) 'THEN' 'REFUSE' "Half suspended";
+    'IF' P.FIRST > 0 'AND' P.FIRST + P.WIDE - 1 > COLUMNS 'THEN' 'REFUSE' "Over the edge";
+    'FOR' C := P.FIRST 'TO' P.FIRST + P.WIDE - 1 'DO' 'IF' HOLDER(B, C) <> P.ID 'THEN' 'REFUSE' "Two in one column";
+    HELD := HELD + P.WIDE;
+  'END'
+  'IF' HELD > COLUMNS 'THEN' 'REFUSE' "Too much held";
+  'IF' (B.ACTIVE = 0) <> (HELD = 0) 'THEN' 'REFUSE' "No active window";
+  'IF' B.ACTIVE <> 0 'THEN' 'IF' IS_SUSPENDED(B, B.ACTIVE) 'THEN' 'REFUSE' "Active but suspended";
+'END'
+
+'PROGRAM' WC_BOARD;
+'BEGIN'
+  'LET' B := EMPTY_BOARD();      DRAW("empty", B);
+  B := PLACED(B, 1);             DRAW("one opens", B);
+  B := WIDER(B);                 DRAW("wider", B);
+  B := PLACED(B, 2);             DRAW("two opens", B);
+  B := PLACED(B, 3);             DRAW("three opens, and halves it", B);
+  B := PLACED(B, 4);             DRAW("four has nowhere to go", B);
+  B := BESIDE(BESIDE(B, -1), -1); DRAW("twice left", B);
+  B := BESIDE(B, -1);            DRAW("no further", B);
+  B := RESUMED(B);               DRAW("four comes back", B);
+  B := CARRIED(B, 1);            DRAW("carried right", B);
+  B := CARRIED(B, -1);           DRAW("and back", B);
+  B := SUSPENDED(B);             DRAW("suspended", B);
+  B := WITHOUT(B, 1);            DRAW("one closes", B);
+  B := CARRIED(CHOSEN(B, 2), -1); DRAW("two carried left", B);
+  B := NARROWER(B);              DRAW("no narrower", B);
+  B := WITHOUT(WITHOUT(WITHOUT(B, 2), 3), 4); DRAW("all gone", B);
+
+  -- Many things in no sensible order.
+  'LET' SEED := 66;
+  'LET' LAST := 10;
+  'FOR' I := 1 'TO' 20000 'DO' 'BEGIN'
+    SEED := (SEED * 1103515245 + 12345) 'MOD' 2147483648;
+    'LET' N := SEED / 65536;
+    'CASE' N 'MOD' 11
+      'OF' 0, 1 'THEN' 'IF' COUNT(B.PLACES) < 9 'THEN' 'BEGIN' LAST := LAST + 1; B := PLACED(B, LAST); 'END'
+      'OF' 2 'THEN' 'IF' COUNT(B.PLACES) > 0 'THEN' B := WITHOUT(B, B.PLACES[N / 11 'MOD' COUNT(B.PLACES) + 1].ID);
+      'OF' 3 'THEN' B := SUSPENDED(B);
+      'OF' 4 'THEN' B := RESUMED(B);
+      'OF' 5 'THEN' B := BESIDE(B, 1);
+      'OF' 6 'THEN' B := BESIDE(B, -1);
+      'OF' 7 'THEN' B := CARRIED(B, 1);
+      'OF' 8 'THEN' B := CARRIED(B, -1);
+      'OF' 9 'THEN' B := WIDER(B);
+      'OF' 10 'THEN' B := NARROWER(B);
+    'END'
+    INSPECT(B);
+  'END'
+  PRINT("Always sound");
+'END'
