@@ -1,0 +1,2 @@
+-- 2|W has no position called D. It has A, B, C
+'SWITCH' W := A, B, C; 'PROGRAM' P; 'BEGIN' 'LET' X := W.D; 'END'

@@ -1,0 +1,3 @@
+-- 3|dealt with already, on line 2
+'SWITCH' W := A, B, C; 'PROGRAM' P; 'BEGIN' 'CASE' W.A 'OF' W.A, W.B 'THEN' PRINT("");
+'OF' W.C, W.A 'THEN' PRINT(""); 'END' 'END'

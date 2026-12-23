@@ -85,7 +85,7 @@
   'WHILE' MARK > 0 'DO' 'BEGIN'
     'LET' LETTER := SLICE(MARKED, MARK + 1, 1);
     WHOLE := WHOLE + SLICE(MARKED, AT, MARK - AT)
-      + ('IF' LETTER = "n" 'THEN' "\n" 'ELSE' 'IF' LETTER = "t" 'THEN' CHARACTER(9) 'ELSE' LETTER);
+      + 'CASE' LETTER 'OF' "n" 'THEN' "\n" 'OF' "t" 'THEN' "\t" 'OTHERWISE' LETTER 'END';
     AT := MARK + 2;
     MARK := FIND(MARKED, "\\", AT);
   'END'
@@ -173,7 +173,7 @@
   'LET' FACTS := 'LIST' 'OF' GIVEN;
   'FOR' 'EACH' LINE 'IN' SPLIT(SAID, "\n") 'DO'
     'IF' LINE <> "" 'THEN' 'BEGIN'
-      'LET' PARTS := SPLIT(LINE, CHARACTER(9));
+      'LET' PARTS := SPLIT(LINE, "\t");
       'IF' COUNT(PARTS) = 4 'AND' PARTS[1] = "contains" 'THEN' 'BEGIN'
         WISHES := WITH_WISH(WISHES, WISH(NAME := PARTS[4], WHERE := PARTS[2] + ", line " + PARTS[3], SHOWN := 'TRUE'));
       'END'
@@ -182,7 +182,7 @@
         'IF' 'NOT' IS_UNIT_NAME(PARTS[4]) 'THEN' 'REFUSE' WHERE + ". Not a service's name: " + PARTS[4];
         'IF' PARTS[6] = "" 'THEN' 'REFUSE' WHERE + ". " + PARTS[4] + " has nothing to run";
         'LET' WHOLE := PARTS[5];
-        'FOR' I := 6 'TO' COUNT(PARTS) 'DO' WHOLE := WHOLE + CHARACTER(9) + PARTS[I];
+        'FOR' I := 6 'TO' COUNT(PARTS) 'DO' WHOLE := WHOLE + "\t" + PARTS[I];
         'IF' PARTS[5] <> "" 'THEN'
           WISHES := WITH_WISH(WISHES, WISH(NAME := PARTS[5], WHERE := WHERE, SHOWN := 'FALSE'));
         WISHES := WITH_PLACES(WISHES, WHOLE, WHERE);
@@ -196,10 +196,14 @@
         WISHES := WITH_PLACES(WISHES, F.WHOLE, F.WHERE);
         'IF' 'NOT' ALREADY_GIVEN(FILES, F) 'THEN' 'ADD' F 'TO' FILES;
       'END'
-      -- "fact", "rule" or "while", its name, and what there is to say of it.
-      'ELSE' 'IF' HOLDS(["fact", "rule", "while"], PARTS[1]) 'AND' COUNT(PARTS) >= 5 'THEN' 'BEGIN'
+      -- "fact", "rule", "while" or "when", its name, and what there is to say of
+      -- it. A "when" has only a number for a name, and words to run.
+      'ELSE' 'IF' PARTS[1] 'IN' ["fact", "rule", "while", "when"] 'AND' COUNT(PARTS) >= 5 'THEN' 'BEGIN'
         'LET' WHOLE := TRIM(PARTS[5]);
-        'IF' COUNT(PARTS) = 6 'AND' PARTS[COUNT(PARTS)] <> "" 'THEN' WHOLE := WHOLE + CHARACTER(9) + TRIM(PARTS[6]);
+        'FOR' I := 6 'TO' COUNT(PARTS) 'DO'
+          'IF' PARTS[1] = "when" 'OR' PARTS[I] <> "" 'THEN'
+            WHOLE := WHOLE + "\t" + ('IF' PARTS[1] = "when" 'THEN' PARTS[I] 'ELSE' TRIM(PARTS[I]));
+        WISHES := WITH_PLACES(WISHES, WHOLE, PARTS[2] + ", line " + PARTS[3]);
         'LET' F := GIVEN(NAME := PARTS[1] + " " + PARTS[4], WHOLE := WHOLE, WHERE := PARTS[2] + ", line " + PARTS[3]);
         'IF' 'NOT' ALREADY_GIVEN(FACTS, F) 'THEN' 'ADD' F 'TO' FACTS;
       'END'
@@ -281,7 +285,7 @@
   'IF' 'NOT' EXISTS(FOLDER + "/services") 'THEN' 'ANSWER' SERVICES;
   'FOR' 'EACH' LINE 'IN' SPLIT(READ_FILE(FOLDER + "/services"), "\n") 'DO'
     'IF' LINE <> "" 'THEN' 'BEGIN'
-      'LET' NAME := SPLIT(LINE, CHARACTER(9))[1];
+      'LET' NAME := SPLIT(LINE, "\t")[1];
       'ADD' GIVEN(NAME := NAME, WHOLE := SLICE(LINE, LENGTH(NAME) + 2, LENGTH(LINE) - LENGTH(NAME) - 1), WHERE := "") 'TO' SERVICES;
     'END'
   'ANSWER' SERVICES;
@@ -292,11 +296,11 @@
 'FUNCTION' SETTLE_SERVICES(SERVICES : 'LIST' 'OF' GIVEN, CHOICES : 'LIST' 'OF' CHOICE) : 'LIST' 'OF' GIVEN;
 'BEGIN'
   'FOR' I := 1 'TO' COUNT(SERVICES) 'DO' 'BEGIN'
-    'LET' PARTS := SPLIT(SERVICES[I].WHOLE, CHARACTER(9));
+    'LET' PARTS := SPLIT(SERVICES[I].WHOLE, "\t");
     'LET' WHOLE := PARTS[2];
     'IF' 'NOT' STARTS(WHOLE, "/") 'THEN'
       WHOLE := ('IF' PARTS[1] = "" 'THEN' "/system/bin/" 'ELSE' "/nix/store/" + CHOSEN(CHOICES, PARTS[1]) + "/bin/") + WHOLE;
-    'FOR' K := 3 'TO' COUNT(PARTS) 'DO' WHOLE := WHOLE + CHARACTER(9) + PARTS[K];
+    'FOR' K := 3 'TO' COUNT(PARTS) 'DO' WHOLE := WHOLE + "\t" + PARTS[K];
     SERVICES[I].WHOLE := PLACED(WHOLE, CHOICES);
   'END'
   'ANSWER' SERVICES;
@@ -310,7 +314,7 @@
   'IF' 'NOT' EXISTS(FOLDER + "/facts") 'THEN' 'ANSWER' FACTS;
   'FOR' 'EACH' LINE 'IN' SPLIT(READ_FILE(FOLDER + "/facts"), "\n") 'DO'
     'IF' LINE <> "" 'THEN' 'BEGIN'
-      'LET' NAME := SPLIT(LINE, CHARACTER(9))[1];
+      'LET' NAME := SPLIT(LINE, "\t")[1];
       'ADD' GIVEN(NAME := NAME, WHOLE := SLICE(LINE, LENGTH(NAME) + 2, LENGTH(LINE) - LENGTH(NAME) - 1), WHERE := "") 'TO' FACTS;
     'END'
   'ANSWER' FACTS;
@@ -326,7 +330,16 @@
 'PROCEDURE' WRITE_LOGIC(FOLDER : 'TEXT', FACTS : 'LIST' 'OF' GIVEN);
 'BEGIN'
   'LET' WHOLE := "";
-  'FOR' 'EACH' F 'IN' FACTS 'DO' WHOLE := WHOLE + F.NAME + CHARACTER(9) + F.WHOLE + "\n";
+  'FOR' 'EACH' F 'IN' FACTS 'DO' 'BEGIN'
+    'IF' STARTS(F.NAME, "when ") 'THEN' 'BEGIN'
+      -- What it runs has to be there, unless a fact decides what that is.
+      'LET' FIRST := SPLIT(F.WHOLE, "\t")[2];
+      'IF' FIRST = "" 'THEN' 'REFUSE' F.WHERE + ". There is nothing to run";
+      'IF' FIND(FIRST, "/", 1) = 0 'AND' 'NOT' STARTS(FIRST, CHARACTER(2)) 'AND' 'NOT' EXISTS(FOLDER + "/bin/" + FIRST) 'THEN'
+        'REFUSE' F.WHERE + ". The system has no program called " + FIRST;
+    'END'
+    WHOLE := WHOLE + F.NAME + "\t" + F.WHOLE + "\n";
+  'END'
   WRITE_FILE(FOLDER + "/facts", WHOLE);
 'END'
 
@@ -335,13 +348,13 @@
 'BEGIN'
   'LET' WHOLE := "";
   'FOR' 'EACH' S 'IN' SERVICES 'DO' 'BEGIN'
-    'LET' PROGRAM_NAME := SPLIT(S.WHOLE, CHARACTER(9))[1];
+    'LET' PROGRAM_NAME := SPLIT(S.WHOLE, "\t")[1];
     'LET' HERE := PROGRAM_NAME;
     'IF' STARTS(HERE, "/system/") 'THEN' HERE := FOLDER + SLICE(HERE, 8, LENGTH(HERE) - 7)
     'ELSE' 'IF' STARTS(HERE, "/nix/") 'THEN' HERE := P.ROOT + HERE;
     'IF' HERE <> PROGRAM_NAME 'AND' 'NOT' EXISTS(HERE) 'THEN'
       'REFUSE' S.WHERE + ". " + S.NAME + " has no program: " + PROGRAM_NAME + " isn't there";
-    WHOLE := WHOLE + S.NAME + CHARACTER(9) + S.WHOLE + "\n";
+    WHOLE := WHOLE + S.NAME + "\t" + S.WHOLE + "\n";
   'END'
   WRITE_FILE(FOLDER + "/services", WHOLE);
 'END'
@@ -372,22 +385,9 @@
   'FOR' 'EACH' NAME 'IN' NAMES_IN(P.ROOT + "/systems") 'DO' 'BEGIN'
     'LET' N := 0;
     'ATTEMPT' N := SYSTEM_NUMBER(TEXT_OF(NAME)) 'REFUSED' WHY 'DO' N := 0;
-    'IF' N > 0 'THEN' 'BEGIN'
-      'ADD' N 'TO' FOUND;               -- slide it back to where it belongs
-      'LET' AT := COUNT(FOUND);
-      'LET' MOVING := AT > 1;
-      'WHILE' MOVING 'DO' 'BEGIN'
-        MOVING := FOUND[AT - 1] > N;
-        'IF' MOVING 'THEN' 'BEGIN'
-          FOUND[AT] := FOUND[AT - 1];
-          FOUND[AT - 1] := N;
-          AT := AT - 1;
-          MOVING := AT > 1;
-        'END'
-      'END'
-    'END'
+    'IF' N > 0 'THEN' 'ADD' N 'TO' FOUND;
   'END'
-  'ANSWER' FOUND;
+  'ANSWER' SORTED(FOUND);
 'END'
 
 -- The number of the system in use, or 0 if there is none yet.
@@ -516,7 +516,7 @@
 
 -- Make the machine match its description. With FRESH, the lock is set aside and
 -- everything is looked up again. With SURE, nothing is asked.
-'PROCEDURE' SWITCH(P : PLACES, FRESH : 'TRUTH', SURE : 'TRUTH');
+'PROCEDURE' CHANGE_SYSTEM(P : PLACES, FRESH : 'TRUTH', SURE : 'TRUTH');
 'BEGIN'
   HEADING('IF' FRESH 'THEN' "UPDATE" 'ELSE' "SYSTEM");
   READING("File", SYSTEM_FILE());
@@ -551,6 +551,7 @@
   'LET' CHANGES := SHOW_CHANGES(OLD, CHOICES);
   'LET' SERVICES := SETTLE_SERVICES(SAID.SERVICES, CHOICES);
   'LET' FACTS := WITHOUT_ALWAYS(SAID.FACTS);
+  'FOR' I := 1 'TO' COUNT(FACTS) 'DO' FACTS[I].WHOLE := PLACED(FACTS[I].WHOLE, CHOICES);
   'FOR' I := 1 'TO' COUNT(SAID.FILES) 'DO' SAID.FILES[I].WHOLE := PLACED(SAID.FILES[I].WHOLE, CHOICES);
   CHANGES := CHANGES + SHOW_FILE_CHANGES("file", READ_FILES(P.ROOT + "/current"), SAID.FILES)
            + SHOW_FILE_CHANGES("service", READ_SERVICES(P.ROOT + "/current"), SERVICES)

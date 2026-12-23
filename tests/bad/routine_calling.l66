@@ -1,0 +1,2 @@
+-- 2|Only a procedure or function can be called, but this is a number
+'PROGRAM' P; 'BEGIN' 'LET' L := [1]; L[1](); 'END'

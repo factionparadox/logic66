@@ -1,0 +1,2 @@
+-- 2|A is a rule
+'FACT' F : 'TRUTH'; 'RULE' A := F; 'PROGRAM' P; 'BEGIN' A := 'TRUE'; 'END'

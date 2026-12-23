@@ -1,0 +1,2 @@
+-- 2|'WHEN' ... 'DO' belongs outside
+'FACT' F : 'TRUTH'; 'PROGRAM' P; 'BEGIN' 'WHEN' F 'DO' PRINT(""); 'END'

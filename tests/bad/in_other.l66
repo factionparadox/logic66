@@ -1,0 +1,2 @@
+-- 2|'IN' looks in a list or a table
+'PROGRAM' P; 'BEGIN' PRINT(TEXT_OF("a" 'IN' "abc")); 'END'

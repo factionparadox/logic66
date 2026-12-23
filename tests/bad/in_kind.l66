@@ -1,0 +1,2 @@
+-- 2|What 'IN' looks for must be a number
+'PROGRAM' P; 'BEGIN' PRINT(TEXT_OF("a" 'IN' [1])); 'END'

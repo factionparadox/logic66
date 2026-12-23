@@ -1,0 +1,69 @@
+-- Switches, cases, and procedures handed over as values.
+'SWITCH' LAMP := RED, AMBER, GREEN;
+'RECORD' ACTION; NAME : 'TEXT'; DOES : 'PROCEDURE'('TEXT'); LAMP_IS : LAMP; 'END'
+'RECORD' ITEM; NAME : 'TEXT'; SIZE : 'NUMBER'; 'END'
+'LET' HANDLERS := [ACTION(NAME := "loud", DOES := LOUD, LAMP_IS := LAMP.GREEN), ACTION(NAME := "quiet", DOES := QUIET, LAMP_IS := LAMP.RED)];
+
+'PROCEDURE' LOUD(T : 'TEXT'); 'BEGIN' PRINT(T + "!"); 'END'
+'PROCEDURE' QUIET(T : 'TEXT'); 'BEGIN' PRINT("(" + T + ")"); 'END'
+'FUNCTION' NEXT(L : LAMP) : LAMP;
+'BEGIN'
+  'CASE' L
+    'OF' LAMP.RED   'THEN' 'ANSWER' LAMP.GREEN;
+    'OF' LAMP.GREEN 'THEN' 'ANSWER' LAMP.AMBER;
+    'OF' LAMP.AMBER 'THEN' 'ANSWER' LAMP.RED;
+  'END'
+'END'
+'FUNCTION' SAID(N : 'NUMBER') : 'TEXT';
+'BEGIN'
+  'ANSWER' 'CASE' N 'OF' 0 'THEN' "none" 'OF' 1, 2, 1 + 2 'THEN' "few" 'OTHERWISE' "many" 'END' + ".";
+'END'
+'FUNCTION' APPLIED(F : 'FUNCTION'('NUMBER', 'NUMBER') : 'NUMBER', L : 'LIST' 'OF' 'NUMBER') : 'NUMBER';
+'BEGIN'
+  'LET' TOTAL := L[1];
+  'FOR' I := 2 'TO' COUNT(L) 'DO' TOTAL := F(TOTAL, L[I]);
+  'ANSWER' TOTAL;
+'END'
+'FUNCTION' PLUS(A : 'NUMBER', B : 'NUMBER') : 'NUMBER'; 'BEGIN' 'ANSWER' A + B; 'END'
+'FUNCTION' TIMES(A : 'NUMBER', B : 'NUMBER') : 'NUMBER'; 'BEGIN' 'ANSWER' A * B; 'END'
+'FUNCTION' CHOSEN(ADDING : 'TRUTH') : 'FUNCTION'('NUMBER', 'NUMBER') : 'NUMBER';
+'BEGIN' 'ANSWER' 'IF' ADDING 'THEN' PLUS 'ELSE' TIMES; 'END'
+'FUNCTION' LARGER(A : ITEM, B : ITEM) : 'TRUTH'; 'BEGIN' 'ANSWER' A.SIZE > B.SIZE; 'END'
+'FUNCTION' FUSSY(A : 'NUMBER', B : 'NUMBER') : 'TRUTH';
+'BEGIN' 'IF' A = 3 'THEN' 'REFUSE' "not 3"; 'ANSWER' A < B; 'END'
+'FUNCTION' CAREFUL(A : 'TEXT', B : 'TEXT') : 'TRUTH';
+'BEGIN' 'ATTEMPT' 'REFUSE' A 'REFUSED' WHY 'DO' 'ANSWER' WHY > B; 'END'
+'PROCEDURE' TWICE(P : 'PROCEDURE'); 'BEGIN' P(); P(); 'END'
+'PROCEDURE' HI; 'BEGIN' PRINT("hi"); 'END'
+
+'PROGRAM' CASES;
+'BEGIN'
+  'LET' L := LAMP.RED;
+  'FOR' I := 1 'TO' 4 'DO' 'BEGIN' SAY(TEXT_OF(L) + " "); L := NEXT(L); 'END'
+  PRINT(TEXT_OF(L = LAMP.GREEN) + TEXT_OF([LAMP.RED, LAMP.GREEN] = [LAMP.RED, LAMP.GREEN]) + TEXT_OF(L 'IN' [LAMP.RED]));
+  'FOR' 'EACH' N 'IN' [0, 1, 3, 4] 'DO' SAY(SAID(N));
+  PRINT("");
+  'FOR' 'EACH' W 'IN' ["start", "stop", "", "go"] 'DO'
+    'CASE' W + ""
+      'OF' "start", "go" 'THEN' SAY("begin ");
+      'OF' "" 'THEN' 'BEGIN' 'LET' X := W + "empty "; SAY(X); 'END'
+      'OF' "stop" 'THEN' 'IF' 'TRUE' 'THEN' SAY("end ") 'ELSE' SAY("?");
+    'END'
+  PRINT("");
+  'CASE' [1, 2] 'OF' [2, 1] 'THEN' PRINT("no"); 'OF' [1] + [2] 'THEN' PRINT("lists too"); 'OTHERWISE' PRINT("no"); 'END'
+  'CASE' 1 > 2 'OF' 'TRUE' 'THEN' PRINT("no"); 'OF' 'FALSE' 'THEN' PRINT("truths"); 'END'
+  'FOR' 'EACH' H 'IN' HANDLERS 'DO' 'BEGIN' H.DOES(H.NAME); PRINT(TEXT_OF(H.LAMP_IS)); 'END'
+  HANDLERS[2].DOES("by place");
+  'LET' TABLE_OF := ["plus" : PLUS, "times" : TIMES];
+  PRINT(TEXT_OF(TABLE_OF["times"](6, 7)) + " " + TEXT_OF(APPLIED(PLUS, [1, 2, 3, 4])) + " " + TEXT_OF(APPLIED(TABLE_OF["times"], [1, 2, 3, 4])));
+  PRINT(TEXT_OF(CHOSEN('FALSE')(5, 6)) + TEXT_OF(CHOSEN('TRUE') = PLUS));
+  TWICE(HI);
+
+  PRINT(TEXT_OF(SORTED([3, -1, 2, 3, -9]) = [-9, -1, 2, 3, 3]) + TEXT_OF(SORTED(["b", "", "ab", "a"]) = ["", "a", "ab", "b"]));
+  'LET' ITEMS := [ITEM(NAME := "a", SIZE := 1), ITEM(NAME := "b", SIZE := 3), ITEM(NAME := "c", SIZE := 1), ITEM(NAME := "d", SIZE := 3)];
+  'FOR' 'EACH' I 'IN' SORTED(ITEMS, LARGER) 'DO' SAY(I.NAME);
+  PRINT(" " + ITEMS[1].NAME);
+  'ATTEMPT' PRINT(TEXT_OF(COUNT(SORTED([5, 4, 3, 2], FUSSY)))) 'REFUSED' WHY 'DO' PRINT(WHY);
+  'FOR' 'EACH' T 'IN' SORTED(["x", "z", "y" + ""], CAREFUL) 'DO' SAY(T);
+  PRINT(TEXT_OF(COUNT(SORTED('LIST' 'OF' 'TEXT'))));
+'END'

@@ -1,0 +1,2 @@
+-- 2|A name in a table must be text
+'PROGRAM' P; 'BEGIN' 'LET' T := ["a" : 1]; T[1] := 2; 'END'

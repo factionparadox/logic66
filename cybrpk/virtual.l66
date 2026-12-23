@@ -86,9 +86,9 @@
           'LET' NEEDS := SPLIT(TRIM(HALVES[2]), " ");
           'FOR' I := 0 'TO' COUNT(NEEDS) - 1 'DO' 'BEGIN'
             'LET' NEED := NEEDS[COUNT(NEEDS) - I];
-            'IF' NEED <> "" 'AND' 'NOT' HOLDS(FILES, NEED) 'THEN' 'ADD' NEED 'TO' FILES;
+            'IF' NEED <> "" 'AND' 'NOT' (NEED 'IN' FILES) 'THEN' 'ADD' NEED 'TO' FILES;
           'END'
-          'IF' 'NOT' HOLDS(FILES, HALVES[1]) 'THEN' 'ADD' HALVES[1] 'TO' FILES;
+          'IF' 'NOT' (HALVES[1] 'IN' FILES) 'THEN' 'ADD' HALVES[1] 'TO' FILES;
         'END'
       'END'
     'IF' 'NOT' FOUND 'THEN' 'REFUSE' "Kernel " + K.RELEASE + ". Has no " + NAME;
@@ -100,12 +100,15 @@
 'FUNCTION' UNPRESSED(P : PLACES, FILE : 'TEXT') : 'BYTES';
 'BEGIN'
   'LET' COPY := P.ROOT + "/work/module";
+  'LET' TOOLS := ["ko.zst" : "zstd", "ko.xz" : "xz", "ko.gz" : "gzip"];
+  'LET' PRESSED := "";
   'LET' TOOL := "";
-  'IF' ENDS(FILE, ".zst") 'THEN' TOOL := "zstd";
-  'IF' ENDS(FILE, ".xz") 'THEN' TOOL := "xz";
-  'IF' ENDS(FILE, ".gz") 'THEN' TOOL := "gzip";
+  'FOR' 'EACH' ENDING 'IN' TOOLS 'DO' 'IF' ENDS(FILE, "." + ENDING) 'THEN' 'BEGIN'
+    TOOL := TOOLS[ENDING];
+    PRESSED := COPY + "." + ENDING;
+  'END'
   'IF' TOOL = "" 'THEN' 'ANSWER' READ_BYTES(FILE);
-  'LET' PRESSED := COPY + ('IF' TOOL = "zstd" 'THEN' ".zst" 'ELSE' 'IF' TOOL = "xz" 'THEN' ".xz" 'ELSE' ".gz");
+  COPY := COPY + ".ko";
   CLEAR(COPY);
   WRITE_FILE(PRESSED, READ_BYTES(FILE));
   MUST([TOOL, "-d", "-q", "-f", "--", PRESSED], FILE + ". Can't be unpressed");
@@ -189,8 +192,7 @@
     "-virtfs", LENT(P.ROOT + "/nix", "nix"),
     "-virtfs", LENT(SYSTEM_FOLDER(P, NOW), "system")];
   -- "mon:" lets Ctrl-C through to the machine, where it belongs.
-  'IF' HERE 'THEN'
-    'FOR' 'EACH' W 'IN' ["-nographic", "-serial", "mon:stdio"] 'DO' 'ADD' W 'TO' LINE;
+  'IF' HERE 'THEN' LINE := LINE + ["-nographic", "-serial", "mon:stdio"];
   'LET' CODE := 0;
   'ATTEMPT' CODE := COMMAND(LINE)
   'REFUSED' WHY 'DO' 'REFUSE' WHY + "; it comes in the packages qemu-system-x86 and qemu-system-gui"

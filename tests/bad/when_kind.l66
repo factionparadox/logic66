@@ -1,0 +1,2 @@
+-- 2|What follows 'WHEN' must be a truth
+'FACT' F : 'NUMBER'; 'WHEN' F 'DO' PRINT(""); 'PROGRAM' P; 'BEGIN'  'END'

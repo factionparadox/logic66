@@ -1,0 +1,2 @@
+-- 2|X is not a fact or a rule
+'WHEN' 'CHANGED' X 'DO' PRINT(""); 'PROGRAM' P; 'BEGIN'  'END'

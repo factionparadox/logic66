@@ -1,0 +1,2 @@
+-- 2|PRINT is part of the language
+'PROGRAM' P; 'BEGIN' 'LET' F := PRINT; 'END'

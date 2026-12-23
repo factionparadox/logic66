@@ -1,0 +1,2 @@
+-- 2|'OTHERWISE' comes last
+'PROGRAM' P; 'BEGIN' 'CASE' 5 'OTHERWISE' PRINT(""); 'OF' 1 'THEN' PRINT(""); 'END' 'END'

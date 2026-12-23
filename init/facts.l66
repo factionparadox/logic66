@@ -49,7 +49,7 @@
 
 'FUNCTION' KEYWORD(W : 'TEXT') : 'TEXT';
 'BEGIN'
-  'ANSWER' 'IF' W = "AND" 'OR' W = "OR" 'OR' W = "MOD" 'THEN' "'" + W + "'" 'ELSE' W;
+  'ANSWER' 'IF' W 'IN' ["AND", "OR", "MOD"] 'THEN' "'" + W + "'" 'ELSE' W;
 'END'
 
 -- What two numbers or truths make.
@@ -59,16 +59,18 @@
   'IF' W = "<>" 'THEN' 'ANSWER' TEXT_OF(A <> B);
   'LET' X := NUMBER_OF(A);
   'LET' Y := NUMBER_OF(B);
-  'IF' W = "<"  'THEN' 'ANSWER' TEXT_OF(X < Y);
-  'IF' W = ">"  'THEN' 'ANSWER' TEXT_OF(X > Y);
-  'IF' W = "<=" 'THEN' 'ANSWER' TEXT_OF(X <= Y);
-  'IF' W = ">=" 'THEN' 'ANSWER' TEXT_OF(X >= Y);
-  'IF' W = "+"  'THEN' 'ANSWER' TEXT_OF(X + Y);
-  'IF' W = "-"  'THEN' 'ANSWER' TEXT_OF(X - Y);
-  'IF' W = "*"  'THEN' 'ANSWER' TEXT_OF(X * Y);
-  'IF' W = "/"  'THEN' 'ANSWER' TEXT_OF(X / Y);
-  'IF' W = "MOD" 'THEN' 'ANSWER' TEXT_OF(X 'MOD' Y);
-  'REFUSE' W + ". Unknown in a rule";
+  'ANSWER' 'CASE' W
+    'OF' "<"   'THEN' TEXT_OF(X < Y)
+    'OF' ">"   'THEN' TEXT_OF(X > Y)
+    'OF' "<="  'THEN' TEXT_OF(X <= Y)
+    'OF' ">="  'THEN' TEXT_OF(X >= Y)
+    'OF' "+"   'THEN' TEXT_OF(X + Y)
+    'OF' "-"   'THEN' TEXT_OF(X - Y)
+    'OF' "*"   'THEN' TEXT_OF(X * Y)
+    'OF' "/"   'THEN' TEXT_OF(X / Y)
+    'OF' "MOD" 'THEN' TEXT_OF(X 'MOD' Y)
+    'OTHERWISE' ""
+  'END';
 'END'
 
 -- Work a rule out. An 'AND' is False because of whatever in it is False, and
@@ -141,7 +143,7 @@
 -- The words that aren't names have been dealt with, or are signs.
 'FUNCTION' IS_NAME(W : 'TEXT') : 'TRUTH';
 'BEGIN'
-  'IF' W = "AND" 'OR' W = "OR" 'OR' W = "MOD" 'THEN' 'ANSWER' 'FALSE';
+  'IF' W 'IN' ["AND", "OR", "MOD"] 'THEN' 'ANSWER' 'FALSE';
   'LET' B := BYTE_AT(W, 1);
   'ANSWER' B = 95 'OR' (B >= 65 'AND' B <= 90);
 'END'
@@ -160,7 +162,8 @@
     'IF' STARTS(LINE, "fact ") 'OR' STARTS(LINE, "rule ") 'THEN' 'BEGIN'
       'LET' PARTS := SPLIT(LINE, "\t");
       'ADD' FACT_OF(NAME := SLICE(PARTS[1], 6, LENGTH(PARTS[1]) - 5), SORT := SLICE(LINE, 1, 4), KIND := PARTS[2],
-                  VALUE := 'IF' PARTS[2] = "truth" 'THEN' "False" 'ELSE' "0", HAND := 'FALSE', SINCE := NOW,
+                  VALUE := 'IF' COUNT(PARTS) > 2 'AND' STARTS(LINE, "fact ") 'THEN' PARTS[3]
+                           'ELSE' 'IF' PARTS[2] = "truth" 'THEN' "False" 'ELSE' "0", HAND := 'FALSE', SINCE := NOW,
                   WORDS := 'IF' COUNT(PARTS) > 2 'THEN' WORDS_IN(PARTS[3]) 'ELSE' 'LIST' 'OF' 'TEXT',
                   WHY := "", SAID := "") 'TO' FACTS;
     'END'
@@ -175,9 +178,10 @@
   'ANSWER' 'LIST' 'OF' 'TEXT';
 'END'
 
+-- Is any of these names in the words?
 'FUNCTION' MENTIONS(WORDS : 'LIST' 'OF' 'TEXT', NAMES : 'LIST' 'OF' 'TEXT') : 'TRUTH';
 'BEGIN'
-  'FOR' 'EACH' W 'IN' WORDS 'DO' 'FOR' 'EACH' N 'IN' NAMES 'DO' 'IF' W = N 'THEN' 'ANSWER' 'TRUE';
+  'FOR' 'EACH' N 'IN' NAMES 'DO' 'IF' N 'IN' WORDS 'THEN' 'ANSWER' 'TRUE';
   'ANSWER' 'FALSE';
 'END'
 

@@ -1,0 +1,3 @@
+-- 3|Give it a function from a record R and a record R to a truth
+'RECORD' R; A : 'NUMBER'; 'END'
+'PROGRAM' P; 'BEGIN' 'LET' L := SORTED([R(A := 1)]); 'END'

@@ -1,0 +1,2 @@
+-- 2|in the table already
+'PROGRAM' P; 'BEGIN' 'LET' T := ["a" : 1, "a" : 2]; 'END'

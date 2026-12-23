@@ -1,0 +1,2 @@
+-- 2|'WHEN' only means something as part of a 'SYSTEM'
+'FACT' F : 'TRUTH'; 'PROGRAM' P; 'BEGIN' 'WHEN' F 'RUN' "x"; 'END'

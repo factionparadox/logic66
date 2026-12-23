@@ -1,0 +1,6 @@
+'FACT' N : 'NUMBER';
+'WHEN' 'CHANGED' N 'DO' N := N + 1;
+'PROGRAM' P;
+'BEGIN'
+  N := 1;
+'END'

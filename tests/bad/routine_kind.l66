@@ -1,0 +1,2 @@
+-- 2|P must be a procedure taking text, but this is a procedure
+'PROCEDURE' R(P : 'PROCEDURE'('TEXT')); 'BEGIN' P(""); 'END' 'PROCEDURE' Q; 'BEGIN' 'END' 'PROGRAM' P; 'BEGIN' R(Q); 'END'

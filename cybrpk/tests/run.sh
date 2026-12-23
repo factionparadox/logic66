@@ -213,6 +213,11 @@ says "it comes along"   0 "nss-cacert-1 service"        cat "$lock"
 says "still the same"   0 "already matches"             "$cybrpk" switch
 sed -i 's/5 \* 4/5 * 5/' "$CYBRPK_SYSTEM"
 says "rule changed"     0 "Change.    rule LOW"         "$cybrpk" switch yes
+sed -i "s/'SERVICE' B;/'WHEN' LOW 'RUN' \"hi\", BATTERY_LEVEL; 'SERVICE' B;/" "$CYBRPK_SYSTEM"
+says "event needs a program" 1 "The system has no program called hi" "$cybrpk" switch yes
+sed -i "s/'SERVICE' B;/'CONTAINS' HELLO; 'SERVICE' B;/" "$CYBRPK_SYSTEM"
+says "an event"         0 "Add.       when 1"           "$cybrpk" switch yes
+sed -i "s/'WHEN' LOW 'RUN' \"hi\", BATTERY_LEVEL; 'CONTAINS' HELLO;//" "$CYBRPK_SYSTEM"
 sed -i "s/'WHILE' LOW;//" "$CYBRPK_SYSTEM"
 says "no longer waits"  0 "Remove.    while a"          "$cybrpk" switch yes
 
@@ -267,7 +272,7 @@ if [ -n "$CYBRPK_TEST_KERNEL" ] && command -v qemu-system-x86_64 > /dev/null; th
     if grep -q '/test_power.ko' "$CYBRPK_MODULES/modules.dep"; then
         machine "MACHINE.SHELL_PROGRAM := \"sh\"; NETWORK.ENABLE := 'TRUE'; 'END' 'USE' \"mondas/network.l66\"; 'USE' \"mondas/facts.l66\";" \
             "'FACT' QUIET : 'TRUTH'; 'RULE' SAVING := ON_BATTERY 'AND' BATTERY_LEVEL < 30;" \
-            "'PROCEDURE' MORE; 'BEGIN' 'SERVICE' TICK; 'RUN' \"sleep\", \"1000\"; 'WHILE' ONLINE 'AND' 'NOT' (SAVING 'OR' QUIET); 'END'"
+            "'PROCEDURE' MORE; 'BEGIN' 'WHEN' SAVING 'RUN' \"echo\", \"saving at\", BATTERY_LEVEL; 'SERVICE' TICK; 'RUN' \"sleep\", \"1000\"; 'WHILE' ONLINE 'AND' 'NOT' (SAVING 'OR' QUIET); 'END'"
         sed -i "s/'SYSTEM' TEST;/'SYSTEM' TEST; MORE();/" "$CYBRPK_SYSTEM"; "$cybrpk" switch yes > /dev/null
         at=/sys/module/test_power/parameters
         says "real facts"       0 "ON_BATTERY is True and BATTERY_LEVEL is 12" env CYBRPK_ALSO=test_power \
@@ -277,7 +282,7 @@ if [ -n "$CYBRPK_TEST_KERNEL" ] && command -v qemu-system-x86_64 > /dev/null; th
             'mondas why tick\r@State. *resting' 'mondas why saving\r@LEVEL is 12' \
             "echo on > $at/ac_online\\r@> " 'mondas services\r@tick. *running' 'mondas set quiet true\r@> ' \
             'mondas why tick\r@because QUIET is True' 'mondas release quiet\r@> ' 'mondas services\r@tick. *running' \
-            'mondas set saving true\r@Is a rule' 'mondas set battery_level x\r@Is a number' 'mondas off\r@Turning off'
+            'mondas log events\r@saving at 12' 'mondas set saving true\r@Is a rule' 'mondas set battery_level x\r@Is a number' 'mondas off\r@Turning off'
     fi
     machine "MACHINE.SHELL_PROGRAM := \"nothing\";" > /dev/null
     sed -i 's/busybox/hello/g' "$CYBRPK_SYSTEM"; "$cybrpk" switch yes > /dev/null

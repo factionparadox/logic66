@@ -1,0 +1,2 @@
+-- 2|can't join a switch W and a switch V
+'SWITCH' W := A, B, C; 'SWITCH' V := A, B; 'PROGRAM' P; 'BEGIN' PRINT(TEXT_OF(W.A = V.A)); 'END'

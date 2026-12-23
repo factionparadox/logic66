@@ -96,15 +96,22 @@
   'ANSWER' 'IF' NEGATIVE 'THEN' TOTAL 'ELSE' -TOTAL;
 'END'
 
--- The same with a to z made into A to Z.
+-- The same with a to z made into A to Z, and the other way round.
 'FUNCTION' CAPITALS(WHOLE : 'TEXT') : 'TEXT';
+'BEGIN' 'ANSWER' SHIFTED(WHOLE, 97, -32); 'END'
+
+'FUNCTION' SMALL_LETTERS(WHOLE : 'TEXT') : 'TEXT';
+'BEGIN' 'ANSWER' SHIFTED(WHOLE, 65, 32); 'END'
+
+-- The 26 letters from byte FROM_BYTE on, each moved by BY.
+'FUNCTION' SHIFTED(WHOLE : 'TEXT', FROM_BYTE : 'NUMBER', BY : 'NUMBER') : 'TEXT';
 'BEGIN'
   'LET' MADE := "";
   'LET' FROM_HERE := 1;
   'FOR' I := 1 'TO' LENGTH(WHOLE) 'DO' 'BEGIN'
     'LET' B := BYTE_AT(WHOLE, I);
-    'IF' B >= 97 'AND' B <= 122 'THEN' 'BEGIN'
-      MADE := MADE + SLICE(WHOLE, FROM_HERE, I - FROM_HERE) + CHARACTER(B - 32);
+    'IF' B >= FROM_BYTE 'AND' B < FROM_BYTE + 26 'THEN' 'BEGIN'
+      MADE := MADE + SLICE(WHOLE, FROM_HERE, I - FROM_HERE) + CHARACTER(B + BY);
       FROM_HERE := I + 1;
     'END'
   'END'

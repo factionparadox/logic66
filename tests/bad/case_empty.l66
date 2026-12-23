@@ -1,0 +1,2 @@
+-- 2|Expected 'OF'
+'PROGRAM' P; 'BEGIN' 'CASE' 5 'END' 'END'

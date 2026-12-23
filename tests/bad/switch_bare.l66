@@ -1,0 +1,2 @@
+-- 2|Name one of its positions, as in W.A
+'SWITCH' W := A, B, C; 'PROGRAM' P; 'BEGIN' 'LET' X := W; 'END'

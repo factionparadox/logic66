@@ -1,0 +1,2 @@
+-- 2|Expected 'OF', 'OTHERWISE' or the 'END'
+'PROGRAM' P; 'BEGIN' 'CASE' 5 'OF' 1 'THEN' PRINT(""); PRINT(""); 'END' 'END'

@@ -1,0 +1,2 @@
+-- 2|so it needs a first value
+'FACT' F : 'LIST' 'OF' 'TEXT'; 'PROGRAM' P; 'BEGIN'  'END'

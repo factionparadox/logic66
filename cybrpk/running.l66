@@ -67,11 +67,8 @@
                "--clearenv", "--setenv", "HOME", "/tmp", "--setenv", "TERM", SETTING_OR("TERM", "dumb"),
                "--setenv", "PATH", "/system/bin", "--setenv", "XDG_CONFIG_DIRS", "/system/config"];
   'IF' EXISTS(P.ROOT + "/current") 'THEN'
-    'FOR' 'EACH' W 'IN' ["--ro-bind", P.ROOT + "/current", "/system"] 'DO' 'ADD' W 'TO' LINE;
-  'ADD' "--" 'TO' LINE;
-  'ADD' PROGRAM_NAME 'TO' LINE;
-  'FOR' 'EACH' WORD_GIVEN 'IN' WORDS 'DO' 'ADD' WORD_GIVEN 'TO' LINE;
-  'LET' CODE := COMMAND(LINE);
+    LINE := LINE + ["--ro-bind", P.ROOT + "/current", "/system"];
+  'LET' CODE := COMMAND(LINE + ["--", PROGRAM_NAME] + WORDS);
   'IF' CODE <> 0 'THEN' 'REFUSE' NAME + ". Ended with " + TEXT_OF(CODE);
 'END'
 
@@ -116,21 +113,19 @@
     'LET' ROOT_NAME := "";
     'ATTEMPT' ROOT_NAME := "/" + TEXT_OF(NAME) 'REFUSED' WHY 'DO' ROOT_NAME := "";
     'IF' ROOT_NAME <> "" 'AND' ROOT_NAME <> "/nix" 'AND' ROOT_NAME <> "/system" 'THEN'
-      'FOR' 'EACH' W 'IN' ["--dev-bind-try", ROOT_NAME, ROOT_NAME] 'DO' 'ADD' W 'TO' LINE;
+      LINE := LINE + ["--dev-bind-try", ROOT_NAME, ROOT_NAME];
   'END'
-  'FOR' 'EACH' W 'IN' ["--ro-bind", P.ROOT + "/nix", "/nix"] 'DO' 'ADD' W 'TO' LINE;
+  LINE := LINE + ["--ro-bind", P.ROOT + "/nix", "/nix"];
   'IF' EXISTS(P.ROOT + "/current") 'THEN' 'BEGIN'
-    'FOR' 'EACH' W 'IN' ["--ro-bind", P.ROOT + "/current", "/system",
-                       "--setenv", "XDG_CONFIG_DIRS", "/system/config:" + SETTING_OR("XDG_CONFIG_DIRS", "/etc/xdg")]
-      'DO' 'ADD' W 'TO' LINE;
+    LINE := LINE + ["--ro-bind", P.ROOT + "/current", "/system",
+                   "--setenv", "XDG_CONFIG_DIRS", "/system/config:" + SETTING_OR("XDG_CONFIG_DIRS", "/etc/xdg")];
     PATH := PATH + "/system/bin:";
   'END'
   -- Units from nixpkgs look for the languages of the computer by this name.
   'LET' LANGUAGES := "/usr/lib/locale/locale-archive";
   'IF' EXISTS(LANGUAGES) 'AND' SETTING_OR("LOCALE_ARCHIVE", "") = "" 'THEN'
-    'FOR' 'EACH' W 'IN' ["--setenv", "LOCALE_ARCHIVE", LANGUAGES] 'DO' 'ADD' W 'TO' LINE;
-  'FOR' 'EACH' W 'IN' ["--setenv", "PATH", PATH + SETTING_OR("PATH", "/usr/local/bin:/usr/bin:/bin"), "--"]
-    'DO' 'ADD' W 'TO' LINE;
+    LINE := LINE + ["--setenv", "LOCALE_ARCHIVE", LANGUAGES];
+  LINE := LINE + ["--setenv", "PATH", PATH + SETTING_OR("PATH", "/usr/local/bin:/usr/bin:/bin"), "--"];
 
   -- Say so in the prompt, since nothing else shows that this is not the usual
   -- shell. bash runs this before each prompt; other shells pass it by.
@@ -138,18 +133,15 @@
     'LET' MARK := SETTING_OR("PROMPT_COMMAND", "");
     'IF' FIND(MARK, "(mondas)", 1) = 0 'THEN'
       MARK := "case $PS1 in '(mondas) '*) ;; *) PS1=\"(mondas) $PS1\";; esac" + ('IF' MARK = "" 'THEN' "" 'ELSE' "\n" + MARK);
-    'LET' AHEAD := ["bwrap", "--setenv", "PROMPT_COMMAND", MARK, "--setenv", "CYBRPK_SHELL", "1"];
-    'FOR' I := 2 'TO' COUNT(LINE) 'DO' 'ADD' LINE[I] 'TO' AHEAD;
-    LINE := AHEAD;
+    LINE := ["bwrap", "--setenv", "PROMPT_COMMAND", MARK, "--setenv", "CYBRPK_SHELL", "1"] + SLICE(LINE, 2, COUNT(LINE) - 1);
   'END'
 
   'IF' COUNT(ORDER) > 0 'THEN' 'BEGIN'
-    'FOR' 'EACH' W 'IN' ORDER 'DO' 'ADD' W 'TO' LINE;
-    'LET' CODE := COMMAND(LINE);
+    'LET' CODE := COMMAND(LINE + ORDER);
     'IF' CODE <> 0 'THEN' STOP(CODE);
   'END'
   'ELSE' 'BEGIN'
-    'ADD' SETTING_OR("SHELL", "/bin/sh") 'TO' LINE;
+    LINE := LINE + [SETTING_OR("SHELL", "/bin/sh")];
     HEADING("SHELL");
     'FOR' 'EACH' NAME 'IN' NAMES 'DO' READING("Unit", PLAIN_NAME(AT_HAND(P, NAME)));
     'LET' NOW := CURRENT(P);

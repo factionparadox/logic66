@@ -1,0 +1,2 @@
+-- 2|must be the same kind; this is text
+'PROGRAM' P; 'BEGIN' 'LET' X := 'CASE' 5 'OF' 1 'THEN' 2 'OTHERWISE' "a" 'END'; 'END'

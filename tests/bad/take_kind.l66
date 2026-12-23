@@ -1,0 +1,2 @@
+-- 2|The place to take out of a list must be a number
+'PROGRAM' P; 'BEGIN' 'LET' T := [1]; 'TAKE' "a" 'FROM' T; 'END'

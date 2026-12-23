@@ -9,11 +9,16 @@
 #   text, bytes     address of:  length, then the bytes, then a 0
 #   list            address of:  count, room, then 8 bytes for each item
 #   record          address of:  8 bytes for each field
+#   table           address of:  a list in which names and values take turns, with
+#                   the names in order; so its count is twice what it holds
+#   switch          the number of its position, from 0
+#   a procedure     its address
 #
 # Text, lists and records are "held" values. Each sits just after a header:
 #
 #   -24  size       which size of block this is
 #   -16  shape      0 text or bytes, 1 list of held values, 2 list of plain values,
+#                   3 table of held values, 4 table of plain values,
 #                   or the address of a record's shape (see rt_release)
 #    -8  holders    how many places hold it; below zero means it is part of
 #                   the program itself and is never handed back
@@ -45,6 +50,7 @@
 	TEXT rt_memory, "Memory. Exhausted"
 	TEXT rt_output, "Output. Failed"
 	TEXT rt_place, "List. No such place"
+	TEXT rt_no_name, "Table. Has nothing called "
 	TEXT rt_text_place, "Text. No such place"
 	TEXT rt_cut, "Text. Cut inside a character"
 	TEXT rt_letter, "Character. Not from 0 to 127"
@@ -62,6 +68,7 @@
 	TEXT rt_e_folder, ". Is a folder"
 	TEXT rt_e_utf8, ". Not UTF-8"
 	TEXT rt_e_other, ". Failed"
+	TEXT rt_restless, "Events. They never settle"
 	TEXT rt_early, "Name. Used before it is made"
 	TEXT rt_not_given, " has to be given"
 	TEXT rt_given_twice, " is given differently in "
@@ -78,6 +85,8 @@
 	TEXT rt_file_is, "file\t"
 	TEXT rt_service_is, "service\t"
 	TEXT rt_while_is, "while\t"
+	TEXT rt_when_is, "when\t"
+	TEXT rt_worked_out, "\002"
 	TEXT rt_fact_is, "fact\t"
 	TEXT rt_rule_is, "rule\t"
 	TEXT rt_space, " "
@@ -125,6 +134,11 @@ rt_old_mask:	.skip 8		# the signals held back before NEXT_EVENT
 rt_news:	.skip 16		# where news of hardware and the network comes
 rt_news_text:	.skip 8192
 rt_holding:	.skip 8		# whether it is holding any back now
+rt_whens:	.skip 8		# how many 'WHEN's have been told
+rt_settling:	.skip 8		# how deep the stack was when facts began to settle,
+				# or 0 if they aren't
+rt_again:	.skip 8		# whether a fact has changed since
+rt_begun:	.skip 8		# whether the events have looked once
 rt_digits:	.skip 40	# room for one number, for the last report
 	.text
 
@@ -263,8 +277,16 @@ rt_release:
 	je 6f
 	cmpq $2, %rcx
 	je 6f
+	cmpq $4, %rcx
 	ja 4f
-	movq (%rax), %rdx		# a list of held values
+	movq (%rax), %rdx		# a list or table of held values
+	jne 2f
+3:	testq %rdx, %rdx		# a table where only the names are held
+	je 6f
+	movq (%rax,%rdx,8), %rsi	# (the name is one before the value)
+	call 7f
+	subq $2, %rdx
+	jmp 3b
 2:	testq %rdx, %rdx
 	je 6f
 	movq 8(%rax,%rdx,8), %rsi
@@ -341,7 +363,10 @@ rt_refuse:
 	call rt_leave
 	movq (%rbp), %rbp
 	jmp 1b
-2:	movq rt_guard(%rip), %rcx
+2:	cmpq rt_settling(%rip), %rbp	# if that stopped facts from settling, they
+	jb 21f				# are no longer at it
+	movq $0, rt_settling(%rip)
+21:	movq rt_guard(%rip), %rcx
 	movq (%rcx), %rdx
 	movq %rdx, rt_guard(%rip)
 	jmp *16(%rcx)
@@ -940,23 +965,32 @@ rt_own:
 	pushq %rax
 	pushq %rcx
 	movq -16(%rcx), %rax
-	cmpq $2, %rax
+	cmpq $4, %rax
 	ja 5f
-	movq (%rcx), %rax		# a list
+	movq (%rcx), %rax		# a list or table
 	movq -16(%rcx), %rcx
 	call rt_new_list
 	popq %rcx
 	movq (%rcx), %rdx
 	movq %rdx, (%rax)
-	cmpq $1, -16(%rcx)
-	je 3f
+	testq $1, -16(%rcx)		# 1 and 3: everything in it is held
+	jne 3f
 	movq %rcx, %r8			# of plain values: only copy
 	leaq 16(%r8), %rsi
 	leaq 16(%rax), %rdi
 	movq %rdx, %rcx
 	rep movsq
 	movq %r8, %rcx
-	jmp 8f
+	cmpq $4, -16(%rcx)
+	jne 8f
+2:	testq %rdx, %rdx		# but a table's names each gain a holder
+	je 8f
+	movq (%rcx,%rdx,8), %rsi
+	subq $2, %rdx
+	cmpq $0, -8(%rsi)
+	jl 2b
+	incq -8(%rsi)
+	jmp 2b
 3:	testq %rdx, %rdx		# of held values: each gains a holder
 	je 8f
 	movq 8(%rcx,%rdx,8), %rsi
@@ -1027,6 +1061,489 @@ rt_add:
 	popq %rbx
 	ret
 
+# Take place %rcx out of the list at the address in %rax. Those after it move up.
+rt_take_item:
+	pushq %rcx
+	call rt_own
+	popq %rcx
+	decq %rcx
+	cmpq (%rax), %rcx
+	jae 1f
+	movl $1, %edx
+	jmp rt_close_up
+1:	leaq rt_place(%rip), %rax
+	jmp rt_refuse
+
+# Take the %rdx words from place %rcx (from 0) out of the list or table in %rax,
+# which is this caller's own, and release those that are held.
+rt_close_up:
+	pushq %rbx
+	pushq %r12
+	pushq %r13
+	leaq 16(%rax,%rcx,8), %rdi
+	leaq (%rdi,%rdx,8), %rsi
+	movq (%rdi), %r12		# the first to go, and the last
+	movq -8(%rsi), %r13
+	movq -16(%rax), %rbx
+	addq %rdx, %rcx
+	subq %rdx, (%rax)
+	negq %rcx
+	addq (%rax), %rcx
+	addq %rdx, %rcx
+	cld
+	rep movsq
+	cmpq $2, %rbx			# a list of plain values: nothing to release
+	je 3f
+	movq %r12, %rax			# a list's item, or a table's name
+	call rt_release
+	cmpq $3, %rbx			# and a table's value, if it is held
+	jne 3f
+	movq %r13, %rax
+	call rt_release
+3:	popq %r13
+	popq %r12
+	popq %rbx
+	ret
+
+# SLICE(list, from, count)
+rt_slice_list:
+	movq (%rax), %r8
+	decq %rcx
+	testq %rcx, %rcx
+	js 8f
+	testq %rdx, %rdx
+	js 8f
+	cmpq %r8, %rcx
+	jg 8f
+	subq %rcx, %r8
+	cmpq %r8, %rdx
+	jg 8f
+	leaq 16(%rax,%rcx,8), %rsi
+	pushq %rsi
+	pushq %rdx
+	movq -16(%rax), %rcx
+	movq %rdx, %rax
+	call rt_new_list
+	popq %rcx
+	popq %rsi
+	jmp rt_append
+8:	leaq rt_place(%rip), %rax
+	jmp rt_refuse
+
+# The lists in %rax and %rcx, one after the other, as a new list.
+rt_join_lists:
+	pushq %rcx
+	pushq %rax
+	movq (%rcx), %rdx
+	movq -16(%rax), %rcx
+	movq (%rax), %rax
+	addq %rdx, %rax
+	call rt_new_list
+	popq %rsi
+	movq (%rsi), %rcx
+	addq $16, %rsi
+	call rt_append
+	popq %rsi
+	movq (%rsi), %rcx
+	addq $16, %rsi
+
+# Copy the %rcx items at %rsi to the end of the list in %rax, which has room.
+rt_append:
+	movq (%rax), %rdx
+	leaq 16(%rax,%rdx,8), %rdi
+	addq %rcx, (%rax)
+	cmpq $1, -16(%rax)
+	je 1f
+	rep movsq
+	ret
+1:	testq %rcx, %rcx
+	je 3f
+	movq (%rsi), %rdx
+	movq %rdx, (%rdi)
+	cmpq $0, -8(%rdx)
+	jl 2f
+	incq -8(%rdx)
+2:	addq $8, %rsi
+	addq $8, %rdi
+	decq %rcx
+	jmp 1b
+3:	ret
+
+# ---------------------------------------------------------------------------
+# Comparing
+# ---------------------------------------------------------------------------
+
+# Are the held values in %rax and %rcx, which are of one kind, the same all the
+# way through? Gives 1 or 0.
+rt_equal:
+	cmpq %rax, %rcx
+	jne 1f
+	movl $1, %eax
+	ret
+1:	cmpq rt_floor(%rip), %rsp
+	ja 2f
+	leaq rt_deep(%rip), %rax
+	jmp rt_refuse
+2:	movq -16(%rax), %rdx
+	testq %rdx, %rdx
+	je rt_same
+	pushq %rbx
+	pushq %r12
+	pushq %r13
+	pushq %r14
+	movq %rax, %rbx
+	movq %rcx, %r12
+	movq %rdx, %r13			# %r13: the shape
+	cmpq $4, %rdx
+	ja 5f
+	movq (%rbx), %r14		# lists and tables: as many of each?
+	cmpq (%r12), %r14
+	jne 8f
+3:	testq %r14, %r14
+	je 7f
+	movq 8(%rbx,%r14,8), %rax
+	movq 8(%r12,%r14,8), %rcx
+	decq %r14
+	testq $1, %r13			# 1 and 3: everything in it is held
+	jne 4f
+	cmpq $4, %r13			# in a 4, the names are, at even places
+	jne 31f
+	testq $1, %r14
+	je 4f
+31:	cmpq %rax, %rcx
+	jne 8f
+	jmp 3b
+4:	call rt_equal
+	testl %eax, %eax
+	je 8f
+	jmp 3b
+5:	xorl %r14d, %r14d		# a record: %r14 is the field
+	addq $8, %r13			# %r13: which field is held next, or -1
+51:	movq -16(%rbx), %rdx
+	cmpq (%rdx), %r14
+	jae 7f
+	movq (%rbx,%r14,8), %rax
+	movq (%r12,%r14,8), %rcx
+	cmpq (%r13), %r14
+	je 52f
+	incq %r14
+	cmpq %rax, %rcx
+	jne 8f
+	jmp 51b
+52:	incq %r14
+	addq $8, %r13
+	call rt_equal
+	testl %eax, %eax
+	je 8f
+	jmp 51b
+7:	movl $1, %eax
+	jmp 9f
+8:	xorl %eax, %eax
+9:	popq %r14
+	popq %r13
+	popq %r12
+	popq %rbx
+	ret
+
+# Which of the texts in %rax and %rcx comes first, byte by byte? Sets the flags as
+# if they were numbers being compared, for a signed jump.
+rt_compare:
+	leaq 8(%rax), %rsi
+	leaq 8(%rcx), %rdi
+	movq (%rax), %rdx
+	movq (%rcx), %r8
+	movq %rdx, %rcx
+	cmpq %r8, %rcx
+	cmovaq %r8, %rcx
+	cmpq %rax, %rax			# in case there is nothing to compare
+	repe cmpsb
+	jne 1f
+	cmpq %r8, %rdx			# one begins the other: the shorter is first
+	ret
+1:	movzbl -1(%rsi), %eax
+	movzbl -1(%rdi), %ecx
+	cmpl %ecx, %eax
+	ret
+
+# Is the value in %rcx in the list in %rax? %edx says how to compare: 0 as
+# numbers, 1 as text, 2 all the way through. Gives 1 or 0.
+rt_in_list:
+	pushq %rbx
+	pushq %r12
+	pushq %r13
+	pushq %r14
+	movq %rax, %rbx
+	movq %rcx, %r12
+	movl %edx, %r13d
+	xorl %r14d, %r14d
+1:	cmpq (%rbx), %r14
+	jae 4f
+	movq 16(%rbx,%r14,8), %rax
+	incq %r14
+	movq %r12, %rcx
+	testl %r13d, %r13d
+	jne 2f
+	cmpq %rax, %rcx
+	jne 1b
+	jmp 3f
+2:	call rt_equal
+	testl %eax, %eax
+	je 1b
+3:	movl $1, %eax
+	jmp 5f
+4:	xorl %eax, %eax
+5:	popq %r14
+	popq %r13
+	popq %r12
+	popq %rbx
+	ret
+
+# Put the list at the address in %rax in order. %rcx is the address of a list
+# with room for twice as many plain values, to work in. %rdx says what comes
+# first: 0 the lower number, 1 the earlier text, or the address of a function
+# that is given two and says whether the first goes before the second. Two that
+# are equal stay as they were.
+#
+# Everything is done in the work list. If the function refuses, the list itself
+# has not been touched, and both still sit in places that will be emptied.
+#
+# That function may change any register but %rbp, so what matters is kept on the
+# stack, at %rbx, which is saved around it.
+rt_sort:
+	pushq %rbx
+	subq $80, %rsp
+	movq %rsp, %rbx
+	movq %rdx, 72(%rbx)		# 72: how
+	movq (%rcx), %rcx
+	movq %rcx, 64(%rbx)
+	call rt_own
+	movq %rax, 56(%rbx)		# 56: the list
+	movq (%rax), %rcx
+	movq %rcx, (%rbx)		#  0: how many
+	leaq 16(%rax), %rsi
+	movq 64(%rbx), %rdi
+	addq $16, %rdi
+	movq %rdi, 8(%rbx)		#  8: where they are now
+	leaq (%rdi,%rcx,8), %rax
+	movq %rax, 16(%rbx)		# 16: where they are going
+	rep movsq
+	movq $1, 24(%rbx)		# 24: the length of each run in order
+1:	movq 24(%rbx), %rax		# each round merges runs, two by two
+	cmpq (%rbx), %rax
+	jae 8f
+	movq $0, 32(%rbx)		# 32: the next to fill
+2:	movq 32(%rbx), %rax
+	cmpq (%rbx), %rax
+	jae 7f
+	movq %rax, 40(%rbx)		# 40: the next of the first run
+	addq 24(%rbx), %rax
+	cmpq (%rbx), %rax
+	cmovaq (%rbx), %rax
+	movq %rax, 48(%rbx)		# 48: the next of the second
+	movq %rax, 64(%rbx)		# 64: the end of the first
+3:	movq 40(%rbx), %rax		# is the first run used up?
+	cmpq 64(%rbx), %rax
+	jae 5f
+	movq 48(%rbx), %rcx		# or the second?
+	cmpq (%rbx), %rcx
+	jae 4f
+	movq 64(%rbx), %rdx
+	addq 24(%rbx), %rdx
+	cmpq %rdx, %rcx
+	jae 4f
+	movq 8(%rbx), %rdx		# neither: does the second's go first?
+	movq (%rdx,%rax,8), %rsi
+	movq (%rdx,%rcx,8), %rax
+	movq %rsi, %rcx
+	movq 72(%rbx), %rdx
+	cmpq $1, %rdx
+	ja 32f
+	je 31f
+	cmpq %rcx, %rax
+	jl 6f
+	jmp 4f
+31:	call rt_compare
+	jl 6f
+	jmp 4f
+32:	pushq %rbx
+	movq 56(%rbx), %rsi
+	cmpq $1, -16(%rsi)
+	jne 33f				# the function owns what it is given, so if
+	call rt_retain			# these are held, each gains a holder
+	xchgq %rax, %rcx
+	call rt_retain
+	xchgq %rax, %rcx
+33:	pushq %rax
+	pushq %rcx
+	call *%rdx
+	addq $16, %rsp
+	popq %rbx
+	testq %rax, %rax
+	jne 6f
+4:	movq 40(%rbx), %rax		# the first run's goes next
+	incq 40(%rbx)
+	jmp 61f
+5:	movq 48(%rbx), %rcx		# only the second is left, if that
+	cmpq (%rbx), %rcx
+	jae 2b
+	movq 64(%rbx), %rdx
+	addq 24(%rbx), %rdx
+	cmpq %rdx, %rcx
+	jae 2b
+6:	movq 48(%rbx), %rax		# the second run's goes next
+	incq 48(%rbx)
+61:	movq 8(%rbx), %rcx
+	movq (%rcx,%rax,8), %rdx
+	movq 32(%rbx), %rax
+	movq 16(%rbx), %rcx
+	movq %rdx, (%rcx,%rax,8)
+	incq 32(%rbx)
+	jmp 3b
+7:	movq 8(%rbx), %rax		# a round is done: swap the two halves
+	xchgq %rax, 16(%rbx)
+	movq %rax, 8(%rbx)
+	shlq $1, 24(%rbx)
+	jmp 1b
+8:	movq (%rbx), %rcx		# the same values, in a new order
+	movq 8(%rbx), %rsi
+	movq 56(%rbx), %rdi
+	addq $16, %rdi
+	rep movsq
+	addq $80, %rsp
+	popq %rbx
+	ret
+
+# ---------------------------------------------------------------------------
+# Tables
+# ---------------------------------------------------------------------------
+
+# Where is the name in %rcx in the table in %rax? Gives its place, from 0, in
+# %rax, with the flags saying "equal" if it is there. If not, that is where it
+# would go.
+rt_find_name:
+	pushq %rbx
+	pushq %r12
+	pushq %r13
+	pushq %r14
+	movq %rax, %rbx
+	movq %rcx, %r12
+	xorl %r13d, %r13d		# it is at or after %r13, and before %r14
+	movq (%rax), %r14
+	shrq $1, %r14
+1:	cmpq %r14, %r13
+	jae 3f
+	leaq (%r13,%r14), %rax
+	shrq $1, %rax
+	pushq %rax
+	shlq $4, %rax
+	movq 16(%rbx,%rax), %rcx
+	movq %r12, %rax
+	call rt_compare
+	popq %rax
+	je 4f
+	jl 2f
+	leaq 1(%rax), %r13
+	jmp 1b
+2:	movq %rax, %r14
+	jmp 1b
+3:	movq %r13, %rax
+	testq %rsp, %rsp		# not equal
+4:	leaq (%rax,%rax), %rax		# (leaves the flags alone)
+	popq %r14
+	popq %r13
+	popq %r12
+	popq %rbx
+	ret
+
+# The address of the value called %rcx in the table in %rax.
+rt_lookup:
+	pushq %rcx
+	pushq %rax
+	call rt_find_name
+	popq %rdx
+	popq %rcx
+	jne 1f
+	leaq 24(%rdx,%rax,8), %rax
+	ret
+1:	leaq rt_no_name(%rip), %rax
+	call rt_join
+	jmp rt_refuse
+
+# The same for the table at the address in %rax, which is about to be changed. If
+# the name isn't there it is added, with a value of 0 for the caller to replace.
+rt_slot:
+	pushq %rbx
+	pushq %r12
+	pushq %r13
+	movq %rax, %rbx			# %rbx: the place; %r12: the name
+	movq %rcx, %r12
+	call rt_own
+	movq %r12, %rcx
+	call rt_find_name
+	movq %rax, %r13			# %r13: where it is, or goes
+	je 3f
+	movq (%rbx), %rdx
+	movq (%rdx), %rax
+	addq $2, %rax
+	cmpq 8(%rdx), %rax
+	jbe 1f
+	addq %rax, %rax			# full: move to one twice the size
+	movq -16(%rdx), %rcx
+	call rt_new_list
+	movq (%rbx), %rdx
+	movq (%rdx), %rcx
+	movq %rcx, (%rax)
+	leaq 16(%rdx), %rsi
+	leaq 16(%rax), %rdi
+	rep movsq
+	movq %rax, (%rbx)
+	movq %rdx, %rax
+	call rt_give_back
+1:	movq (%rbx), %rdx
+	movq (%rdx), %rcx		# those after it move down, last first
+	leaq 8(%rdx,%rcx,8), %rsi
+	leaq 16(%rsi), %rdi
+	subq %r13, %rcx
+	std
+	rep movsq
+	cld
+	addq $2, (%rdx)
+	movq %r12, %rax
+	call rt_retain
+	movq %r12, 16(%rdx,%r13,8)
+	movq $0, 24(%rdx,%r13,8)
+3:	movq (%rbx), %rdx
+	leaq 24(%rdx,%r13,8), %rax
+	popq %r13
+	popq %r12
+	popq %rbx
+	ret
+
+# Take the name in %rcx, and its value, out of the table at the address in %rax.
+rt_take_name:
+	pushq %rcx
+	call rt_own
+	movq (%rsp), %rcx
+	pushq %rax
+	call rt_find_name
+	popq %rdx
+	popq %rcx
+	jne 1f
+	movq %rax, %rcx
+	movq %rdx, %rax
+	movl $2, %edx
+	jmp rt_close_up
+1:	leaq rt_no_name(%rip), %rax
+	call rt_join
+	jmp rt_refuse
+
+# Is the name in %rcx in the table in %rax? Gives 1 or 0.
+rt_in_table:
+	call rt_find_name
+	sete %al
+	movzbl %al, %eax
+	ret
+
 # ---------------------------------------------------------------------------
 # Options
 # ---------------------------------------------------------------------------
@@ -1060,7 +1577,7 @@ rt_option_read:
 	jmp rt_refuse
 
 # Give the option at %rcx the value in %rax. %edx says how to compare values:
-# 0 as numbers, 1 as text, 2 not at all.
+# 0 as numbers, and otherwise all the way through.
 rt_option_set:
 	movl $1, %esi
 	jmp 1f
@@ -1076,14 +1593,13 @@ rt_option_override:
 	cmpq $0, 48(%rbx)
 	je 3f
 	cmpl $1, %edx
-	ja 3f
-	je 2f
+	jae 2f
 	cmpq (%rbx), %r12
 	sete %al
 	jmp 3f
 2:	movq (%rbx), %rax
 	movq %r12, %rcx
-	call rt_same
+	call rt_equal
 3:	movq 8(%rbx), %rcx
 	cmpq %r13, %rcx			# overridden, and this doesn't override:
 	jbe 4f				# then this counts for nothing

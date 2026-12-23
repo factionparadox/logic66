@@ -1,0 +1,2 @@
+-- 2|'TAKE' takes something out of a list or a table
+'PROGRAM' P; 'BEGIN' 'LET' T := 1; 'TAKE' 1 'FROM' T; 'END'

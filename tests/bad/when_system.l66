@@ -1,0 +1,2 @@
+-- 2|'WHEN' ... 'DO' is for a 'PROGRAM'
+'FACT' F : 'TRUTH'; 'WHEN' F 'DO' PRINT(""); 'SYSTEM' S; 'END'

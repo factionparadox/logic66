@@ -1,0 +1,2 @@
+-- 2|doesn't say what to do for B, C
+'SWITCH' W := A, B, C; 'PROGRAM' P; 'BEGIN' 'LET' X := W.A; 'CASE' X 'OF' W.A 'THEN' PRINT(""); 'END' 'END'

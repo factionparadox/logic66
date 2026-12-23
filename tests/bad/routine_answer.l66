@@ -1,0 +1,2 @@
+-- 2|The answer from F is not used
+'PROCEDURE' R(F : 'FUNCTION' : 'NUMBER'); 'BEGIN' F(); 'END' 'PROGRAM' P; 'BEGIN'  'END'

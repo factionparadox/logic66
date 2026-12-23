@@ -1,0 +1,2 @@
+-- 2|< works on numbers
+'SWITCH' W := A, B, C; 'PROGRAM' P; 'BEGIN' PRINT(TEXT_OF(W.A < W.B)); 'END'

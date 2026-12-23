@@ -1,0 +1,70 @@
+-- Tables, and what is new for lists.
+'USE' "../../lib/text.l66";
+'RECORD' UNIT; NAME : 'TEXT'; NEEDS : 'LIST' 'OF' 'TEXT'; SIZE : 'NUMBER'; 'END'
+'LET' FIRST := ["b" : 2, "a" : 1];
+
+'PROCEDURE' SHOW(T : 'TABLE' 'OF' 'NUMBER');
+'BEGIN'
+  'LET' LINE := TEXT_OF(COUNT(T)) + ":";
+  'FOR' 'EACH' NAME 'IN' T 'DO' LINE := LINE + " " + NAME + "=" + TEXT_OF(T[NAME]);
+  PRINT(LINE);
+'END'
+
+'PROGRAM' TABLES;
+'BEGIN'
+  SHOW(FIRST);
+  'LET' T := FIRST;
+  T["c"] := 3; T["a"] := T["a"] + 10; T[""] := 0; T["B"] := -1;
+  SHOW(T); SHOW(FIRST);                          -- the first one is untouched
+  'TAKE' "b" 'FROM' T; 'TAKE' "" 'FROM' T;
+  SHOW(T);
+  PRINT(TEXT_OF("a" 'IN' T) + TEXT_OF("b" 'IN' T) + TEXT_OF("" 'IN' T));
+  'ATTEMPT' PRINT(TEXT_OF(T["zz"])) 'REFUSED' WHY 'DO' PRINT(WHY);
+  'ATTEMPT' 'TAKE' "zz" 'FROM' T 'REFUSED' WHY 'DO' PRINT(WHY);
+
+  -- held values, and tables in tables
+  'LET' DEEP := 'TABLE' 'OF' 'TABLE' 'OF' 'LIST' 'OF' 'TEXT';
+  DEEP["x"] := 'TABLE' 'OF' 'LIST' 'OF' 'TEXT';
+  DEEP["x"]["y"] := ["one"];
+  'LET' COPY := DEEP;
+  'ADD' "two" 'TO' DEEP["x"]["y"];
+  PRINT(JOINED(DEEP["x"]["y"], ",") + " " + JOINED(COPY["x"]["y"], ","));
+  'ATTEMPT' 'ADD' "x" 'TO' DEEP["x"]["none"] 'REFUSED' WHY 'DO' PRINT(WHY);
+  'ATTEMPT' DEEP["none"]["y"] := ["x"] 'REFUSED' WHY 'DO' PRINT(WHY + TEXT_OF("none" 'IN' DEEP));
+  'LET' UNITS := ["foot" : UNIT(NAME := "foot", NEEDS := ["wayland"], SIZE := 1)];
+  UNITS["foot"].SIZE := 7; 'ADD' "pixman" 'TO' UNITS["foot"].NEEDS;
+  PRINT(TEXT_OF(UNITS["foot"].SIZE) + JOINED(UNITS["foot"].NEEDS, "+"));
+
+  -- comparing all the way through
+  'LET' SAME := UNITS;
+  PRINT(TEXT_OF(SAME = UNITS) + TEXT_OF(DEEP = COPY) + TEXT_OF(["a", "b"] = ["a", "b"]) + TEXT_OF([1, 2] <> [1, 3]));
+  SAME["foot"].SIZE := 7; PRINT(TEXT_OF(SAME = UNITS));
+  SAME["foot"].NEEDS[1] := "x"; PRINT(TEXT_OF(SAME = UNITS));
+  PRINT(TEXT_OF(["a" : 1] = ["a" : 2]) + TEXT_OF(["a" : 1] = ["b" : 1]) + TEXT_OF(["b" : 1, "a" : 2] = ["a" : 2, "b" : 1]));
+
+  -- lists
+  'LET' L := ["a", "b", "c"] + ["d"] + 'LIST' 'OF' 'TEXT';
+  'TAKE' 1 'FROM' L; PRINT(JOINED(L, "")); 'TAKE' 3 'FROM' L; PRINT(JOINED(L, ""));
+  'ATTEMPT' 'TAKE' 3 'FROM' L 'REFUSED' WHY 'DO' PRINT(WHY);
+  'ATTEMPT' 'TAKE' 0 'FROM' L 'REFUSED' WHY 'DO' PRINT(WHY);
+  PRINT(JOINED(SLICE(L, 2, 1), "") + JOINED(SLICE(L, 3, 0), "") + TEXT_OF(COUNT(SLICE([5, 6, 7], 2, 2))));
+  'ATTEMPT' PRINT(TEXT_OF(COUNT(SLICE(L, 2, 2)))) 'REFUSED' WHY 'DO' PRINT(WHY);
+  PRINT(TEXT_OF("b" 'IN' L) + TEXT_OF(5 'IN' [1, 5]) + TEXT_OF(["x"] 'IN' [["y"], ["x"]]) + TEXT_OF('NOT' (6 'IN' [1, 5])));
+  PRINT(TEXT_OF("a" < "b") + TEXT_OF("a" < "a") + TEXT_OF("a" <= "a") + TEXT_OF("ab" > "a") + TEXT_OF("" < "a")
+        + TEXT_OF("é" > "z") + TEXT_OF(BYTE(200) >= BYTE(3)));
+
+  -- many, coming and going
+  'LET' MANY := 'TABLE' 'OF' 'TEXT';
+  'LET' N := 7;
+  'FOR' I := 1 'TO' 20000 'DO' 'BEGIN'
+    N := N * 7919 'MOD' 10007;
+    'LET' NAME := TEXT_OF(N);
+    'IF' NAME 'IN' MANY 'THEN' 'TAKE' NAME 'FROM' MANY 'ELSE' MANY[NAME] := NAME + "!";
+  'END'
+  'LET' BEFORE := ""; 'LET' WRONG := 0;
+  'FOR' 'EACH' NAME 'IN' MANY 'DO' 'BEGIN'
+    'IF' NAME <= BEFORE 'OR' MANY[NAME] <> NAME + "!" 'THEN' WRONG := WRONG + 1;
+    BEFORE := NAME;
+  'END'
+  PRINT(TEXT_OF(COUNT(MANY)) + " " + TEXT_OF(WRONG));
+'END'

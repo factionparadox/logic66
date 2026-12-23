@@ -52,7 +52,10 @@ Sections marked **Planned** are designed but not built. Section 9 lists the stat
 | `'NUMBER'` | A whole number, 64 bits, signed |
 | `'TEXT'` | UTF-8 text |
 | `'LIST' 'OF'` kind | Any number of one kind, counted from 1 |
+| `'TABLE' 'OF'` kind | Any number of one kind, each found by its name |
 | `'RECORD'` | Named fields, each with its own kind |
+| `'SWITCH'` | One of a few named positions |
+| `'PROCEDURE'(...)`, `'FUNCTION'(...) :` kind | Something to call |
 | `'BYTES'` | Raw data |
 
 - **No empty value.** There is no null. Something that might be missing refuses (section 5).
@@ -69,9 +72,32 @@ Sections marked **Planned** are designed but not built. Section 9 lists the stat
 'ADD' "pixman" 'TO' NAMES;
 NAMES[1] := "firefox";
 PRINT(NAMES[3]);
+
+'TAKE' 1 'FROM' NAMES;                  -- those after it move up
+'IF' "fcft" 'IN' NAMES 'THEN' ...
+NAMES := NAMES + ["wayland"];           -- two lists as one
+NAMES := SLICE(NAMES, 2, 1);            -- one item, from place 2
+NAMES := SORTED(NAMES);
 ```
 
 A place that doesn't exist refuses: `List. No such place`.
+
+`SORTED` puts numbers from lowest to highest, text and bytes in the order of their bytes, and switches in the order of their positions. For anything else, or any other order, give it a function that says whether the first of two goes before the second: `SORTED(UNITS, SMALLER)`. Items that are equal stay in the order they were in.
+
+### Tables
+
+```
+'LET' SIZES := ["foot" : 12, "fcft" : 7];
+'LET' EMPTY := 'TABLE' 'OF' 'NUMBER';
+
+SIZES["pixman"] := 30;                  -- adds it, or replaces it
+'TAKE' "foot" 'FROM' SIZES;
+'IF' "fcft" 'IN' SIZES 'THEN' PRINT(TEXT_OF(SIZES["fcft"]));
+
+'FOR' 'EACH' NAME 'IN' SIZES 'DO' PRINT(NAME);
+```
+
+The names are text. They are always kept in order, so a table that holds the same things always gives them in the same order. Asking for a name that isn't there refuses.
 
 ### Records
 
@@ -88,6 +114,36 @@ U.VERSION := "1.25";
 ```
 
 Every field must be given when a record is made, in any order. A record can hold a list of its own kind, but not itself directly, since that would never end.
+
+### Switches
+
+```
+'SWITCH' LAMP := RED, AMBER, GREEN;
+
+'LET' NOW := LAMP.RED;
+PRINT(TEXT_OF(NOW));                    -- RED
+```
+
+A switch is always in one of its positions and is never mixed up with a number, some text or another switch. That is what makes it better than text for keeping track of a state: a misspelt position is rejected, and a `'CASE'` that forgets one is too.
+
+### Procedures as values
+
+A procedure or function named without brackets is a value. It can be handed over, kept, and called wherever it ends up:
+
+```
+'RECORD' BUTTON;
+  LABEL : 'TEXT';
+  DOES  : 'PROCEDURE'('TEXT');
+'END'
+
+'LET' B := BUTTON(LABEL := "Suspend", DOES := SUSPEND);
+B.DOES("now");
+
+'FUNCTION' APPLIED(F : 'FUNCTION'('NUMBER') : 'NUMBER', N : 'NUMBER') : 'NUMBER';
+'BEGIN' 'ANSWER' F(N); 'END'
+```
+
+It has to take and give exactly what its kind says. Something that is part of the language, such as `PRINT`, can't be handed over by itself, but a procedure that uses it can.
 
 ## 3. Logic and sums
 
@@ -108,11 +164,29 @@ RATE := 'IF' ON_BATTERY 'THEN' 60 'ELSE' 120;
 
 Sums use `+`, `-`, `*`, `/` and `'MOD'` (the remainder). Division drops the fraction, so `-7 / 2` is `-3`. Dividing by zero refuses. `+` also joins two texts, or two lots of bytes.
 
-`=` and `<>` compare truths, numbers, text and bytes. Lists and records can't be compared yet.
+`=` and `<>` compare any two values of the same kind. Lists, tables and records are compared all the way through. `<`, `>`, `<=` and `>=` work on numbers, and on text and bytes, which go in the order of their bytes.
+
+`'IN'` says whether a list holds a value, or a table a name.
+
+### Cases
+
+```
+'CASE' NOW
+  'OF' LAMP.RED              'THEN' STOP_ALL();
+  'OF' LAMP.AMBER, LAMP.GREEN 'THEN' CARRY_ON();
+'END'
+
+'LET' WORDS := 'CASE' COUNT(NAMES) 'OF' 0 'THEN' "none" 'OF' 1, 2 'THEN' "a few" 'OTHERWISE' "many" 'END';
+```
+
+- The first form does something and the second gives a value. The values after `'OF'` are looked at in order, and what follows the first that is the same is used.
+- **For a switch or a truth, every possibility has to be dealt with,** or there has to be an `'OTHERWISE'`. The compiler names any that are missing. Adding a position to a switch therefore finds every `'CASE'` that has to change.
+- For anything else, a `'CASE'` that gives a value needs an `'OTHERWISE'`. One that does something does nothing if none of its values is the same.
+- The same value twice is rejected.
 
 ## 4. Facts, rules and events
 
-These describe what a system does while it runs, so they belong to a `'SYSTEM'` and the files it uses.
+These say what follows from what is known. In a `'SYSTEM'` they go to init, which follows them while the machine runs. In a `'PROGRAM'`, the program follows them itself: see the end of this section.
 
 A **fact** comes from outside: hardware, the network, a person. It is a truth or a number.
 
@@ -149,7 +223,7 @@ A service can run only while something is so:
 
 The kernel tells init when any of these may have changed. Not every battery says when its level does, so if something depends on `BATTERY_LEVEL` and there is a battery, init looks once a minute.
 
-Any other fact is set by hand, and begins as `'FALSE'` or 0. Inside Mondas:
+Any other fact is set by hand. It begins as `'FALSE'` or 0, unless it is given something else to begin as: `'FACT' QUIET := 'TRUE';`. Inside Mondas:
 
 | Command | What it does |
 |---|---|
@@ -172,14 +246,46 @@ Any other fact is set by hand, and begins as `'FALSE'` or 0. Inside Mondas:
 
 ### Events
 
-**Planned.** An **event** acts once, at the moment something becomes true:
+An **event** acts once, at the moment something becomes true, or each time a fact or rule changes:
 
 ```
-'WHEN' DESKTOP                'DO' START(MONDAS_WC);
-'WHEN' 'CHANGED' SCREEN_RATE  'DO' SET_RATE(SCREEN_RATE);
+'SYSTEM' MONDAS;
+  'WHEN' SAVING 'RUN' "notify", "Saving power";
+  'WHEN' 'CHANGED' SCREEN_RATE 'RUN' "set-rate", SCREEN_RATE;
+'END'
 ```
 
-All rules settle before any event runs, so an event never sees a half-changed system.
+- `'RUN'` takes the same words as a service's. A word that depends on a fact is worked out at that moment.
+- An event acts again only after its truth has stopped holding. If it holds when the machine starts, it acts then.
+- `'CHANGED'` doesn't count the first time a value is found.
+- `mondas log events` shows what they have printed, and any that couldn't be run.
+
+### In a program
+
+A `'PROGRAM'` can keep facts, rules and events of its own. It changes a fact by setting it, and everything that follows is done before the next statement:
+
+```
+'FACT' SCREEN, INPUT : 'TRUTH';
+'FACT' WINDOWS := 'LIST' 'OF' 'TEXT';
+
+'RULE' READY := SCREEN 'AND' INPUT;
+'RULE' BAR   := JOINED(WINDOWS, " | ");
+
+'WHEN' READY           'DO' PRINT("Operational");
+'WHEN' 'CHANGED' BAR   'DO' DRAW(BAR);
+
+'PROGRAM' EXAMPLE;
+'BEGIN'
+  SCREEN := 'TRUE';
+  INPUT  := 'TRUE';                     -- prints Operational
+  'ADD' "foot" 'TO' WINDOWS;            -- draws the bar
+'END'
+```
+
+- Here facts and rules can be any kind of value, and rules can call functions. A fact that is a list, a table, a record or a switch has to be given its first value.
+- **All rules settle before any event acts,** so an event never sees a half-changed state. Events act in the order they are written.
+- An event can change facts. The rules settle again and the events look again, until nothing changes. If that never happens, the program refuses: `Events. They never settle`.
+- Setting a fact to what it is already does nothing.
 
 ## 5. Programs
 
@@ -202,7 +308,7 @@ A file that can be run has one `'PROGRAM'`, which is where it starts. Procedures
 ```
 
 - `'LET'` makes a new name. Its kind is worked out from the value.
-- `'WHILE' ... 'DO'`, `'FOR' 'EACH' ... 'IN' ... 'DO'` and `'FOR' I := 1 'TO' 10 'DO'` are the loops. `'FOR' 'EACH'` goes through the list as it was when the loop began.
+- `'WHILE' ... 'DO'`, `'FOR' 'EACH' ... 'IN' ... 'DO'` and `'FOR' I := 1 'TO' 10 'DO'` are the loops. `'FOR' 'EACH'` goes through a list, or the names in a table, as it was when the loop began.
 - `'BEGIN' ... 'END'` groups several statements into one.
 - Every path through a function must reach an `'ANSWER'`, and an answer can't be ignored. The compiler checks both.
 
@@ -243,11 +349,12 @@ The name is taken from where the file that says it is. Each file is brought in o
 | `SAY(text)` | Prints without ending the line |
 | `KEY()` | Waits for one key, without Enter, and gives its number |
 | `FORGET_KEYS()` | Throws away keys typed before now, so that the next `KEY` is a fresh one |
-| `TEXT_OF(value)` | Turns a number or a truth into text. Bytes become text too, if they are UTF-8, and refuse if not |
+| `TEXT_OF(value)` | Turns a number, a truth or a switch into text. Bytes become text too, if they are UTF-8, and refuse if not |
 | `BYTES_OF(text)` | The bytes that make up a text |
-| `COUNT(list)` | How many items a list holds |
+| `COUNT(list)` | How many items a list or table holds |
+| `SORTED(list)` | The list in order: see section 2 |
 | `LENGTH(data)` | The length of text or bytes, in bytes |
-| `SLICE(data, first, count)` | Part of text or bytes. Refuses to cut a character of text in half |
+| `SLICE(data, first, count)` | Part of text, bytes or a list. Refuses to cut a character of text in half |
 | `BYTE_AT(data, place)` | One byte of text or bytes, as a number |
 | `BYTE(number)` | The single byte with that number, from 0 to 255 |
 | `CHARACTER(number)` | The character with that number, from 0 to 127, as text |
@@ -286,7 +393,7 @@ These are for programs that look after others, such as init:
 
 `COMMAND`, `OUTPUT_OF` and `START` hand over each word exactly as it is. No shell is involved, so nothing in a word can be mistaken for an instruction.
 
-`lib/text.l66` adds `FIND`, `STARTS`, `ENDS`, `SPLIT`, `JOINED`, `CAPITALS`, `TRIM`, `BLANK` and `NUMBER_OF`. It is written in LOGIC 66.
+`lib/text.l66` adds `FIND`, `STARTS`, `ENDS`, `SPLIT`, `JOINED`, `CAPITALS`, `SMALL_LETTERS`, `TRIM`, `BLANK` and `NUMBER_OF`. It is written in LOGIC 66.
 
 ### Calling C
 
@@ -413,7 +520,7 @@ A system sets them:
 - **An option has a usual value or a kind.** One with only a kind has to be given before anything uses it.
 - **Options come first** in a module. Inside it, they go by their own names. Everywhere else, the module's name comes first.
 - **Mistakes are found before anything runs:** an option that doesn't exist, or a value of the wrong kind.
-- **Setting an option twice** is refused unless both values are the same, and the report names both lines. Lists always count as different, so use `'ADD'` to build one from several places.
+- **Setting an option twice** is refused unless both values are the same, and the report names both lines. To build a list from several places, use `'ADD'`.
 - **`'OVERRIDE'` settles it.** `'OVERRIDE' DESK.COLUMNS := 8;` wins over every ordinary setting and `'ADD'`, wherever they are. Two overrides that differ are refused.
 - **An option can't change once it has been used,** so the order of a file never changes what it means.
 
@@ -498,8 +605,8 @@ Building the tool needs a C compiler and `make`. `make` builds it and cybrpk, an
 
 | Stage | Result | State |
 |---|---|---|
-| 1 | A compiler written in C: sections 1 to 3, 5, 7 and 8 | Nearly done: `'EXTERNAL'` and comparing lists remain |
-| 2 | Facts, rules and events: section 4 | Facts and rules work; events remain |
+| 1 | A compiler written in C: sections 1 to 3, 5, 7 and 8 | Done, apart from `'EXTERNAL'` |
+| 2 | Facts, rules and events: section 4 | Done |
 | 3 | Packages and systems: section 6, with cybrpk written in LOGIC 66 | `'SYSTEM'`, `'CONTAINS'`, settings for programs, services and modules work, and cybrpk builds systems from them: see `cybrpk/README.md` |
 | 4 | The compiler rewritten in LOGIC 66, compiled by stage 1 | |
 | 5 | That compiler compiles itself twice, and the two results match byte for byte | |

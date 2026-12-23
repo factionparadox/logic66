@@ -1,0 +1,48 @@
+-- Facts, rules and events that a program keeps for itself.
+'USE' "../../lib/text.l66";
+'SWITCH' LAMP := RED, GREEN;
+'FACT' SCREEN, INPUT, FAULT : 'TRUTH';
+'FACT' LEVEL := 100;
+'FACT' WINDOWS := 'LIST' 'OF' 'TEXT';
+'FACT' TITLE : 'TEXT';
+'FACT' COLOUR := LAMP.RED;
+
+'RULE' READY  := DESKTOP 'AND' LEVEL > LOW;                     -- before what it needs
+'RULE' DESKTOP := SCREEN 'AND' INPUT 'AND' 'NOT' FAULT;
+'RULE' BAR    := "[" + JOINED(WINDOWS, "|") + "] " + TITLE;     -- text, from a list
+'RULE' DOUBLE := TWICE();                                       -- through a function
+'RULE' FIXED  := 1 + 1;
+'LET' LOW := 20;
+'FUNCTION' TWICE : 'NUMBER'; 'BEGIN' 'ANSWER' LEVEL * 2; 'END'
+
+'WHEN' READY 'DO' PRINT("ready at " + TEXT_OF(LEVEL));
+'WHEN' 'NOT' READY 'DO' PRINT("not ready");
+'WHEN' 'CHANGED' BAR 'DO' PRINT("bar " + BAR);
+'WHEN' 'CHANGED' DOUBLE 'DO' 'BEGIN' 'LET' D := DOUBLE; PRINT("double " + TEXT_OF(D)); 'END'
+'WHEN' LEVEL < 10 'DO' 'BEGIN'                                  -- an event that sets facts
+  PRINT("recharging");
+  LEVEL := 50; TITLE := "charged";
+'END'
+'WHEN' COUNT(WINDOWS) = 3 'DO' 'REFUSE' "too many windows";
+'WHEN' COLOUR = LAMP.GREEN 'DO' PRINT("go");
+
+'PROCEDURE' DEEP(N : 'NUMBER');
+'BEGIN' 'IF' N > 0 'THEN' DEEP(N - 1) 'ELSE' LEVEL := 75; 'END'
+
+'PROGRAM' HAPPENINGS;
+'BEGIN'
+  PRINT("-- begin");
+  SCREEN := 'TRUE'; INPUT := 'TRUE';
+  SCREEN := 'TRUE';                                             -- no change, no event
+  PRINT(TEXT_OF(READY) + " " + BAR + " " + TEXT_OF(FIXED));
+  'ADD' "foot" 'TO' WINDOWS; 'ADD' "firefox" 'TO' WINDOWS;
+  WINDOWS[1] := "fish"; 'TAKE' 2 'FROM' WINDOWS;
+  LEVEL := 5;
+  FAULT := 'TRUE'; FAULT := 'FALSE';
+  WINDOWS := ["a", "b"];
+  'ATTEMPT' 'ADD' "c" 'TO' WINDOWS 'REFUSED' WHY 'DO' PRINT("refused: " + WHY);
+  DEEP(50);                                                     -- still works, and deeper down
+  COLOUR := LAMP.GREEN;
+  TITLE := TITLE;
+  PRINT("-- end");
+'END'

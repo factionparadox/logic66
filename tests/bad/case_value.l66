@@ -1,0 +1,2 @@
+-- 2|needs an 'OTHERWISE'
+'PROGRAM' P; 'BEGIN' 'LET' X := 'CASE' 5 'OF' 1 'THEN' 2 'END'; 'END'

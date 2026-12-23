@@ -1,0 +1,2 @@
+-- 2|must be a function from a number and a number to a truth
+'FUNCTION' F(A : 'NUMBER') : 'TRUTH'; 'BEGIN' 'ANSWER' 'TRUE'; 'END' 'PROGRAM' P; 'BEGIN' 'LET' L := SORTED([1], F); 'END'

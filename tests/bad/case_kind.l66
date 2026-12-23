@@ -1,0 +1,2 @@
+-- 2|What follows 'OF' must be a number
+'PROGRAM' P; 'BEGIN' 'CASE' 5 'OF' "a" 'THEN' PRINT(""); 'END' 'END'

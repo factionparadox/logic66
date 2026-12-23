@@ -1,0 +1,2 @@
+-- 2|this 'OTHERWISE' can never be reached
+'PROGRAM' P; 'BEGIN' 'CASE' 1 = 1 'OF' 'TRUE' 'THEN' PRINT(""); 'OF' 'FALSE' 'THEN' PRINT(""); 'OTHERWISE' PRINT(""); 'END' 'END'

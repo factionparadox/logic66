@@ -1,0 +1,2 @@
+-- 2|'WHEN' ... 'RUN' belongs inside
+'FACT' F : 'TRUTH'; 'WHEN' F 'RUN' "x"; 'SYSTEM' S; 'END'

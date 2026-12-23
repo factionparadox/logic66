@@ -1,0 +1,2 @@
+-- 2|Every value in a table must be the same kind
+'PROGRAM' P; 'BEGIN' 'LET' T := ["a" : 1, "b" : "c"]; 'END'

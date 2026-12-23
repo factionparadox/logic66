@@ -1,0 +1,2 @@
+-- 2|'ADD' puts something in a list, but this is a table of numbers
+'PROGRAM' P; 'BEGIN' 'LET' T := ["a" : 1]; 'ADD' 1 'TO' T; 'END'

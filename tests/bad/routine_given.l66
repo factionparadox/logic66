@@ -1,0 +1,2 @@
+-- 2|This takes 1 value, but 2 were given
+'PROCEDURE' R(P : 'PROCEDURE'('TEXT')); 'BEGIN' P("", ""); 'END' 'PROGRAM' P; 'BEGIN'  'END'

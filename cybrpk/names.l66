@@ -75,24 +75,18 @@
 
 -- ---- Fetching ----
 
-'FUNCTION' HOLDS(NAMES : 'LIST' 'OF' 'TEXT', WANTED : 'TEXT') : 'TRUTH';
-'BEGIN'
-  'FOR' 'EACH' NAME 'IN' NAMES 'DO' 'IF' NAME = WANTED 'THEN' 'ANSWER' 'TRUE';
-  'ANSWER' 'FALSE';
-'END'
-
 -- UNITS and everything they need, and everything those need. Each page is
 -- proved before what it says is followed. Units that are known to be complete
 -- are not followed any further.
 'FUNCTION' EVERYTHING(P : PLACES, UNITS : 'LIST' 'OF' UNIT) : 'LIST' 'OF' UNIT;
 'BEGIN'
-  'LET' KNOWN := 'LIST' 'OF' 'TEXT';
-  'FOR' 'EACH' U 'IN' UNITS 'DO' 'ADD' U.STORE_NAME 'TO' KNOWN;
+  'LET' KNOWN := 'TABLE' 'OF' 'TRUTH';
+  'FOR' 'EACH' U 'IN' UNITS 'DO' KNOWN[U.STORE_NAME] := 'TRUE';
   'LET' AT := 1;
   'WHILE' AT <= COUNT(UNITS) 'DO' 'BEGIN'
     'IF' 'NOT' COMPLETE(P, UNITS[AT].STORE_NAME) 'THEN' 'FOR' 'EACH' NAME 'IN' UNITS[AT].NEEDS 'DO'
-      'IF' 'NOT' HOLDS(KNOWN, NAME) 'THEN' 'BEGIN'
-        'ADD' NAME 'TO' KNOWN;
+      'IF' 'NOT' (NAME 'IN' KNOWN) 'THEN' 'BEGIN'
+        KNOWN[NAME] := 'TRUE';
         'IF' 'NOT' COMPLETE(P, NAME) 'THEN' 'ADD' LOOK_UP(P, NAME) 'TO' UNITS;
       'END'
     AT := AT + 1;
@@ -107,7 +101,7 @@
   -- The same one may be listed again for other processors: count it once.
   'LET' VERSIONS := 'LIST' 'OF' 'TEXT';
   'FOR' 'EACH' NAME 'IN' NAMES 'DO'
-    'IF' 'NOT' HOLDS(VERSIONS, PLAIN_NAME(NAME)) 'THEN' 'ADD' PLAIN_NAME(NAME) 'TO' VERSIONS;
+    'IF' 'NOT' (PLAIN_NAME(NAME) 'IN' VERSIONS) 'THEN' 'ADD' PLAIN_NAME(NAME) 'TO' VERSIONS;
 
   -- nixpkgs splits some units, and keeps the programs in a part called "-bin".
   -- That part is the one to have; it needs the others, so they come with it.

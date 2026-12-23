@@ -1,0 +1,22 @@
+not ready
+-- begin
+ready at 100
+True []  2
+bar [foot] 
+bar [foot|firefox] 
+bar [fish|firefox] 
+bar [fish] 
+not ready
+double 10
+recharging
+ready at 50
+bar [fish] charged
+double 100
+not ready
+ready at 50
+bar [a|b] charged
+bar [a|b|c] charged
+refused: too many windows
+double 150
+go
+-- end

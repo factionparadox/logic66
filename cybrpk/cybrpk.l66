@@ -26,43 +26,39 @@
 
 'PROCEDURE' OBEY(WORDS : 'LIST' 'OF' 'TEXT');
 'BEGIN'
-  'LET' SORT := 'IF' COUNT(WORDS) = 0 'THEN' "" 'ELSE' WORDS[1];
+  'IF' COUNT(WORDS) = 0 'THEN' WORDS := [""];
+  'LET' REST := SLICE(WORDS, 2, COUNT(WORDS) - 1);
+  'LET' ALONE := COUNT(REST) = 0;
+  'LET' KNOWN := 'TRUE';
   -- "yes" at the end answers the question before it is asked, for scripts.
-  'LET' SURE := 'FALSE';
-  'IF' COUNT(WORDS) = 2 'THEN' SURE := WORDS[2] = "yes";
-  'LET' ALONE := COUNT(WORDS) = 1;
-  'IF' SORT = "begin" 'AND' ALONE 'THEN' BEGIN_SYSTEM()
-  'ELSE' 'IF' SORT = "switch" 'AND' (ALONE 'OR' SURE) 'THEN' SWITCH(FIND_PLACES(), 'FALSE', SURE)
-  'ELSE' 'IF' SORT = "update" 'AND' (ALONE 'OR' SURE) 'THEN' SWITCH(FIND_PLACES(), 'TRUE', SURE)
-  'ELSE' 'IF' SORT = "back" 'AND' COUNT(WORDS) <= 2 'THEN'
-    BACK(FIND_PLACES(), 'IF' ALONE 'THEN' "" 'ELSE' WORDS[2])
-  'ELSE' 'IF' SORT = "vm" 'AND' ALONE 'THEN' START_MACHINE(FIND_PLACES(), 'FALSE')
-  'ELSE' 'IF' SORT = "vm" 'AND' COUNT(WORDS) = 2 'AND' WORDS[COUNT(WORDS)] = "here" 'THEN' START_MACHINE(FIND_PLACES(), 'TRUE')
-  'ELSE' 'IF' SORT = "options" 'AND' ALONE 'THEN' LIST_OPTIONS()
-  'ELSE' 'IF' SORT = "systems" 'AND' ALONE 'THEN' LIST_SYSTEMS(FIND_PLACES())
-  'ELSE' 'IF' SORT = "shell" 'THEN' 'BEGIN'
-    -- Names come first, then -- and a command to run in place of the shell.
-    'LET' NAMES := 'LIST' 'OF' 'TEXT';
-    'LET' ORDER := 'LIST' 'OF' 'TEXT';
-    'LET' ORDERED := 'FALSE';
-    'FOR' I := 2 'TO' COUNT(WORDS) 'DO'
-      'IF' ORDERED 'THEN' 'ADD' WORDS[I] 'TO' ORDER
-      'ELSE' 'IF' WORDS[I] = "--" 'THEN' ORDERED := 'TRUE'
-      'ELSE' 'ADD' WORDS[I] 'TO' NAMES;
-    OPEN_SHELL(FIND_PLACES(), NAMES, ORDER);
+  'LET' SURE := REST = ["yes"];
+  'CASE' WORDS[1]
+    'OF' "begin"   'THEN' 'IF' ALONE 'THEN' BEGIN_SYSTEM() 'ELSE' KNOWN := 'FALSE';
+    'OF' "switch"  'THEN' 'IF' ALONE 'OR' SURE 'THEN' CHANGE_SYSTEM(FIND_PLACES(), 'FALSE', SURE) 'ELSE' KNOWN := 'FALSE';
+    'OF' "update"  'THEN' 'IF' ALONE 'OR' SURE 'THEN' CHANGE_SYSTEM(FIND_PLACES(), 'TRUE', SURE) 'ELSE' KNOWN := 'FALSE';
+    'OF' "back"    'THEN' 'IF' COUNT(REST) <= 1 'THEN' BACK(FIND_PLACES(), JOINED(REST, "")) 'ELSE' KNOWN := 'FALSE';
+    'OF' "vm"      'THEN' 'IF' ALONE 'OR' REST = ["here"] 'THEN' START_MACHINE(FIND_PLACES(), 'NOT' ALONE) 'ELSE' KNOWN := 'FALSE';
+    'OF' "options" 'THEN' 'IF' ALONE 'THEN' LIST_OPTIONS() 'ELSE' KNOWN := 'FALSE';
+    'OF' "systems" 'THEN' 'IF' ALONE 'THEN' LIST_SYSTEMS(FIND_PLACES()) 'ELSE' KNOWN := 'FALSE';
+    'OF' "fetch"   'THEN' 'IF' COUNT(REST) = 1 'THEN' FETCH(FIND_PLACES(), REST[1]) 'ELSE' KNOWN := 'FALSE';
+    'OF' "try"     'THEN' 'IF' ALONE 'THEN' KNOWN := 'FALSE' 'ELSE' TRY(FIND_PLACES(), REST[1], SLICE(REST, 2, COUNT(REST) - 1));
+    'OF' "names"   'THEN' 'IF' ALONE 'THEN' 'BEGIN'
+      HEADING("NAMES");
+      GET_NAMES(FIND_PLACES());
+      ANALYSIS("Up to date");
+    'END'
+    'ELSE' KNOWN := 'FALSE';
+    'OF' "shell"   'THEN' 'BEGIN'
+      -- Names come first, then -- and a command to run in place of the shell.
+      'LET' DASHES := COUNT(REST) + 1;
+      'FOR' I := 1 'TO' COUNT(REST) 'DO' 'IF' REST[I] = "--" 'AND' I < DASHES 'THEN' DASHES := I;
+      'LET' ORDER := 'LIST' 'OF' 'TEXT';
+      'IF' DASHES < COUNT(REST) 'THEN' ORDER := SLICE(REST, DASHES + 1, COUNT(REST) - DASHES);
+      OPEN_SHELL(FIND_PLACES(), SLICE(REST, 1, DASHES - 1), ORDER);
+    'END'
+    'OTHERWISE' KNOWN := 'FALSE';
   'END'
-  'ELSE' 'IF' SORT = "fetch" 'AND' COUNT(WORDS) = 2 'THEN' FETCH(FIND_PLACES(), WORDS[2])
-  'ELSE' 'IF' SORT = "try" 'AND' COUNT(WORDS) >= 2 'THEN' 'BEGIN'
-    'LET' REST := 'LIST' 'OF' 'TEXT';
-    'FOR' I := 3 'TO' COUNT(WORDS) 'DO' 'ADD' WORDS[I] 'TO' REST;
-    TRY(FIND_PLACES(), WORDS[2], REST);
-  'END'
-  'ELSE' 'IF' SORT = "names" 'AND' COUNT(WORDS) = 1 'THEN' 'BEGIN'
-    HEADING("NAMES");
-    GET_NAMES(FIND_PLACES());
-    ANALYSIS("Up to date");
-  'END'
-  'ELSE' HELP();
+  'IF' 'NOT' KNOWN 'THEN' HELP();
 'END'
 
 -- Report a refusal by its reason alone. The line it came from is in cybrpk, and
