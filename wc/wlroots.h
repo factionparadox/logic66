@@ -13,6 +13,7 @@
 
 #define WLR_USE_UNSTABLE
 #include <errno.h>
+#include <libinput.h>
 #include <fcntl.h>
 #include <linux/input-event-codes.h>
 #include <signal.h>
@@ -23,13 +24,17 @@
 #include <unistd.h>
 #include <wayland-server-core.h>
 #include <wlr/backend.h>
+#include <wlr/backend/libinput.h>
 #include <wlr/backend/multi.h>
+#include <wlr/backend/session.h>
+#include <wlr/backend/wayland.h>
 #include <wlr/backend/x11.h>
 #include <wlr/render/allocator.h>
 #include <wlr/render/wlr_renderer.h>
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_cursor.h>
 #include <wlr/types/wlr_data_device.h>
+#include <wlr/types/wlr_fractional_scale_v1.h>
 #include <wlr/types/wlr_input_device.h>
 #include <wlr/types/wlr_keyboard.h>
 #include <wlr/types/wlr_output.h>
@@ -50,6 +55,8 @@
 #include <xkbcommon/xkbcommon.h>
 
 #include "lettering.h"
+
+static struct wlr_session *session;     /* our hold on the console, if we are on one */
 
 /* ---- What has happened ---- */
 
@@ -226,9 +233,31 @@ static int wc_next(struct wl_display *display)
 
 /* ---- Setting up ---- */
 
+static struct wlr_output_layout *layout;
+
+/* Back from another console: draw every screen again. */
+static void console_changed(struct wl_listener *l, void *data)
+{
+    struct wlr_output_layout_output *o;
+    (void)l;
+    (void)data;
+    if (session->active && layout)
+        wl_list_for_each(o, &layout->outputs, link)
+            o->output->needs_frame = true;      /* wlroots has begun one already */
+}
+
+static struct wlr_backend *backend_new(struct wl_display *d)
+{
+    static struct wl_listener changed = {.notify = console_changed};
+    struct wlr_backend *b = wlr_backend_autocreate(wl_display_get_event_loop(d), &session);
+    if (b && session)
+        wl_signal_add(&session->events.active, &changed);
+    return b;
+}
+
 static void only_x11(struct wlr_backend *b, void *data)
 {
-    *(bool *)data |= wlr_backend_is_x11(b);
+    *(bool *)data |= wlr_backend_is_x11(b) || wlr_backend_is_wl(b);
 }
 
 /* Is the compositor in a window on another desktop, rather than on the screen? */
@@ -240,13 +269,46 @@ static bool in_a_window(struct wlr_backend *b)
     return x11;
 }
 
-static bool screen_begin(struct wlr_output *o, struct wlr_allocator *a, struct wlr_renderer *r)
+/* Show another console, as Ctrl-Alt-F1 and so on do. */
+static bool switch_console(long n)
+{
+    return session && n > 0 && n < 64 && wlr_session_change_vt(session, (unsigned)n);
+}
+
+static void screen_title(struct wlr_output *o, const char *title)
+{
+    if (wlr_output_is_x11(o))
+        wlr_x11_output_set_title(o, title);
+    else if (wlr_output_is_wl(o))
+        wlr_wl_output_set_title(o, title);
+}
+
+/* How much to enlarge everything, in hundredths. An ordinary screen has about 100
+   dots to the inch, and is left alone. The finest are twice that and more. */
+static long natural_scale(struct wlr_output *o)
+{
+    struct wlr_output_mode *mode = wlr_output_preferred_mode(o);
+    if (!mode || o->phys_width < 100)
+        return 100;
+    double inch = mode->width / (o->phys_width / 25.4), quarters = (double)(long)(inch / 170 * 4 + 0.5);
+    return quarters < 4 ? 100 : quarters > 12 ? 300 : (long)quarters * 25;
+}
+
+static int logical(struct wlr_output *o, bool wide)
+{
+    int w, h;
+    wlr_output_effective_resolution(o, &w, &h);
+    return wide ? w : h;
+}
+
+static bool screen_begin(struct wlr_output *o, struct wlr_allocator *a, struct wlr_renderer *r, long hundredths)
 {
     struct wlr_output_state s;
     if (!wlr_output_init_render(o, a, r))
         return false;
     wlr_output_state_init(&s);
     wlr_output_state_set_enabled(&s, true);
+    wlr_output_state_set_scale(&s, (float)hundredths / 100.0f);
     struct wlr_output_mode *mode = wlr_output_preferred_mode(o);
     if (mode)
         wlr_output_state_set_mode(&s, mode);
@@ -292,6 +354,8 @@ static void block_put(struct wlr_scene_rect *b, int x, int y, int wide, int high
 static bool show(struct wlr_scene_output *v)
 {
     struct timespec now;
+    if (session && !session->active)            /* another console is showing */
+        return true;
     bool ok = wlr_scene_output_commit(v, NULL);
     clock_gettime(CLOCK_MONOTONIC, &now);
     wlr_scene_output_send_frame_done(v, &now);
@@ -301,7 +365,6 @@ static bool show(struct wlr_scene_output *v)
 /* ---- What programs are offered ---- */
 
 static struct wlr_scene *scene;
-static struct wlr_output_layout *layout;
 static struct wlr_seat *seat;
 static struct wlr_cursor *cursor;
 static struct wlr_xcursor_manager *pointers;
@@ -349,7 +412,7 @@ static void window_float(struct window *w)
     struct wlr_box *g = &w->top->base->current.geometry, room, in;
     int wide = g->width + 2 * EDGE, high = g->height + 2 * EDGE + w->above;
 
-    wlr_output_layout_get_box(layout, NULL, &room);
+    wlr_output_layout_get_box(layout, wlr_output_layout_output_at(layout, 1, 1), &room);
     /* One that wants nearly the whole screen is asked, once, to take less. */
     int most_wide = room.width * 3 / 4, most_high = room.height * 3 / 4;
     if (w->is_open && !w->asked_less && (g->width > most_wide || g->height > most_high)) {
@@ -805,8 +868,14 @@ static void new_device(struct wl_listener *l, void *data)
     (void)l;
     if (d->type == WLR_INPUT_DEVICE_KEYBOARD)
         note(l66_HAPPENING_NEW_KEYBOARD, wlr_keyboard_from_input_device(d));
-    else if (d->type == WLR_INPUT_DEVICE_POINTER)
+    else if (d->type == WLR_INPUT_DEVICE_POINTER) {
+        if (wlr_input_device_is_libinput(d)) {          /* a touchpad's tap is a click */
+            struct libinput_device *l = wlr_libinput_get_device_handle(d);
+            if (libinput_device_config_tap_get_finger_count(l) > 0)
+                libinput_device_config_tap_set_enabled(l, LIBINPUT_CONFIG_TAP_ENABLED);
+        }
         wlr_cursor_attach_input_device(cursor, d);
+    }
 }
 
 static bool modifier_held(const char *name)
@@ -883,6 +952,7 @@ static const char *offer(struct wl_display *d, struct wlr_backend *b, struct wlr
     wlr_data_device_manager_create(d);
     wlr_primary_selection_v1_device_manager_create(d);
     wlr_viewporter_create(d);
+    wlr_fractional_scale_manager_v1_create(d, 1);
     layout = wlr_output_layout_create(d);
     wlr_xdg_output_manager_v1_create(d, layout);
     struct wlr_xdg_shell *shell = wlr_xdg_shell_create(d, 3);
@@ -958,6 +1028,13 @@ static const char *clock_now(void)
     localtime_r(&now, &t);
     strftime(out, sizeof out, "%H:%M", &t);
     return out;
+}
+
+/* The board is on this screen: put it first, and draw letters for it. */
+static void main_screen(struct wlr_output *o)
+{
+    wlr_output_layout_add(layout, o, 0, 0);
+    scale = o->scale;
 }
 
 /* Start a program: its words, one to a line. It belongs to nobody afterwards, and

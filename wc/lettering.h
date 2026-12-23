@@ -13,6 +13,7 @@
 #include <wlr/interfaces/wlr_buffer.h>
 
 static FT_Face face;
+static double scale = 1;         /* how many of the screen's dots make one of ours */
 
 struct picture {                /* pixels that wlroots can show              */
     struct wlr_buffer base;
@@ -24,6 +25,7 @@ struct label {
     char *words;
     long colour;
     int size, room, margin, wide, high, x, y;
+    double scale;               /* the scale it was drawn for                */
 };
 
 static void picture_end(struct wlr_buffer *b)
@@ -131,16 +133,21 @@ static void label_put(struct label *l, int x, int y)
    `room` for it is cut short. */
 static void label_write(struct label *l, const char *words, long colour, int room)
 {
-    if (l->words && !strcmp(l->words, words) && l->colour == colour && l->room == room)
+    if (l->words && !strcmp(l->words, words) && l->colour == colour && l->room == room && l->scale == scale)
         return;
     free(l->words);
     l->words = strdup(words);
     l->colour = colour;
     l->room = room;
+    l->scale = scale;
 
-    FT_Set_Pixel_Sizes(face, 0, (unsigned)l->size);
+    /* From here on everything is in the screen's own dots, so that the letters
+       are as sharp as it can show. */
+    int dots = (int)(l->size * scale + 0.5), margin = (int)(l->margin * scale + 0.5);
+    FT_Set_Pixel_Sizes(face, 0, (unsigned)dots);
+    room = (int)(room * scale);
     int step = FT_Load_Char(face, '0', FT_LOAD_NO_BITMAP) ? 0 : (int)((face->glyph->advance.x + 32) >> 6);
-    int down = l->size * 5 / 4, most = step > 0 ? room / step : 0, lines = 1, longest = 0, n = 0;
+    int down = dots * 5 / 4, most = step > 0 ? room / step : 0, lines = 1, longest = 0, n = 0;
     for (const char *s = words; *s;) {
         uint32_t c = next_character(&s);
         if (c == '\n')
@@ -150,14 +157,17 @@ static void label_write(struct label *l, const char *words, long colour, int roo
     }
     if (longest > most)
         longest = most;
-    l->wide = longest * step;
-    l->high = lines * down;
+    l->wide = (int)(longest * step / scale + 0.999);
+    l->high = (int)(lines * down / scale + 0.999);
     if (longest <= 0) {
         wlr_scene_buffer_set_buffer(l->shown, NULL);
         return;
     }
 
-    int wide = l->wide + 2 * l->margin, high = l->high + 2 * l->margin;
+    /* Scales go up in quarters, so a multiple of four of our dots is always a
+       whole number of the screen's. */
+    int out_wide = (l->wide + 2 * l->margin + 7) / 4 * 4, out_high = (l->high + 2 * l->margin + 7) / 4 * 4;
+    int wide = (int)(out_wide * scale + 0.5), high = (int)(out_high * scale + 0.5);
     size_t size = (size_t)wide * (size_t)high;
     uint8_t *ink = calloc(size, 1), *glow = malloc(size), *line = malloc((size_t)(wide > high ? wide : high));
     struct picture *p = calloc(1, sizeof *p);
@@ -191,10 +201,10 @@ static void label_write(struct label *l, const char *words, long colour, int roo
         if (!FT_Load_Char(face, nearest(c), FT_LOAD_NO_BITMAP | FT_LOAD_NO_HINTING)) {
             FT_GlyphSlot g = face->glyph;
             if (g->format == FT_GLYPH_FORMAT_OUTLINE)
-                FT_Outline_Embolden(&g->outline, l->size * 64 / 40);
+                FT_Outline_Embolden(&g->outline, dots * 64 / 40);
             if (!FT_Render_Glyph(g, FT_RENDER_MODE_NORMAL)) {
-                int x0 = l->margin + column * step + g->bitmap_left;
-                int y0 = l->margin + row * down + l->size * 7 / 8 - g->bitmap_top;
+                int x0 = margin + column * step + g->bitmap_left;
+                int y0 = margin + row * down + dots * 7 / 8 - g->bitmap_top;
                 for (int y = 0; y < (int)g->bitmap.rows; y++)
                     for (int x = 0; x < (int)g->bitmap.width; x++)
                         if (x0 + x >= 0 && x0 + x < wide && y0 + y >= 0 && y0 + y < high) {
@@ -208,7 +218,7 @@ static void label_write(struct label *l, const char *words, long colour, int roo
     }
 
     memcpy(glow, ink, size);
-    int r = l->size / 10 + 1;
+    int r = dots / 10 + 1;
     for (int pass = 0; pass < 2; pass++) {
         for (int y = 0; y < high; y++)
             blur_line(glow + y * wide, line, wide, 1, r);
@@ -227,6 +237,7 @@ static void label_write(struct label *l, const char *words, long colour, int roo
     free(line);
     wlr_buffer_init(&p->base, &picture_impl, wide, high);
     wlr_scene_buffer_set_buffer(l->shown, &p->base);
+    wlr_scene_buffer_set_dest_size(l->shown, out_wide, out_high);
     wlr_buffer_drop(&p->base);
     label_put(l, l->x, l->y);
 }

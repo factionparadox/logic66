@@ -1,11 +1,13 @@
 # Mondas WC
 
-A Wayland compositor with a fixed board, written in LOGIC 66 on wlroots 0.18. Everything it shows is text, in the BBC's Anchor lettering, as it looked on a tube. For now it runs in a window on an X11 desktop.
+A Wayland compositor with a fixed board, written in LOGIC 66 on wlroots 0.18. Everything it shows is text, in the BBC's Anchor lettering, as it looked on a tube.
 
 ```
 make wc
 wc/mondas-wc
 ```
+
+Started from a text console it has the whole screen, and its key is Super. Ctrl Alt F1 and so on still change to other consoles. Started from another desktop it opens in a window there, and its key is Alt. The keys below are written with Alt.
 
 The board is six columns and never moves. A window holds a run of columns next to each other, or is suspended and holds none.
 
@@ -21,6 +23,10 @@ The board is six columns and never moves. A window holds a run of columns next t
 | Alt Up | Brings back the one suspended the longest |
 | Alt Q | Closes the active window |
 | Alt Shift Q | Ends the compositor |
+
+The brightness keys need `brightnessctl`, and the volume keys `wpctl`.
+
+On a fine screen everything is enlarged to suit. `ENLARGE`, at the top of `mondas-wc.l66`, sets it by hand. With several screens, the board is on the first, and the others are blank.
 
 A new window takes the largest free run of columns, up to three. If there are none free, it takes half of the active window's. If that has only one, the new window waits, suspended. A dialog doesn't take columns: it sits in front of the window it belongs to. When a window closes, its columns are left free and nothing else moves.
 

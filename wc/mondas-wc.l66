@@ -1,6 +1,7 @@
 -- Mondas WC: a compositor with a fixed board. Everything on it is text.
 --
--- For now it opens as a window on another desktop.
+-- Started from a console it has the whole screen. Started from another desktop it
+-- opens as a window there.
 'USE' "../lib/text.l66";
 'USE' "../lib/report.l66";
 'USE' "board.l66";
@@ -12,8 +13,12 @@
 'LET' LINES  := 0x24438C;           -- between the columns, and round quiet windows
 'LET' DIM    := 0x5C86CC;
 'LET' BRIGHT := 0xB4D6FF;
--- Super belongs to the desktop around it while this runs in a window.
-'LET' MODIFIER := "Alt";
+-- The key that goes with every command. In a window, Super belongs to the desktop
+-- around it.
+'LET' ON_SCREEN := "Super";
+'LET' IN_WINDOW := "Alt";
+-- How much to enlarge everything, in hundredths, or 0 to go by the screen.
+'LET' ENLARGE := 0;
 'LET' TEXT_SIZE := 22;
 'LET' NAME_SIZE := 18;
 'LET' PAGE_SIZE := 28;              -- on the empty board
@@ -36,6 +41,13 @@
 'FACT' FRONT := 0;                      -- the window that has the keys, or 0
 'FACT' WIDE, HIGH : 'NUMBER';           -- the screen
 'FACT' OPEN := 'TRUE';
+'FACT' MODIFIER := IN_WINDOW;
+
+'RECORD' SEEN;                          -- a screen, and what it shows
+  ON : SCREEN;
+  BY : VIEW;
+'END'
+'FACT' SCREENS := 'LIST' 'OF' SEEN;     -- the board is on the first
 
 'FACT' LABELS := 'TABLE' 'OF' LABEL;
 'FACT' BLOCKS := 'TABLE' 'OF' BLOCK;
@@ -373,12 +385,29 @@
   'ANSWER' 'TRUE';
 'END'
 
+-- Keys that do the same whatever else is happening.
+'FUNCTION' SPECIAL(K : 'TEXT') : 'TRUTH';
+'BEGIN'
+  'IF' IS_HELD("Control") 'AND' IS_HELD("Alt") 'AND' STARTS(K, "F") 'AND' LENGTH(K) > 1 'THEN'
+    'ANSWER' SWITCH_CONSOLE(NUMBER_OF(SLICE(K, 2, LENGTH(K) - 1)));
+  'CASE' K
+    'OF' "XF86MonBrightnessUp"   'THEN' START_PROGRAM(["brightnessctl", "--quiet", "set", "5%+"]);
+    'OF' "XF86MonBrightnessDown" 'THEN' START_PROGRAM(["brightnessctl", "--quiet", "set", "5%-"]);
+    'OF' "XF86AudioRaiseVolume"  'THEN' START_PROGRAM(["wpctl", "set-volume", "--limit", "1.0", "@DEFAULT_AUDIO_SINK@", "5%+"]);
+    'OF' "XF86AudioLowerVolume"  'THEN' START_PROGRAM(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "5%-"]);
+    'OF' "XF86AudioMute"         'THEN' START_PROGRAM(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"]);
+    'OTHERWISE' 'ANSWER' 'FALSE';
+  'END'
+  'ANSWER' 'TRUE';
+'END'
+
 'PROCEDURE' DEAL_WITH_KEY;
 'BEGIN'
   'LET' OURS := 'FALSE';
   'IF' IS_DOWN() 'THEN' 'BEGIN'
     MESSAGE := "";
-    'IF' IS_HELD(MODIFIER) 'THEN' OURS := COMMANDED(KEY_NAME(), IS_HELD("Shift"))
+    'IF' SPECIAL(KEY_NAME()) 'THEN' OURS := 'TRUE'
+    'ELSE' 'IF' IS_HELD(MODIFIER) 'THEN' OURS := COMMANDED(KEY_NAME(), IS_HELD("Shift"))
     'ELSE' 'IF' ASKING 'THEN' 'BEGIN'
       ANSWERED(KEY_NAME());
       OURS := 'TRUE';
@@ -408,18 +437,56 @@
   'ANSWER' JOINED(PARTS, "/");
 'END'
 
+-- ---- Screens ----
+
+-- The board goes on the first screen, and is as big as it is.
+'PROCEDURE' MEASURE;
+'BEGIN'
+  'IF' COUNT(SCREENS) = 0 'THEN' 'LEAVE';
+  MAIN_SCREEN(SCREENS[1].ON);
+  WIDE := SCREEN_WIDTH(SCREENS[1].ON);
+  HIGH := SCREEN_HEIGHT(SCREENS[1].ON);
+  DRAW_BOARD();
+'END'
+
+'PROCEDURE' ADD_SCREEN(S : SCREEN, STORE : ALLOCATOR, DRAWER : RENDERER);
+'BEGIN'
+  'IF' 'NOT' BEGIN_SCREEN(S, STORE, DRAWER, 'IF' ENLARGE > 0 'THEN' ENLARGE 'ELSE' NATURAL_SCALE(S)) 'THEN' 'BEGIN'
+    -- One of several may be of no use, but there has to be one.
+    READING(SCREEN_NAME(S), "Would not start");
+    'LEAVE';
+  'END'
+  SET_TITLE(S, "MONDAS WC");
+  LISTEN_TO_SCREEN(S);
+  'ADD' SEEN(ON := S, BY := NEW_VIEW(S)) 'TO' SCREENS;
+  READING(SCREEN_NAME(S), TEXT_OF(SCREEN_WIDTH(S)) + " x " + TEXT_OF(SCREEN_HEIGHT(S)));
+  MEASURE();
+'END'
+
+-- A screen was unplugged, or the window it all runs in was closed.
+'PROCEDURE' LOSE_SCREEN;
+'BEGIN'
+  'FOR' I := 1 'TO' COUNT(SCREENS) 'DO' 'IF' IS_ABOUT(SCREENS[I].ON) 'THEN' 'BEGIN'
+    'TAKE' I 'FROM' SCREENS;
+    'IF' MODIFIER = IN_WINDOW 'THEN' OPEN := 'FALSE' 'ELSE' MEASURE();
+    'LEAVE';
+  'END'
+'END'
+
+'PROCEDURE' DRAW_SCREEN;
+'BEGIN'
+  'FOR' 'EACH' S 'IN' SCREENS 'DO' 'IF' IS_ABOUT(S.ON) 'THEN'
+    'IF' 'NOT' SHOW(S.BY) 'THEN' READING(SCREEN_NAME(S.ON), "Could not be drawn");
+'END'
+
 'PROGRAM' MONDAS_WC;
 'BEGIN'
-  -- Without this wlroots would take over the whole screen.
-  'LET' DESKTOP := "";
-  'ATTEMPT' DESKTOP := SETTING("DISPLAY") 'REFUSED' WHY 'DO' DESKTOP := "";
-  'IF' DESKTOP = "" 'THEN' 'REFUSE' "Display. None. Start this from a desktop that uses X11";
   LOG_ERRORS();
   'LET' FONT := OWN_FOLDER() + "/../fonts/Anchor.ttf";
   'IF' 'NOT' USE_FONT(FONT) 'THEN' 'REFUSE' "Font. " + FONT + " can't be used";
   'LET' WC := NEW_DISPLAY();
   'LET' BACK := NEW_BACKEND(WC);
-  'IF' 'NOT' IN_A_WINDOW(BACK) 'THEN' 'REFUSE' "Display. Not a desktop that uses X11";
+  'IF' 'NOT' IN_A_WINDOW(BACK) 'THEN' MODIFIER := ON_SCREEN;
   'LET' DRAWER := NEW_RENDERER(BACK);
   'LET' STORE := NEW_ALLOCATOR(BACK, DRAWER);
   'LET' PICTURE := NEW_SCENE();
@@ -433,26 +500,12 @@
   READING("Name", NAME);
   READING("End", MODIFIER + ", Shift and Q");
 
-  'LET' VIEWS := 'LIST' 'OF' VIEW;
   'WHILE' OPEN 'DO'
     'CASE' NEXT(WC)
-      'OF' HAPPENING.NEW_SCREEN 'THEN' 'BEGIN'
-        'LET' S := THE_SCREEN();
-        'IF' 'NOT' BEGIN_SCREEN(S, STORE, DRAWER) 'THEN' 'REFUSE' SCREEN_NAME(S) + ". Would not start";
-        SET_TITLE(S, "MONDAS WC");
-        LISTEN_TO_SCREEN(S);
-        VIEWS := [NEW_VIEW(S)];
-        WIDE := SCREEN_WIDTH(S);
-        HIGH := SCREEN_HEIGHT(S);
-      'END'
-      'OF' HAPPENING.RESIZED 'THEN' 'BEGIN'
-        WIDE := SCREEN_WIDTH(THE_SCREEN());
-        HIGH := SCREEN_HEIGHT(THE_SCREEN());
-      'END'
-      'OF' HAPPENING.DRAW 'THEN' 'FOR' 'EACH' V 'IN' VIEWS 'DO'
-        'IF' 'NOT' SHOW(V) 'THEN' READING("Screen", "Could not be drawn");
-      -- The window it all runs in was closed.
-      'OF' HAPPENING.GONE 'THEN' OPEN := 'FALSE';
+      'OF' HAPPENING.NEW_SCREEN 'THEN' ADD_SCREEN(THE_SCREEN(), STORE, DRAWER);
+      'OF' HAPPENING.RESIZED 'THEN' MEASURE();
+      'OF' HAPPENING.DRAW 'THEN' DRAW_SCREEN();
+      'OF' HAPPENING.GONE 'THEN' LOSE_SCREEN();
       'OF' HAPPENING.MINUTE 'THEN' 'BEGIN'
         TIME := CLOCK();
         POWER := POWER_WORDS();

@@ -20,7 +20,7 @@
   RENAMED,        -- THE_WINDOW has another name
   MINUTE;         -- another minute has begun
 
-'EXTERNAL' "wlroots-0.18", "wayland-server", "xkbcommon", "freetype2", "libdrm";
+'EXTERNAL' "wlroots-0.18", "wayland-server", "xkbcommon", "freetype2", "libdrm", "libinput";
   'HEADER' "wlroots.h";
 
   'HANDLE' DISPLAY 'AS' "struct wl_display";
@@ -37,7 +37,9 @@
 
   -- Starting and stopping.
   'FUNCTION' NEW_DISPLAY : DISPLAY 'AS' "wl_display_create";
-  'FUNCTION' NEW_BACKEND(D : DISPLAY) : BACKEND 'AS' "wlr_backend_autocreate(wl_display_get_event_loop(D), NULL)";
+  'FUNCTION' NEW_BACKEND(D : DISPLAY) : BACKEND 'AS' "backend_new";
+  -- Show another console: only when it isn't in a window.
+  'FUNCTION' SWITCH_CONSOLE(N : 'NUMBER') : 'TRUTH';
   'FUNCTION' NEW_RENDERER(B : BACKEND) : RENDERER 'AS' "wlr_renderer_autocreate";
   'FUNCTION' NEW_ALLOCATOR(B : BACKEND, R : RENDERER) : ALLOCATOR 'AS' "wlr_allocator_autocreate";
   'FUNCTION' IN_A_WINDOW(B : BACKEND) : 'TRUTH';
@@ -60,12 +62,16 @@
   'FUNCTION' IS_ABOUT(S : SCREEN) : 'TRUTH' 'AS' "current.about == S";
 
   -- Screens.
-  'FUNCTION' BEGIN_SCREEN(S : SCREEN, A : ALLOCATOR, R : RENDERER) : 'TRUTH' 'AS' "screen_begin";
+  'FUNCTION' BEGIN_SCREEN(S : SCREEN, A : ALLOCATOR, R : RENDERER, HUNDREDTHS : 'NUMBER') : 'TRUTH' 'AS' "screen_begin";
+  -- How much to enlarge everything on a screen, in hundredths, going by how fine it is.
+  'FUNCTION' NATURAL_SCALE(S : SCREEN) : 'NUMBER';
+  -- The board is on this one. The others are to its right.
+  'PROCEDURE' MAIN_SCREEN(S : SCREEN);
   'FUNCTION' NEW_VIEW(S : SCREEN) : VIEW 'AS' "view_new";
-  'PROCEDURE' SET_TITLE(S : SCREEN, TITLE : 'TEXT') 'AS' "wlr_x11_output_set_title";
+  'PROCEDURE' SET_TITLE(S : SCREEN, TITLE : 'TEXT') 'AS' "screen_title";
   'FUNCTION' SCREEN_NAME(S : SCREEN) : 'TEXT' 'AS' "S->name";
-  'FUNCTION' SCREEN_WIDTH(S : SCREEN) : 'NUMBER' 'AS' "S->width";
-  'FUNCTION' SCREEN_HEIGHT(S : SCREEN) : 'NUMBER' 'AS' "S->height";
+  'FUNCTION' SCREEN_WIDTH(S : SCREEN) : 'NUMBER' 'AS' "logical(S, true)";
+  'FUNCTION' SCREEN_HEIGHT(S : SCREEN) : 'NUMBER' 'AS' "logical(S, false)";
 
   -- Keys. A key is named as it is without Shift. PASS_KEY gives it to the program
   -- that has the keys.
