@@ -11,6 +11,7 @@
 'PROCEDURE' HELP;
 'BEGIN'
   PRINT("cybrpk begin             write a first system file, ~/mondas/system.l66");
+  PRINT("cybrpk begin desktop     the same, for a machine with a desktop");
   PRINT("cybrpk switch            make the system match its file, after asking");
   PRINT("cybrpk update            the same, with the newest version of everything");
   PRINT("cybrpk back [NUMBER]     return to the system before, or to that one");
@@ -33,7 +34,7 @@
   -- "yes" at the end answers the question before it is asked, for scripts.
   'LET' SURE := REST = ["yes"];
   'CASE' WORDS[1]
-    'OF' "begin"   'THEN' 'IF' ALONE 'THEN' BEGIN_SYSTEM() 'ELSE' KNOWN := 'FALSE';
+    'OF' "begin"   'THEN' 'IF' ALONE 'OR' REST = ["desktop"] 'THEN' BEGIN_SYSTEM('NOT' ALONE) 'ELSE' KNOWN := 'FALSE';
     'OF' "switch"  'THEN' 'IF' ALONE 'OR' SURE 'THEN' CHANGE_SYSTEM(FIND_PLACES(), 'FALSE', SURE) 'ELSE' KNOWN := 'FALSE';
     'OF' "update"  'THEN' 'IF' ALONE 'OR' SURE 'THEN' CHANGE_SYSTEM(FIND_PLACES(), 'TRUE', SURE) 'ELSE' KNOWN := 'FALSE';
     'OF' "back"    'THEN' 'IF' COUNT(REST) <= 1 'THEN' BACK(FIND_PLACES(), JOINED(REST, "")) 'ELSE' KNOWN := 'FALSE';

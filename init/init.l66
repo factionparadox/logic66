@@ -82,6 +82,10 @@
 'BEGIN'
   PLACE("nix", "/nix", "9p", "ro,trans=virtio,version=9p2000.L,msize=262144,cache=loose");
   PLACE("system", "/system", "9p", "ro,trans=virtio,version=9p2000.L,msize=262144,cache=loose");
+  -- Where people's own files are kept, if somewhere is lent for that. If not, they
+  -- are only in memory.
+  'ATTEMPT' PLACE("home", "/home", "9p", "trans=virtio,version=9p2000.L,msize=262144,cache=mmap")
+  'REFUSED' WHY 'DO' READING("Home", "in memory");
   -- The rest of the kernel's parts, if they are lent too.
   'IF' 'NOT' EXISTS("/lib") 'THEN' 'ATTEMPT' 'BEGIN'
     'LET' RELEASE := TRIM(READ_FILE("/proc/sys/kernel/osrelease"));
@@ -159,6 +163,19 @@
   'IF' EXISTS("/system/bin/sh") 'THEN' MAKE_LINK("/bin/sh", "/system/bin/sh");
   'IF' EXISTS("/system/bin/env") 'THEN' MAKE_LINK("/usr/bin/env", "/system/bin/env");
   HOST_NAME(HOST);
+  -- What looks after devices wants its rules here. The file says where its unit is.
+  'IF' EXISTS("/system/config/mondas/devices") 'THEN' 'BEGIN'
+    'LET' UNIT := TRIM(READ_FILE("/system/config/mondas/devices"));
+    'FOR' 'EACH' FOLDER 'IN' ["/etc/udev", "/var/lib", "/var/lib/udev"] 'DO' MAKE_FOLDER(FOLDER);
+    'LET' RULES := UNIT + "/var/lib/udev/rules.d";
+    MAKE_LINK("/etc/udev/rules.d", 'IF' EXISTS(RULES) 'THEN' RULES 'ELSE' UNIT + "/lib/udev/rules.d");
+    MAKE_LINK("/var/lib/udev/hwdb.bin", UNIT + "/var/lib/udev/hwdb.bin");
+  'END'
+  -- What is written on the keys, where programs with windows look.
+  'IF' EXISTS("/system/config/mondas/keyboard") 'THEN' 'BEGIN'
+    MAKE_FOLDER("/etc/default");
+    MAKE_LINK("/etc/default/keyboard", "/system/config/mondas/keyboard");
+  'END'
   -- Certificates, where most programs look. The file says where they are.
   'LET' FILE := "/system/config/mondas/certificates";
   'IF' EXISTS(FILE) 'THEN' 'BEGIN'
@@ -809,11 +826,19 @@
 'END'
 
 -- Stop everything where it is, with only the memory kept going. The kernel comes
--- back to this when the machine is woken.
+-- back to this when the machine is woken. A virtual machine whose people's files are
+-- lent to it doesn't: what is lent is lost when it sleeps, and then it could only
+-- be turned off.
+'FUNCTION' HOME_IS_LENT : 'TRUTH';
+'BEGIN' 'ANSWER' FIND(READ_FILE("/proc/mounts"), " /home 9p ", 1) > 0; 'END'
+
 'PROCEDURE' SLEEP;
 'BEGIN'
   'LET' LOG := "/run/log/events";
-  'ATTEMPT' WRITE_FILE("/sys/power/state", "mem")
+  'ATTEMPT' 'BEGIN'
+    'IF' HOME_IS_LENT() 'THEN' 'REFUSE' "The files here are lent to this machine, and would be lost to it";
+    WRITE_FILE("/sys/power/state", "mem");
+  'END'
   'REFUSED' WHY 'DO' WRITE_FILE(LOG, ('IF' EXISTS(LOG) 'THEN' READ_FILE(LOG) 'ELSE' "") + "Sleep. " + WHY + "\n");
 'END'
 
@@ -1010,7 +1035,8 @@
     'IF' 'NOT' (WHAT 'IN' COMMANDS) 'THEN' WHAT := ""
     'ELSE' 'IF' COUNT(WORDS) <> COMMANDS[WHAT] 'OR' "" 'IN' WORDS 'THEN' WHAT := "";
     'CASE' WHAT
-      'OF' "off", "restart", "sleep" 'THEN' LEAVE_REQUEST("=" + WHAT, "");
+      'OF' "off", "restart", "sleep" 'THEN' 'IF' WHAT = "sleep" 'AND' HOME_IS_LENT() 'THEN'
+        'REFUSE' "A virtual machine with files lent to it can't sleep, since it would lose them" 'ELSE' LEAVE_REQUEST("=" + WHAT, "");
       'OF' "services" 'THEN' LIST_SERVICES();
       'OF' "facts"    'THEN' LIST_FACTS();
       'OF' "set"      'THEN' SET_FACT(WORDS[2], WORDS[3]);

@@ -662,7 +662,7 @@ A refusal that nothing handled:
 | Command | What it does |
 |---|---|
 | `l66 check FILE` | Finds mistakes without building anything |
-| `l66 build FILE [AS]` | Makes a program, called `AS` if that is given |
+| `l66 build FILE [AS]` | Makes a program, called `AS` if that is given. For one that uses C, words after that like `-Wl,-rpath,/folder` are for the linker |
 | `l66 run FILE ...` | Builds it and runs it, handing it any words that follow |
 | `l66 options FILE` | Lists what can be set in the modules it uses |
 | `l66 tidy FILE` | Puts in the capitals and quotes, and changes nothing else |

@@ -167,6 +167,21 @@
          + ",security_model=none,readonly=on,multidevs=remap";
 'END'
 
+-- How large to make the machine's screen: three quarters of this one, or something
+-- that fits on most.
+'FUNCTION' SCREEN_SIZE : 'TEXT';
+'BEGIN'
+  'ATTEMPT' 'FOR' 'EACH' PART 'IN' SPLIT(OUTPUT_OF(["xrandr", "--current"]), ",") 'DO'
+    'IF' STARTS(TRIM(PART), "current ") 'THEN' 'BEGIN'         -- "current 1920 x 1280"
+      'LET' WORDS := SPLIT(TRIM(PART), " ");
+      'LET' WIDE := NUMBER_OF(WORDS[2]) * 3 / 4 / 8 * 8;
+      'LET' HIGH := NUMBER_OF(WORDS[4]) * 3 / 4 / 8 * 8;
+      'IF' WIDE >= 1024 'AND' HIGH >= 640 'THEN' 'ANSWER' TEXT_OF(WIDE) + "x" + TEXT_OF(HIGH);
+    'END'
+  'REFUSED' WHY 'DO' 'ANSWER' "1280x800";
+  'ANSWER' "1280x800";
+'END'
+
 -- Start the system in use. With HERE, it uses the terminal this was run from in
 -- place of a window.
 'PROCEDURE' START_MACHINE(P : PLACES, HERE : 'TRUTH');
@@ -180,6 +195,10 @@
   READING("System", TEXT_OF(NOW));
   READING("Kernel", K.RELEASE + ", borrowed from this computer");
   'LET' ARCHIVE := MAKE_ARCHIVE(P, K);
+  -- "none" keeps people's files in memory only.
+  'LET' HOMES := SETTING_OR("CYBRPK_HOME", P.ROOT + "/home");
+  'IF' HOMES <> "none" 'AND' 'NOT' EXISTS(HOMES) 'THEN' MAKE_FOLDER(HOMES);
+  READING("Home", 'IF' HOMES = "none" 'THEN' "In memory" 'ELSE' HOMES);
   READING("Archive", SIZE_TEXT(LENGTH(READ_BYTES(ARCHIVE))));
   ANALYSIS('IF' HERE 'THEN' "Starting here. Ctrl-A, then X, ends it at once" 'ELSE' "Starting in a window");
 
@@ -188,15 +207,23 @@
     -- A network of its own, where QEMU passes on what the machine asks for.
     "-netdev", "user,id=net", "-device", "virtio-net-pci,netdev=net,romfile=",
     "-kernel", K.FILE, "-initrd", ARCHIVE,
-    "-append", "quiet " + ('IF' HERE 'THEN' "console=ttyS0" 'ELSE' "console=tty0") + COLOURS,
+    "-append", "quiet " + ('IF' HERE 'THEN' "console=ttyS0" 'ELSE' "console=tty0 mondas.screen=" + SCREEN_SIZE()) + COLOURS,
     "-virtfs", LENT(P.ROOT + "/nix", "nix"),
     "-virtfs", LENT(SYSTEM_FOLDER(P, NOW), "system"),
     -- The rest of the kernel, for whatever looks after devices to load from.
     "-virtfs", LENT(K.MODULES, "modules"),
     -- A screen and a pointer that a desktop can use.
-    "-vga", "virtio", "-device", "virtio-tablet-pci"];
+    "-vga", "none", "-device", "virtio-vga", "-device", "virtio-tablet-pci"];
+  -- Where the person in the machine keeps their files. This is the one folder it can
+  -- write in. Who owns what is only noted beside each file, so nothing in it gets
+  -- any rights out here.
+  'IF' HOMES <> "none" 'THEN'
+    LINE := LINE + ["-virtfs", "local,path=" + COMMAS_DOUBLED(HOMES) + ",mount_tag=home,security_model=mapped-xattr,multidevs=remap"];
   -- "mon:" lets Ctrl-C through to the machine, where it belongs.
-  'IF' HERE 'THEN' LINE := LINE + ["-nographic", "-serial", "mon:stdio"];
+  'IF' HERE 'THEN' LINE := LINE + ["-nographic", "-serial", "mon:stdio"]
+  -- While the pointer is over the window every key goes to the machine, even those
+  -- that the desktop outside wants for itself, such as Super.
+  'ELSE' LINE := LINE + ["-display", "gtk,grab-on-hover=on,show-menubar=off,zoom-to-fit=off"];
   'LET' CODE := 0;
   'ATTEMPT' CODE := COMMAND(LINE)
   'REFUSED' WHY 'DO' 'REFUSE' WHY + "; it comes in the packages qemu-system-x86 and qemu-system-gui"

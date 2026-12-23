@@ -17,6 +17,7 @@
 #include <fcntl.h>
 #include <linux/input-event-codes.h>
 #include <signal.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/wait.h>
@@ -25,6 +26,7 @@
 #include <wayland-server-core.h>
 #include <xcb/xcb.h>
 #include <wlr/backend.h>
+#include <wlr/backend/drm.h>
 #include <wlr/backend/libinput.h>
 #include <wlr/backend/multi.h>
 #include <wlr/backend/session.h>
@@ -361,6 +363,38 @@ static int logical(struct wlr_output *o, bool wide)
     return wide ? w : h;
 }
 
+/* The size that whatever started the machine asked for, if it did: the kernel was
+   given mondas.screen=1440x960. A virtual machine needs this, because the size its
+   screen has at first is that of a window nobody has made larger yet. */
+static bool size_asked(int *wide, int *high)
+{
+    char line[4096];
+    FILE *f = fopen("/proc/cmdline", "r");
+    size_t n = f ? fread(line, 1, sizeof line - 1, f) : 0;
+    if (f)
+        fclose(f);
+    line[n] = 0;
+    const char *at = strstr(line, "mondas.screen=");
+    return at && sscanf(at, "mondas.screen=%5dx%5d", wide, high) == 2 && *wide >= 320 && *high >= 200;
+}
+
+/* Set that size, from the sizes the screen knows or as one of our own. */
+static bool set_size_asked(struct wlr_output *o, struct wlr_output_state *s)
+{
+    int wide, high;
+    struct wlr_output_mode *m, *found = NULL;
+    if (!wlr_output_is_drm(o) || !size_asked(&wide, &high))
+        return false;
+    wl_list_for_each(m, &o->modes, link)
+        if (m->width == wide && m->height == high)
+            found = m;
+    if (found)
+        wlr_output_state_set_mode(s, found);
+    else
+        wlr_output_state_set_custom_mode(s, wide, high, 0);
+    return wlr_output_test_state(o, s);
+}
+
 static bool screen_begin(struct wlr_output *o, struct wlr_allocator *a, struct wlr_renderer *r, long hundredths)
 {
     struct wlr_output_state s;
@@ -370,7 +404,7 @@ static bool screen_begin(struct wlr_output *o, struct wlr_allocator *a, struct w
     wlr_output_state_set_enabled(&s, true);
     wlr_output_state_set_scale(&s, (float)hundredths / 100.0f);
     struct wlr_output_mode *mode = wlr_output_preferred_mode(o);
-    if (mode)
+    if (!set_size_asked(o, &s) && mode)
         wlr_output_state_set_mode(&s, mode);
     bool ok = wlr_output_commit_state(o, &s);
     wlr_output_state_finish(&s);

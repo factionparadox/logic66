@@ -12,7 +12,7 @@
 --   systems/3/facts      the facts and rules it follows
 --   current              a link to the system in use
 
-'USE' "names.l66";
+'USE' "own.l66";
 
 -- One thing a description asks for, and where it asks.
 'RECORD' WISH;
@@ -538,7 +538,8 @@
   'LET' CHOICES := 'LIST' 'OF' CHOICE;
   'LET' FIRST := 'LIST' 'OF' UNIT;
   'FOR' 'EACH' W 'IN' SAID.WISHES 'DO' 'BEGIN'
-    'LET' STORE_NAME := CHOSEN(LOCKED, W.NAME);
+    -- What is made here follows the folder it is made from, and not the lock.
+    'LET' STORE_NAME := 'IF' W.NAME 'IN' OWN_UNITS 'THEN' MADE_HERE(P, W.NAME) 'ELSE' CHOSEN(LOCKED, W.NAME);
     'IF' STORE_NAME = "" 'THEN' 'BEGIN'
       'ATTEMPT' 'BEGIN'
         'LET' U := SETTLE(P, W.NAME);
@@ -631,13 +632,57 @@
   'IF' COMMAND([COMPILER(), "options", SYSTEM_FILE()]) <> 0 'THEN' 'REFUSE' SYSTEM_FILE() + ". Rejected";
 'END'
 
--- Write a first description, if there isn't one.
-'PROCEDURE' BEGIN_SYSTEM;
+-- A description with a desktop in it, for whoever runs this, with their keyboard.
+'FUNCTION' DESKTOP_DESCRIPTION : 'TEXT';
+'BEGIN'
+  'LET' WHO := "";
+  -- Only small letters and digits: it becomes part of names of folders.
+  'LET' NAME := SMALL_LETTERS(SETTING_OR("USER", ""));
+  'FOR' I := 1 'TO' LENGTH(NAME) 'DO' 'BEGIN'
+    'LET' B := BYTE_AT(NAME, I);
+    'IF' (B >= 97 'AND' B <= 122) 'OR' (B >= 48 'AND' B <= 57 'AND' WHO <> "") 'THEN' WHO := WHO + CHARACTER(B);
+  'END'
+  'IF' WHO = "" 'OR' WHO = "root" 'THEN' WHO := "user";
+  'LET' LAYOUT := "us";
+  'ATTEMPT' 'FOR' 'EACH' LINE 'IN' SPLIT(READ_FILE("/etc/default/keyboard"), "\n") 'DO'
+    'IF' STARTS(LINE, "XKBLAYOUT=") 'THEN' 'BEGIN'
+      'LET' SAID := JOINED(SPLIT(SLICE(LINE, 11, LENGTH(LINE) - 10), "\""), "");
+      'IF' SAID <> "" 'AND' FIND(SAID, "\\", 1) = 0 'THEN' LAYOUT := SAID;
+    'END'
+  'REFUSED' WHY 'DO' LAYOUT := "us";
+  'ANSWER' "-- The whole of this machine. Change it, then run: cybrpk switch\n\n"
+    + "'USE' \"mondas/desktop.l66\";\n'USE' \"mondas/network.l66\";\n\n"
+    + "'SYSTEM' MONDAS;\n"
+    + "  MACHINE.ENABLE   := 'TRUE';\n"
+    + "  MACHINE.USER     := \"" + WHO + "\";\n"
+    + "  DESKTOP.ENABLE   := 'TRUE';\n"
+    + "  DESKTOP.KEYBOARD := \"" + LAYOUT + "\";\n"
+    + "  NETWORK.ENABLE   := 'TRUE';\n\n"
+    + "  -- Programs to have. Any name in nixpkgs can go here.\n"
+    + "  'CONTAINS' FASTFETCH;\n'END'\n";
+'END'
+
+-- Write a first description. If there is one already, it is kept under another
+-- name, after asking.
+'PROCEDURE' BEGIN_SYSTEM(WITH_DESKTOP : 'TRUTH');
 'BEGIN'
   'LET' FILE := SYSTEM_FILE();
-  'IF' EXISTS(FILE) 'THEN' 'REFUSE' FILE + ". Already there";
+  'IF' EXISTS(FILE) 'THEN' 'BEGIN'
+    'IF' 'NOT' WITH_DESKTOP 'THEN' 'REFUSE' FILE + ". Already there";
+    'LET' N := 1;
+    'LET' KEPT := SLICE(FILE, 1, LENGTH(FILE) - 4) + "-before";
+    'WHILE' EXISTS(KEPT + TEXT_OF(N) + ".l66") 'DO' N := N + 1;
+    KEPT := KEPT + TEXT_OF(N) + ".l66";
+    HEADING("SYSTEM");
+    READING("File", FILE);
+    READING("Kept as", KEPT);
+    PRINT("");
+    'IF' 'NOT' AGREED("Write a new one.") 'THEN' 'BEGIN' ANALYSIS("Nothing was changed"); 'LEAVE'; 'END'
+    MOVE(FILE, KEPT);
+  'END'
   MUST(["mkdir", "-p", "--", FOLDER_PART(FILE)], FOLDER_PART(FILE) + ". Can't be made");
-  WRITE_FILE(FILE, "-- The whole of this machine. Change it, then run: cybrpk switch\n--\n"
+  'IF' WITH_DESKTOP 'THEN' WRITE_FILE(FILE, DESKTOP_DESCRIPTION())
+  'ELSE' WRITE_FILE(FILE, "-- The whole of this machine. Change it, then run: cybrpk switch\n--\n"
     + "-- Everything LOGIC 66 can do works in here: names, conditions, loops,\n"
     + "-- functions, and other files brought in with 'USE'.\n\n"
     + "'SYSTEM' MONDAS;\n  'CONTAINS' FIGLET;\n'END'\n");

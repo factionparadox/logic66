@@ -4444,6 +4444,11 @@ static void add_word(char ***list, int *n, char *w)
     (*list)[*n] = NULL;
 }
 
+/* What the linker is told besides, if anything. It only matters to a program that
+   has C in it, since any other is complete by itself. */
+static char **linker_words;
+static int nlinker_words;
+
 /* Compile the C part, and link a program that has one. Both are done by C's own
    compiler, which is strict here: nothing may be cut short, or be taken for
    something it isn't. */
@@ -4492,6 +4497,8 @@ static int make_with_c(const char *dir, char *o, char *out)
         add_word(&link, &n, first[i]);
     for (int i = 0; i < nl; i++)
         add_word(&link, &n, l[i]);
+    for (int i = 0; i < nlinker_words; i++)
+        add_word(&link, &n, linker_words[i]);
     ok = ok && run_program(link) == 0;
     unlink(c);
     unlink(co);
@@ -4626,6 +4633,7 @@ static int usage(void)
 {
     fputs("l66 check FILE.l66      find mistakes\n"
           "l66 build FILE.l66 [AS] make a program, called AS if that is given\n"
+          "                        words like -Wl,... after AS are for the linker\n"
           "l66 run   FILE.l66 ...  make it and run it, handing it the rest\n"
           "l66 options FILE.l66    list what can be set in the modules it uses\n"
           "l66 tidy  FILE.l66      put in the capitals and quotes\n", stderr);
@@ -4634,8 +4642,14 @@ static int usage(void)
 
 int main(int argc, char **argv)
 {
-    if (argc < 3 || (argc > 3 && strcmp(argv[1], "run") && (argc > 4 || strcmp(argv[1], "build"))))
+    if (argc < 3 || (argc > 3 && strcmp(argv[1], "run") && strcmp(argv[1], "build")))
         return usage();
+    if (argc > 4 && !strcmp(argv[1], "build"))
+        for (int i = 4; i < argc; i++) {
+            if (strncmp(argv[i], "-Wl,", 4))
+                return usage();
+            add_word(&linker_words, &nlinker_words, argv[i]);
+        }
     char *cmd = argv[1], *path = argv[2];
     size_t n = strlen(path);
     if (strcmp(cmd, "check") && strcmp(cmd, "build") && strcmp(cmd, "run") && strcmp(cmd, "tidy")
@@ -4671,11 +4685,17 @@ int main(int argc, char **argv)
 
     int code_out;
     if (!strcmp(cmd, "build")) {        /* hello.l66 becomes hello */
-        char *out = join(argc == 4 ? argv[3] : path, "");
+        char *out = join(argc > 3 ? argv[3] : path, "");
         if (argc < 4)
             out[n - 4] = 0;
         if (*out == '-')                /* not to be taken for an option */
             out = join("./", out);
+        struct stat st;                 /* never write over what it is made from */
+        for (int i = 0; !stat(out, &st) && i < nsource; i++)
+            if (st.st_dev == all[i]->dev && st.st_ino == all[i]->ino) {
+                rmdir(dir);
+                trouble("%s: this is what the program is made from; call it something else", out);
+            }
         code_out = make_program(dir, out) ? 0 : 2;
     } else {
         char *out = join(dir, "/program");

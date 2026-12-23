@@ -1,0 +1,111 @@
+-- Units that are made on this computer, from the folder cybrpk is in, and not
+-- fetched. There is one so far: "mondas-wc", the compositor and what goes with it.
+--
+-- It is built by this computer's own compiler, and takes every library it needs
+-- along with it, from this computer too. So nothing in it depends on where it
+-- runs, but another computer may make a slightly different one.
+
+'USE' "names.l66";
+
+'LET' OWN_UNITS := ["mondas-wc"];
+
+-- Where the parts of Mondas are: the folder above cybrpk's.
+'FUNCTION' MONDAS_FOLDER : 'TEXT';
+'BEGIN'
+  'LET' PARTS := SPLIT(PROGRAM_PLACE(), "/");
+  'ANSWER' JOINED(SLICE(PARTS, 1, COUNT(PARTS) - 2), "/");
+'END'
+
+-- The libraries a program needs, by name, and where each is here. The one that
+-- loads the others is called "ld.so".
+'FUNCTION' LIBRARIES_OF(FILE : 'TEXT') : 'TABLE' 'OF' 'TEXT';
+'BEGIN'
+  'LET' FOUND := 'TABLE' 'OF' 'TEXT';
+  'FOR' 'EACH' LINE 'IN' SPLIT(OUTPUT_OF(["ldd", FILE]), "\n") 'DO' 'BEGIN'
+    -- "libm.so.6 => /lib/libm.so.6 (0x7f...)", or for the loader only a place
+    'LET' WORDS := SPLIT(TRIM(LINE), " ");
+    'IF' COUNT(WORDS) >= 3 'THEN' 'IF' WORDS[2] = "=>" 'THEN' 'BEGIN'
+      'IF' 'NOT' STARTS(WORDS[3], "/") 'THEN' 'REFUSE' FILE + ". The library " + WORDS[1] + " isn't here";
+      FOUND[WORDS[1]] := WORDS[3];
+    'END'
+    'IF' STARTS(WORDS[1], "/") 'AND' FIND(WORDS[1], "/ld-linux", 1) > 0 'THEN' FOUND["ld.so"] := WORDS[1];
+  'END'
+  'IF' 'NOT' ("ld.so" 'IN' FOUND) 'THEN' 'REFUSE' FILE + ". Its libraries can't be found";
+  'ANSWER' FOUND;
+'END'
+
+-- 32 letters that stand for everything in FILES: a different file, different
+-- letters.
+'FUNCTION' MARK_OF(FILES : 'LIST' 'OF' 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' SUM := OUTPUT_OF(["sh", "-c",
+    "find -L \"$@\" -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum", "cybrpk"] + FILES);
+  'LET' LETTERS := "";
+  -- Two hexadecimal digits for each letter, of which five bits are used.
+  'FOR' I := 0 'TO' 31 'DO' 'BEGIN'
+    'LET' HIGH := FIND(HEX_ALPHABET(), SLICE(SUM, 2 * I + 1, 1), 1) - 1;
+    'LET' LOW := FIND(HEX_ALPHABET(), SLICE(SUM, 2 * I + 2, 1), 1) - 1;
+    LETTERS := LETTERS + SLICE(NIX_ALPHABET(), (HIGH * 16 + LOW) 'MOD' 32 + 1, 1);
+  'END'
+  'ANSWER' LETTERS;
+'END'
+
+'PROCEDURE' COPY_TO(FROM_HERE : 'TEXT', TO_HERE : 'TEXT');
+'BEGIN' MUST(["cp", "-rL", "--no-preserve=mode,ownership", "--", FROM_HERE, TO_HERE], FROM_HERE + ". Can't be copied"); 'END'
+
+-- Make the unit called NAME, unless the store has the same one already. Gives its
+-- store name.
+'FUNCTION' MADE_HERE(P : PLACES, NAME : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' HERE := MONDAS_FOLDER();
+  'LET' BUILT := HERE + "/wc/mondas-wc";
+  'FOR' 'EACH' FILE 'IN' [BUILT, HERE + "/apps/files", HERE + "/apps/edit", HERE + "/l66"] 'DO'
+    'IF' 'NOT' EXISTS(FILE) 'THEN' 'REFUSE' FILE + ". Not found; make desktop builds it";
+  'LET' KEYS_OF_IT := "/usr/share/X11/xkb";             -- what every keyboard says
+  'IF' 'NOT' EXISTS(KEYS_OF_IT) 'THEN' 'REFUSE' KEYS_OF_IT + ". Not found; it is in the package xkb-data";
+  'LET' LIBRARIES := LIBRARIES_OF(BUILT);
+  'LET' MADE_FROM := [BUILT, HERE + "/wc/share", HERE + "/apps", HERE + "/fonts", KEYS_OF_IT, PROGRAM_PLACE()];
+  'FOR' 'EACH' L 'IN' LIBRARIES 'DO' 'ADD' LIBRARIES[L] 'TO' MADE_FROM;
+  'LET' STORE_NAME := MARK_OF(MADE_FROM) + "-" + NAME + "-1";
+  'IF' STORED(P, STORE_NAME) 'THEN' 'ANSWER' STORE_NAME;
+
+  READING("Making", NAME);
+  'LET' ASIDE := P.ROOT + "/work/made";
+  CLEAR(ASIDE);
+  'FOR' 'EACH' FOLDER 'IN' ["", "/bin", "/lib", "/wc", "/apps", "/fonts", "/share", "/share/X11", "/share/terminfo"] 'DO'
+    MAKE_FOLDER(ASIDE + FOLDER);
+  'FOR' 'EACH' L 'IN' LIBRARIES 'DO' COPY_TO(LIBRARIES[L], ASIDE + "/lib/" + L);
+  MAKE_RUNNABLE(ASIDE + "/lib/ld.so");
+  -- Linked again, so as to look for all of those in the store and nowhere else.
+  'LET' ITS := "/nix/store/" + STORE_NAME + "/lib";
+  MUST([HERE + "/l66", "build", BUILT + ".l66", ASIDE + "/wc/mondas-wc", "-Wl,--dynamic-linker=" + ITS + "/ld.so",
+        "-Wl,--disable-new-dtags", "-Wl,-rpath," + ITS], NAME + ". Can't be built");
+  COPY_TO(HERE + "/wc/share", ASIDE + "/wc/share");
+  COPY_TO(KEYS_OF_IT, ASIDE + "/share/X11/xkb");
+  -- And what keys pressed one after another make, such as ' and then e.
+  'IF' EXISTS("/usr/share/X11/locale") 'THEN' COPY_TO("/usr/share/X11/locale", ASIDE + "/share/X11/locale");
+  'FOR' 'EACH' FONT 'IN' ["MondasAnchor-Regular.ttf", "MondasAnchor-Bold.ttf"] 'DO'
+    COPY_TO(HERE + "/fonts/" + FONT, ASIDE + "/fonts/" + FONT);
+  'FOR' 'EACH' APP 'IN' ["files", "edit"] 'DO' 'BEGIN'
+    COPY_TO(HERE + "/apps/" + APP, ASIDE + "/apps/" + APP);
+    MAKE_RUNNABLE(ASIDE + "/apps/" + APP);
+    MAKE_LINK(ASIDE + "/bin/" + APP, "../apps/" + APP);
+  'END'
+  MAKE_LINK(ASIDE + "/bin/mondas-wc", "../wc/mondas-wc");
+  -- How programs read letters beyond the English ones: as UTF-8.
+  'IF' EXISTS("/usr/lib/locale/C.utf8") 'THEN' 'BEGIN'
+    MAKE_FOLDER(ASIDE + "/lib/locale");
+    COPY_TO("/usr/lib/locale/C.utf8", ASIDE + "/lib/locale/C.utf8");
+  'END'
+  -- What programs in the terminal are told about it.
+  'FOR' 'EACH' FROM_HERE 'IN' ["/usr/share/terminfo", "/lib/terminfo"] 'DO'
+    'FOR' 'EACH' SORT 'IN' ["f/foot", "f/foot-direct", "x/xterm-256color", "l/linux"] 'DO'
+      'IF' EXISTS(FROM_HERE + "/" + SORT) 'AND' 'NOT' EXISTS(ASIDE + "/share/terminfo/" + SORT) 'THEN' 'BEGIN'
+        'LET' FOLDER := ASIDE + "/share/terminfo/" + SLICE(SORT, 1, 1);
+        'IF' 'NOT' EXISTS(FOLDER) 'THEN' MAKE_FOLDER(FOLDER);
+        COPY_TO(FROM_HERE + "/" + SORT, ASIDE + "/share/terminfo/" + SORT);
+      'END'
+  MOVE(ASIDE, P.ROOT + "/nix/store/" + STORE_NAME);
+  MARK_COMPLETE(P, STORE_NAME);
+  'ANSWER' STORE_NAME;
+'END'

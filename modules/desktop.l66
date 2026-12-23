@@ -10,10 +10,15 @@
 'MODULE' DESKTOP;
   -- Whether to have it at all.
   'OPTION' ENABLE := 'FALSE';
-  -- The unit that the compositor is in, or "" if it is one of the system's own.
-  'OPTION' SOURCE := "";
+  -- What is written on the keys: "us", "gb", "de" and so on.
+  'OPTION' KEYBOARD := "us";
+  -- The unit that the compositor is in. This one is made by cybrpk itself, from the
+  -- folder it is in.
+  'OPTION' SOURCE := "mondas-wc";
   -- The compositor, and the words it takes.
-  'OPTION' RUNS : 'LIST' 'OF' 'TEXT';
+  'OPTION' RUNS := ["mondas-wc"];
+  -- The unit that holds the terminal it opens.
+  'OPTION' TERMINAL := "foot";
   -- Settings for it and all it starts, each like NAME=value.
   'OPTION' SETTINGS := 'LIST' 'OF' 'TEXT';
   -- The unit that looks after devices: it gives each to the right group, and has
@@ -26,6 +31,12 @@
   'OPTION' SEATS := "seatd";
 
   'IF' ENABLE 'THEN' 'BEGIN'
+    'CONTAINS' SOURCE, TERMINAL;
+    -- init reads these. See init/init.l66.
+    'PROGRAM' MONDAS;
+      'FILE' "devices"  := PLACE_OF(DEVICES) + "\n";
+      'FILE' "keyboard" := "XKBLAYOUT=\"" + KEYBOARD + "\"\n";
+    'END'
     'IF' MACHINE.USER = "" 'THEN' 'REFUSE' "DESKTOP. Needs someone to belong to; see MACHINE.USER";
     'SERVICE' DEVICES;
       'FROM'  DEVICES;
@@ -55,7 +66,12 @@
       'FROM'  SOURCE;
       'RUN'   RUNS;
       'AS'    MACHINE.USER;
-      'WITH'  "LIBSEAT_BACKEND=seatd", SETTINGS;
+      -- The processor draws everything for now; no unit has graphics drivers yet.
+      'WITH'  "LIBSEAT_BACKEND=seatd", "WLR_RENDERER=pixman",
+              "XKB_CONFIG_ROOT=" + PLACE_OF(SOURCE) + "/share/X11/xkb",
+              "XLOCALEDIR=" + PLACE_OF(SOURCE) + "/share/X11/locale",
+              "TERMINFO_DIRS=" + PLACE_OF(SOURCE) + "/share/terminfo:",
+              "LANG=C.UTF-8", "LOCPATH=" + PLACE_OF(SOURCE) + "/lib/locale", SETTINGS;
       'WHILE' 'READY' SEATS;
     'END'
   'END'

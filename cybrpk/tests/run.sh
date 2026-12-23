@@ -296,7 +296,11 @@ if [ -n "$CYBRPK_TEST_KERNEL" ] && command -v qemu-system-x86_64 > /dev/null; th
         "'SERVICE' NOBODY; 'RUN' \"sleep\", \"9\"; 'AS' \"rose\"; 'END'" \
         "'WHEN' ALL_WELL 'RUN' \"echo\", \"all is well\"; 'END'"
     sed -i "s/'SYSTEM' TEST;/'SYSTEM' TEST; MORE();/; \$d" "$CYBRPK_SYSTEM"; "$cybrpk" switch yes > /dev/null
-    says "services wait"    0 "all is well"             python3 tests/machine.py "$cybrpk" '@User. *kit[^>]*> ' \
+    says "files are kept"   0 "can't sleep"             python3 tests/machine.py "$cybrpk" '@> ' \
+        'echo kept > /home/kit/note; mondas sleep\r@lose them' 'mondas off\r@Turning off'
+    says "and come back"    0 "kept"                    python3 tests/machine.py "$cybrpk" '@> ' \
+        'cat /home/kit/note\r@kept' 'mondas off\r@Turning off'
+    says "services wait"    0 "all is well"             env CYBRPK_HOME=none python3 tests/machine.py "$cybrpk" '@User. *kit[^>]*> ' \
         'mondas why last\r@slow isn.t ready' 'sleep 5; mondas services\r@last. *running[^>]*slow. *running[^>]*task. *done' \
         'mondas log last\r@uid=1000.kit. gid=100.users.' 'mondas log last\r@at /home/kit with blue unit' 'mondas why last\r@User. *kit' \
         'mondas why often\r@again every 2 s' 'mondas log often\r@again\s+again' 'mondas why nobody\r@no one here called rose' \
@@ -352,6 +356,26 @@ rm -r "$root/complete" "$root/nix" "$root/systems" "$root/current"
 describe "'CONTAINS' HELLO;"
 says "from file and lock alone" 0 "System 1 in use"     "$cybrpk" switch yes
 says "and it runs"      0 "Hello, world."               "$cybrpk" try hello
+
+# A description with a desktop, in place of one that is kept.
+echo "'SYSTEM' MINE; 'END'" > "$CYBRPK_SYSTEM"
+kept="${CYBRPK_SYSTEM%.l66}-before1.l66"
+says "desktop, n"       0 "Nothing was changed"         press n "$cybrpk" begin desktop
+holds "n keeps it"      "$CYBRPK_SYSTEM"                "MINE"
+says "desktop, y"       0 "Made."                       press y env USER=Kit-7 "$cybrpk" begin desktop
+holds "the old is kept" "$kept"                         "MINE"
+holds "for whoever asks" "$CYBRPK_SYSTEM"               'MACHINE.USER     := "kit7"'
+says "it is accepted"   0 "service"                     ../l66 run "$CYBRPK_SYSTEM"
+
+# The compositor, made here, if this computer has been able to build it.
+if [ -x ../wc/mondas-wc ]; then
+    describe "'CONTAINS' \"mondas-wc\";"
+    says "made here"        0 "Making.    mondas-wc"        "$cybrpk" switch yes
+    says "only once"        0 "already matches"             "$cybrpk" switch yes
+    unit=$(echo "$root"/nix/store/*-mondas-wc-1)
+    says "linked to itself" 0 "/nix/store/${unit##*/}/lib/ld.so" readelf -l "$unit/wc/mondas-wc"
+    says "finds it all"     1 "mondas-wc.l66"               "$cybrpk" try mondas-wc x
+fi
 
 # Mistakes name the line, and leave everything as it was.
 describe "'CONTAINS' HELLO;" "'CONTAINS' NOTHING;"

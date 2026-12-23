@@ -9,6 +9,8 @@ make wc
 wc/mondas-wc
 ```
 
+`make desktop` does the middle two at once, ready for `cybrpk begin desktop`, which puts all of this in a system of its own.
+
 `make needs` installs everything it is built with and uses, on Debian 13, MX 25 and the like. It only has to be done once.
 
 Started from a text console it has the whole screen, and its key is Super. Ctrl Alt F1 and so on still change to other consoles. Started from another desktop it opens in a window there, and its key is Alt. That window has no bar or buttons of the other desktop's round it. On Xfce, hold Alt and drag to move it, or drag with the right button to change its size. The keys below are written with Alt.

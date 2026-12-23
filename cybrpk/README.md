@@ -7,6 +7,7 @@ It takes units from nixpkgs, proves them, and builds whole systems from a descri
 | Command | What it does |
 |---|---|
 | `cybrpk begin` | Writes a first system file, `~/mondas/system.l66` |
+| `cybrpk begin desktop` | Writes one for a machine with a desktop. A file that is there already is kept under another name |
 | `cybrpk switch` | Makes the system match its file, after asking |
 | `cybrpk update` | The same, with the newest version of everything |
 | `cybrpk back [NUMBER]` | Returns to the system before, or to that one |
@@ -81,9 +82,10 @@ Everything else works as usual: files, the network and the screen. So a program 
 ```
 
 - **The kernel is borrowed** from the computer cybrpk runs on, with the few modules it needs to read the store. It is only read.
-- **The store and the system are lent** to the machine as folders it can read and not change. Everything else in it is in memory, and gone when it is turned off.
+- **The store and the system are lent** to the machine as folders it can read and not change. Everything else in it, apart from people's files, is in memory, and gone when it is turned off.
 - **`mondas off`** turns it off and `mondas restart` restarts it. Closing the window ends it at once, which does no harm.
-- **For a desktop,** use `mondas/desktop.l66`. It says what a compositor needs underneath, and starts one as the person named by `MACHINE.USER`. `cybrpk vm` has a screen and pointer for it.
+- **For a desktop,** `cybrpk begin desktop` writes the whole description. It uses `mondas/desktop.l66`, which says what a compositor needs underneath, and starts Mondas WC as the person named by `MACHINE.USER`. The window is three quarters of the size of the screen. While the pointer is over it, every key goes to the machine, even Super.
+- **People's files are kept** in `home`, in cybrpk's folder, which is `/home` in the machine. It is the only thing there that the machine can change. Copying a file into it from outside works; one made inside can only be read here by whoever runs the machine, and a link is an ordinary file here.
 - **`cybrpk vm here`** uses the terminal in place of a window. Ctrl-A, then X, ends it at once.
 
 It needs QEMU: the packages `qemu-system-x86` and, for the window, `qemu-system-gui`. Without the right to use `/dev/kvm` it still works, but slowly.
@@ -92,7 +94,13 @@ With `NETWORK.ENABLE`, from `mondas/network.l66`, it gets a network through QEMU
 
 Services only run there. `cybrpk shell` doesn't start them.
 
-There is no sound or graphical screen in it yet, and the only user is root.
+There is no sound in it yet, and the processor draws the desktop, since no unit has graphics drivers so far.
+
+## Units made here
+
+`mondas-wc` isn't fetched. cybrpk makes it from the folder it is in: Mondas WC, files and edit, with the lettering, the names of the keys, and every library they need, copied from this computer. The compositor is linked again to look for those in the store and nowhere else, so nothing in the unit depends on where it runs. `make desktop` builds what it is made from.
+
+Its 32 letters stand for everything it was made from, so changing any of that and running `cybrpk switch` makes a new one. It doesn't follow the lock, and another computer may make a slightly different one.
 
 ## What it needs
 
@@ -118,6 +126,7 @@ The system file and its lock are in `~/mondas`. Everything else is in `~/cybrpk`
 |---|---|
 | `nix/store` | The units |
 | `systems` | Every system, by number: its units, its settings files, and a link to each program |
+| `home` | People's files, in a machine started by `cybrpk vm` |
 | `current` | A link to the system in use |
 | `complete` | Which units have everything they need |
 | `units` | Which store name each fetched name led to |
@@ -134,6 +143,7 @@ Units from nixpkgs expect to live in `/nix/store`. `cybrpk try` uses `bwrap` to 
 |---|---|
 | `CYBRPK_ROOT` | `~/cybrpk` |
 | `CYBRPK_SYSTEM` | `~/mondas/system.l66` |
+| `CYBRPK_HOME` | `home` in that folder; `none` keeps people's files in memory |
 | `CYBRPK_KERNEL` | The running kernel, in `/boot` |
 | `CYBRPK_MODULES` | Its folder in `/lib/modules` |
 | `CYBRPK_ALSO` | More kernel modules for `cybrpk vm`, such as `test_power`, a pretend battery |

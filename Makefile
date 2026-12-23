@@ -1,7 +1,9 @@
 # Builds LOGIC 66 and cybrpk.
 #
 #   make          build l66, then cybrpk, init, files and edit with it
+#   make needs    install what the compositor is built with, on Debian and MX
 #   make wc       build the compositor, which needs wlroots 0.18
+#   make desktop  build all of that, ready for cybrpk to put in a system
 #   make qt       build the look for Qt programs
 #   make test     build both and run every test
 #   make clean    remove what was built
@@ -33,6 +35,8 @@ needs:
 # Not part of `all`, since not everyone has wlroots.
 wc: wc/mondas-wc
 
+desktop: all wc
+
 # wlroots' own headers ask for this one, which is made from the protocol itself.
 wc/xdg-shell-protocol.h:
 	wayland-scanner server-header "$$(pkg-config --variable=pkgdatadir wayland-protocols)/stable/xdg-shell/xdg-shell.xml" $@
@@ -59,4 +63,4 @@ test: all
 clean:
 	rm -f l66 cybrpk/cybrpk init/init apps/files apps/edit wc/mondas-wc wc/xdg-shell-protocol.h wc/share/qt?/styles/mondas.so
 
-.PHONY: all needs wc qt test clean
+.PHONY: all needs wc desktop qt test clean
