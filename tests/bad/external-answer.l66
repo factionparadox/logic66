@@ -1,0 +1,4 @@
+-- 3|C can't give bytes
+'EXTERNAL';
+  'FUNCTION' ALL_OF : 'BYTES';
+'END'

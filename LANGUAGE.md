@@ -24,7 +24,7 @@ Sections marked **Planned** are designed but not built. Section 9 lists the stat
 - **Keywords** are capitals in single quotes: `'IF'`, `'BEGIN'`.
 - **Names** are capitals, digits and underscores, starting with a letter: `SCREEN_RATE`.
 - **Text** goes in double quotes: `"foot"`. A backslash escapes: `\"`, `\\`, `\n`, `\t`. Text of several lines goes between `"""` and `"""`.
-- **Numbers** are plain: `66`. Underscores may split long ones: `1_000_000`.
+- **Numbers** are plain: `66`. Underscores may split long ones: `1_000_000`. After `0x` they are hexadecimal: `0x0A1A6B`.
 - **Assignment** is `:=`. **Comparison** is `=`, `<>`, `<`, `>`, `<=`, `>=`.
 - **Statements end with a semicolon.** One is not needed after `'END'`, and there must be none before `'ELSE'`. Line breaks and spaces mean nothing.
 - Files end in `.l66` and are UTF-8.
@@ -397,13 +397,41 @@ These are for programs that look after others, such as init:
 
 ### Calling C
 
-**Planned.** Existing libraries, wlroots included, are declared and then used like any procedure:
+A library written in C is declared, and then used like any procedure:
 
 ```
-'EXTERNAL' "c" 'FUNCTION' GETPID : 'NUMBER' 'AS' "getpid";
+'EXTERNAL' "wayland-server";
+  'HEADER' "wayland-server-core.h", "helpers.h";
+  'HANDLE' DISPLAY 'AS' "struct wl_display";
+  'FUNCTION' NEW_DISPLAY : DISPLAY 'AS' "wl_display_create";
+  'PROCEDURE' STOP(D : DISPLAY, CODE : 'NUMBER' 'AS' "int") 'AS' "helpers_stop";
+  'FUNCTION' SERIAL(D : DISPLAY) : 'NUMBER' 'AS' "wl_display_get_serial(D)";
+'END'
 ```
 
-Outside code can break LOGIC 66's promises, so these declarations are kept together in files of their own.
+- After `'EXTERNAL'` come the libraries, by the names `pkg-config` knows them by. There need not be any: C's own functions are always there.
+- `'HEADER'` names what C has to include. One of the program's own is looked for beside the file that names it.
+- `'HANDLE'` is something of C's that is only kept, compared with `=` and passed on. `'AS'` says what it points to. No handle is mixed up with another, or with a number.
+- The last `'AS'` is what C has to do. If it is only a name, that function is called with everything given. Otherwise it is any value in C, where what was given goes by its own name: `"S->width"`, `"set_scale(S, N / 1000.0)"`. Without an `'AS'`, it is the function of the same name in small letters.
+- A number can say which kind of number C wants. One that doesn't fit refuses.
+
+| Kind | In C | Given | Answered |
+|---|---|---|---|
+| number | `long` | yes | yes |
+| truth | `long`, 0 or 1 | yes | yes |
+| switch | `long`, counting positions from 0. C can write `l66_LAMP_RED` | yes | yes, and refuses if there is no such position |
+| text | `const char *` | yes, but refuses if it holds a zero byte | copied, and refuses if it is null or not UTF-8 |
+| bytes `B` | `const void *B, long B_length` | yes | no |
+| handle | a pointer | yes | yes, and refuses if it is null |
+| procedure | `void *` | if it takes and answers only plain values | no |
+
+C can be given up to six values, and bytes count as two. Text and bytes are only lent: C has to copy what it wants to keep.
+
+C calls a procedure it was given with `l66_call(code, count, values)`, where the values are an array of `long`. It refuses with `l66_refuse("Why")`. C can't be stopped half-way, so when something refuses while C is running, C first finishes what it was doing. `l66_call` gives 0 meanwhile, and does nothing more. Then the refusal carries on from where C was called.
+
+C's own compiler checks every declaration against the library's headers, and its messages give the line in the LOGIC 66 file. What it can't check is whether C keeps its own rules, such as not using something after it has gone. These declarations are therefore best kept in files of their own.
+
+A program that declares anything `'EXTERNAL'` needs `cc` to be built, and uses the C library. A `'SYSTEM'` can't use them.
 
 ## 6. Packages and systems
 
@@ -597,7 +625,7 @@ A refusal that nothing handled:
 | `l66 options FILE` | Lists what can be set in the modules it uses |
 | `l66 tidy FILE` | Puts in the capitals and quotes, and changes nothing else |
 
-The compiler writes x86-64 assembly for Linux, which `as` and `ld` turn into a program. The programs use no C library.
+The compiler writes x86-64 assembly for Linux, which `as` and `ld` turn into a program. Unless something in them is `'EXTERNAL'`, the programs use no C library.
 
 Building the tool needs a C compiler and `make`. `make` builds it and cybrpk, and `make test` runs every test.
 
@@ -605,7 +633,7 @@ Building the tool needs a C compiler and `make`. `make` builds it and cybrpk, an
 
 | Stage | Result | State |
 |---|---|---|
-| 1 | A compiler written in C: sections 1 to 3, 5, 7 and 8 | Done, apart from `'EXTERNAL'` |
+| 1 | A compiler written in C: sections 1 to 3, 5, 7 and 8 | Done |
 | 2 | Facts, rules and events: section 4 | Done |
 | 3 | Packages and systems: section 6, with cybrpk written in LOGIC 66 | `'SYSTEM'`, `'CONTAINS'`, settings for programs, services and modules work, and cybrpk builds systems from them: see `cybrpk/README.md` |
 | 4 | The compiler rewritten in LOGIC 66, compiled by stage 1 | |

@@ -1,0 +1,3 @@
+-- 2|This 'EXTERNAL' has no 'END'
+'EXTERNAL';
+  'FUNCTION' GETPID : 'NUMBER';

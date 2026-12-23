@@ -1,0 +1,65 @@
+-- wlroots, as LOGIC 66 sees it. Everything the compositor takes from C is here
+-- and in wlroots.h.
+
+-- What can happen. What it is about comes from the function named beside it.
+'SWITCH' HAPPENING :=
+  NOTHING,
+  NEW_SCREEN,     -- THE_SCREEN
+  DRAW,           -- THE_SCREEN, which is ready for another picture
+  RESIZED,        -- THE_SCREEN
+  NEW_KEYBOARD,   -- THE_KEYBOARD
+  KEY_DOWN,       -- THE_KEYBOARD and THE_KEY
+  GONE;           -- something that was here is not: compare it with IS_ABOUT
+
+'EXTERNAL' "wlroots-0.18", "wayland-server", "xkbcommon";
+  'HEADER' "wlroots.h";
+
+  'HANDLE' DISPLAY 'AS' "struct wl_display";
+  'HANDLE' BACKEND 'AS' "struct wlr_backend";
+  'HANDLE' RENDERER 'AS' "struct wlr_renderer";
+  'HANDLE' ALLOCATOR 'AS' "struct wlr_allocator";
+  'HANDLE' SCREEN 'AS' "struct wlr_output";
+  'HANDLE' KEYBOARD 'AS' "struct wlr_keyboard";
+  'HANDLE' SCENE 'AS' "struct wlr_scene";
+  'HANDLE' VIEW 'AS' "struct wlr_scene_output";
+  'HANDLE' BLOCK 'AS' "struct wlr_scene_rect";
+
+  -- Starting and stopping.
+  'FUNCTION' NEW_DISPLAY : DISPLAY 'AS' "wl_display_create";
+  'FUNCTION' NEW_BACKEND(D : DISPLAY) : BACKEND 'AS' "wlr_backend_autocreate(wl_display_get_event_loop(D), NULL)";
+  'FUNCTION' NEW_RENDERER(B : BACKEND) : RENDERER 'AS' "wlr_renderer_autocreate";
+  'FUNCTION' NEW_ALLOCATOR(B : BACKEND, R : RENDERER) : ALLOCATOR 'AS' "wlr_allocator_autocreate";
+  'FUNCTION' IN_A_WINDOW(B : BACKEND) : 'TRUTH';
+  'FUNCTION' START_BACKEND(B : BACKEND) : 'TRUTH' 'AS' "wlr_backend_start";
+  'PROCEDURE' END_BACKEND(B : BACKEND) 'AS' "wlr_backend_destroy";
+  'PROCEDURE' END_DISPLAY(D : DISPLAY) 'AS' "wl_display_destroy";
+  'PROCEDURE' LOG_ERRORS 'AS' "wlr_log_init(WLR_ERROR, NULL)";
+
+  -- What happens.
+  'PROCEDURE' LISTEN_FOR_SCREENS(B : BACKEND) 'AS' "listen_for_screens";
+  'PROCEDURE' LISTEN_FOR_KEYBOARDS(B : BACKEND) 'AS' "listen_for_keyboards";
+  'PROCEDURE' LISTEN_TO_SCREEN(S : SCREEN) 'AS' "listen_to_screen";
+  'PROCEDURE' LISTEN_TO_KEYBOARD(K : KEYBOARD) 'AS' "listen_to_keyboard";
+  'FUNCTION' NEXT(D : DISPLAY) : HAPPENING 'AS' "wc_next";
+  'FUNCTION' THE_SCREEN : SCREEN 'AS' "current.about";
+  'FUNCTION' THE_KEYBOARD : KEYBOARD 'AS' "current.about";
+  'FUNCTION' THE_KEY : 'TEXT' 'AS' "current.text";
+  'FUNCTION' IS_ABOUT(S : SCREEN) : 'TRUTH' 'AS' "current.about == S";
+
+  -- Screens and keyboards.
+  'FUNCTION' BEGIN_SCREEN(S : SCREEN, A : ALLOCATOR, R : RENDERER) : 'TRUTH' 'AS' "screen_begin";
+  'FUNCTION' BEGIN_KEYBOARD(K : KEYBOARD) : 'TRUTH' 'AS' "keyboard_begin";
+  'PROCEDURE' SET_TITLE(S : SCREEN, TITLE : 'TEXT') 'AS' "wlr_x11_output_set_title";
+  'FUNCTION' SCREEN_NAME(S : SCREEN) : 'TEXT' 'AS' "S->name";
+  'FUNCTION' SCREEN_WIDTH(S : SCREEN) : 'NUMBER' 'AS' "S->width";
+  'FUNCTION' SCREEN_HEIGHT(S : SCREEN) : 'NUMBER' 'AS' "S->height";
+
+  -- What is drawn. wlroots works out which parts have changed, and draws only those.
+  'FUNCTION' NEW_SCENE : SCENE 'AS' "wlr_scene_create";
+  'FUNCTION' NEW_VIEW(S : SCENE, O : SCREEN) : VIEW 'AS' "wlr_scene_output_create";
+  'FUNCTION' SHOW(V : VIEW) : 'TRUTH' 'AS' "wlr_scene_output_commit(V, NULL)";
+  'FUNCTION' NEW_BLOCK(S : SCENE, WIDE : 'NUMBER' 'AS' "int", HIGH : 'NUMBER' 'AS' "int", COLOUR : 'NUMBER') : BLOCK
+    'AS' "block_new";
+  'PROCEDURE' SIZE_BLOCK(B : BLOCK, WIDE : 'NUMBER' 'AS' "int", HIGH : 'NUMBER' 'AS' "int")
+    'AS' "wlr_scene_rect_set_size";
+'END'

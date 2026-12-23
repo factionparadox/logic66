@@ -1,0 +1,4 @@
+-- 3|C can call DOES only if it takes plain values, but this takes text
+'EXTERNAL';
+  'PROCEDURE' ALL_OF(DOES : 'PROCEDURE'('TEXT'));
+'END'

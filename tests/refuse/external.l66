@@ -1,0 +1,13 @@
+-- A refusal inside something C called goes on from where C was called.
+'EXTERNAL';
+  'HEADER' "stdlib.h";
+  'PROCEDURE' CALL(DOES : 'PROCEDURE'('NUMBER')) 'AS' "l66_call(DOES, 1, (long[]){7})";
+'END'
+'PROCEDURE' OBJECT(N : 'NUMBER');
+'BEGIN' 'REFUSE' "C. Gave " + TEXT_OF(N); 'END'
+
+'PROGRAM' EXTERNAL_CALL;
+'BEGIN'
+  CALL(OBJECT);
+  PRINT("not reached");
+'END'

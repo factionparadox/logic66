@@ -136,7 +136,7 @@ static const struct { const char *word; int stage, soft; } keywords[] = {
     {"RECORD",1,0},{"USE",1,0},
     {"BYTES",1,0},
     {"TABLE",1,0},{"SWITCH",1,0},{"CASE",1,0},{"OTHERWISE",1,0},{"TAKE",1,0},
-    {"EXTERNAL",0,0},{"AS",0,0},
+    {"EXTERNAL",1,0},{"AS",1,0},{"HEADER",1,1},{"HANDLE",1,1},
     {"FACT",1,0},{"RULE",1,0},{"WHEN",1,0},{"CHANGED",1,0},
     {"SYSTEM",1,0},{"MODULE",1,0},{"OPTION",1,0},{"OVERRIDE",1,0},{"CONTAINS",1,1},{"FILE",1,1},
     {"PACKAGE",3,0},{"ASSIMILATE",3,0},
@@ -333,6 +333,19 @@ static void lex(void)
             t->s = s;
         } else if (digit(c)) {
             uint64_t v = 0;
+            size_t first = i;
+            if (c == '0' && src->text[i + 1] == 'x') {      /* 0x and hexadecimal */
+                for (i += 2; isxdigit((unsigned char)src->text[i]) || src->text[i] == '_'; i++) {
+                    int h = toupper((unsigned char)src->text[i]);
+                    if (h == '_')
+                        continue;
+                    if (v > INT64_MAX >> 4)
+                        reject(line, "This number is too large");
+                    v = v << 4 | (h <= '9' ? h - '0' : h - 'A' + 10);
+                }
+                if (i == first + 2)
+                    reject(line, "0x has to be followed by a number in hexadecimal");
+            }
             while (digit(src->text[i]) || src->text[i] == '_') {
                 if (src->text[i] != '_') {
                     unsigned d = src->text[i] - '0';
@@ -440,6 +453,9 @@ typedef struct {                /* a program, procedure or function          */
     int line, is_program, is_function;
     int is_system;              /* a program that gives a description        */
     int is_module;              /* a part of a system, with options          */
+    int is_external;            /* it is written in C                        */
+    char *c;                    /* and this is what C has to do              */
+    char **c_type;              /* the kind of number C wants, if not long   */
     int visited, placed;        /* used to put modules in order              */
     char **arg;
     Written *arg_of, answer_of;
@@ -472,6 +488,26 @@ typedef struct {                /* a value with a few named positions        */
 
 static Switch **switches;
 static int nswitches;
+
+typedef struct {                /* something of C's that is only passed on   */
+    char *name;
+    Source *src;
+    char *c_type;               /* what it points to, as C says it           */
+    int line, kind;
+} Handle;
+
+static Handle **handle;
+static int nhandle;
+
+typedef struct {                /* something C has to include, or a library  */
+    char *name;
+    Source *src;
+    int line;
+} FromC;
+
+static FromC *header, *library;
+static int nheader, nlibrary;
+static int with_c;              /* is anything declared 'EXTERNAL'?          */
 
 typedef struct {                /* a 'LET' outside everything else           */
     char *name;
@@ -1389,12 +1425,21 @@ static Switch *find_switch(const char *name)
     return NULL;
 }
 
+static Handle *find_handle(const char *name)
+{
+    for (int i = 0; i < nhandle; i++)
+        if (!strcmp(handle[i]->name, name))
+            return handle[i];
+    return NULL;
+}
+
 /* A new name for the whole program may be used only once. */
 static char *define_name(void)
 {
     int line = now.line;
     char *name = expect_name("a name");
-    if (find_routine(name) || find_record(name) || find_switch(name) || is_builtin(name))
+    if (find_routine(name) || find_record(name) || find_switch(name) || find_handle(name)
+        || is_builtin(name))
         reject(line, "%s is already defined", name);
     return name;
 }
@@ -1623,6 +1668,104 @@ static void parse_option(char *module)
     option[noption++] = o;
 }
 
+static char *expect_text(const char *what)
+{
+    if (now.kind != T_TEXT)
+        reject(blame(), "Expected %s in double quotes but found %s", what, say(&now));
+    if (strlen(now.s) != now.len)
+        reject(now.line, "This can't hold a zero byte");
+    return src->tok[at++].s;
+}
+
+static void add_from_c(FromC **list, int *n, const char *what)
+{
+    FromC f = {.src = src, .line = now.line, .name = expect_text(what)};
+    *list = realloc(*list, (*n + 1) * sizeof **list);
+    if (!*list)
+        trouble("out of memory");
+    (*list)[(*n)++] = f;
+}
+
+/*
+ * 'EXTERNAL' "library", ...;                     as pkg-config knows them
+ *   'HEADER' "file.h", ...;
+ *   'HANDLE' NAME 'AS' "struct x";
+ *   'FUNCTION' NAME(A : kind, N : 'NUMBER' 'AS' "int") : kind 'AS' "f(A, N)";
+ *   'PROCEDURE' NAME(...) 'AS' "...";
+ * 'END'
+ *
+ * What follows the last 'AS' is a value in C, where what is given goes by its
+ * own name. If it is only a name, it is a function that takes them all.
+ */
+static void parse_external(void)
+{
+    int opened = src->tok[at++].line;
+
+    with_c = 1;
+    if (!is_sign(";"))
+        do
+            add_from_c(&library, &nlibrary, "the name of a library");
+        while (take_sign(","));
+    expect_sign(";");
+    while (!take_key("END")) {
+        int line = now.line;
+        if (now.kind == T_END)
+            reject(opened, "This 'EXTERNAL' has no 'END'");
+        if (take_word("HEADER")) {
+            do
+                add_from_c(&header, &nheader, "the name of a header");
+            while (take_sign(","));
+            expect_sign(";");
+            continue;
+        }
+        if (take_word("HANDLE")) {
+            Handle *h = need(sizeof *h);
+            h->src = src;
+            h->line = line;
+            h->name = define_name();
+            expect_key("AS");
+            h->c_type = expect_text("what C calls it");
+            expect_sign(";");
+            handle = realloc(handle, (nhandle + 1) * sizeof *handle);
+            if (!handle)
+                trouble("out of memory");
+            handle[nhandle++] = h;
+            continue;
+        }
+        Routine r = {.src = src, .line = line, .is_external = 1, .is_function = is_key("FUNCTION")};
+        if (!r.is_function && !is_key("PROCEDURE"))
+            reject(line, "Expected 'HEADER', 'HANDLE', 'FUNCTION', 'PROCEDURE' or 'END' but found %s", say(&now));
+        at++;
+        r.name = define_name();
+        if (take_sign("(")) {
+            do {
+                parse_named_kind(&r.arg, &r.arg_of, &r.nargs);
+                r.c_type = realloc(r.c_type, r.nargs * sizeof *r.c_type);
+                if (!r.c_type)
+                    trouble("out of memory");
+                r.c_type[r.nargs - 1] = take_key("AS") ? expect_text("the kind of number C wants") : NULL;
+            } while (take_sign(","));
+            expect_sign(")");
+        }
+        if (r.is_function) {
+            expect_sign(":");
+            r.answer_of = parse_kind();
+        }
+        if (take_key("AS")) {
+            r.c = expect_text("what C has to do");
+        } else {                        /* the same name, in small letters */
+            r.c = need(strlen(r.name) + 1);
+            for (int i = 0; r.name[i]; i++)
+                r.c[i] = tolower((unsigned char)r.name[i]);
+        }
+        expect_sign(";");
+        routine = realloc(routine, (nroutine + 1) * sizeof *routine);
+        if (!routine)
+            trouble("out of memory");
+        routine[nroutine++] = r;
+    }
+}
+
 /* One file: records, programs, procedures and functions, in any order. */
 static void parse_file(void)
 {
@@ -1636,6 +1779,7 @@ static void parse_file(void)
         if (is_key("RECORD")) { parse_record(); continue; }
         if (is_key("LET")) { parse_shared(); continue; }
         if (is_key("SWITCH")) { parse_switch(); continue; }
+        if (is_key("EXTERNAL")) { parse_external(); take_sign(";"); continue; }
         if (is_key("FACT") || is_key("RULE")) { parse_facts(); continue; }
         if (is_key("WHEN")) {
             event = realloc(event, (nevent + 1) * sizeof *event);
@@ -1652,7 +1796,7 @@ static void parse_file(void)
         r.is_module = is_key("MODULE");
         if (!r.is_function && !r.is_program && !r.is_module && !is_key("PROCEDURE"))
             reject(now.line, "Expected 'PROGRAM', 'SYSTEM', 'MODULE', 'FACT', 'RULE', 'WHEN', 'PROCEDURE', 'FUNCTION', "
-                   "'RECORD', 'SWITCH', 'LET' or 'USE' but found %s", say(&now));
+                   "'RECORD', 'SWITCH', 'EXTERNAL', 'LET' or 'USE' but found %s", say(&now));
         at++;
         r.name = define_name();
         if (r.is_program && src->number)
@@ -1719,6 +1863,7 @@ typedef struct {
                                    see runtime.s                             */
     Record *record;
     Switch *sw;
+    Handle *handle;
     int routine;                /* 1 for a procedure, 2 for a function,      */
     int *arg, nargs, answers;   /* and what it takes and gives               */
     char *say;                  /* how it is named in a report               */
@@ -1801,10 +1946,11 @@ static int find_kind(const Written *w)
     if (w->name) {
         Record *r = find_record(w->name);
         Switch *sw = find_switch(w->name);
-        if (!r && !sw)
+        Handle *h = find_handle(w->name);
+        if (!r && !sw && !h)
             reject(w->line, find_routine(w->name) || is_builtin(w->name)
                    ? "%s is not a kind of value" : "Nothing is called %s", w->name);
-        k = r ? r->kind : sw->kind;
+        k = r ? r->kind : sw ? sw->kind : h->kind;
     }
     for (int i = w->wraps; i > 0; i--)
         k = w->wrap[i - 1] == 'L' ? list_of(k) : table_of(k);
@@ -1839,6 +1985,8 @@ static void find_kinds(void)
         record[i]->kind = add_kind((Kind){.record = record[i], .held = 1, .say = words("a record %s", record[i]->name)});
     for (int i = 0; i < nswitches; i++)
         switches[i]->kind = add_kind((Kind){.sw = switches[i], .say = words("a switch %s", switches[i]->name)});
+    for (int i = 0; i < nhandle; i++)
+        handle[i]->kind = add_kind((Kind){.handle = handle[i], .say = words("a handle %s", handle[i]->name)});
     for (int i = 0; i < nrecord; i++) {
         Record *r = record[i];
         src = r->src;
@@ -3818,6 +3966,141 @@ static void gen_modules(void)
     }
 }
 
+/* ---- C ----
+
+   For each thing declared 'EXTERNAL' there are two parts. The first is in C, and
+   written to `glue`: a function that takes and gives plain numbers, and does what
+   the 'AS' says. C's own compiler then checks that against C's own headers. The
+   second is a routine like any other, which hands over what it was given. */
+
+static FILE *glue;
+static char *glue_text;
+
+/* Is this a kind that C can be given, or can give? */
+static int fits_c(int k, int giving)
+{
+    if (k == K_TRUTH || k == K_NUMBER || k == K_TEXT || kind[k].handle)
+        return 1;
+    return kind[k].sw || (!giving && (k == K_BYTES || kind[k].routine));
+}
+
+static void gen_external(Routine *r)
+{
+    static const char *reg[] = {"%rdi", "%rsi", "%rdx", "%rcx", "%r8", "%r9"};
+    int bare = isalpha((unsigned char)*r->c) || *r->c == '_', used = 0;
+    const char *base = strrchr(r->src->name, '/');
+
+    here = r;
+    src = r->src;
+    nlocal = nplace = nspare = nguard = 0;
+    for (int i = 0; r->c[i]; i++)
+        bare &= isalnum((unsigned char)r->c[i]) || r->c[i] == '_';
+
+    /* In C. */
+    fprintf(glue, "#line %d \"%s\"\nlong x_%s(", r->line, base ? base + 1 : r->src->name, r->name);
+    for (int i = 0; i < r->nargs; i++) {
+        int k = r->arg_kind[i];
+        const char *a = r->arg[i];
+        if (!fits_c(k, 0))
+            reject(r->line, "C can't be given %s", kind[k].say);
+        for (int j = 0; kind[k].routine && j < kind[k].nargs; j++)
+            if (is_held(kind[k].arg[j]))
+                reject(r->line, "C can call %s only if it takes plain values, but this takes %s", a,
+                       kind[kind[k].arg[j]].say);
+        if (kind[k].routine && is_held(kind[k].answers))
+            reject(r->line, "C can call %s only if its answer is a plain value", a);
+        if (r->c_type[i] && k != K_NUMBER)
+            reject(r->line, "Only a number can say what C wants, but %s is %s", a, kind[k].say);
+        if (i)
+            fputs(", ", glue);
+        if (kind[k].handle)
+            fprintf(glue, "%s *%s", kind[k].handle->c_type, a);
+        else if (k == K_TEXT)
+            fprintf(glue, "const char *%s", a);
+        else if (k == K_BYTES)
+            fprintf(glue, "const void *%s, long %s_length", a, a);
+        else if (kind[k].routine)
+            fprintf(glue, "void *%s", a);
+        else
+            fprintf(glue, r->c_type[i] ? "long %s_given" : "long %s", a);
+    }
+    fprintf(glue, "%s) {\n", r->nargs ? "" : "void");
+    for (int i = 0; i < r->nargs; i++)          /* a number must fit */
+        if (r->c_type[i])
+            fprintf(glue, "%s %s = (%s)%s_given; if ((long)%s != %s_given) { l66_refuse(\"%s. Too big for C's %s\"); return 0; }\n",
+                    r->c_type[i], r->arg[i], r->c_type[i], r->arg[i], r->arg[i], r->arg[i], r->arg[i], r->c_type[i]);
+    fprintf(glue, "#line %d\n", r->line);
+    if (r->answers && !fits_c(r->answers, 1))
+        reject(r->line, "C can't give %s", kind[r->answers].say);
+    if (!r->answers)
+        fputs("(void)(", glue);
+    else if (kind[r->answers].handle)
+        fprintf(glue, "%s *l66_answer = (", kind[r->answers].handle->c_type);
+    else if (r->answers == K_TEXT)
+        fputs("const char *l66_answer = (", glue);
+    else
+        fputs(r->answers == K_TRUTH ? "long l66_answer = (" : "long l66_answer = (long)(", glue);
+    fputs(r->c, glue);
+    if (bare) {
+        fputs("(", glue);
+        for (int i = 0; i < r->nargs; i++)
+            fprintf(glue, r->arg_kind[i] == K_BYTES ? "%s%s, %s_length" : "%s%s", i ? ", " : "", r->arg[i], r->arg[i]);
+        fputs(")", glue);
+    }
+    fprintf(glue, ")%s;\n", r->answers == K_TRUTH ? " ? 1 : 0" : "");
+    if (r->answers && kind[r->answers].sw)      /* it has to be one of the positions */
+        fprintf(glue, "if (l66_answer < 0 || l66_answer >= %d) { l66_refuse(\"%s. Gave a position that %s hasn't got\"); return 0; }\n",
+                kind[r->answers].sw->npositions, r->name, kind[r->answers].sw->name);
+    fprintf(glue, "return %s;\n}\n",
+            r->answers ? "(long)l66_answer" : "0");
+
+    /* In assembly. Held values belong to this routine, so C only borrows them. */
+    open_frame(r->name);
+    for (int i = 0; i < r->nargs; i++) {
+        int p = new_place(is_held(r->arg_kind[i]));
+        emit("\tmovq %d(%%rbp), %%rax\n\tmovq %%rax, %d(%%rbp)\n", 16 + 8 * (r->nargs - 1 - i), offset(p));
+        if (r->arg_kind[i] == K_TEXT)           /* C stops at a zero byte */
+            emit("\tcall rt_name\n");
+    }
+    for (int i = 0; i < r->nargs; i++) {
+        int k = r->arg_kind[i];
+        if (used + (k == K_BYTES) >= 6)
+            reject(r->line, "C can be given at most 6 values here, and bytes count as two");
+        emit("\tmovq %d(%%rbp), %s\n", offset(i), reg[used]);
+        if (k == K_BYTES)
+            emit("\tmovq (%s), %s\n", reg[used], reg[used + 1]);
+        if (is_held(k))
+            emit("\taddq $8, %s\n", reg[used]);
+        used += 1 + (k == K_BYTES);
+    }
+    emit("\tandq $-16, %%rsp\n\tcall x_%s\n\tcall rt_after_c\n", r->name);
+    if (r->answers == K_TEXT || kind[r->answers].handle)
+        emit("\tleaq T%d(%%rip), %%rcx\n\tcall %s\n", text_literal(r->name, strlen(r->name)),
+             r->answers == K_TEXT ? "rt_text_given" : "rt_something");
+    emit("\tcall rt_leave\n\tleave\n\tret\n");
+    close_frame(r->name);
+}
+
+/* What every piece of C begins with. */
+static void begin_glue(void)
+{
+    fputs("#define _GNU_SOURCE\n#include <stdbool.h>\n#include <stddef.h>\n#include <stdint.h>\n"
+          "/* Call a procedure or function that LOGIC 66 handed over. */\n"
+          "long l66_call(void *code, long count, const long *given);\n"
+          "/* Refuse. This comes back: what called C refuses once C has finished. */\n"
+          "void l66_refuse(const char *why);\n", glue);
+    for (int i = 0; i < nswitches; i++) {       /* so that C can name positions too */
+        fputs("enum {", glue);
+        for (int j = 0; j < switches[i]->npositions; j++)
+            fprintf(glue, " l66_%s_%s,", switches[i]->name, switches[i]->position[j]);
+        fputs(" };\n", glue);
+    }
+    for (int i = 0; i < nheader; i++)           /* our own, or one of a library's */
+        fprintf(glue, "#line %d \"%s\"\n#include \"%s\"\n", header[i].line,
+                strrchr(header[i].src->name, '/') ? strrchr(header[i].src->name, '/') + 1 : header[i].src->name,
+                header[i].name);
+}
+
 /* A program, procedure or function. */
 static void gen_routine(Routine *r)
 {
@@ -3881,15 +4164,28 @@ static void gen_file(void)
         gen_settling();
     else
         gen_telling();
+    char *text;
+    size_t size;
+    if (!(glue = open_memstream(&text, &size)))
+        trouble("out of memory");
+    begin_glue();
     for (int i = 0; i < nroutine; i++) {
+        if (routine[i].is_external) {
+            gen_external(&routine[i]);
+            continue;
+        }
         gen_routine(&routine[i]);
         if (routine[i].is_program) {
             emit("\t.set rt_main, u_%s\n", routine[i].name);
             program = 1 + routine[i].is_system;
         }
     }
+    fclose(glue);
+    glue_text = text;
     if (!program)
         return;                 /* fine for check; build refuses it */
+    if (program == 2 && with_c)
+        trouble("a 'SYSTEM' only describes, so it can't use anything 'EXTERNAL'");
     if (program == 1 && contains_src) {
         src = contains_src;
         reject(contains_line, "'%s' only means something as part of a 'SYSTEM'", contains_word);
@@ -3957,6 +4253,108 @@ __asm__("\t.section .rodata\n"
         "\t.text\n");
 extern const char runtime[], runtime_end[];
 
+/* What a program prints, cut up at every space, onto the end of LIST. Gives 0 if
+   the program failed. */
+static int words_from(char **argv, char ***list, int *n)
+{
+    int end[2], status;
+    char *said = NULL;
+    size_t size = 0;
+    pid_t pid;
+
+    if (pipe(end) || (pid = fork()) < 0)
+        trouble("could not start %s: %s", argv[0], strerror(errno));
+    if (pid == 0) {
+        dup2(end[1], 1);
+        close(end[0]);
+        close(end[1]);
+        execvp(argv[0], argv);
+        fprintf(stderr, "l66: could not start %s: %s\n", argv[0], strerror(errno));
+        _exit(127);
+    }
+    close(end[1]);
+    FILE *f = fdopen(end[0], "r");
+    if (!f || (getdelim(&said, &size, 0, f) < 0 && ferror(f)))
+        trouble("lost track of %s", argv[0]);
+    fclose(f);
+    while (waitpid(pid, &status, 0) < 0)
+        if (errno != EINTR)
+            trouble("lost track of %s", argv[0]);
+    if (status)
+        return 0;
+    for (char *w = said ? strtok(said, " \n") : NULL; w; w = strtok(NULL, " \n")) {
+        *list = realloc(*list, (*n + 2) * sizeof **list);
+        if (!*list)
+            trouble("out of memory");
+        (*list)[(*n)++] = w;
+        (*list)[*n] = NULL;
+    }
+    return 1;
+}
+
+static void add_word(char ***list, int *n, char *w)
+{
+    *list = realloc(*list, (*n + 2) * sizeof **list);
+    if (!*list)
+        trouble("out of memory");
+    (*list)[(*n)++] = w;
+    (*list)[*n] = NULL;
+}
+
+/* Compile the C part, and link a program that has one. Both are done by C's own
+   compiler, which is strict here: nothing may be cut short, or be taken for
+   something it isn't. */
+static int make_with_c(const char *dir, char *o, char *out)
+{
+    char *c = join(dir, "/c.c"), *co = join(dir, "/c.o"), **w = NULL, **l = NULL;
+    int nw = 0, nl = 0, ok;
+    FILE *f = fopen(c, "w");
+
+    ok = f && fputs(glue_text, f) >= 0;
+    if (f && fclose(f))
+        ok = 0;
+    if (!ok)
+        fprintf(stderr, "l66: could not write %s\n", c);
+    char *strict[] = {"cc", "-std=gnu11", "-O2", "-fno-pie", "-c", "-o", co, "-Wconversion", "-Wno-sign-conversion",
+                      "-Werror=conversion", "-Werror=float-conversion", "-Werror=incompatible-pointer-types",
+                      "-Werror=int-conversion", "-Werror=implicit-function-declaration", "-Werror=discarded-qualifiers",
+                      "-Werror=return-type"};
+    for (size_t i = 0; i < sizeof strict / sizeof *strict; i++)
+        add_word(&w, &nw, strict[i]);
+    for (int i = 0; i < nheader; i++) {         /* beside the file that asked */
+        char *folder = join(header[i].src->name, "");
+        char *slash = strrchr(folder, '/');
+        add_word(&w, &nw, "-iquote");
+        add_word(&w, &nw, slash ? (*slash = 0, *folder ? folder : "/") : ".");
+    }
+    for (int i = 0; i < nlibrary && ok; i++) {
+        int first = nw;
+        if (!words_from((char *[]){"pkg-config", "--cflags", library[i].name, NULL}, &w, &nw)
+            || !words_from((char *[]){"pkg-config", "--libs", library[i].name, NULL}, &l, &nl)) {
+            fprintf(stderr, "l66: %s:%d: the library %s isn't here, or its files for building with aren't\n",
+                    library[i].src->name, library[i].line, library[i].name);
+            ok = 0;
+        }
+        for (int j = first; j < nw; j++)        /* its headers are not ours to judge */
+            if (!strncmp(w[j], "-I", 2))
+                w[j] = join("-isystem", w[j] + 2);
+    }
+    add_word(&w, &nw, c);
+    ok = ok && run_program(w) == 0;
+
+    char **link = NULL;
+    int n = 0;
+    char *first[] = {"cc", "-no-pie", "-z", "noexecstack", "-o", out, o, co};
+    for (size_t i = 0; i < sizeof first / sizeof *first; i++)
+        add_word(&link, &n, first[i]);
+    for (int i = 0; i < nl; i++)
+        add_word(&link, &n, l[i]);
+    ok = ok && run_program(link) == 0;
+    unlink(c);
+    unlink(co);
+    return ok;
+}
+
 /* Assemble and link the program into `out`. Gives 1 if it worked. */
 static int make_program(const char *dir, char *out)
 {
@@ -3969,8 +4367,13 @@ static int make_program(const char *dir, char *out)
         ok = 0;
     if (!ok)
         fprintf(stderr, "l66: could not write %s\n", s);
-    ok = ok && run_program((char *[]){"as", "--64", "-o", o, s, NULL}) == 0;
-    ok = ok && run_program((char *[]){"ld", "-m", "elf_x86_64", "-o", out, o, NULL}) == 0;
+    if (with_c) {
+        ok = ok && run_program((char *[]){"as", "--64", "--defsym", "RT_WITH_C=1", "-o", o, s, NULL}) == 0;
+        ok = ok && make_with_c(dir, o, out);
+    } else {
+        ok = ok && run_program((char *[]){"as", "--64", "-o", o, s, NULL}) == 0;
+        ok = ok && run_program((char *[]){"ld", "-m", "elf_x86_64", "-o", out, o, NULL}) == 0;
+    }
     unlink(s);
     unlink(o);
     return ok;

@@ -1,0 +1,4 @@
+-- 3|Expected 'HEADER', 'HANDLE', 'FUNCTION', 'PROCEDURE' or 'END' but found 'LET'
+'EXTERNAL';
+  'LET' A := 1;
+'END'

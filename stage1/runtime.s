@@ -85,6 +85,9 @@
 	TEXT rt_file_is, "file\t"
 	TEXT rt_service_is, "service\t"
 	TEXT rt_while_is, "while\t"
+	TEXT rt_c_nothing, ". Gave nothing"
+	TEXT rt_c_text, ". Gave text that is not UTF-8"
+	TEXT rt_c_refused, "C. Refused, without a proper reason"
 	TEXT rt_when_is, "when\t"
 	TEXT rt_worked_out, "\002"
 	TEXT rt_fact_is, "fact\t"
@@ -134,6 +137,8 @@ rt_old_mask:	.skip 8		# the signals held back before NEXT_EVENT
 rt_news:	.skip 16		# where news of hardware and the network comes
 rt_news_text:	.skip 8192
 rt_holding:	.skip 8		# whether it is holding any back now
+rt_c_reason:	.skip 8		# why something refused while C was running, or 0
+rt_c_where:	.skip 8		# and where that was
 rt_whens:	.skip 8		# how many 'WHEN's have been told
 rt_settling:	.skip 8		# how deep the stack was when facts began to settle,
 				# or 0 if they aren't
@@ -142,14 +147,22 @@ rt_begun:	.skip 8		# whether the events have looked once
 rt_digits:	.skip 40	# room for one number, for the last report
 	.text
 
+# A program that uses C libraries is started by C, so that they can get ready
+# first. It hands over the same words, one place further along.
+	.ifdef RT_WITH_C
+	.globl main
+main:	leaq -8(%rsi), %rax
+	movq %rax, rt_stack(%rip)
+	.else
 	.globl _start
 _start:
 	movq %rsp, rt_stack(%rip)
+	.endif
 	leaq -7340032(%rsp), %rax	# 7 MiB: inside Linux's usual 8 MiB stack
 	movq %rax, rt_floor(%rip)
 	xorl %ebp, %ebp
 	call rt_main
-	movl $60, %eax			# exit(0)
+	movl $231, %eax			# exit_group(0)
 	xorl %edi, %edi
 	syscall
 
@@ -392,7 +405,7 @@ rt_refuse:
 	call rt_complain
 	leaq rt_tail(%rip), %rax
 	call rt_complain
-	movl $60, %eax			# exit(1)
+	movl $231, %eax			# exit_group(1)
 	movl $1, %edi
 	syscall
 
@@ -433,7 +446,7 @@ rt_say:
 # STOP(number): end the program now, with this exit code.
 rt_stop:
 	movl %eax, %edi
-	movl $60, %eax
+	movl $231, %eax			# exit_group: every thread, if C began any
 	syscall
 
 # 'CONTAINS' text: add one line to the description a 'SYSTEM' gives:
@@ -2467,7 +2480,7 @@ rt_command:
 	syscall
 	movq %rax, %r15
 42:	movq %r15, rt_failed(%rip)
-	movl $60, %eax			# exit(127)
+	movl $231, %eax			# exit_group(127)
 	movl $127, %edi
 	syscall
 
@@ -2853,6 +2866,151 @@ rt_load_module:
 	popq %r12
 	popq %rbx
 	jmp rt_file_trouble
+
+	.ifdef RT_WITH_C
+# ---------------------------------------------------------------------------
+# C
+# ---------------------------------------------------------------------------
+#
+# C can't be stopped half-way: it has things of its own to put in order. So if a
+# procedure that C has called refuses, the reason is kept, C is given 0, and the
+# refusal goes on from where C was called, once C has come back.
+
+# long l66_call(void *code, long count, const long *given): call a procedure or
+# function of LOGIC 66 from C. Everything it is given, and its answer, must be a
+# plain value.
+	.globl l66_call
+l66_call:
+	xorl %eax, %eax
+	cmpq $0, rt_c_reason(%rip)	# one has refused already: call no more
+	jne 3f
+	pushq %rbp
+	movq %rsp, %rbp
+	pushq %rbx
+	pushq %r12
+	pushq %r13
+	pushq %r14
+	pushq %r15
+	pushq rt_where(%rip)		# at -48
+	leaq 4f(%rip), %rax		# a record for rt_refuse, as 'ATTEMPT' makes
+	pushq %rax
+	pushq %rbp
+	pushq rt_guard(%rip)		# at -72
+	movq %rsp, rt_guard(%rip)
+	cld
+	xorl %ecx, %ecx
+1:	cmpq %rsi, %rcx
+	jae 2f
+	pushq (%rdx,%rcx,8)
+	incq %rcx
+	jmp 1b
+2:	call *%rdi
+	movq -72(%rbp), %rcx
+	movq %rcx, rt_guard(%rip)
+5:	movq -48(%rbp), %rcx
+	movq %rcx, rt_where(%rip)
+	movq -8(%rbp), %rbx
+	movq -16(%rbp), %r12
+	movq -24(%rbp), %r13
+	movq -32(%rbp), %r14
+	movq -40(%rbp), %r15
+	leave
+3:	ret
+4:	leaq -72(%rbp), %rsp		# it refused
+	movq rt_reason(%rip), %rax
+	movq %rax, rt_c_reason(%rip)
+	movq rt_where(%rip), %rax
+	movq %rax, rt_c_where(%rip)
+	xorl %eax, %eax
+	jmp 5b
+
+# void l66_refuse(const char *why): for C to refuse, in the same way.
+	.globl l66_refuse
+l66_refuse:
+	cmpq $0, rt_c_reason(%rip)
+	jne 1f
+	pushq %rbx
+	pushq %r12
+	pushq %r13
+	pushq %r14
+	pushq %r15
+	pushq rt_where(%rip)
+	popq rt_c_where(%rip)
+	movq %rdi, %rax
+	call rt_from_c
+	testq %rax, %rax
+	jne 2f
+	leaq rt_c_refused(%rip), %rax
+2:	movq %rax, rt_c_reason(%rip)
+	popq %r15
+	popq %r14
+	popq %r13
+	popq %r12
+	popq %rbx
+1:	ret
+
+# The C text at %rax as our own. Gives 0 if it isn't UTF-8.
+rt_from_c:
+	pushq %rbx
+	pushq %r12
+	movq %rax, %rbx
+	movq %rax, %rdi
+	xorl %eax, %eax
+	movq $-1, %rcx
+	repne scasb
+	notq %rcx
+	leaq -1(%rcx), %r12
+	movq %rbx, %rsi
+	movq %r12, %rdx
+	call rt_utf8
+	testl %eax, %eax
+	je 1f
+	movq %r12, %rax
+	call rt_new_text
+	movq %rbx, %rsi
+	leaq 8(%rax), %rdi
+	movq %r12, %rcx
+	rep movsb
+1:	popq %r12
+	popq %rbx
+	ret
+
+# C has just come back. If something refused meanwhile, go on refusing.
+rt_after_c:
+	cmpq $0, rt_c_reason(%rip)
+	jne 1f
+	cld
+	ret
+1:	xorl %eax, %eax
+	xchgq %rax, rt_c_reason(%rip)
+	movq rt_c_where(%rip), %rcx
+	movq %rcx, rt_where(%rip)
+	jmp rt_refuse
+
+# %rax is what C gave, which must be something. %rcx is the name to blame.
+rt_something:
+	testq %rax, %rax
+	je 1f
+	ret
+1:	movq %rcx, %rax
+	leaq rt_c_nothing(%rip), %rcx
+	call rt_join
+	jmp rt_refuse
+
+# The same for text, which becomes our own.
+rt_text_given:
+	pushq %rcx
+	call rt_something
+	call rt_from_c
+	popq %rcx
+	testq %rax, %rax
+	je 1f
+	ret
+1:	movq %rcx, %rax
+	leaq rt_c_text(%rip), %rcx
+	call rt_join
+	jmp rt_refuse
+	.endif
 
 # HOST_NAME(text): what this computer is called.
 rt_host_name:

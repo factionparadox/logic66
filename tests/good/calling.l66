@@ -1,0 +1,66 @@
+-- Calling C, and being called by it.
+'USE' "../../lib/text.l66";
+'EXTERNAL';
+  'HEADER' "calling.h", "stdlib.h", "string.h";
+  'HANDLE' COUNTER 'AS' "struct counter";
+  'FUNCTION' ABS(N : 'NUMBER' 'AS' "int") : 'NUMBER';
+  'FUNCTION' MAKE(FROM_HERE : 'NUMBER') : COUNTER 'AS' "counter_new(FROM_HERE)";
+  'PROCEDURE' DESTROY(C : COUNTER) 'AS' "free(C)";
+  'FUNCTION' VALUE(C : COUNTER) : 'NUMBER' 'AS' "C->value";
+  'PROCEDURE' SET_VALUE(C : COUNTER, N : 'NUMBER') 'AS' "C->value = N";
+  'FUNCTION' ENVIRONMENT(NAME : 'TEXT') : 'TEXT' 'AS' "getenv";
+  'FUNCTION' ERROR_TEXT(N : 'NUMBER' 'AS' "int") : 'TEXT' 'AS' "strerror";
+  'FUNCTION' BAD_TEXT : 'TEXT' 'AS' "\"\\377\"";
+  'FUNCTION' SUM_OF(B : 'BYTES') : 'NUMBER' 'AS' "sum_of";
+  'FUNCTION' IS_ODD(N : 'NUMBER') : 'TRUTH' 'AS' "N & 6 || N % 2";
+  'FUNCTION' HALVES(N : 'NUMBER' 'AS' "int") : 'NUMBER' 'AS' "(long)(N * 0.5 * 1000)";
+  'PROCEDURE' EACH_OF(C : COUNTER, DOES : 'PROCEDURE'(COUNTER, 'NUMBER')) 'AS' "each_of(C, DOES)";
+  'FUNCTION' BEST(N : 'NUMBER', IS_BETTER : 'FUNCTION'('NUMBER', 'NUMBER') : 'TRUTH') : 'NUMBER' 'AS' "best(N, IS_BETTER)";
+  'FUNCTION' COMPLAIN : 'NUMBER' 'AS' "(l66_refuse(\"C says no\"), 5)";
+  'FUNCTION' LAMP_AT(N : 'NUMBER') : LAMP 'AS' "N == 7 ? l66_LAMP_GREEN : N";
+  'FUNCTION' NEXT_AFTER(L : LAMP) : 'NUMBER' 'AS' "L + 1";
+'END'
+'SWITCH' LAMP := RED, GREEN;
+'RECORD' HELD; C : COUNTER; NAME : 'TEXT'; 'END'
+
+'PROCEDURE' SHOW(C : COUNTER, N : 'NUMBER');
+'BEGIN'
+  SAY(TEXT_OF(N) + "/" + TEXT_OF(VALUE(C)) + " ");
+  'IF' N = 13 'THEN' 'REFUSE' "unlucky " + TEXT_OF(N);
+  -- C again, from inside C, with a refusal of its own that is dealt with here
+  'ATTEMPT' N := COMPLAIN() 'REFUSED' WHY 'DO' 'IF' N = 1 'THEN' SAY("(" + WHY + ") ");
+'END'
+'FUNCTION' LARGER(A : 'NUMBER', B : 'NUMBER') : 'TRUTH'; 'BEGIN' 'ANSWER' A > B; 'END'
+'FUNCTION' NEVER(A : 'NUMBER', B : 'NUMBER') : 'TRUTH'; 'BEGIN' 'REFUSE' "asked about " + TEXT_OF(B); 'END'
+
+'PROGRAM' CALLING;
+'BEGIN'
+  PRINT(TEXT_OF(ABS(-5)) + " " + TEXT_OF(IS_ODD(8)) + TEXT_OF(IS_ODD(4)) + " " + TEXT_OF(HALVES(5)) + " " + TEXT_OF(NEXT_AFTER(LAMP.GREEN)));
+  'ATTEMPT' PRINT(TEXT_OF(ABS(5000000000))) 'REFUSED' WHY 'DO' PRINT(WHY);
+  'LET' C := MAKE(3);
+  'LET' H := HELD(C := C, NAME := "x" + "y");
+  SET_VALUE(H.C, VALUE(C) + 1);
+  PRINT(TEXT_OF(VALUE(C)) + TEXT_OF(H.C = C) + TEXT_OF(COUNT([C, C])));
+  EACH_OF(C, SHOW); PRINT("");
+  SET_VALUE(C, 20);
+  'ATTEMPT' EACH_OF(C, SHOW) 'REFUSED' WHY 'DO' PRINT(WHY);
+  PRINT(TEXT_OF(BEST(10, LARGER)));
+  'ATTEMPT' PRINT(TEXT_OF(BEST(10, NEVER))) 'REFUSED' WHY 'DO' PRINT(WHY);
+  'ATTEMPT' PRINT(TEXT_OF(COMPLAIN())) 'REFUSED' WHY 'DO' PRINT(WHY);
+  'ATTEMPT' C := MAKE(-1) 'REFUSED' WHY 'DO' PRINT(WHY);
+  'ATTEMPT' PRINT(ENVIRONMENT("NO_SUCH" + "_THING")) 'REFUSED' WHY 'DO' PRINT(WHY);
+  'ATTEMPT' PRINT(ENVIRONMENT("A" + CHARACTER(0))) 'REFUSED' WHY 'DO' PRINT(WHY);
+  'ATTEMPT' PRINT(BAD_TEXT()) 'REFUSED' WHY 'DO' PRINT(WHY);
+  PRINT(ERROR_TEXT(2) + " " + TEXT_OF(SUM_OF(BYTE(1) + BYTE(0) + BYTE(200))));
+  'ATTEMPT' PRINT(TEXT_OF(LAMP_AT(0)) + TEXT_OF(LAMP_AT(7)) + TEXT_OF(LAMP_AT(2))) 'REFUSED' WHY 'DO' PRINT(TEXT_OF(LAMP_AT(7)) + WHY);
+  'LET' F := VALUE; PRINT(TEXT_OF(F(C)) + TEXT_OF(LENGTH(SETTING("PATH")) > 0) + TEXT_OF(COUNT(ARGUMENTS())));
+  'LET' WRONG := 0;
+  'FOR' I := 1 'TO' 200000 'DO' 'BEGIN'
+    'IF' ERROR_TEXT(2) <> "No such file or directory" 'THEN' WRONG := WRONG + 1;
+    'ATTEMPT' WRONG := WRONG + BEST(I + 5, NEVER) 'REFUSED' WHY 'DO' 'IF' 'NOT' STARTS(WHY, "asked") 'THEN' WRONG := WRONG + 1;
+  'END'
+  PRINT(TEXT_OF(WRONG));
+  DESTROY(C);
+  PRINT(OUTPUT_OF(["echo", "still well"]));
+
+'END'

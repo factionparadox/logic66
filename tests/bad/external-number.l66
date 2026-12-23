@@ -1,0 +1,4 @@
+-- 3|Only a number can say what C wants, but A is text
+'EXTERNAL';
+  'PROCEDURE' PUTS(A : 'TEXT' 'AS' "int");
+'END'

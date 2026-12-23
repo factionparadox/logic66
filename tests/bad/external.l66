@@ -1,2 +1,5 @@
--- 2|planned but not built yet
-'EXTERNAL' "c";
+-- 4|C can't be given a list of text
+'EXTERNAL';
+  'HEADER' "stdlib.h";
+  'PROCEDURE' USE_ALL(NAMES : 'LIST' 'OF' 'TEXT');
+'END'

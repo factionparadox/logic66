@@ -1,0 +1,4 @@
+-- 3|C can be given at most 6 values here, and bytes count as two
+'EXTERNAL';
+  'PROCEDURE' LOTS(A : 'NUMBER', B : 'BYTES', C : 'BYTES', D : 'BYTES');
+'END'

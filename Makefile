@@ -1,6 +1,7 @@
 # Builds LOGIC 66 and cybrpk.
 #
 #   make          build l66, then cybrpk and init with it
+#   make wc       build the compositor, which needs wlroots 0.18
 #   make test     build both and run every test
 #   make clean    remove what was built
 CC     ?= cc
@@ -18,11 +19,17 @@ cybrpk/cybrpk: l66 $(wildcard cybrpk/*.l66) $(wildcard lib/*.l66)
 init/init: l66 init/init.l66 $(wildcard lib/*.l66)
 	./l66 build init/init.l66
 
+# Not part of `all`, since not everyone has wlroots.
+wc: wc/blank
+
+wc/blank: l66 $(wildcard wc/*.l66) wc/wlroots.h $(wildcard lib/*.l66)
+	./l66 build wc/blank.l66
+
 test: all
 	tests/run.sh
 	cybrpk/tests/run.sh
 
 clean:
-	rm -f l66 cybrpk/cybrpk init/init
+	rm -f l66 cybrpk/cybrpk init/init wc/blank
 
-.PHONY: all test clean
+.PHONY: all wc test clean

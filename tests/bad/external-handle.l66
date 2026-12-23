@@ -1,0 +1,6 @@
+-- 6|D must be a handle DOG, but this is a handle CAT
+'EXTERNAL';
+  'HANDLE' CAT 'AS' "struct cat"; 'HANDLE' DOG 'AS' "struct dog";
+  'FUNCTION' GET_CAT : CAT; 'PROCEDURE' WALK(D : DOG);
+'END'
+'PROGRAM' PETS; 'BEGIN' WALK(GET_CAT()); 'END'
