@@ -1415,6 +1415,11 @@ static const struct {
     {"PLACE_OF",      1, {K_TEXT},                       K_TEXT,   "rt_place_of"},
     {"HEAR_HARDWARE", 0, {0},                            K_NONE,   "rt_hear_hardware"},
     {"START",         3, {K_WORDS, K_WORDS, K_TEXT},     K_NUMBER, "rt_start"},
+    {"TAKE_TERMINAL", 0, {0},                            K_NONE,   "rt_take_terminal"},
+    {"GIVE_TERMINAL_BACK", 0, {0},                       K_NONE,   "rt_put_terminal_back"},
+    {"KEYS",          1, {K_NUMBER},                     K_BYTES,  "rt_keys"},
+    {"TERMINAL_SIZE", 0, {0},                            K_COUNTS, "rt_terminal_size"},
+    {"ABOUT",         1, {K_EITHER},                     K_COUNTS, "rt_about"},
     {"FOR_USER",      2, {K_NUMBER, K_COUNTS},           K_NONE,   "rt_for_user"},
     {"GIVE",          3, {K_EITHER, K_NUMBER, K_NUMBER}, K_NONE,   "rt_give"},
     {"ALLOW",         2, {K_EITHER, K_NUMBER},           K_NONE,   "rt_allow"},
@@ -3626,6 +3631,34 @@ static void gen_contains(Node *n)
     }
 }
 
+/* Text that grows at its end:   PLACE := PLACE + a + b;   Everything that is added
+   is worked out first, and then put after what is there, which is only moved when
+   it has no more room. Gives 0, having done nothing, if N is something else. */
+static int gen_growing(Node *n, Path *path)
+{
+    int k = path->kind, many = 0, at[64];
+    Node *sum = n->b, *added[64];
+
+    if (path->n || path->fact || path->shared || path->option || (k != K_TEXT && k != K_BYTES))
+        return 0;
+    for (; sum->what == N_BINARY && !strcmp(sum->s, "+") && many < 64; sum = sum->a)
+        added[many++] = sum;
+    if (!many || sum->what != N_NAME || strcmp(sum->s, n->a->s))
+        return 0;
+    for (int i = many - 1; i >= 0; i--) {
+        int kb = gen_value(added[i]->b);
+        if (kb != k)
+            reject(added[i]->line, "+ can't join %s and %s", kind[k].say, kind[kb].say);
+        at[i] = keep(kb);
+    }
+    for (int i = many - 1; i >= 0; i--) {
+        note(added[i]->line);
+        emit("\tleaq %d(%%rbp), %%rax\n\tmovq %d(%%rbp), %%rcx\n\tcall rt_grow\n", offset(path->root), offset(at[i]));
+        let_go(at[i]);
+    }
+    return 1;
+}
+
 /* Write a statement. Gives 1 if nothing after it can be reached. */
 static int gen_statement(Node *n)
 {
@@ -3661,6 +3694,8 @@ static int gen_statement(Node *n)
         if (n->num)
             reject(n->line, "'OVERRIDE' is only for the options of a module");
         path = start_path(n->a, 1);
+        if (gen_growing(n, path))
+            return 0;
         want(n->line, gen_value(n->b), path->kind, "What is put here");
         if (path->fact && !path->n) {
             gen_fact_put(path->fact, n->line);

@@ -1,0 +1,189 @@
+#!/usr/bin/env python3
+"""Drives files and edit through a terminal, as somebody at the keys would, and
+looks at what that did to the files. Needs nothing but Python itself."""
+import os, pty, select, shutil, signal, struct, fcntl, tempfile, termios, time
+
+APPS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ROOT = tempfile.mkdtemp(prefix="l66-apps-")         # everything happens in here
+HOME = os.path.join(ROOT, "home")
+os.mkdir(HOME)
+passed = failed = 0
+
+
+class Terminal:
+    def __init__(self, program, *words):
+        self.pid, self.fd = pty.fork()
+        if self.pid == 0:
+            os.chdir(ROOT)
+            env = dict(os.environ, HOME=HOME, TERM="xterm")
+            env.pop("XDG_DATA_HOME", None)
+            os.execve(os.path.join(APPS, program), [program, *words], env)
+        fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 100, 0, 0))
+        self.ended, self.seen = False, b""
+        self.wait(b"[?2026l")
+
+    def wait(self, wanted=None, longest=5.0):
+        """Read until WANTED is drawn and then nothing more comes for a moment."""
+        got, end = b"", time.time() + longest
+        while time.time() < end:
+            if select.select([self.fd], [], [], 0.08)[0]:
+                try:
+                    more = os.read(self.fd, 65536)
+                except OSError:
+                    more = b""
+                if not more:
+                    self.ended = True
+                    break
+                got += more
+            elif wanted is None or wanted in got:
+                break
+        self.seen = got
+        return got
+
+    def press(self, *keys):
+        for k in keys:
+            os.write(self.fd, k if isinstance(k, bytes) else k.encode())
+            self.wait(b"[?2026l", 2)
+            if self.ended:
+                break
+        return self
+
+    def kill(self):
+        os.kill(self.pid, signal.SIGKILL)
+        os.waitpid(self.pid, 0)
+
+
+def check(what, truth):
+    global passed, failed
+    passed, failed = passed + bool(truth), failed + (not truth)
+    if not truth:
+        print("FAILED   ", what)
+
+
+def path(name):
+    return os.path.join(ROOT, name)
+
+
+def put(name, text):
+    os.makedirs(os.path.dirname(path(name)), exist_ok=True)
+    with open(path(name), "w", newline="") as f:
+        f.write(text)
+
+
+def get(name):
+    with open(path(name), newline="") as f:
+        return f.read()
+
+
+UP, DOWN, END, HOME_KEY = "\x1b[A", "\x1b[B", "\x1b[F", "\x1b[H"
+SAVE, OFF, UNDO, REDO = "\x13", "\x11", "\x1a", "\x19"
+F2, F3, F5, F6, F7, F8, F9, F10 = "\x1bOQ", "\x1bOR", "\x1b[15~", "\x1b[17~", "\x1b[18~", "\x1b[19~", "\x1b[20~", "\x1b[21~"
+
+# ---- edit ----
+put("a.txt", "one\n\ttwo\nthree\n")
+os.chmod(path("a.txt"), 0o750)
+t = Terminal("edit", "a.txt")
+t.press(DOWN, END, "\r", "new", SAVE)
+check("a new line begins as far in", get("a.txt") == "one\n\ttwo\n\tnew\nthree\n")
+check("the permissions stay", os.stat(path("a.txt")).st_mode & 0o777 == 0o750)
+t.press(UNDO, UNDO, SAVE)
+check("undo", get("a.txt") == "one\n\ttwo\nthree\n")
+t.press(REDO, REDO, SAVE)
+check("redo", get("a.txt") == "one\n\ttwo\n\tnew\nthree\n")
+t.press("\x1b[1;5H", "\x1b[1;2B", "\x18", "\x1b[1;5F", "\x16", SAVE)
+check("select, cut and paste", get("a.txt") == "\ttwo\n\tnew\nthree\none\n")
+t.press("\x06", "THREE\r", SAVE)
+check("capitals matter when asked for", b"Not found" in t.press("\x06", "THREE\r").seen)
+t.press("\x06", "three\r", "h\u00e9", SAVE)
+check("typing replaces what was found", get("a.txt") == "\ttwo\n\tnew\nh\u00e9\none\n")
+t.press("\x12", "\x15", "\tx\r", "\x1b", "\x12", "\x15", "one\r", "1\r", "y", SAVE)
+check("replace", get("a.txt") == "\ttwo\n\tnew\nh\u00e9\n1\n")
+t.press("\x1b[1;5H", "\x1b[200~p\r\nq\r\x1b[201~", SAVE)
+check("pasted line ends", get("a.txt").startswith("p\nq\n\ttwo"))
+t.press("lost", OFF, "\x1b")
+check("Escape stays", not t.ended)
+t.press(OFF + "n")
+t.wait(b"nothing", 0.5)
+check("keys typed quickly reach the question", t.ended)
+check("N leaves the file alone", "lost" not in get("a.txt"))
+
+t = Terminal("edit", "a.txt")
+t.press("KEPT")
+t.wait(b"nothing", 2.6)
+t.kill()
+t = Terminal("edit", "a.txt")
+t.press("y", SAVE, OFF)
+check("work comes back after a crash", get("a.txt").startswith("KEPT"))
+check("and is then forgotten", not os.listdir(HOME + "/.local/state/mondas/edit"))
+
+put("w.txt", "a\r\nb\r\n")
+Terminal("edit", "w.txt", "2").press("X\r", SAVE, OFF)
+check("lines that end as Windows ends them", get("w.txt") == "a\r\nX\r\nb\r\n")
+os.symlink("w.txt", path("link"))
+Terminal("edit", "link").press("L", SAVE, OFF)
+check("a link stays a link", os.path.islink(path("link")) and get("w.txt").startswith("L"))
+t = Terminal("edit", "w.txt")
+put("w.txt", "theirs")
+os.utime(path("w.txt"), (1, 1))
+t.press("mine", SAVE, "n")
+check("another program's change isn't lost", get("w.txt") == "theirs")
+t.press(OFF, "n")
+Terminal("edit").press("new", SAVE, "made.txt\r", OFF)
+check("save as", get("made.txt") == "new")
+put("bin", "a\0b")
+check("not text", b"Not text" in Terminal("edit", "bin").seen)
+put("bad.l66", "'PROGRAM' X;\n'BEGIN'\n  PRINT(1;\n'END'\n")
+t = Terminal("edit", "bad.l66")
+t.press(F9)
+t.wait(b"nothing", 0.6)
+t.press("-- ", SAVE, OFF)
+check("a mistake is gone to", get("bad.l66").split("\n")[2].startswith("-- "))
+
+# ---- files ----
+put("one/sub/deep/gate.l66", "x\nthe LOGIC gate\n")
+put("one/it's $x.txt", "old")
+put("one/zero.txt", "0")
+os.makedirs(path("two"))
+os.symlink(path("one"), path("one/loop"))
+t = Terminal("files", "one", "two")
+check("both sides", b"sub" in t.seen and b"zero.txt" in t.seen)
+t.press(F2, "GATE\r")
+check("find names, not round in circles", b"sub/deep/gate.l66" in t.seen and b"Found. \x1b" not in t.seen and b"Found. 1" in t.seen)
+t.press("\x1b", F3, "logic\r")
+check("find inside files", b"the LOGIC gate" in t.seen)
+t.press("\r")
+check("and open it at that line", b"Line. 2 of 3" in t.seen + t.wait(b"Line.", 2))
+t.press(OFF, "\x1b")
+t.press("i", F5, "\r")
+t.wait(b"nothing", 0.4)
+check("copy", get("two/it's $x.txt") == "old" and get("one/it's $x.txt") == "old")
+put("one/it's $x.txt", "new")
+t.press(F5, "\r", "n")
+check("N doesn't replace", get("two/it's $x.txt") == "old")
+t.press(F5, "\r", "y")
+t.wait(b"nothing", 0.5)
+TRASH = HOME + "/.local/share/Trash"
+check("Y does, and the old one is in the trash",
+      get("two/it's $x.txt") == "new" and get("home/.local/share/Trash/files/it's $x.txt") == "old")
+check("with where it was", "Path=" + path("two/").replace("/two/", "/two/it%27s%20%24x.txt")
+      in get("home/.local/share/Trash/info/it's $x.txt.trashinfo"))
+t.press("z", " ", "i", " ", F8, "n")
+check("N removes nothing", os.path.exists(path("one/zero.txt")))
+t.press(F8, "y")
+t.wait(b"nothing", 0.5)
+check("remove what is marked", not os.path.exists(path("one/zero.txt")) and not os.path.exists(path("one/it's $x.txt"))
+      and os.path.exists(TRASH + "/files/zero.txt") and os.path.exists(path("one/sub")))
+t.press(F7, "made\r")
+check("make a folder", os.path.isdir(path("one/made")))
+t.press(F6, "\x15", "renamed\r")
+t.wait(b"nothing", 0.4)
+check("rename", os.path.isdir(path("one/renamed")) and not os.path.exists(path("one/made")))
+t.press("s", F5, "\x15", path("one/sub/again") + "\r")
+check("not inside itself", not os.path.exists(path("one/sub/again")))
+t.press(F10)
+t.wait(b"nothing", 0.3)
+check("off", t.ended)
+
+shutil.rmtree(ROOT)
+print(f"files and edit. Passed. {passed}   Failed. {failed}")
+raise SystemExit(failed > 0)

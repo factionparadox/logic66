@@ -13,6 +13,7 @@
 'LET' LINES  := 0x24438C;           -- between the columns, and round quiet windows
 'LET' DIM    := 0x5C86CC;
 'LET' BRIGHT := 0xA0CEFF;
+'LET' LIT    := 0xFFFFFF;           -- what is being pointed at
 -- The key that goes with every command. In a window, Super belongs to the desktop
 -- around it.
 'LET' ON_SCREEN := "Super";
@@ -28,6 +29,15 @@
 'LET' IN_MONDAS := EXISTS("/bin/mondas");
 'LET' BAR := TEXT_SIZE * 2;             -- the strip across the top
 'LET' ABOVE := NAME_SIZE * 7 / 4;       -- the room for a window's name
+'LET' GLYPH_SIZE := NAME_SIZE * 3 / 2;
+'LET' GLYPH_ROOM := NAME_SIZE * 2;
+
+-- What can be done to a window with the pointer. Each is a mark that is on
+-- switches everywhere: held where it is, all of it, and the 0 of something off.
+'LET' GLYPHS := ["⏸", "⛶", "⭘"];
+-- What each does, and the key that does the same: shown when it is pointed at.
+'LET' GLYPH_WORDS := ["Suspend", "Whole screen", "Off"];
+'LET' GLYPH_KEYS := ["Down", "W", "Q"];
 
 -- ---- What is known ----
 
@@ -40,6 +50,9 @@
 'FACT' WINDOWS := 'LIST' 'OF' WINDOW;   -- all of them, on the board or not
 'FACT' DIALOGS := 'LIST' 'OF' DIALOG;   -- those in front of others, and not on it
 'FACT' FRONT := 0;                      -- the window that has the keys, or 0
+'FACT' FULL := 0;                       -- the window that has the whole screen, or 0
+'FACT' POINTED := 0;                    -- the glyph that the pointer is on, from 1
+'FACT' POINTED_IN := 0;                 -- and the window it belongs to
 'FACT' WIDE, HIGH : 'NUMBER';           -- the screen
 'FACT' OPEN := 'TRUE';
 'FACT' MODIFIER := IN_WINDOW;
@@ -70,6 +83,7 @@
 'RULE' LEFT_WORDS :=
   'IF' ASKING 'THEN' "Run. " + TYPED + "|" + ('IF' SUGGESTION = "" 'THEN' "" 'ELSE' "   Tab. " + SUGGESTION)
   'ELSE' 'IF' MESSAGE <> "" 'THEN' MESSAGE
+  'ELSE' 'IF' POINTED > 0 'THEN' GLYPH_WORDS[POINTED] + ". " + MODIFIER + " " + GLYPH_KEYS[POINTED]
   'ELSE' "Board. " + TEXT_OF(HELD_COLUMNS(BOARD_NOW)) + " of " + TEXT_OF(COLUMNS)
     + SUSPENDED_WORDS(BOARD_NOW, WINDOWS, RENAMINGS);
 'RULE' RIGHT_WORDS := ('IF' POWER = "" 'THEN' "" 'ELSE' "Power. " + POWER + "   ") + "Time. " + TIME;
@@ -78,7 +92,11 @@
 'WHEN' 'CHANGED' FRONT 'DO' HAND_OVER_KEYS();     -- and then drawn, below
 'WHEN' 'CHANGED' BOARD_NOW 'DO' LAY_OUT();
 'WHEN' 'CHANGED' DIALOGS 'DO' LAY_OUT();
+'WHEN' 'CHANGED' FRONT 'DO' 'IF' ROOT_OF(FRONT) <> FULL 'THEN' FULL := 0;
 'WHEN' 'CHANGED' FRONT 'DO' LAY_OUT();
+'WHEN' 'CHANGED' FULL 'DO' LAY_OUT();
+'WHEN' 'CHANGED' POINTED 'DO' LAY_OUT();
+'WHEN' 'CHANGED' POINTED_IN 'DO' LAY_OUT();
 'WHEN' 'CHANGED' RENAMINGS 'DO' LAY_OUT();
 'WHEN' 'CHANGED' WIDE 'DO' DRAW_BOARD();
 'WHEN' 'CHANGED' HIGH 'DO' DRAW_BOARD();
@@ -148,7 +166,13 @@
     DIALOGS := DIALOGS_WITHOUT(ID) + [DIALOG(ID := ID, OVER := PARENT_ID(W))];
     'IF' ROOT_OF(ID) = BOARD_NOW.ACTIVE 'THEN' FRONT := ID;
   'END'
-  'ELSE' BOARD_NOW := PLACED(BOARD_NOW, ID);
+  'ELSE' 'BEGIN'
+    BOARD_NOW := PLACED(BOARD_NOW, ID);
+    -- Some programs can't be made narrow. Give them more, if there is any free.
+    'FOR' I := 1 'TO' COLUMNS 'DO'
+      'IF' BOARD_NOW.ACTIVE = ID 'AND' WIDE > 0 'THEN'
+        'IF' WIDTH_OF(BOARD_NOW.PLACES[WHERE_IS(BOARD_NOW, ID)]) < LEAST_WIDTH(W) 'THEN' BOARD_NOW := WIDER(BOARD_NOW);
+  'END'
 'END'
 
 -- A window has nothing to show any more.
@@ -158,6 +182,19 @@
   DIALOGS := DIALOGS_WITHOUT(ID);
   BOARD_NOW := WITHOUT(BOARD_NOW, ID);
   'IF' FRONT = ID 'THEN' FRONT := TOP_OF(BOARD_NOW.ACTIVE);
+  'IF' FULL = ID 'THEN' FULL := 0;
+  'IF' POINTED_IN = ID 'THEN' POINTED := 0;
+'END'
+
+-- Do what one of a window's glyphs is for.
+'PROCEDURE' CONTROL(W : WINDOW, N : 'NUMBER');
+'BEGIN'
+  'LET' ID := WINDOW_ID(W);
+  'IF' N = 3 'THEN' 'BEGIN' CLOSE_WINDOW(W); 'LEAVE'; 'END'
+  'IF' WHERE_IS(BOARD_NOW, ID) = 0 'THEN' 'LEAVE';
+  BOARD_NOW := CHOSEN(BOARD_NOW, ID);
+  'IF' N = 1 'THEN' BOARD_NOW := SUSPENDED(BOARD_NOW)
+  'ELSE' FULL := ID;
 'END'
 
 'PROCEDURE' HAND_OVER_KEYS;
@@ -171,6 +208,10 @@
 -- would begin.
 'FUNCTION' COLUMN_AT(C : 'NUMBER') : 'NUMBER';
 'BEGIN' 'ANSWER' WIDE * (C - 1) / COLUMNS; 'END'
+
+-- How wide a place is, across the screen.
+'FUNCTION' WIDTH_OF(P : PLACE) : 'NUMBER';
+'BEGIN' 'ANSWER' COLUMN_AT(P.FIRST + P.WIDE) - COLUMN_AT(P.FIRST); 'END'
 
 'PROCEDURE' MAKE_PARTS(S : SCENE);
 'BEGIN'
@@ -227,6 +268,8 @@
   WRITE(LABELS["page"], 'IF' SHOWN 'THEN' JOINED([
     "Board.     Empty",
     "Terminal.  " + MODIFIER + " Return",
+    "Files.     " + MODIFIER + " F",
+    "Edit.      " + MODIFIER + " E",
     "Run.       " + MODIFIER + " R",
     "End.       " + MODIFIER + " Shift Q",
     "",
@@ -235,12 +278,21 @@
   PUT_LABEL(LABELS["page"], X, Y + PAGE_SIZE * 3);
 'END'
 
-'PROCEDURE' NAME_WINDOW(W : WINDOW, NAME : 'TEXT', ROOM : 'NUMBER');
+-- Write a window's name along the top of it, and its glyphs at the end, from the
+-- one numbered FIRST.
+'PROCEDURE' NAME_WINDOW(W : WINDOW, NAME : 'TEXT', ROOM : 'NUMBER', FIRST : 'NUMBER');
 'BEGIN'
-  'LET' COLOUR := 'IF' WINDOW_ID(W) = FRONT 'THEN' BRIGHT 'ELSE' DIM;
-  COLOUR_WINDOW(W, 'IF' WINDOW_ID(W) = FRONT 'THEN' BRIGHT 'ELSE' LINES, GROUND);
-  WRITE(WINDOW_LABEL(W, NAME_SIZE), NAME, COLOUR, ROOM - 20);
+  'LET' ID := WINDOW_ID(W);
+  'LET' COLOUR := 'IF' ID = FRONT 'THEN' BRIGHT 'ELSE' DIM;
+  COLOUR_WINDOW(W, 'IF' ID = FRONT 'THEN' BRIGHT 'ELSE' LINES, GROUND);
+  'LET' TAKEN := (COUNT(GLYPHS) - FIRST + 1) * GLYPH_ROOM + 10;
+  WRITE(WINDOW_LABEL(W, NAME_SIZE), NAME, COLOUR, ROOM - TAKEN - 14);
   PUT_LABEL(WINDOW_LABEL(W, NAME_SIZE), 10, 6);
+  'FOR' N := FIRST 'TO' COUNT(GLYPHS) 'DO' 'BEGIN'
+    'LET' G := WINDOW_CONTROL(W, N, GLYPH_SIZE);
+    WRITE(G, GLYPHS[N], 'IF' POINTED = N 'AND' POINTED_IN = ID 'THEN' LIT 'ELSE' COLOUR, GLYPH_ROOM);
+    PUT_LABEL(G, ROOM - (COUNT(GLYPHS) - N + 1) * GLYPH_ROOM, (ABOVE - GLYPH_SIZE) / 2);
+  'END'
 'END'
 
 'PROCEDURE' LAY_OUT;
@@ -248,10 +300,12 @@
   'IF' WIDE = 0 'OR' HIGH = 0 'THEN' 'LEAVE';
   'FOR' 'EACH' P 'IN' BOARD_NOW.PLACES 'DO' 'BEGIN'
     'LET' W := WINDOW_WITH(P.ID);
-    'LET' ROOM := COLUMN_AT(P.FIRST + P.WIDE) - COLUMN_AT(P.FIRST);
+    'LET' ROOM := WIDTH_OF(P);
+    MAKE_WHOLE(W, P.ID = FULL 'AND' P.FIRST > 0);
     'IF' P.FIRST = 0 'THEN' HIDE_WINDOW(W)
+    'ELSE' 'IF' P.ID = FULL 'THEN' PUT_WINDOW(W, 0, 0, WIDE, HIGH, 0)
     'ELSE' 'BEGIN'
-      NAME_WINDOW(W, TEXT_OF(P.FIRST) + ". " + WINDOW_NAME(W), ROOM);
+      NAME_WINDOW(W, TEXT_OF(P.FIRST) + ". " + WINDOW_NAME(W), ROOM, 1);
       PUT_WINDOW(W, COLUMN_AT(P.FIRST), BAR, ROOM, HIGH - BAR, ABOVE);
     'END'
   'END'
@@ -260,8 +314,8 @@
     'LET' SHOWN := 'TRUE';
     'IF' WHERE_IS(BOARD_NOW, ROOT_OF(D.ID)) > 0 'THEN' SHOWN := 'NOT' IS_SUSPENDED(BOARD_NOW, ROOT_OF(D.ID));
     'IF' SHOWN 'THEN' 'BEGIN'
-      NAME_WINDOW(W, WINDOW_NAME(W), WIDE / 2);
       PUT_OVER(W, 'IF' IS_KNOWN(D.OVER) 'THEN' WINDOW_WITH(D.OVER) 'ELSE' W, ABOVE);
+      NAME_WINDOW(W, WINDOW_NAME(W), SHOWN_WIDTH(W), COUNT(GLYPHS));        -- only the last
     'END'
     'ELSE' HIDE_WINDOW(W);
   'END'
@@ -298,6 +352,14 @@
   'ANSWER' ["foot", "--log-level=error", "--font=Mondas Anchor:pixelsize=" + TEXT_OF(NAME_SIZE + 2),
     "--override=colors.background=0e2350", "--override=colors.foreground=a0ceff"]
     + SHADES();
+'END'
+
+-- The same, with one of our own programs in it, beginning in the user's folder.
+'FUNCTION' IN_TERMINAL(NAME : 'TEXT', TITLE : 'TEXT') : 'LIST' 'OF' 'TEXT';
+'BEGIN'
+  'LET' HOME := "/";
+  'ATTEMPT' HOME := SETTING("HOME") 'REFUSED' WHY 'DO' HOME := "/";
+  'ANSWER' TERMINAL() + ["--title=" + TITLE, "--working-directory=" + HOME, OWN_FOLDER() + "/../apps/" + NAME];
 'END'
 
 -- Every colour a program in the terminal can ask for, as a shade of blue. The
@@ -382,6 +444,8 @@
       TYPED := "";
       ASKING := 'TRUE';
     'END'
+    'OF' "f"      'THEN' START_PROGRAM(IN_TERMINAL("files", "Files"));
+    'OF' "e"      'THEN' START_PROGRAM(IN_TERMINAL("edit", "Edit"));
     'OF' "Left"   'THEN' BOARD_NOW := 'IF' SHIFT 'THEN' CARRIED(BOARD_NOW, -1) 'ELSE' BESIDE(BOARD_NOW, -1);
     'OF' "Right"  'THEN' BOARD_NOW := 'IF' SHIFT 'THEN' CARRIED(BOARD_NOW, 1) 'ELSE' BESIDE(BOARD_NOW, 1);
     'OF' "equal"  'THEN' BOARD_NOW := WIDER(BOARD_NOW);
@@ -389,6 +453,7 @@
     'OF' "Down"   'THEN' BOARD_NOW := SUSPENDED(BOARD_NOW);
     'OF' "Up"     'THEN' BOARD_NOW := RESUMED(BOARD_NOW);
     'OF' "1", "2", "3", "4", "5", "6" 'THEN' BOARD_NOW := CHOSEN(BOARD_NOW, HOLDER(BOARD_NOW, NUMBER_OF(K)));
+    'OF' "w"      'THEN' FULL := 'IF' FULL <> 0 'THEN' 0 'ELSE' BOARD_NOW.ACTIVE;
     'OF' "q"      'THEN' 'IF' SHIFT 'THEN' OPEN := 'FALSE'
       'ELSE' 'IF' FRONT <> 0 'THEN' CLOSE_WINDOW(WINDOW_WITH(FRONT));
     'OTHERWISE' 'ANSWER' 'FALSE';
@@ -540,6 +605,20 @@
         LAY_OUT();
       'END'
       'OF' HAPPENING.CLOSED 'THEN' LET_GO(THE_WINDOW());
+      'OF' HAPPENING.WHOLE_ASKED 'THEN'
+        'IF' WANTS_WHOLE(THE_WINDOW()) 'THEN' 'BEGIN'
+          'IF' WHERE_IS(BOARD_NOW, ITS_ID()) > 0 'THEN' 'BEGIN'
+            BOARD_NOW := CHOSEN(BOARD_NOW, ITS_ID());
+            FULL := ITS_ID();
+          'END'
+        'END'
+        'ELSE' 'IF' FULL = ITS_ID() 'THEN' FULL := 0;
+      'OF' HAPPENING.CONTROL 'THEN' CONTROL(THE_WINDOW(), THE_CONTROL());
+      'OF' HAPPENING.POINTED 'THEN' 'BEGIN'
+        POINTED_IN := ITS_ID();
+        POINTED := THE_CONTROL();
+      'END'
+      'OF' HAPPENING.KEYS_FREE 'THEN' HAND_OVER_KEYS();
       'OF' HAPPENING.RENAMED 'THEN' RENAMINGS := RENAMINGS + 1;
       'OF' HAPPENING.WINDOW_GONE 'THEN' 'BEGIN'
         'LET' W := THE_WINDOW();

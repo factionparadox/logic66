@@ -53,6 +53,10 @@
 #include <wlr/types/wlr_xdg_output_v1.h>
 #include <wlr/types/wlr_xdg_shell.h>
 #include <wlr/util/log.h>
+#include <wlr/config.h>
+#if WLR_HAS_XWAYLAND
+#include <wlr/xwayland.h>
+#endif
 #include <xkbcommon/xkbcommon.h>
 
 #include "lettering.h"
@@ -67,6 +71,7 @@ struct happening {
     void *about;
     char text[64];              /* the name of a key                         */
     char typed[16];             /* and what it writes                        */
+    long number;                /* which control                             */
     struct wlr_keyboard_key_event key;
     struct wlr_keyboard_modifiers held;     /* the modifiers at that moment  */
     uint32_t mods;
@@ -371,46 +376,107 @@ static struct wlr_cursor *cursor;
 static struct wlr_xcursor_manager *pointers;
 static bool passed[KEY_CNT];                    /* keys the program knows of  */
 
+enum { CONTROLS = 3 };
+
 /* A window. It is ours, so it is still here after the program's part has gone:
-   `top` is NULL then. */
+   `top` is NULL then, and `x` too. It has one or the other: `x` is for a program
+   that uses X11. */
 struct window {
     struct wl_list link;                        /* in `windows`               */
     long id;
     struct wlr_xdg_toplevel *top;
+    struct wlr_xwayland_surface *x;
     struct wlr_scene_tree *tree, *inside, *popups;
     struct wlr_scene_rect *fill, *edge[4];      /* above, below, left, right  */
-    struct label *name;
+    struct label *name, *control[CONTROLS];
     int wide, high, above;                      /* the inside, and the room
                                                    above it for the name      */
     struct wlr_box all;                         /* where it is, edges included */
-    bool is_open, floats, asked_less;
+    bool is_open, floats, asked_less, whole;
     struct window *over;                        /* what a dialog is in front of */
     struct wl_listener opened, closed, commit, gone, maximize, fullscreen, title, app;
+    struct wl_listener linked, unlinked, configure, activate;   /* for `x`   */
 };
 
 static struct wl_list windows = {&windows, &windows};
+static struct { struct window *w; long n; } pointed;    /* the control under the pointer */
 
 enum { EDGE = 2 };
+
+#if !WLR_HAS_XWAYLAND
+/* So that the rest needn't ask: without X11, `x` is always NULL. */
+struct wlr_xwayland_surface {
+    struct wlr_surface *surface;
+    struct wlr_xwayland_surface *parent;
+    char *title, *class;
+    int width, height;
+};
+#define wlr_xwayland_surface_configure(...) ((void)0)
+#define wlr_xwayland_surface_activate(...) ((void)0)
+#define wlr_xwayland_surface_restack(...) ((void)0)
+#define wlr_xwayland_surface_close(...) ((void)0)
+#define wlr_xwayland_surface_set_fullscreen(...) ((void)0)
+#endif
+
+/* Is there still a program behind it, that can be told things? */
+static bool window_hears(struct window *w)
+{
+    return w->x || (w->top && w->top->base->initialized);
+}
+
+/* What the program has drawn: the part of its picture that is the window. */
+static struct wlr_box window_drawn(struct window *w)
+{
+    if (w->top)
+        return w->top->base->current.geometry;
+    return w->x ? (struct wlr_box){0, 0, w->x->width, w->x->height} : (struct wlr_box){0};
+}
+
+static struct wlr_surface *window_surface(struct window *w)
+{
+    return w->top ? w->top->base->surface : w->x ? w->x->surface : NULL;
+}
+
+/* Tell the program how big to be, and, for X11, where it is. 0 lets it choose. */
+static void window_size(struct window *w, int x, int y, int wide, int high)
+{
+    if (w->top) {
+        wlr_xdg_toplevel_set_size(w->top, wide, high);
+    } else if (w->x) {
+        wlr_xwayland_surface_configure(w->x, (int16_t)x, (int16_t)y,
+                                       (uint16_t)(wide ? wide : w->x->width), (uint16_t)(high ? high : w->x->height));
+    }
+}
 
 /* Put a window's edges and everything inside them in their places. */
 static void window_frame(struct window *w, int x, int y, int wide, int high)
 {
+    const int EDGE_NOW = w->whole ? 0 : EDGE;
     w->all = (struct wlr_box){x, y, wide, high};
     wlr_scene_node_set_position(&w->tree->node, x, y);
     block_put(w->fill, 0, 0, wide, high);
-    block_put(w->edge[0], 0, 0, wide, EDGE);
-    block_put(w->edge[1], 0, high - EDGE, wide, EDGE);
-    block_put(w->edge[2], 0, 0, EDGE, high);
-    block_put(w->edge[3], wide - EDGE, 0, EDGE, high);
+    block_put(w->edge[0], 0, 0, wide, EDGE_NOW);
+    block_put(w->edge[1], 0, high - EDGE_NOW, wide, EDGE_NOW);
+    block_put(w->edge[2], 0, 0, EDGE_NOW, high);
+    block_put(w->edge[3], wide - EDGE_NOW, 0, EDGE_NOW, high);
+    if (w->name)
+        wlr_scene_node_set_enabled(&w->name->shown->node, w->above > 0);
+    for (int i = 0; i < CONTROLS; i++)
+        if (w->control[i])
+            wlr_scene_node_set_enabled(&w->control[i]->shown->node, w->above > 0);
+    /* A program that won't fill the room it has is put in the middle of it. */
+    struct wlr_box g = window_drawn(w);
+    int right = !w->floats && g.width > 0 && g.width < w->wide ? (w->wide - g.width) / 2 : 0;
+    int down = !w->floats && g.height > 0 && g.height < w->high ? (w->high - g.height) / 2 : 0;
     if (w->inside)
-        wlr_scene_node_set_position(&w->inside->node, EDGE, EDGE + w->above);
-    wlr_scene_node_set_position(&w->popups->node, EDGE, EDGE + w->above);
+        wlr_scene_node_set_position(&w->inside->node, EDGE_NOW + right, EDGE_NOW + w->above + down);
+    wlr_scene_node_set_position(&w->popups->node, EDGE_NOW + right, EDGE_NOW + w->above + down);
 }
 
 /* A dialog is as big as its program wants, in the middle of what it is over. */
 static void window_float(struct window *w)
 {
-    struct wlr_box *g = &w->top->base->current.geometry, room, in;
+    struct wlr_box drawn = window_drawn(w), *g = &drawn, room, in;
     int wide = g->width + 2 * EDGE, high = g->height + 2 * EDGE + w->above;
 
     wlr_output_layout_get_box(layout, wlr_output_layout_output_at(layout, 1, 1), &room);
@@ -418,8 +484,8 @@ static void window_float(struct window *w)
     int most_wide = room.width * 3 / 4, most_high = room.height * 3 / 4;
     if (w->is_open && !w->asked_less && (g->width > most_wide || g->height > most_high)) {
         w->asked_less = true;
-        wlr_xdg_toplevel_set_size(w->top, g->width < most_wide ? g->width : most_wide,
-                                  g->height < most_high ? g->height : most_high);
+        window_size(w, 0, 0, g->width < most_wide ? g->width : most_wide,
+                    g->height < most_high ? g->height : most_high);
     }
     in = w->over && w->over->all.width > 0 ? w->over->all : room;
     int x = in.x + (in.width - wide) / 2, y = in.y + (in.height - high) / 2;
@@ -427,18 +493,27 @@ static void window_float(struct window *w)
         x = room.width - wide;
     if (y + high > room.height)
         y = room.height - high;
-    window_frame(w, x > 0 ? x : 0, y > 0 ? y : 0, wide, high);
+    x = x > 0 ? x : 0;
+    y = y > 0 ? y : 0;
+    window_frame(w, x, y, wide, high);
+    /* X11 programs work out where their menus go from where they think they are. */
+    if (w->x)
+        window_size(w, x + EDGE, y + EDGE + w->above, g->width, g->height);
 }
 
 /* The program may be slow to take its size, or not want it. Never show more of it
    than there is room for. */
 static void window_fit(struct window *w)
 {
-    struct wlr_box *g = &w->top->base->current.geometry;
-    if (w->floats)
+    struct wlr_box g = window_drawn(w);
+    if (!w->inside)
+        return;
+    if (w->floats) {
         window_float(w);
-    else if (w->wide > 0 && w->high > 0 && !wl_list_empty(&w->inside->children))
-        wlr_scene_subsurface_tree_set_clip(&w->inside->node, &(struct wlr_box){g->x, g->y, w->wide, w->high});
+    } else if (w->wide > 0 && w->high > 0 && !wl_list_empty(&w->inside->children)) {
+        wlr_scene_subsurface_tree_set_clip(&w->inside->node, &(struct wlr_box){g.x, g.y, w->wide, w->high});
+        window_frame(w, w->all.x, w->all.y, w->all.width, w->all.height);
+    }
 }
 
 static void window_opened(struct wl_listener *l, void *data)
@@ -467,6 +542,16 @@ static void window_commit(struct wl_listener *l, void *data)
         window_fit(w);
 }
 
+/* It wants the whole screen, or not to have it any more. */
+static bool wants_whole(struct window *w)
+{
+#if WLR_HAS_XWAYLAND
+    if (w->x)
+        return w->x->fullscreen;
+#endif
+    return w->top && w->top->requested.fullscreen;
+}
+
 /* It may not choose its own size, but it has to be answered. */
 static void window_maximize(struct wl_listener *l, void *data)
 {
@@ -480,7 +565,9 @@ static void window_fullscreen(struct wl_listener *l, void *data)
 {
     struct window *w = wl_container_of(l, w, fullscreen);
     (void)data;
-    if (w->top->base->initialized)
+    if (window_hears(w))
+        note(l66_HAPPENING_WHOLE_ASKED, w);
+    if (w->top && w->top->base->initialized)
         wlr_xdg_surface_schedule_configure(w->top->base);
 }
 
@@ -516,29 +603,38 @@ static void window_app(struct wl_listener *l, void *data)
     note(l66_HAPPENING_RENAMED, w);
 }
 
-static void new_window(struct wl_listener *l, void *data)
+/* What is the same for every window, whatever its program speaks. */
+static struct window *window_new(void)
 {
     static long last;
-    struct wlr_xdg_toplevel *top = data;
     struct window *w = calloc(1, sizeof *w);
-    (void)l;
-
-    if (!w) {
-        wl_resource_post_no_memory(top->resource);
-        return;
-    }
+    if (!w)
+        return NULL;
     w->id = ++last;
-    w->top = top;
     w->tree = wlr_scene_tree_create(&scene->tree);
     w->tree->node.data = w;
     wl_list_insert(&windows, &w->link);
     w->fill = wlr_scene_rect_create(w->tree, 0, 0, (float[4]){0, 0, 0, 1});
     for (int i = 0; i < 4; i++)
         w->edge[i] = wlr_scene_rect_create(w->tree, 0, 0, (float[4]){0, 0, 0, 1});
+    wlr_scene_node_set_enabled(&w->tree->node, false);
+    return w;
+}
+
+static void new_window(struct wl_listener *l, void *data)
+{
+    struct wlr_xdg_toplevel *top = data;
+    struct window *w = window_new();
+    (void)l;
+
+    if (!w) {
+        wl_resource_post_no_memory(top->resource);
+        return;
+    }
+    w->top = top;
     w->inside = wlr_scene_xdg_surface_create(w->tree, top->base);
     w->popups = wlr_scene_tree_create(w->tree);
     top->base->data = w->popups;                /* where its menus go         */
-    wlr_scene_node_set_enabled(&w->tree->node, false);
 #define HEAR(ear, does, signal) (w->ear.notify = does, wl_signal_add(&(signal), &w->ear))
     HEAR(opened, window_opened, top->base->surface->events.map);
     HEAR(closed, window_closed, top->base->surface->events.unmap);
@@ -555,34 +651,65 @@ static void new_window(struct wl_listener *l, void *data)
 /* Show a window here, edges included, and tell its program the size. */
 static void window_put(struct window *w, int x, int y, int wide, int high, int above)
 {
-    int in_wide = wide > 2 * EDGE ? wide - 2 * EDGE : 1;
-    int in_high = high > 2 * EDGE + above ? high - 2 * EDGE - above : 1;
+    const int edge = w->whole ? 0 : EDGE;
+    int in_wide = wide > 2 * edge ? wide - 2 * edge : 1;
+    int in_high = high > 2 * edge + above ? high - 2 * edge - above : 1;
 
-    if (!w->top || !w->top->base->initialized)
+    if (!window_hears(w))
         return;
     wlr_scene_node_set_enabled(&w->tree->node, true);
     w->floats = false;
     w->above = above;
-    window_frame(w, x, y, wide, high);
-    if (w->wide != in_wide || w->high != in_high || !w->top->base->configured) {
-        wlr_xdg_toplevel_set_size(w->top, in_wide, in_high);
-        wlr_xdg_toplevel_set_tiled(w->top, WLR_EDGE_TOP | WLR_EDGE_BOTTOM | WLR_EDGE_LEFT | WLR_EDGE_RIGHT);
-    }
+    bool same = w->wide == in_wide && w->high == in_high && w->all.x == x && w->all.y == y;
     w->wide = in_wide;
     w->high = in_high;
+    window_frame(w, x, y, wide, high);
+    if (!same || (w->top && !w->top->base->configured)) {
+        window_size(w, x + edge, y + edge + above, in_wide, in_high);
+        if (w->top) {
+            /* Some programs keep to the size they are given only if it is called
+               maximized. */
+            wlr_xdg_toplevel_set_tiled(w->top, WLR_EDGE_TOP | WLR_EDGE_BOTTOM | WLR_EDGE_LEFT | WLR_EDGE_RIGHT);
+            wlr_xdg_toplevel_set_maximized(w->top, true);
+        }
+    }
     window_fit(w);
+}
+
+/* Whether a window has the whole screen. Its place is given with window_put. */
+static void window_whole(struct window *w, bool whole)
+{
+    if (w->whole == whole || !window_hears(w))
+        return;
+    w->whole = whole;
+    w->wide = 0;                                /* so that it is told its size */
+    if (w->top)
+        wlr_xdg_toplevel_set_fullscreen(w->top, whole);
+    else
+        wlr_xwayland_surface_set_fullscreen(w->x, whole);
+}
+
+/* The least width a program can use, or 0 if it doesn't say. */
+static long window_least(struct window *w)
+{
+#if WLR_HAS_XWAYLAND
+    if (w->x)
+        return w->x->size_hints && w->x->size_hints->flags & XCB_ICCCM_SIZE_HINT_P_MIN_SIZE
+            ? w->x->size_hints->min_width : 0;
+#endif
+    return w->top ? w->top->current.min_width : 0;
 }
 
 /* Show a dialog over another window, at the size its program wants. */
 static void window_over(struct window *w, struct window *over, int above)
 {
-    if (!w->top || !w->top->base->initialized)
+    if (!window_hears(w))
         return;
     w->floats = true;
     w->over = over == w ? NULL : over;
     w->above = above;
     wlr_scene_node_set_enabled(&w->tree->node, w->is_open);
-    if (!w->top->base->configured)
+    if (w->top && !w->top->base->configured)
         wlr_xdg_toplevel_set_size(w->top, 0, 0);
     window_float(w);
     wlr_scene_node_raise_to_top(&w->tree->node);
@@ -592,16 +719,18 @@ static void window_over(struct window *w, struct window *over, int above)
 static long parent_id(struct window *w)
 {
     struct window *p;
-    if (w->top && w->top->parent)
+    if ((w->top && w->top->parent) || (w->x && w->x->parent))
         wl_list_for_each(p, &windows, link)
-            if (p->top == w->top->parent)
+            if (w->top ? p->top == w->top->parent : p->x == w->x->parent)
                 return p->id;
     return 0;
 }
 
 static const char *window_name(struct window *w)
 {
-    const char *n = w->top && w->top->title && *w->top->title ? w->top->title : w->top ? w->top->app_id : NULL;
+    const char *n = w->top ? w->top->title : w->x ? w->x->title : NULL;
+    if (!n || !*n)
+        n = w->top ? w->top->app_id : w->x ? w->x->class : NULL;
     return clean(n && *n ? n : "Untitled");
 }
 
@@ -610,6 +739,24 @@ static struct label *window_label(struct window *w, long size)
     if (!w->name)
         w->name = label_new(w->tree, size);
     return w->name;
+}
+
+/* The glyphs beside a window's name, from 1, that something can be done with. */
+static struct label *window_control(struct window *w, long n, long size)
+{
+    if (n < 1 || n > CONTROLS)
+        return NULL;
+    if (!w->control[n - 1])
+        w->control[n - 1] = label_new(w->tree, size);
+    return w->control[n - 1];
+}
+
+static void window_close(struct window *w)
+{
+    if (w->top)
+        wlr_xdg_toplevel_send_close(w->top);
+    else if (w->x)
+        wlr_xwayland_surface_close(w->x);
 }
 
 static void window_hide(struct window *w)
@@ -636,11 +783,22 @@ static void window_end(struct window *w)
     wl_list_for_each(other, &windows, link)
         if (other->over == w)
             other->over = NULL;
+    if (pointed.w == w)
+        pointed.w = NULL;
+    struct happening *h, *next;                 /* nothing more can happen to it */
+    wl_list_for_each_safe(h, next, &waiting, link)
+        if (h->about == w) {
+            wl_list_remove(&h->link);
+            free(h);
+        }
     wl_list_remove(&w->link);
     wlr_scene_node_destroy(&w->tree->node);
-    if (w->name)
-        free(w->name->words);
-    free(w->name);
+    for (int i = -1; i < CONTROLS; i++) {
+        struct label *l = i < 0 ? w->name : w->control[i];
+        if (l)
+            free(l->words);
+        free(l);
+    }
     free(w);
 }
 
@@ -764,6 +922,19 @@ static struct wlr_surface *under(double *x, double *y, struct window **w)
     return s ? s->surface : NULL;
 }
 
+/* The control under the pointer, from 1, and its window. 0 if there is none. */
+static long control_under(struct window **w)
+{
+    double x, y;
+    struct wlr_scene_node *n = wlr_scene_node_at(&scene->tree.node, cursor->x, cursor->y, &x, &y);
+    if (n && n->parent && (*w = n->parent->node.data))
+        for (int i = 0; i < CONTROLS; i++)
+            if ((*w)->control[i] && &(*w)->control[i]->shown->node == n)
+                return i + 1;
+    *w = NULL;
+    return 0;
+}
+
 static uint32_t milliseconds(void)
 {
     struct timespec t;
@@ -778,6 +949,15 @@ static void pointer_look(uint32_t time)
     double x, y;
     struct window *w;
     struct wlr_surface *s = under(&x, &y, &w);
+    struct window *its;
+    long n = control_under(&its);
+    if (its != pointed.w || n != pointed.n) {
+        pointed.w = its;
+        pointed.n = n;
+        struct happening *h = note(l66_HAPPENING_POINTED, its);
+        if (h)
+            h->number = n;
+    }
     if (s) {
         wlr_seat_pointer_notify_enter(seat, s, x, y);
         wlr_seat_pointer_notify_motion(seat, time, x, y);
@@ -809,8 +989,17 @@ static void pointer_button(struct wl_listener *l, void *data)
     double x, y;
     struct window *w;
     (void)l;
-    if (e->state == WL_POINTER_BUTTON_STATE_PRESSED && (under(&x, &y, &w), w))
-        note(l66_HAPPENING_PRESSED, w);
+    if (e->state == WL_POINTER_BUTTON_STATE_PRESSED) {
+        long n = control_under(&w);
+        if (n) {
+            struct happening *h = note(l66_HAPPENING_CONTROL, w);
+            if (h)
+                h->number = n;
+            return;
+        }
+        if (under(&x, &y, &w), w)
+            note(l66_HAPPENING_PRESSED, w);
+    }
     wlr_seat_pointer_notify_button(seat, e->time_msec, e->button, e->state);
 }
 
@@ -921,7 +1110,7 @@ static void pass_modifiers(void)
 /* Give the keys to a window's program, or to none. */
 static void keys_to(struct window *w)
 {
-    struct wlr_surface *s = w && w->is_open ? w->top->base->surface : NULL;
+    struct wlr_surface *s = w && w->is_open ? window_surface(w) : NULL;
 
     if (s && s == seat->keyboard_state.focused_surface)
         return;
@@ -929,6 +1118,11 @@ static void keys_to(struct window *w)
         struct wlr_xdg_toplevel *t = wlr_xdg_toplevel_try_from_wlr_surface(seat->keyboard_state.focused_surface);
         if (t && t->base->initialized)
             wlr_xdg_toplevel_set_activated(t, false);
+#if WLR_HAS_XWAYLAND
+        struct wlr_xwayland_surface *x = wlr_xwayland_surface_try_from_wlr_surface(seat->keyboard_state.focused_surface);
+        if (x)
+            wlr_xwayland_surface_activate(x, false);
+#endif
     }
     memset(passed, 0, sizeof passed);
     if (!s) {
@@ -936,10 +1130,232 @@ static void keys_to(struct window *w)
         return;
     }
     wlr_scene_node_raise_to_top(&w->tree->node);
-    wlr_xdg_toplevel_set_activated(w->top, true);
+    if (w->top) {
+        wlr_xdg_toplevel_set_activated(w->top, true);
+    } else {
+        wlr_xwayland_surface_activate(w->x, true);
+        wlr_xwayland_surface_restack(w->x, NULL, XCB_STACK_MODE_ABOVE);
+    }
     struct wlr_keyboard *k = wlr_seat_get_keyboard(seat);
     wlr_seat_keyboard_notify_enter(seat, s, NULL, 0, k ? &k->modifiers : NULL);
 }
+
+/* ---- Programs that use X11 ---- */
+
+#if WLR_HAS_XWAYLAND
+
+static struct wlr_xwayland *xwayland;
+
+static void x_linked(struct wl_listener *l, void *data);
+
+/* A menu or a tip. These are X11's own affair: they say where they go, and nobody
+   may argue. */
+struct loose {
+    struct wlr_xwayland_surface *x;
+    struct wlr_scene_tree *tree;
+    struct wl_listener linked, unlinked, opened, closed, moved, configure, gone;
+};
+
+static void loose_moved(struct wl_listener *l, void *data)
+{
+    struct loose *o = wl_container_of(l, o, moved);
+    (void)data;
+    if (o->tree)
+        wlr_scene_node_set_position(&o->tree->node, o->x->x, o->x->y);
+}
+
+static void loose_opened(struct wl_listener *l, void *data)
+{
+    struct loose *o = wl_container_of(l, o, opened);
+    (void)data;
+    o->tree = wlr_scene_subsurface_tree_create(&scene->tree, o->x->surface);
+    if (o->tree)
+        wlr_scene_node_set_position(&o->tree->node, o->x->x, o->x->y);
+    if (wlr_xwayland_or_surface_wants_focus(o->x)) {
+        struct wlr_keyboard *k = wlr_seat_get_keyboard(seat);
+        wlr_seat_keyboard_notify_enter(seat, o->x->surface, NULL, 0, k ? &k->modifiers : NULL);
+    }
+}
+
+static void loose_closed(struct wl_listener *l, void *data)
+{
+    struct loose *o = wl_container_of(l, o, closed);
+    (void)data;
+    bool had = seat->keyboard_state.focused_surface == o->x->surface;
+    if (o->tree)
+        wlr_scene_node_destroy(&o->tree->node);
+    o->tree = NULL;
+    if (had)
+        note(l66_HAPPENING_KEYS_FREE, NULL);
+}
+
+static void loose_linked(struct wl_listener *l, void *data)
+{
+    struct loose *o = wl_container_of(l, o, linked);
+    (void)data;
+    wl_signal_add(&o->x->surface->events.map, &o->opened);
+    wl_signal_add(&o->x->surface->events.unmap, &o->closed);
+}
+
+static void loose_unlinked(struct wl_listener *l, void *data)
+{
+    struct loose *o = wl_container_of(l, o, unlinked);
+    (void)data;
+    wl_list_remove(&o->opened.link);
+    wl_list_remove(&o->closed.link);
+}
+
+static void loose_configure(struct wl_listener *l, void *data)
+{
+    struct wlr_xwayland_surface_configure_event *e = data;
+    (void)l;
+    wlr_xwayland_surface_configure(e->surface, e->x, e->y, e->width, e->height);
+}
+
+static void loose_gone(struct wl_listener *l, void *data)
+{
+    struct loose *o = wl_container_of(l, o, gone);
+    (void)data;
+    wl_list_remove(&o->linked.link);
+    wl_list_remove(&o->unlinked.link);
+    wl_list_remove(&o->moved.link);
+    wl_list_remove(&o->configure.link);
+    wl_list_remove(&o->gone.link);
+    free(o);
+}
+
+/* An ordinary window. */
+static void x_opened(struct wl_listener *l, void *data)
+{
+    struct window *w = wl_container_of(l, w, opened);
+    (void)data;
+    w->inside = wlr_scene_subsurface_tree_create(w->tree, w->x->surface);
+    wlr_scene_node_raise_to_top(&w->popups->node);
+    w->is_open = true;
+    note(l66_HAPPENING_ASKING, w);
+    note(l66_HAPPENING_OPENED, w);
+    if (w->x->fullscreen)
+        note(l66_HAPPENING_WHOLE_ASKED, w);
+}
+
+static void x_closed(struct wl_listener *l, void *data)
+{
+    struct window *w = wl_container_of(l, w, closed);
+    (void)data;
+    w->is_open = false;
+    if (w->inside)
+        wlr_scene_node_destroy(&w->inside->node);
+    w->inside = NULL;
+    w->wide = w->high = 0;
+    note(l66_HAPPENING_CLOSED, w);
+}
+
+static void x_commit(struct wl_listener *l, void *data)
+{
+    struct window *w = wl_container_of(l, w, commit);
+    (void)data;
+    window_fit(w);
+}
+
+static void x_linked(struct wl_listener *l, void *data)
+{
+    struct window *w = wl_container_of(l, w, linked);
+    (void)data;
+    wl_signal_add(&w->x->surface->events.map, &w->opened);
+    wl_signal_add(&w->x->surface->events.unmap, &w->closed);
+    wl_signal_add(&w->x->surface->events.commit, &w->commit);
+}
+
+static void x_unlinked(struct wl_listener *l, void *data)
+{
+    struct window *w = wl_container_of(l, w, unlinked);
+    (void)data;
+    wl_list_remove(&w->opened.link);
+    wl_list_remove(&w->closed.link);
+    wl_list_remove(&w->commit.link);
+}
+
+/* It asks for a place. Until it is open it may have what it likes, and after that
+   it is told again what it has. */
+static void x_configure(struct wl_listener *l, void *data)
+{
+    struct window *w = wl_container_of(l, w, configure);
+    struct wlr_xwayland_surface_configure_event *e = data;
+    const int edge = w->whole ? 0 : EDGE;
+    if (!w->is_open || w->wide == 0)
+        wlr_xwayland_surface_configure(w->x, e->x, e->y, e->width, e->height);
+    else if (w->floats)
+        wlr_xwayland_surface_configure(w->x, (int16_t)(w->all.x + edge), (int16_t)(w->all.y + edge + w->above),
+                                       e->width, e->height);
+    else
+        window_size(w, w->all.x + edge, w->all.y + edge + w->above, w->wide, w->high);
+}
+
+static void x_activate(struct wl_listener *l, void *data)
+{
+    struct window *w = wl_container_of(l, w, activate);
+    (void)data;
+    if (w->is_open)
+        note(l66_HAPPENING_PRESSED, w);
+}
+
+static void x_gone(struct wl_listener *l, void *data)
+{
+    struct window *w = wl_container_of(l, w, gone);
+    (void)data;
+    w->x = NULL;
+    w->is_open = false;
+    wl_list_remove(&w->linked.link);
+    wl_list_remove(&w->unlinked.link);
+    wl_list_remove(&w->configure.link);
+    wl_list_remove(&w->activate.link);
+    wl_list_remove(&w->gone.link);
+    wl_list_remove(&w->fullscreen.link);
+    wl_list_remove(&w->title.link);
+    wl_list_remove(&w->app.link);
+    note(l66_HAPPENING_WINDOW_GONE, w);
+}
+
+static void new_x(struct wl_listener *l, void *data)
+{
+    struct wlr_xwayland_surface *x = data;
+    (void)l;
+#define HEAR(to, ear, does, signal) (to->ear.notify = does, wl_signal_add(&(signal), &to->ear))
+    if (x->override_redirect) {
+        struct loose *o = calloc(1, sizeof *o);
+        if (!o)
+            return;
+        o->x = x;
+        o->opened.notify = loose_opened;
+        o->closed.notify = loose_closed;
+        HEAR(o, linked, loose_linked, x->events.associate);
+        HEAR(o, unlinked, loose_unlinked, x->events.dissociate);
+        HEAR(o, moved, loose_moved, x->events.set_geometry);
+        HEAR(o, configure, loose_configure, x->events.request_configure);
+        HEAR(o, gone, loose_gone, x->events.destroy);
+        return;
+    }
+    struct window *w = window_new();
+    if (!w)
+        return;
+    w->x = x;
+    w->popups = wlr_scene_tree_create(w->tree);
+    w->opened.notify = x_opened;
+    w->closed.notify = x_closed;
+    w->commit.notify = x_commit;
+    HEAR(w, linked, x_linked, x->events.associate);
+    HEAR(w, unlinked, x_unlinked, x->events.dissociate);
+    HEAR(w, configure, x_configure, x->events.request_configure);
+    HEAR(w, activate, x_activate, x->events.request_activate);
+    HEAR(w, gone, x_gone, x->events.destroy);
+    HEAR(w, fullscreen, window_fullscreen, x->events.request_fullscreen);
+    HEAR(w, title, window_title, x->events.set_title);
+    HEAR(w, app, window_app, x->events.set_class);
+#undef HEAR
+    note(l66_HAPPENING_NEW_WINDOW, w);
+}
+
+#endif
 
 static bool keyboard_ready(struct wlr_keyboard *k, const char *name)
 {
@@ -960,7 +1376,7 @@ static const char *offer(struct wl_display *d, struct wlr_backend *b, struct wlr
 
     scene = s;
     wlr_renderer_init_wl_display(r, d);
-    wlr_compositor_create(d, 5, r);
+    struct wlr_compositor *compositor = wlr_compositor_create(d, 5, r);
     wlr_subcompositor_create(d);
     wlr_data_device_manager_create(d);
     wlr_primary_selection_v1_device_manager_create(d);
@@ -997,6 +1413,18 @@ static const char *offer(struct wl_display *d, struct wlr_backend *b, struct wlr
     const char *name = wl_display_add_socket_auto(d);
     if (name)
         setenv("WAYLAND_DISPLAY", name, 1);
+    /* A server for X11 programs, which isn't started until one asks for it. */
+#if WLR_HAS_XWAYLAND
+    static struct wl_listener heard_x = {.notify = new_x};
+    if (access("/usr/bin/Xwayland", X_OK) == 0 || getenv("WLR_XWAYLAND"))
+        xwayland = wlr_xwayland_create(d, compositor, true);
+    if (xwayland) {
+        wl_signal_add(&xwayland->events.new_surface, &heard_x);
+        wlr_xwayland_set_seat(xwayland, seat);
+    }
+#else
+    (void)compositor;
+#endif
     return name;
 }
 
@@ -1066,11 +1494,22 @@ static void dress(const char *share)
     setenv("QT_PLUGIN_PATH", words, 1);
     setenv("QT_STYLE_OVERRIDE", "mondas", 1);
     unsetenv("QT_QPA_PLATFORMTHEME");
-    setenv("QT_QPA_PLATFORM", "wayland", 1);
+    setenv("QT_QPA_PLATFORM", "wayland;xcb", 1);
     setenv("QT_WAYLAND_DISABLE_WINDOWDECORATION", "1", 1);
     setenv("GTK_OVERLAY_SCROLLING", "0", 1);
-    setenv("GDK_BACKEND", "wayland", 1);
+    setenv("GDK_BACKEND", "wayland,x11", 1);
+    setenv("ELECTRON_OZONE_PLATFORM_HINT", "auto", 1);
     setenv("MOZ_ENABLE_WAYLAND", "1", 1);
+    /* Our own programs can be called by name, after everything else that can. The
+       editor is for whatever wants one, unless something has been chosen already. */
+    was = getenv("PATH");
+    snprintf(words, sizeof words, "%s:%s/../../apps", was && *was ? was : "/usr/local/bin:/usr/bin:/bin", share);
+    setenv("PATH", words, 1);
+    snprintf(words, sizeof words, "%s/../../apps/edit", share);
+    if (!access(words, X_OK)) {
+        setenv("EDITOR", words, 0);
+        setenv("VISUAL", words, 0);
+    }
 }
 
 /* Start a program: its words, one to a line. It belongs to nobody afterwards, and
@@ -1094,7 +1533,12 @@ static bool run_words(const char *words, const char *share)
             sigemptyset(&none);
             sigprocmask(SIG_SETMASK, &none, NULL);
             setsid();
-            unsetenv("DISPLAY");                /* not the desktop around us  */
+            /* Ours, and not that of a desktop around us. */
+            unsetenv("DISPLAY");
+#if WLR_HAS_XWAYLAND
+            if (xwayland)
+                setenv("DISPLAY", xwayland->display_name, 1);
+#endif
             dress(share);
             execvp(word[0], word);
             failed = errno;
@@ -1115,6 +1559,11 @@ static bool run_words(const char *words, const char *share)
 
 static void finish(struct wl_display *d, struct wlr_backend *b)
 {
+#if WLR_HAS_XWAYLAND
+    if (xwayland)
+        wlr_xwayland_destroy(xwayland);
+    xwayland = NULL;
+#endif
     wl_display_destroy_clients(d);
     wlr_backend_destroy(b);
     wl_display_destroy(d);

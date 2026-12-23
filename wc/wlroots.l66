@@ -19,7 +19,11 @@
   PRESSED,        -- THE_WINDOW was clicked in
   RENAMED,        -- THE_WINDOW has another name
   MINUTE,         -- another minute has begun
-  LID_CLOSED;     -- the lid of a laptop
+  LID_CLOSED,     -- the lid of a laptop
+  WHOLE_ASKED,    -- THE_WINDOW wants the whole screen, or not: WANTS_WHOLE says
+  CONTROL,        -- THE_CONTROL of THE_WINDOW was pressed
+  POINTED,        -- the pointer is on THE_CONTROL, or on none if that is 0
+  KEYS_FREE;      -- something that took the keys for a moment has gone
 
 'EXTERNAL' "wlroots-0.18", "wayland-server", "xkbcommon", "freetype2", "libdrm", "libinput";
   'HEADER' "wlroots.h";
@@ -118,7 +122,18 @@
   'FUNCTION' WINDOW_LABEL(W : WINDOW, SIZE : 'NUMBER') : LABEL;
   'PROCEDURE' HIDE_WINDOW(W : WINDOW) 'AS' "window_hide";
   'PROCEDURE' COLOUR_WINDOW(W : WINDOW, EDGES : 'NUMBER', INSIDE : 'NUMBER') 'AS' "window_colour";
-  'PROCEDURE' CLOSE_WINDOW(W : WINDOW) 'AS' "W->top ? wlr_xdg_toplevel_send_close(W->top) : (void)0";
+  'PROCEDURE' CLOSE_WINDOW(W : WINDOW) 'AS' "window_close";
+  -- Whether it has the whole screen, with no edges and no name.
+  'PROCEDURE' MAKE_WHOLE(W : WINDOW, WHOLE : 'TRUTH') 'AS' "window_whole";
+  'FUNCTION' WANTS_WHOLE(W : WINDOW) : 'TRUTH';
+  -- How wide it is on the screen now.
+  'FUNCTION' SHOWN_WIDTH(W : WINDOW) : 'NUMBER' 'AS' "W->all.width";
+  -- The least width its program can use, or 0 if it doesn't say.
+  'FUNCTION' LEAST_WIDTH(W : WINDOW) : 'NUMBER' 'AS' "window_least";
+  -- The glyphs beside its name: 1 to 3.
+  'FUNCTION' WINDOW_CONTROL(W : WINDOW, N : 'NUMBER', SIZE : 'NUMBER') : LABEL;
+  'FUNCTION' THE_CONTROL : 'NUMBER' 'AS' "current.number";
+  'FUNCTION' ITS_ID : 'NUMBER' 'AS' "current.about ? ((struct window *)current.about)->id : 0";
   'PROCEDURE' END_WINDOW(W : WINDOW) 'AS' "window_end";
   -- After windows have moved: what is under the pointer may be different.
   'PROCEDURE' LOOK_AGAIN 'AS' "pointer_look(milliseconds())";

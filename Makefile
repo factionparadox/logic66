@@ -1,6 +1,6 @@
 # Builds LOGIC 66 and cybrpk.
 #
-#   make          build l66, then cybrpk and init with it
+#   make          build l66, then cybrpk, init, files and edit with it
 #   make wc       build the compositor, which needs wlroots 0.18
 #   make qt       build the look for Qt programs
 #   make test     build both and run every test
@@ -8,7 +8,7 @@
 CC     ?= cc
 CFLAGS ?= -O2 -Wall -Wextra
 
-all: l66 cybrpk/cybrpk init/init
+all: l66 cybrpk/cybrpk init/init apps/files apps/edit
 
 # runtime.s is held inside l66, so a change to either needs a new build.
 l66: stage1/l66.c stage1/runtime.s
@@ -19,6 +19,9 @@ cybrpk/cybrpk: l66 $(wildcard cybrpk/*.l66) $(wildcard lib/*.l66)
 
 init/init: l66 init/init.l66 $(wildcard lib/*.l66)
 	./l66 build init/init.l66
+
+apps/%: apps/%.l66 l66 $(wildcard lib/*.l66)
+	./l66 build $<
 
 # Not part of `all`, since not everyone has wlroots.
 wc: wc/mondas-wc
@@ -43,9 +46,10 @@ wc/share/qt%/styles/mondas.so: wc/qt/mondas.cpp wc/qt/mondas.json
 
 test: all
 	tests/run.sh
+	apps/tests/run.py
 	cybrpk/tests/run.sh
 
 clean:
-	rm -f l66 cybrpk/cybrpk init/init wc/mondas-wc wc/xdg-shell-protocol.h wc/share/qt?/styles/mondas.so
+	rm -f l66 cybrpk/cybrpk init/init apps/files apps/edit wc/mondas-wc wc/xdg-shell-protocol.h wc/share/qt?/styles/mondas.so
 
 .PHONY: all wc qt test clean

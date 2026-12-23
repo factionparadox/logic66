@@ -9,11 +9,13 @@ wc/mondas-wc
 
 Started from a text console it has the whole screen, and its key is Super. Ctrl Alt F1 and so on still change to other consoles. Started from another desktop it opens in a window there, and its key is Alt. The keys below are written with Alt.
 
-The board is six columns and never moves. A window holds a run of columns next to each other, or is suspended and holds none.
+The board is six columns and never moves. Those are divisions of one screen, not six screens: a window holds as many of them as it needs, next to each other, or is suspended and holds none. Six divides into halves, thirds and sixths. `COLUMNS`, at the top of `board.l66`, changes it.
 
 | Keys | What they do |
 |---|---|
 | Alt Return | Opens a terminal (`foot`) |
+| Alt F | Opens the files, in `apps/files.l66` |
+| Alt E | Opens the editor, in `apps/edit.l66` |
 | Alt R | Asks what to run. Tab completes the name |
 | Alt Left, Alt Right | Makes the next window along the active one |
 | Alt 1 to Alt 6 | Makes the window holding that column the active one |
@@ -21,14 +23,29 @@ The board is six columns and never moves. A window holds a run of columns next t
 | Alt =, Alt - | Gives the active window a column more, or fewer |
 | Alt Down | Suspends the active window |
 | Alt Up | Brings back the one suspended the longest |
+| Alt W | Gives the active window the whole screen, and takes it back |
 | Alt Q | Closes the active window |
 | Alt Shift Q | Ends the compositor |
+
+At the end of a window's name are its controls. Pointing at one says what it does, and its key.
+
+| Glyph | From | What it does |
+|---|---|---|
+| ⏸ | The two bars on every machine that can be held where it is | Suspends |
+| ⛶ | The four corners of a frame | Whole screen |
+| ⭘ | IEC 60417, the 0 on a power switch | Off |
 
 The brightness keys need `brightnessctl`, and the volume keys `wpctl`.
 
 On a fine screen everything is enlarged to suit. `ENLARGE`, at the top of `mondas-wc.l66`, sets it by hand. With several screens, the board is on the first, and the others are blank.
 
 A new window takes the largest free run of columns, up to three. If there are none free, it takes half of the active window's. If that has only one, the new window waits, suspended. A dialog doesn't take columns: it sits in front of the window it belongs to. When a window closes, its columns are left free and nothing else moves.
+
+## Programs with windows
+
+They are ordinary Wayland programs, and are told exactly how large to be. One that can't be made that small is given more columns if there are any free. Full screen, as a video player asks for, is allowed. Menus are kept on the screen.
+
+Programs that only know X11 work too, if `xwayland` is installed. It is started the first time one of them needs it, and not before.
 
 The strip along the top says how much of the board is in use, what is suspended, the battery and the time.
 

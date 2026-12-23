@@ -350,6 +350,10 @@ The name is taken from where the file that says it is. Each file is brought in o
 | `SAY(text)` | Prints without ending the line |
 | `KEY()` | Waits for one key, without Enter, and gives its number |
 | `FORGET_KEYS()` | Throws away keys typed before now, so that the next `KEY` is a fresh one |
+| `KEYS(milliseconds)` | Everything typed since last time, as bytes, waiting that long for something; below 0 means for ever. Gives none if the time runs out or the terminal changes size |
+| `TAKE_TERMINAL()` | Gives the program the whole terminal: keys come one by one, unseen, and so do presses of the pointer. What was there comes back when the program ends, however it ends |
+| `GIVE_TERMINAL_BACK()` | Gives it back sooner, so that another program can use it |
+| `TERMINAL_SIZE()` | Two numbers: how many lines the terminal has, and how many characters in each |
 | `TEXT_OF(value)` | Turns a number, a truth or a switch into text. Bytes become text too, if they are UTF-8, and refuse if not |
 | `BYTES_OF(text)` | The bytes that make up a text |
 | `COUNT(list)` | How many items a list or table holds |
@@ -369,12 +373,15 @@ The name is taken from where the file that says it is. Each file is brought in o
 | `REMOVE(name)` | Removes a file or a link |
 | `EXISTS(name)` | Whether anything has that name |
 | `NAMES_IN(folder)` | A list of the names in a folder, as bytes, in no particular order |
+| `ABOUT(name)` | Five numbers: 1 for a file, 2 for a folder, 3 for a link to nowhere, 4 for anything else; its size in bytes; when it last changed, in seconds since 1970; who may use it, as `chmod` counts; and 1 if it is a link |
 | `SETTING(name)` | Something from the program's surroundings, such as `HOME` |
 | `ARGUMENTS()` | The words given to the program when it was started |
 | `COMMAND(list of text)` | Runs another program, waits, and gives its exit code |
 | `OUTPUT_OF(list of text)` | The same, but gives what the program printed, and refuses unless it ended with 0 |
 | `PROGRAM_PLACE()` | The full name of the file this program is in |
 | `STOP(number)` | Ends the program at once, with that exit code |
+
+A program that fills the terminal should begin with `lib/screen.l66`, which says what was pressed by name, draws everything at once and measures text in characters. `apps/files.l66` and `apps/edit.l66` are made with it.
 
 File names may be text or bytes, because Linux allows names that are not UTF-8.
 

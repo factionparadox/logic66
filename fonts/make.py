@@ -38,6 +38,18 @@ def shape(*points):
     return p
 
 
+def ring(x, y, outside, inside):
+    def round_one(r):
+        k, p = r * 0.5523, Path()
+        p.moveTo(x + r, y)
+        for a, b, c, d in ((1, 0, 0, 1), (0, -1, 1, 0), (-1, 0, 0, -1), (0, 1, -1, 0)):
+            at = lambda u, v: (x + a * u + b * v, y + c * u + d * v)
+            p.cubicTo(*at(r, k), *at(k, r), *at(0, r))
+        p.close()
+        return p
+    return op(round_one(outside), round_one(inside), PathOp.DIFFERENCE)
+
+
 def joined(*paths):
     whole = Path()
     for p in paths:
@@ -67,6 +79,14 @@ def new_marks():
         "\u2713": shape((100, 650), (230, 760), (380, 560), (700, 1200), (830, 1130), (420, 300), (330, 300)),
         "\u25a0": box(150, 400, 750, 1000), "\u25cf": box(200, 450, 700, 950),
         "\u25b6": shape((200, 300), (200, 1100), (750, 700)), "\u25bc": shape((100, 950), (800, 950), (450, 400)),
+        # What can be done with a window, as switches everywhere are marked (IEC
+        # 60417 and Unicode have these): the two bars of something held where it is,
+        # the four corners of the whole screen, and the 0 of a switch that is off.
+        "\u23f8": joined(box(150, 150, 350, 1250), box(550, 150, 750, 1250)),
+        "\u26f6": joined(*[turned(joined(box(0, 1100, 330, 1250), box(0, 920, 150, 1250)), x, 0, 0, y, e, f)
+                           for x, y, e, f in ((1, 1, 50, 0), (-1, 1, 850, 0), (1, -1, 50, 1400), (-1, -1, 850, 1400))]),
+        "\u2b58": ring(450, 700, 400, 250),
+        "\u23fd": box(375, 150, 525, 1250),
         "\ufffd": op(box(100, 0, 800, 1400), box(250, 150, 650, 1250), PathOp.DIFFERENCE),
     }
     return marks

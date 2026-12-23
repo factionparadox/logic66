@@ -1,0 +1,279 @@
+-- Programs that fill a terminal: drawing it, and saying what was pressed.
+
+'USE' "text.l66";
+
+-- ---- What is pressed ----
+
+-- One key or press of the pointer. NAME is "Up", "Enter", "Ctrl S", "F5", "Click"
+-- and so on, or "Text" if it only writes something, which is then in WRITES. For
+-- the pointer, LINE and COLUMN say where, from 1.
+'RECORD' PRESS;
+  NAME   : 'TEXT';
+  WRITES : 'TEXT';
+  LINE   : 'NUMBER';
+  COLUMN : 'NUMBER';
+'END'
+
+'FUNCTION' PRESSED_KEY(NAME : 'TEXT') : PRESS;
+'BEGIN' 'ANSWER' PRESS(NAME := NAME, WRITES := "", LINE := 0, COLUMN := 0); 'END'
+
+-- What a terminal sends for the keys that write nothing, after the two bytes that
+-- begin each one. A number and a ~ is another way of saying the same.
+'LET' KEY_NAMES := ["A" : "Up", "B" : "Down", "C" : "Right", "D" : "Left", "H" : "Home", "F" : "End", "Z" : "Shift Tab",
+  "P" : "F1", "Q" : "F2", "R" : "F3", "S" : "F4",
+  "1~" : "Home", "2~" : "Insert", "3~" : "Delete", "4~" : "End", "5~" : "Page Up", "6~" : "Page Down", "7~" : "Home",
+  "8~" : "End", "11~" : "F1", "12~" : "F2", "13~" : "F3", "14~" : "F4", "15~" : "F5", "17~" : "F6", "18~" : "F7",
+  "19~" : "F8", "20~" : "F9", "21~" : "F10", "23~" : "F11", "24~" : "F12"];
+
+-- Keys held at the same time come as a number: 1, and then 1 more for Shift, 2 for
+-- Alt and 4 for Ctrl.
+'FUNCTION' HELD_WITH(N : 'NUMBER') : 'TEXT';
+'BEGIN'
+  'LET' M := N - 1;
+  'ANSWER' ('IF' M / 4 'MOD' 2 = 1 'THEN' "Ctrl " 'ELSE' "") + ('IF' M / 2 'MOD' 2 = 1 'THEN' "Alt " 'ELSE' "")
+       + ('IF' M 'MOD' 2 = 1 'THEN' "Shift " 'ELSE' "");
+'END'
+
+-- What follows the first two bytes of a key, up to its last, as the key it is.
+'FUNCTION' KEY_CALLED(BODY : 'TEXT') : PRESS;
+'BEGIN'
+  'IF' STARTS(BODY, "<") 'THEN' 'BEGIN'                 -- the pointer: <what;column;line, then M or m
+    'LET' PARTS := SPLIT(SLICE(BODY, 2, LENGTH(BODY) - 2), ";");
+    'LET' P := PRESSED_KEY("");
+    'IF' COUNT(PARTS) = 3 'AND' ENDS(BODY, "M") 'THEN' 'BEGIN'
+      P.NAME := 'CASE' PARTS[1] 'OF' "0" 'THEN' "Click" 'OF' "64" 'THEN' "Wheel Up" 'OF' "65" 'THEN' "Wheel Down" 'OTHERWISE' "" 'END';
+      P.COLUMN := NUMBER_OF(PARTS[2]);
+      P.LINE := NUMBER_OF(PARTS[3]);
+    'END'
+    'ANSWER' P;
+  'END'
+  'LET' HELD := "";
+  'LET' LAST := SLICE(BODY, LENGTH(BODY), 1);
+  'LET' PARTS := SPLIT(SLICE(BODY, 1, LENGTH(BODY) - 1), ";");
+  'IF' COUNT(PARTS) = 2 'THEN' HELD := HELD_WITH(NUMBER_OF(PARTS[2]));
+  'LET' WHOLE := 'IF' LAST = "~" 'THEN' PARTS[1] + "~" 'ELSE' LAST;
+  'ANSWER' PRESSED_KEY('IF' WHOLE 'IN' KEY_NAMES 'THEN' HELD + KEY_NAMES[WHOLE] 'ELSE' "");
+'END'
+
+-- How many bytes the character that begins with this one has.
+'FUNCTION' BYTES_IN(FIRST : 'NUMBER') : 'NUMBER';
+'BEGIN' 'ANSWER' 'IF' FIRST < 192 'THEN' 1 'ELSE' 'IF' FIRST < 224 'THEN' 2 'ELSE' 'IF' FIRST < 240 'THEN' 3 'ELSE' 4; 'END'
+
+'FACT' NOT_YET_GIVEN := 'LIST' 'OF' PRESS;      -- pressed, but not handed over yet
+
+-- The next thing pressed, as a list of one, waiting up to MILLISECONDS for it, or
+-- for ever if that is below 0. The list is empty if the time ran out or the terminal
+-- changed size. Text that was pasted, or typed very fast, comes as one press.
+'FUNCTION' NEXT_PRESS(MILLISECONDS : 'NUMBER') : 'LIST' 'OF' PRESS;
+'BEGIN'
+  'IF' COUNT(NOT_YET_GIVEN) = 0 'THEN' NOT_YET_GIVEN := PRESSES(MILLISECONDS);
+  'IF' COUNT(NOT_YET_GIVEN) = 0 'THEN' 'ANSWER' 'LIST' 'OF' PRESS;
+  'LET' ONE := [NOT_YET_GIVEN[1]];
+  'TAKE' 1 'FROM' NOT_YET_GIVEN;
+  'ANSWER' ONE;
+'END'
+
+-- Are there more already? If so there is no point in drawing yet.
+'FUNCTION' MORE_PRESSED : 'TRUTH';
+'BEGIN' 'ANSWER' COUNT(NOT_YET_GIVEN) > 0; 'END'
+
+-- Everything pressed since last time.
+'FUNCTION' PRESSES(MILLISECONDS : 'NUMBER') : 'LIST' 'OF' PRESS;
+'BEGIN'
+  'LET' GOT := KEYS(MILLISECONDS);
+  'LET' ALL_OF := 'LIST' 'OF' PRESS;
+  'LET' SIZE := LENGTH(GOT);
+  -- The rest of anything cut short comes at once.
+  'LET' MORE := 'IF' SIZE >= 4096 'THEN' KEYS(20) 'ELSE' BYTES_OF("");
+  'WHILE' LENGTH(MORE) > 0 'DO' 'BEGIN'
+    GOT := GOT + MORE;
+    MORE := KEYS(20);
+  'END'
+  SIZE := LENGTH(GOT);
+  'LET' I := 1;
+  'WHILE' I <= SIZE 'DO' 'BEGIN'
+    'LET' B := BYTE_AT(GOT, I);
+    'LET' N := 'IF' I < SIZE 'THEN' BYTE_AT(GOT, I + 1) 'ELSE' 0;
+    'IF' B = 27 'AND' (N = 91 'OR' N = 79) 'THEN' 'BEGIN'       -- Escape, then [ or O
+      'LET' LAST := I + 2;
+      'WHILE' LAST < SIZE 'AND' (BYTE_AT(GOT, LAST) < 64 'OR' BYTE_AT(GOT, LAST) > 126) 'DO' LAST := LAST + 1;
+      'LET' BODY := 'IF' LAST > SIZE 'THEN' "" 'ELSE' TEXT_OF(SLICE(GOT, I + 2, LAST - I - 1));
+      I := LAST + 1;
+      'IF' BODY = "200~" 'THEN' 'BEGIN'                          -- pasted, until 201~
+        'LET' DONE := I;
+        'WHILE' DONE + 5 <= SIZE 'AND' (BYTE_AT(GOT, DONE) <> 27 'OR' BYTE_AT(GOT, DONE + 2) <> 50 'OR' BYTE_AT(GOT, DONE + 4) <> 49) 'DO'
+          DONE := DONE + 1;
+        'IF' DONE + 5 > SIZE 'THEN' DONE := SIZE + 1;
+        'LET' P := PRESSED_KEY("Text");
+        'ATTEMPT' P.WRITES := TEXT_OF(SLICE(GOT, I, DONE - I)) 'REFUSED' WHY 'DO' P.WRITES := "";
+        'ADD' P 'TO' ALL_OF;
+        I := DONE + 6;
+      'END'
+      'ELSE' 'IF' BODY <> "" 'THEN' 'BEGIN'
+        'LET' P := PRESSED_KEY("");
+        'ATTEMPT' P := KEY_CALLED(BODY) 'REFUSED' WHY 'DO' P.NAME := "";
+        'IF' P.NAME <> "" 'THEN' 'ADD' P 'TO' ALL_OF;
+      'END'
+    'END'
+    'ELSE' 'IF' B = 27 'AND' N >= 32 'AND' N < 127 'THEN' 'BEGIN'
+      'ADD' PRESSED_KEY("Alt " + CAPITALS(CHARACTER(N))) 'TO' ALL_OF;
+      I := I + 2;
+    'END'
+    'ELSE' 'IF' B < 32 'OR' B = 127 'THEN' 'BEGIN'
+      'ADD' PRESSED_KEY('CASE' B
+        'OF' 27 'THEN' "Escape" 'OF' 13, 10 'THEN' "Enter" 'OF' 9 'THEN' "Tab" 'OF' 127, 8 'THEN' "Backspace"
+        'OF' 0 'THEN' "Ctrl Space" 'OF' 28, 29, 30, 31 'THEN' "Ctrl " + CHARACTER(B + 64)
+        'OTHERWISE' "Ctrl " + CHARACTER(B + 64) 'END') 'TO' ALL_OF;
+      I := I + 1;
+    'END'
+    'ELSE' 'BEGIN'
+      -- As many ordinary characters as there are together.
+      'LET' DONE := I;
+      'WHILE' DONE <= SIZE 'AND' BYTE_AT(GOT, DONE) >= 32 'AND' BYTE_AT(GOT, DONE) <> 127 'DO' 'BEGIN'
+        DONE := DONE + BYTES_IN(BYTE_AT(GOT, DONE));
+        'IF' DONE > SIZE + 1 'THEN' DONE := SIZE + 1;
+        'IF' DONE > SIZE 'THEN' 'BEGIN' 'ADD' TYPED_KEY(SLICE(GOT, I, DONE - I)) 'TO' ALL_OF; 'ANSWER' ALL_OF; 'END'
+      'END'
+      'ADD' TYPED_KEY(SLICE(GOT, I, DONE - I)) 'TO' ALL_OF;
+      I := DONE;
+    'END'
+  'END'
+  'ANSWER' ALL_OF;
+'END'
+
+-- Bytes that were typed, as a press. What isn't UTF-8 writes nothing.
+'FUNCTION' TYPED_KEY(GOT : 'BYTES') : PRESS;
+'BEGIN'
+  'LET' P := PRESSED_KEY("Text");
+  'ATTEMPT' P.WRITES := TEXT_OF(GOT) 'REFUSED' WHY 'DO' P.WRITES := "";
+  'ANSWER' P;
+'END'
+
+-- ---- Characters ----
+
+-- How many characters there are in some text.
+'FUNCTION' LETTERS(T : 'TEXT') : 'NUMBER';
+'BEGIN'
+  'LET' N := 0;
+  'LET' I := 1;
+  'LET' SIZE := LENGTH(T);
+  'WHILE' I <= SIZE 'DO' 'BEGIN'
+    I := I + BYTES_IN(BYTE_AT(T, I));
+    N := N + 1;
+  'END'
+  'ANSWER' N;
+'END'
+
+-- The byte at which character N begins. One past the end is allowed.
+'FUNCTION' BYTE_OF_LETTER(T : 'TEXT', N : 'NUMBER') : 'NUMBER';
+'BEGIN'
+  'LET' I := 1;
+  'LET' LEFT := N - 1;
+  'LET' SIZE := LENGTH(T);
+  'WHILE' LEFT > 0 'AND' I <= SIZE 'DO' 'BEGIN'
+    I := I + BYTES_IN(BYTE_AT(T, I));
+    LEFT := LEFT - 1;
+  'END'
+  'ANSWER' I;
+'END'
+
+-- MANY characters from character N, or as many as there are.
+'FUNCTION' LETTERS_FROM(T : 'TEXT', N : 'NUMBER', MANY : 'NUMBER') : 'TEXT';
+'BEGIN'
+  'IF' MANY <= 0 'THEN' 'ANSWER' "";
+  'LET' A := BYTE_OF_LETTER(T, N);
+  'LET' REST := SLICE(T, A, LENGTH(T) - A + 1);
+  'ANSWER' SLICE(REST, 1, BYTE_OF_LETTER(REST, MANY + 1) - 1);
+'END'
+
+'FUNCTION' REPEATED(T : 'TEXT', TIMES : 'NUMBER') : 'TEXT';
+'BEGIN'
+  'LET' WHOLE := "";
+  'FOR' I := 1 'TO' TIMES 'DO' WHOLE := WHOLE + T;
+  'ANSWER' WHOLE;
+'END'
+
+-- Text made exactly WIDE characters long: filled out with spaces, or cut short with
+-- two dots.
+'FUNCTION' FITTED(T : 'TEXT', WIDE : 'NUMBER') : 'TEXT';
+'BEGIN'
+  'LET' N := LETTERS(T);
+  'IF' N <= WIDE 'THEN' 'ANSWER' T + REPEATED(" ", WIDE - N);
+  'ANSWER' 'IF' WIDE < 4 'THEN' LETTERS_FROM(T, 1, WIDE) 'ELSE' LETTERS_FROM(T, 1, WIDE - 2) + "..";
+'END'
+
+-- The same, with the text at the right.
+'FUNCTION' FITTED_RIGHT(T : 'TEXT', WIDE : 'NUMBER') : 'TEXT';
+'BEGIN' 'ANSWER' 'IF' LETTERS(T) >= WIDE 'THEN' FITTED(T, WIDE) 'ELSE' REPEATED(" ", WIDE - LETTERS(T)) + T; 'END'
+
+-- Text that can be shown: whatever would do something to the terminal is a dot.
+'FUNCTION' SHOWABLE(T : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' WHOLE := "";
+  'LET' FROM_HERE := 1;
+  'FOR' I := 1 'TO' LENGTH(T) 'DO' 'BEGIN'
+    'LET' B := BYTE_AT(T, I);
+    'IF' B < 32 'OR' B = 127 'THEN' 'BEGIN'
+      WHOLE := WHOLE + SLICE(T, FROM_HERE, I - FROM_HERE) + ".";
+      FROM_HERE := I + 1;
+    'END'
+  'END'
+  'ANSWER' WHOLE + SLICE(T, FROM_HERE, LENGTH(T) - FROM_HERE + 1);
+'END'
+
+-- ---- Drawing ----
+
+'LET' ESCAPE := CHARACTER(27);
+-- Put before some text, how it looks from there on.
+'LET' PLAIN     := ESCAPE + "[0m";
+'LET' STRONG    := ESCAPE + "[0;97m";
+'LET' FAINT     := ESCAPE + "[0;34m";
+'LET' FILLED    := ESCAPE + "[0;7m";          -- as the active thing is
+'LET' UNDERLINE := ESCAPE + "[0;4m";
+
+-- Draw the whole terminal at once, a text for each line, so that nothing flickers.
+-- A line that is too long is cut off by the terminal instead of going on to the next.
+-- The mark for typing goes at LINE and COLUMN, or nowhere if LINE is 0.
+'PROCEDURE' DRAW_LINES(LINES_OF_IT : 'LIST' 'OF' 'TEXT', LINE : 'NUMBER', COLUMN : 'NUMBER');
+'BEGIN'
+  'LET' WHOLE := ESCAPE + "[?2026h" + ESCAPE + "[?25l" + ESCAPE + "[?7l" + ESCAPE + "[H";
+  'FOR' I := 1 'TO' COUNT(LINES_OF_IT) 'DO'
+    WHOLE := WHOLE + ('IF' I > 1 'THEN' "\n" + CHARACTER(13) 'ELSE' "") + PLAIN + LINES_OF_IT[I] + PLAIN + ESCAPE + "[K";
+  WHOLE := WHOLE + ESCAPE + "[J";
+  'IF' LINE > 0 'THEN' WHOLE := WHOLE + ESCAPE + "[" + TEXT_OF(LINE) + ";" + TEXT_OF(COLUMN) + "H" + ESCAPE + "[?25h";
+  SAY(WHOLE + ESCAPE + "[?7h" + ESCAPE + "[?2026l");
+'END'
+
+-- What the window is called.
+'PROCEDURE' TITLED(WORDS : 'TEXT');
+'BEGIN' SAY(ESCAPE + "]2;" + SHOWABLE(WORDS) + CHARACTER(7)); 'END'
+
+-- The strip along the bottom: what each key does, as a key and a word for each. Those
+-- there is no room for are left out, but never the last, which should be the way out.
+'FUNCTION' KEY_STRIP(KEYS_AND_WORDS : 'LIST' 'OF' 'TEXT', WIDE : 'NUMBER') : 'TEXT';
+'BEGIN'
+  'LET' WHOLE := "";
+  'LET' USED := 0;
+  'LET' MANY := COUNT(KEYS_AND_WORDS) / 2;
+  'LET' FOR_LAST := LETTERS(KEYS_AND_WORDS[2 * MANY - 1] + KEYS_AND_WORDS[2 * MANY]) + 4;
+  'FOR' I := 1 'TO' MANY 'DO' 'BEGIN'
+    'LET' K := KEYS_AND_WORDS[2 * I - 1];
+    'LET' W := KEYS_AND_WORDS[2 * I];
+    'LET' GAP := 'IF' USED = 0 'THEN' "" 'ELSE' "  ";
+    'LET' ITS := LETTERS(GAP + K + W) + 2;
+    'IF' W <> "" 'AND' USED + ITS + ('IF' I < MANY 'THEN' FOR_LAST 'ELSE' 0) <= WIDE 'THEN' 'BEGIN'
+      WHOLE := WHOLE + GAP + FAINT + K + ". " + PLAIN + W;
+      USED := USED + ITS;
+    'END'
+  'END'
+  'ANSWER' WHOLE;
+'END'
+
+-- Change some text that is being typed on one line, as a press says to.
+'FUNCTION' TYPED_INTO(T : 'TEXT', P : PRESS) : 'TEXT';
+'BEGIN'
+  'IF' P.NAME = "Text" 'THEN' 'ANSWER' T + SHOWABLE(P.WRITES);
+  'IF' P.NAME = "Backspace" 'THEN' 'ANSWER' LETTERS_FROM(T, 1, LETTERS(T) - 1);
+  'IF' P.NAME = "Ctrl U" 'THEN' 'ANSWER' "";
+  'ANSWER' T;
+'END'

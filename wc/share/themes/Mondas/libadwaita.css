@@ -215,7 +215,9 @@ popover > arrow { background: #0e2350; border: 1px solid #a0ceff; }
 modelbutton:hover, modelbutton:selected, popover listview > row:hover { background: #a0ceff; color: #0e2350; }
 modelbutton:hover *, popover listview > row:hover * { color: #0e2350; }
 
-windowcontrols > button > image, windowcontrols > button:hover > image { background: none; border-radius: 0; }
+windowcontrols, windowcontrols > button, windowcontrols > button > image {
+  min-width: 0; min-height: 0; margin: 0; padding: 0; border: none; opacity: 0; -gtk-icon-size: 0;
+}
 headerbar { border-bottom: 1px solid #2f56a8; }
 progressbar > trough, scale > trough, levelbar > trough { background: #0e2350; border: 1px solid #5c86cc; min-height: 10px; min-width: 10px; }
 scale > trough > slider { background: #a0ceff; border: 2px solid #0e2350; }

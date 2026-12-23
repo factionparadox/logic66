@@ -1,0 +1,35 @@
+-- Text that is added to at its end, which is done without moving it where possible.
+'FUNCTION' MADE(N : 'NUMBER') : 'TEXT';
+'BEGIN'
+  'LET' T := "";
+  'FOR' I := 1 'TO' N 'DO' T := T + TEXT_OF(I 'MOD' 10);
+  'ANSWER' T;
+'END'
+
+'PROCEDURE' CHANGES(GIVEN : 'TEXT');
+'BEGIN' GIVEN := GIVEN + "!"; PRINT(GIVEN); 'END'
+
+'PROGRAM' GROWING;
+'BEGIN'
+  'LET' A := "ab";
+  'LET' B := A;                         -- a copy stays as it was
+  A := A + "c" + "d";
+  PRINT(A + " " + B);
+  A := A + A;                           -- with itself
+  A := A + "-" + A + "-" + B;           -- as it was before, every time
+  PRINT(A);
+  'LET' LIST_OF := [A];
+  A := A + "x";
+  PRINT(LIST_OF[1] + " " + A);
+  CHANGES(B);
+  PRINT(B);
+  A := "z" + A;                         -- at the other end
+  PRINT(A);
+  'LET' LONG := MADE(3000000);          -- through every size of block
+  PRINT(TEXT_OF(LENGTH(LONG)) + " " + SLICE(LONG, 1048560, 40) + " " + SLICE(LONG, 2999991, 10));
+  'LET' BY := BYTES_OF("");
+  'FOR' I := 250 'TO' 255 'DO' BY := BY + BYTE(I);
+  PRINT(TEXT_OF(LENGTH(BY)) + " " + TEXT_OF(BYTE_AT(BY, 6)));
+  B := B + "";
+  PRINT(B);
+'END'

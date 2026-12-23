@@ -1,0 +1,761 @@
+-- EDIT: a text editor.
+--
+-- Usage: edit [file [line]]
+--
+-- What isn't saved is kept aside every few seconds, so that a window that is closed,
+-- or a machine that stops, loses next to nothing. The next time the file is opened
+-- it is offered back.
+
+'USE' "../lib/screen.l66";
+
+-- ---- What is known ----
+
+-- A place in the text: a line, and the character before which the mark stands. Both
+-- from 1.
+'RECORD' SPOT;
+  LINE   : 'NUMBER';
+  LETTER : 'NUMBER';
+'END'
+
+-- The whole text and where the mark was, to go back to.
+'RECORD' STATE;
+  LINES : 'LIST' 'OF' 'TEXT';
+  AT    : SPOT;
+'END'
+
+'FACT' DOC := [""];                     -- the text, line by line. Never empty
+'FACT' AT := SPOT(LINE := 1, LETTER := 1);
+'FACT' HELD := SPOT(LINE := 0, LETTER := 0);    -- the other end of what is selected; line 0 for none
+'FACT' WISHED := 1;                     -- how far across the mark tries to stay, going up and down
+'FACT' TOP := 1;                        -- the first line that can be seen
+'FACT' ACROSS := 0;                     -- how many characters are out of sight on the left
+'FACT' FILE_NAME := "";
+'FACT' SAVED_AS := 0;                   -- when the file last changed, as far as we know
+'FACT' UNSAVED := 'FALSE';
+'FACT' SET_ASIDE := 'TRUE';             -- is what isn't saved kept aside?
+'FACT' RETURNS := 'FALSE';              -- do lines end the way Windows ends them?
+'FACT' UNDONE := 'LIST' 'OF' STATE;     -- what can be done again
+'FACT' BEFORE_NOW := 'LIST' 'OF' STATE; -- what can be undone
+'FACT' LAST_ACT := "";                  -- typing in a row is undone together
+'FACT' COPIED := "";
+'FACT' WANTED := "";                    -- what was last looked for
+'FACT' MESSAGE := "";
+'FACT' OPEN := 'TRUE';
+
+-- ---- Places ----
+
+'FUNCTION' EARLIER(A : SPOT, B : SPOT) : 'TRUTH';
+'BEGIN' 'ANSWER' A.LINE < B.LINE 'OR' (A.LINE = B.LINE 'AND' A.LETTER < B.LETTER); 'END'
+
+'FUNCTION' IS_SELECTED : 'TRUTH';
+'BEGIN' 'ANSWER' HELD.LINE > 0 'AND' (HELD.LINE <> AT.LINE 'OR' HELD.LETTER <> AT.LETTER); 'END'
+
+'FUNCTION' FIRST_END : SPOT;
+'BEGIN' 'ANSWER' 'IF' EARLIER(HELD, AT) 'THEN' HELD 'ELSE' AT; 'END'
+
+'FUNCTION' LAST_END : SPOT;
+'BEGIN' 'ANSWER' 'IF' EARLIER(HELD, AT) 'THEN' AT 'ELSE' HELD; 'END'
+
+-- How far across a tab beginning at COLUMN goes, both from 0.
+'FUNCTION' AFTER_TAB(COLUMN : 'NUMBER') : 'NUMBER';
+'BEGIN' 'ANSWER' (COLUMN / 4 + 1) * 4; 'END'
+
+-- Where on the line a character is seen, from 0, and the other way round.
+'FUNCTION' COLUMN_OF(T : 'TEXT', LETTER : 'NUMBER') : 'NUMBER';
+'BEGIN'
+  'LET' COLUMN := 0;
+  'LET' I := 1;
+  'FOR' N := 1 'TO' LETTER - 1 'DO' 'BEGIN'
+    COLUMN := 'IF' BYTE_AT(T, I) = 9 'THEN' AFTER_TAB(COLUMN) 'ELSE' COLUMN + 1;
+    I := I + BYTES_IN(BYTE_AT(T, I));
+  'END'
+  'ANSWER' COLUMN;
+'END'
+
+'FUNCTION' LETTER_AT(T : 'TEXT', WHERE : 'NUMBER') : 'NUMBER';
+'BEGIN'
+  'LET' COLUMN := 0;
+  'LET' I := 1;
+  'LET' N := 1;
+  'WHILE' I <= LENGTH(T) 'DO' 'BEGIN'
+    'LET' NEXT_ONE := 'IF' BYTE_AT(T, I) = 9 'THEN' AFTER_TAB(COLUMN) 'ELSE' COLUMN + 1;
+    'IF' NEXT_ONE > WHERE 'THEN' 'ANSWER' N;
+    COLUMN := NEXT_ONE;
+    I := I + BYTES_IN(BYTE_AT(T, I));
+    N := N + 1;
+  'END'
+  'ANSWER' N;
+'END'
+
+-- ---- Changing the text ----
+
+-- Remember how things are before they change. Doing the same sort of thing again
+-- straight away counts as one change, unless SORT is "".
+'PROCEDURE' REMEMBER(SORT : 'TEXT');
+'BEGIN'
+  'IF' SORT = "" 'OR' SORT <> LAST_ACT 'THEN' 'BEGIN'
+    'ADD' STATE(LINES := DOC, AT := AT) 'TO' BEFORE_NOW;
+    'IF' COUNT(BEFORE_NOW) > 500 'THEN' 'TAKE' 1 'FROM' BEFORE_NOW;
+  'END'
+  UNDONE := 'LIST' 'OF' STATE;
+  LAST_ACT := SORT;
+  UNSAVED := 'TRUE';
+  SET_ASIDE := 'FALSE';
+'END'
+
+-- The part of line N before a character, and the part from it on.
+'FUNCTION' HEAD(N : 'NUMBER', LETTER : 'NUMBER') : 'TEXT';
+'BEGIN' 'ANSWER' SLICE(DOC[N], 1, BYTE_OF_LETTER(DOC[N], LETTER) - 1); 'END'
+
+'FUNCTION' TAIL(N : 'NUMBER', LETTER : 'NUMBER') : 'TEXT';
+'BEGIN' 'LET' B := BYTE_OF_LETTER(DOC[N], LETTER); 'ANSWER' SLICE(DOC[N], B, LENGTH(DOC[N]) - B + 1); 'END'
+
+'FUNCTION' BETWEEN(A : SPOT, B : SPOT) : 'TEXT';
+'BEGIN'
+  'IF' A.LINE = B.LINE 'THEN' 'ANSWER' LETTERS_FROM(DOC[A.LINE], A.LETTER, B.LETTER - A.LETTER);
+  'ANSWER' JOINED([TAIL(A.LINE, A.LETTER)] + SLICE(DOC, A.LINE + 1, B.LINE - A.LINE - 1) + [HEAD(B.LINE, B.LETTER)], "\n");
+'END'
+
+-- Put NEW where the text from A to B is, and the mark after it.
+'PROCEDURE' REPLACE(A : SPOT, B : SPOT, NEW : 'TEXT');
+'BEGIN'
+  'LET' FIRST := HEAD(A.LINE, A.LETTER);
+  'LET' LAST := TAIL(B.LINE, B.LETTER);
+  'IF' A.LINE = B.LINE 'AND' FIND(NEW + " ", "\n", 1) = 0 'THEN' 'BEGIN'    -- most often
+    DOC[A.LINE] := FIRST + NEW + LAST;
+    AT := SPOT(LINE := A.LINE, LETTER := A.LETTER + LETTERS(NEW));
+  'END'
+  'ELSE' 'BEGIN'
+    'LET' PIECES := SPLIT(NEW, "\n");
+    'LET' N := COUNT(PIECES);
+    AT := SPOT(LINE := A.LINE + N - 1, LETTER := LETTERS(PIECES[N]) + 1 + ('IF' N = 1 'THEN' A.LETTER - 1 'ELSE' 0));
+    PIECES[1] := FIRST + PIECES[1];
+    PIECES[N] := PIECES[N] + LAST;
+    DOC := SLICE(DOC, 1, A.LINE - 1) + PIECES + SLICE(DOC, B.LINE + 1, COUNT(DOC) - B.LINE);
+  'END'
+  HELD.LINE := 0;
+'END'
+
+-- Write something where the mark is, instead of whatever is selected.
+'PROCEDURE' WRITE_HERE(NEW : 'TEXT', SORT : 'TEXT');
+'BEGIN'
+  REMEMBER('IF' IS_SELECTED() 'THEN' "" 'ELSE' SORT);
+  'IF' IS_SELECTED() 'THEN' REPLACE(FIRST_END(), LAST_END(), NEW) 'ELSE' REPLACE(AT, AT, NEW);
+  LAST_ACT := SORT;
+'END'
+
+-- Go back to a state kept in one list, and keep this one in the other.
+'PROCEDURE' UNDO;
+'BEGIN'
+  'LET' N := COUNT(BEFORE_NOW);
+  'IF' N = 0 'THEN' 'BEGIN' MESSAGE := "Nothing to undo"; 'LEAVE'; 'END'
+  'ADD' STATE(LINES := DOC, AT := AT) 'TO' UNDONE;
+  RETURN_TO(BEFORE_NOW[N]);
+  'TAKE' N 'FROM' BEFORE_NOW;
+'END'
+
+'PROCEDURE' REDO;
+'BEGIN'
+  'LET' N := COUNT(UNDONE);
+  'IF' N = 0 'THEN' 'BEGIN' MESSAGE := "Nothing to do again"; 'LEAVE'; 'END'
+  'ADD' STATE(LINES := DOC, AT := AT) 'TO' BEFORE_NOW;
+  RETURN_TO(UNDONE[N]);
+  'TAKE' N 'FROM' UNDONE;
+'END'
+
+'PROCEDURE' RETURN_TO(S : STATE);
+'BEGIN'
+  DOC := S.LINES;
+  AT := S.AT;
+  HELD.LINE := 0;
+  LAST_ACT := "";
+  UNSAVED := 'TRUE';
+  SET_ASIDE := 'FALSE';
+'END'
+
+-- ---- Files ----
+
+'FUNCTION' LAST_PART(NAME : 'TEXT') : 'TEXT';
+'BEGIN' 'LET' PARTS := SPLIT(NAME, "/"); 'ANSWER' PARTS[COUNT(PARTS)]; 'END'
+
+'FUNCTION' FOLDER_OF(NAME : 'TEXT') : 'TEXT';
+'BEGIN' 'ANSWER' SLICE(NAME, 1, LENGTH(NAME) - LENGTH(LAST_PART(NAME))); 'END'
+
+'FUNCTION' WHOLE_TEXT : 'TEXT';
+'BEGIN' 'ANSWER' JOINED(DOC, 'IF' RETURNS 'THEN' CHARACTER(13) + "\n" 'ELSE' "\n"); 'END'
+
+-- Where what isn't saved is kept: a name made from the whole name of the file.
+'FUNCTION' ASIDE : 'TEXT';
+'BEGIN'
+  'LET' NAME := "";
+  'FOR' 'EACH' PART 'IN' SPLIT('IF' FILE_NAME = "" 'THEN' "untitled" 'ELSE' FILE_NAME, "/") 'DO' NAME := NAME + "%" + PART;
+  -- No name can be longer than 255.
+  'IF' LENGTH(NAME) > 200 'THEN' NAME := TRIM(OUTPUT_OF(["sh", "-c", "printf %s \"$1\" | cksum | tr ' ' '-'", "edit", NAME]));
+  'ANSWER' SETTING("HOME") + "/.local/state/mondas/edit/" + NAME;
+'END'
+
+'PROCEDURE' KEEP_ASIDE;
+'BEGIN'
+  'LET' NAME := ASIDE();
+  'IF' 'NOT' EXISTS(FOLDER_OF(NAME)) 'THEN' 'IF' COMMAND(["mkdir", "-p", "-m", "700", FOLDER_OF(NAME)]) <> 0 'THEN' 'REFUSE' "Can't keep it aside";
+  WRITE_FILE(NAME + "+", WHOLE_TEXT());
+  ALLOW(NAME + "+", 384);                       -- 600: nobody else's to read
+  MOVE(NAME + "+", NAME);
+  SET_ASIDE := 'TRUE';
+'END'
+
+'PROCEDURE' FORGET_ASIDE;
+'BEGIN'
+  'ATTEMPT' 'IF' EXISTS(ASIDE()) 'THEN' REMOVE(ASIDE()) 'REFUSED' WHY 'DO' MESSAGE := MESSAGE;
+  SET_ASIDE := 'TRUE';
+'END'
+
+-- Take in some text as what is being edited.
+'PROCEDURE' TAKE_IN(WHOLE : 'TEXT');
+'BEGIN'
+  'IF' FIND(WHOLE + " ", CHARACTER(0), 1) > 0 'THEN' 'REFUSE' LAST_PART(FILE_NAME) + ". Not text";
+  DOC := SPLIT(WHOLE, "\n");
+  -- If every line but the last ends with a return, they are left out until it is saved.
+  RETURNS := COUNT(DOC) > 1;
+  'FOR' I := 1 'TO' COUNT(DOC) - 1 'DO' 'IF' RETURNS 'THEN' RETURNS := ENDS(DOC[I], CHARACTER(13));
+  'IF' RETURNS 'THEN' 'FOR' I := 1 'TO' COUNT(DOC) - 1 'DO' DOC[I] := SLICE(DOC[I], 1, LENGTH(DOC[I]) - 1);
+'END'
+
+'PROCEDURE' OPEN_FILE(NAME : 'TEXT');
+'BEGIN'
+  FILE_NAME := TRIM_END(OUTPUT_OF(["realpath", "-m", "--", NAME]));
+  'IF' EXISTS(FILE_NAME) 'THEN' 'BEGIN'
+    'LET' A := ABOUT(FILE_NAME);
+    'IF' A[1] = 2 'THEN' 'REFUSE' FILE_NAME + ". A folder";
+    'IF' A[1] <> 1 'THEN' 'REFUSE' FILE_NAME + ". Not a file";
+    TAKE_IN(READ_FILE(FILE_NAME));
+    SAVED_AS := A[3];
+  'END'
+  'ELSE' MESSAGE := "New file";
+'END'
+
+-- Without the end of line that programs put after what they say.
+'FUNCTION' TRIM_END(T : 'TEXT') : 'TEXT';
+'BEGIN' 'ANSWER' 'IF' ENDS(T, "\n") 'THEN' SLICE(T, 1, LENGTH(T) - 1) 'ELSE' T; 'END'
+
+-- Save it. Gives whether that was done. The new file is written beside the old one
+-- and then takes its place, so there is never a moment with only half of it.
+'FUNCTION' SAVED : 'TRUTH';
+'BEGIN'
+  'IF' FILE_NAME = "" 'THEN' 'BEGIN'
+    'LET' NAME := ASKED("Save as", "");
+    'IF' NAME = "" 'THEN' 'ANSWER' 'FALSE';
+    'LET' WHOLE := TRIM_END(OUTPUT_OF(["realpath", "-m", "--", NAME]));
+    'IF' EXISTS(WHOLE) 'THEN' 'IF' 'NOT' AGREED(LAST_PART(WHOLE) + " is there already. Replace it?") 'THEN' 'ANSWER' 'FALSE';
+    FORGET_ASIDE();
+    FILE_NAME := WHOLE;
+    TITLED(LAST_PART(FILE_NAME) + ". Edit");
+  'END'
+  'ELSE' 'IF' EXISTS(FILE_NAME) 'THEN'
+    'IF' ABOUT(FILE_NAME)[3] <> SAVED_AS 'THEN'
+      'IF' 'NOT' AGREED("Something else has changed this file. Replace it?") 'THEN' 'ANSWER' 'FALSE';
+  'LET' BESIDE := FOLDER_OF(FILE_NAME) + "." + LAST_PART(FILE_NAME) + ".edit";
+  'LET' APART := 'TRUE';
+  'ATTEMPT' 'BEGIN'
+    WRITE_FILE(BESIDE, "");
+    -- The same owner and the same permissions as before.
+    'IF' EXISTS(FILE_NAME) 'THEN'
+      APART := COMMAND(["sh", "-c", "cp -p --attributes-only -- \"$1\" \"$2\" 2> /dev/null && [ -w \"$1\" ]", "edit", FILE_NAME, BESIDE]) = 0;
+  'END'
+  'REFUSED' WHY 'DO' APART := 'FALSE';
+  'IF' APART 'THEN' 'BEGIN'
+    'ATTEMPT' 'BEGIN'
+      WRITE_FILE(BESIDE, WHOLE_TEXT());
+      MOVE(BESIDE, FILE_NAME);
+    'END'
+    'REFUSED' WHY 'DO' 'BEGIN'
+      'IF' EXISTS(BESIDE) 'THEN' REMOVE(BESIDE);
+      'REFUSE' WHY;
+    'END'
+  'END'
+  'ELSE' 'BEGIN'                                -- a folder that isn't ours to add to
+    'IF' EXISTS(BESIDE) 'THEN' REMOVE(BESIDE);
+    WRITE_FILE(FILE_NAME, WHOLE_TEXT());
+  'END'
+  SAVED_AS := ABOUT(FILE_NAME)[3];
+  UNSAVED := 'FALSE';
+  LAST_ACT := "";
+  FORGET_ASIDE();
+  MESSAGE := "Saved. " + FILE_NAME;
+  'ANSWER' 'TRUE';
+'END'
+
+-- ---- Drawing ----
+
+'FUNCTION' HIGH : 'NUMBER';
+'BEGIN' 'ANSWER' TERMINAL_SIZE()[1]; 'END'
+
+'FUNCTION' WIDE : 'NUMBER';
+'BEGIN' 'ANSWER' TERMINAL_SIZE()[2]; 'END'
+
+'FUNCTION' ROOM : 'NUMBER';
+'BEGIN' 'LET' N := HIGH() - 6; 'ANSWER' 'IF' N < 1 'THEN' 1 'ELSE' N; 'END'
+
+-- How wide the numbers of the lines are, with a space each side.
+'FUNCTION' MARGIN : 'NUMBER';
+'BEGIN' 'LET' N := LENGTH(TEXT_OF(COUNT(DOC))); 'ANSWER' ('IF' N < 3 'THEN' 3 'ELSE' N) + 2; 'END'
+
+-- The words of LOGIC 66, which can be written without their quotes.
+'LET' KNOWN_WORDS := ["PROGRAM", "PROCEDURE", "FUNCTION", "BEGIN", "END", "LET", "IF", "THEN", "ELSE", "WHILE", "DO", "FOR", "EACH",
+  "IN", "TO", "ADD", "ANSWER", "LEAVE", "REFUSE", "ATTEMPT", "REFUSED", "NOT", "AND", "OR", "MOD", "TRUE", "FALSE", "TRUTH", "NUMBER",
+  "TEXT", "LIST", "OF", "RECORD", "USE", "BYTES", "TABLE", "SWITCH", "CASE", "OTHERWISE", "TAKE", "FROM", "EXTERNAL", "AS", "FACT",
+  "RULE", "WHEN", "CHANGED", "SYSTEM", "MODULE", "OPTION", "OVERRIDE", "PACKAGE", "ASSIMILATE", "SERVICE"];
+
+'FUNCTION' IN_WORD(B : 'NUMBER') : 'TRUTH';
+'BEGIN'
+  'ANSWER' (B >= 97 'AND' B <= 122) 'OR' (B >= 65 'AND' B <= 90) 'OR' (B >= 48 'AND' B <= 57) 'OR' B = 95 'OR' B >= 128;
+'END'
+
+-- How a piece of LOGIC 66 beginning at byte I looks, and where it ends.
+'RECORD' PIECE_OF; LOOKS : 'TEXT'; DONE : 'NUMBER'; 'END'
+
+'FUNCTION' PIECE_AT(T : 'TEXT', I : 'NUMBER') : PIECE_OF;
+'BEGIN'
+  'LET' SIZE := LENGTH(T);
+  'LET' B := BYTE_AT(T, I);
+  'LET' DONE := I + 1;
+  'IF' B = 45 'AND' I < SIZE 'THEN' 'IF' BYTE_AT(T, I + 1) = 45 'THEN' 'ANSWER' PIECE_OF(LOOKS := FAINT, DONE := SIZE + 1);
+  'IF' B = 34 'THEN' 'BEGIN'                                    -- some text, up to the next "
+    'WHILE' DONE <= SIZE 'DO' 'BEGIN'
+      'LET' C := BYTE_AT(T, DONE);
+      DONE := DONE + ('IF' C = 92 'THEN' 2 'ELSE' 1);
+      'IF' C = 34 'THEN' 'ANSWER' PIECE_OF(LOOKS := PLAIN, DONE := DONE);
+    'END'
+    'ANSWER' PIECE_OF(LOOKS := PLAIN, DONE := SIZE + 1);
+  'END'
+  'IF' B = 39 'OR' IN_WORD(B) 'THEN' 'BEGIN'
+    'WHILE' DONE <= SIZE 'AND' IN_WORD(BYTE_AT(T, 'IF' DONE > SIZE 'THEN' SIZE 'ELSE' DONE)) 'DO' DONE := DONE + 1;
+    'IF' B = 39 'THEN' 'BEGIN'
+      'IF' DONE <= SIZE 'THEN' 'IF' BYTE_AT(T, DONE) = 39 'THEN' DONE := DONE + 1;
+      'ANSWER' PIECE_OF(LOOKS := STRONG, DONE := DONE);
+    'END'
+    'ANSWER' PIECE_OF(LOOKS := 'IF' SLICE(T, I, DONE - I) 'IN' KNOWN_WORDS 'THEN' STRONG 'ELSE' PLAIN, DONE := DONE);
+  'END'
+  'ANSWER' PIECE_OF(LOOKS := PLAIN, DONE := DONE);
+'END'
+
+-- Line N as it is seen: the numbers, and then as much of it as there is room for.
+'FUNCTION' DOC_LINE(N : 'NUMBER', ACROSS_IT : 'NUMBER', IS_LOGIC : 'TRUTH') : 'TEXT';
+'BEGIN'
+  'IF' N > COUNT(DOC) 'THEN' 'ANSWER' "";
+  'LET' T := DOC[N];
+  'LET' DRAWN := ('IF' N = AT.LINE 'THEN' STRONG 'ELSE' FAINT) + FITTED_RIGHT(TEXT_OF(N), MARGIN() - 1) + " " + PLAIN;
+  -- Which characters of it are selected: from LOW up to but not including TOO_FAR.
+  'LET' LOW := 0;
+  'LET' TOO_FAR := 0;
+  'IF' IS_SELECTED() 'THEN' 'BEGIN'
+    'LET' A := FIRST_END();
+    'LET' B := LAST_END();
+    'IF' N >= A.LINE 'AND' N <= B.LINE 'THEN' 'BEGIN'
+      LOW := 'IF' N = A.LINE 'THEN' A.LETTER 'ELSE' 1;
+      TOO_FAR := 'IF' N = B.LINE 'THEN' B.LETTER 'ELSE' LETTERS(T) + 2;       -- the end of the line too
+    'END'
+  'END'
+  'LET' LOOKS := PLAIN;
+  'LET' PIECE := PIECE_OF(LOOKS := PLAIN, DONE := 'IF' IS_LOGIC 'THEN' 1 'ELSE' LENGTH(T) + 1);
+  'LET' I := 1;
+  'LET' LETTER := 1;
+  'LET' COLUMN := 0;
+  'WHILE' I <= LENGTH(T) 'AND' COLUMN < ACROSS + ACROSS_IT 'DO' 'BEGIN'
+    'IF' I >= PIECE.DONE 'THEN' PIECE := PIECE_AT(T, I);
+    'LET' B := BYTE_AT(T, I);
+    'LET' SIZE := BYTES_IN(B);
+    'LET' NEXT_ONE := 'IF' B = 9 'THEN' AFTER_TAB(COLUMN) 'ELSE' COLUMN + 1;
+    'IF' NEXT_ONE > ACROSS 'THEN' 'BEGIN'
+      'LET' WANTS := 'IF' LETTER >= LOW 'AND' LETTER < TOO_FAR 'THEN' FILLED 'ELSE' PIECE.LOOKS;
+      'IF' WANTS <> LOOKS 'THEN' DRAWN := DRAWN + WANTS;
+      LOOKS := WANTS;
+      'LET' FROM_HERE := 'IF' COLUMN < ACROSS 'THEN' ACROSS 'ELSE' COLUMN;
+      DRAWN := DRAWN + ('IF' B = 9 'THEN' REPEATED(" ", NEXT_ONE - FROM_HERE) 'ELSE' 'IF' B < 32 'OR' B = 127 'THEN' "." 'ELSE' SLICE(T, I, SIZE));
+    'END'
+    COLUMN := NEXT_ONE;
+    I := I + SIZE;
+    LETTER := LETTER + 1;
+  'END'
+  'IF' LETTER >= LOW 'AND' LETTER < TOO_FAR 'AND' COLUMN < ACROSS + ACROSS_IT 'THEN' DRAWN := DRAWN + FILLED + " ";
+  'ANSWER' DRAWN;
+'END'
+
+'PROCEDURE' DRAW(ASKING : 'TEXT');
+'BEGIN'
+  'LET' SPACE := WIDE();
+  'LET' MANY := ROOM();
+  'LET' FOR_TEXT := 'IF' SPACE - MARGIN() < 8 'THEN' 8 'ELSE' SPACE - MARGIN();
+  -- Keep the mark in sight.
+  'IF' AT.LINE < TOP 'THEN' TOP := AT.LINE;
+  'IF' AT.LINE >= TOP + MANY 'THEN' TOP := AT.LINE - MANY + 1;
+  'LET' COLUMN := COLUMN_OF(DOC[AT.LINE], AT.LETTER);
+  'IF' COLUMN < ACROSS 'THEN' ACROSS := 'IF' COLUMN < 8 'THEN' 0 'ELSE' COLUMN - 8;
+  'IF' COLUMN >= ACROSS + FOR_TEXT 'THEN' ACROSS := COLUMN - FOR_TEXT + 1 + ('IF' FOR_TEXT > 16 'THEN' 8 'ELSE' 0);
+
+  'LET' LINES := 'LIST' 'OF' 'TEXT';
+  'LET' LAMP_WORDS := 'IF' UNSAVED 'THEN' "Unsaved " 'ELSE' "Saved ";
+  'LET' NAME := SHOWABLE('IF' FILE_NAME = "" 'THEN' "No name yet" 'ELSE' FILE_NAME);
+  'LET' FOR_NAME := SPACE - LETTERS(LAMP_WORDS) - 2;
+  'IF' LETTERS(NAME) > FOR_NAME 'AND' FOR_NAME > 4 'THEN' NAME := ".." + LETTERS_FROM(NAME, LETTERS(NAME) - FOR_NAME + 3, FOR_NAME);
+  'ADD' " " + STRONG + FITTED(NAME, FOR_NAME) + " " + ('IF' UNSAVED 'THEN' STRONG 'ELSE' FAINT) + LAMP_WORDS 'TO' LINES;
+  'ADD' FAINT + REPEATED("─", SPACE) 'TO' LINES;
+  'LET' IS_LOGIC := ENDS(FILE_NAME, ".l66");
+  'FOR' I := 0 'TO' MANY - 1 'DO' 'ADD' DOC_LINE(TOP + I, FOR_TEXT, IS_LOGIC) 'TO' LINES;
+  'ADD' FAINT + REPEATED("─", SPACE) 'TO' LINES;
+  'LET' SAID := " " + ('IF' ASKING <> "" 'THEN' ASKING 'ELSE' 'IF' MESSAGE <> "" 'THEN' MESSAGE
+    'ELSE' "Line. " + TEXT_OF(AT.LINE) + " of " + TEXT_OF(COUNT(DOC)) + "   Column. " + TEXT_OF(COLUMN + 1)
+      + ('IF' IS_SELECTED() 'THEN' "   Selected. " + TEXT_OF(LETTERS(BETWEEN(FIRST_END(), LAST_END()))) 'ELSE' ""));
+  'LET' N := LETTERS(SAID);
+  -- A long message goes on to the line below.
+  'LET' REST := 'IF' ASKING = "" 'AND' N >= SPACE 'THEN' LETTERS_FROM(SAID, SPACE, N) 'ELSE' "";
+  'IF' REST <> "" 'THEN' SAID := LETTERS_FROM(SAID, 1, SPACE - 1);
+  'IF' N >= SPACE 'AND' REST = "" 'THEN' SAID := 'IF' ASKING <> "" 'THEN' LETTERS_FROM(SAID, N - SPACE + 2, SPACE) 'ELSE' SAID;
+  'ADD' STRONG + SAID 'TO' LINES;
+  'ADD' 'IF' REST = "" 'THEN' "" 'ELSE' STRONG + " " + FITTED(REST, SPACE - 1) 'TO' LINES;
+  'ADD' " " + KEY_STRIP(["^S", "Save", "^F", "Find", "^G", "Next", "^R", "Replace", "^L", "Line", "^Z", "Undo", "^Y", "Redo", "^X", "Cut",
+    "^C", "Copy", "^V", "Paste", "F9", 'IF' IS_LOGIC 'THEN' "Check" 'ELSE' "", "^Q", "Off"], SPACE - 1) 'TO' LINES;
+  'IF' ASKING <> "" 'THEN' DRAW_LINES(LINES, MANY + 4, LETTERS(SAID) + 1)
+  'ELSE' DRAW_LINES(LINES, AT.LINE - TOP + 3, MARGIN() + COLUMN - ACROSS + 1);
+'END'
+
+-- ---- Asking ----
+
+'FUNCTION' ASKED(QUESTION : 'TEXT', BEGINS : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' TYPED := BEGINS;
+  'WHILE' 'TRUE' 'DO' 'BEGIN'
+    DRAW(QUESTION + ". " + TYPED);
+    'FOR' 'EACH' P 'IN' NEXT_PRESS(-1) 'DO' 'BEGIN'
+      'IF' P.NAME = "Enter" 'THEN' 'ANSWER' TYPED;
+      'IF' P.NAME = "Escape" 'OR' P.NAME = "Ctrl C" 'THEN' 'ANSWER' "";
+      TYPED := TYPED_INTO(TYPED, P);
+    'END'
+  'END'
+  'ANSWER' "";
+'END'
+
+-- One key: "Y", "N", or "" for Escape.
+'FUNCTION' ONE_KEY(QUESTION : 'TEXT') : 'TEXT';
+'BEGIN'
+  'WHILE' 'TRUE' 'DO' 'BEGIN'
+    DRAW(QUESTION + "  Y..N  ");
+    'FOR' 'EACH' P 'IN' NEXT_PRESS(-1) 'DO' 'BEGIN'
+      'IF' P.WRITES 'IN' ["y", "Y", "n", "N"] 'THEN' 'ANSWER' CAPITALS(P.WRITES);
+      'IF' P.NAME = "Escape" 'OR' P.NAME = "Ctrl C" 'THEN' 'ANSWER' "";
+    'END'
+  'END'
+  'ANSWER' "";
+'END'
+
+'FUNCTION' AGREED(QUESTION : 'TEXT') : 'TRUTH';
+'BEGIN' 'ANSWER' ONE_KEY(QUESTION) = "Y"; 'END'
+
+-- ---- Moving about ----
+
+-- Put the mark somewhere, or as near as the text allows. If SELECTING, what it
+-- passes over is selected.
+'PROCEDURE' GO(LINE : 'NUMBER', LETTER : 'NUMBER', SELECTING : 'TRUTH');
+'BEGIN'
+  'IF' SELECTING 'THEN' 'BEGIN' 'IF' HELD.LINE = 0 'THEN' HELD := AT; 'END' 'ELSE' HELD.LINE := 0;
+  'LET' L := 'IF' LINE < 1 'THEN' 1 'ELSE' 'IF' LINE > COUNT(DOC) 'THEN' COUNT(DOC) 'ELSE' LINE;
+  'LET' MOST := LETTERS(DOC[L]) + 1;
+  AT := SPOT(LINE := L, LETTER := 'IF' LETTER < 1 'THEN' 1 'ELSE' 'IF' LETTER > MOST 'THEN' MOST 'ELSE' LETTER);
+  WISHED := COLUMN_OF(DOC[AT.LINE], AT.LETTER);
+  LAST_ACT := "";
+'END'
+
+-- Up or down by lines, staying as far across as before.
+'PROCEDURE' GO_DOWN(STEP : 'NUMBER', SELECTING : 'TRUTH');
+'BEGIN'
+  'LET' KEPT := WISHED;
+  'LET' L := AT.LINE + STEP;
+  'IF' L < 1 'THEN' GO(1, 1, SELECTING)
+  'ELSE' 'IF' L > COUNT(DOC) 'THEN' GO(COUNT(DOC), LETTERS(DOC[COUNT(DOC)]) + 1, SELECTING)
+  'ELSE' 'BEGIN' GO(L, LETTER_AT(DOC[L], KEPT), SELECTING); WISHED := KEPT; 'END'
+'END'
+
+-- The place one character, or one word, before or after the mark.
+'FUNCTION' STEP_BACK(WORD : 'TRUTH') : SPOT;
+'BEGIN'
+  'LET' S := AT;
+  'IF' S.LETTER = 1 'THEN' 'BEGIN'
+    'IF' S.LINE = 1 'THEN' 'ANSWER' S;
+    'ANSWER' SPOT(LINE := S.LINE - 1, LETTER := LETTERS(DOC[S.LINE - 1]) + 1);
+  'END'
+  S.LETTER := S.LETTER - 1;
+  'IF' WORD 'THEN' 'BEGIN'
+    'LET' T := DOC[S.LINE];
+    'WHILE' S.LETTER > 1 'AND' 'NOT' IN_WORD(BYTE_AT(T, BYTE_OF_LETTER(T, S.LETTER))) 'DO' S.LETTER := S.LETTER - 1;
+    'WHILE' S.LETTER > 1 'AND' IN_WORD(BYTE_AT(T, BYTE_OF_LETTER(T, 'IF' S.LETTER > 1 'THEN' S.LETTER - 1 'ELSE' 1))) 'DO' S.LETTER := S.LETTER - 1;
+  'END'
+  'ANSWER' S;
+'END'
+
+'FUNCTION' STEP_ON(WORD : 'TRUTH') : SPOT;
+'BEGIN'
+  'LET' S := AT;
+  'LET' T := DOC[S.LINE];
+  'LET' MOST := LETTERS(T);
+  'IF' S.LETTER > MOST 'THEN' 'ANSWER' 'IF' S.LINE = COUNT(DOC) 'THEN' S 'ELSE' SPOT(LINE := S.LINE + 1, LETTER := 1);
+  S.LETTER := S.LETTER + 1;
+  'IF' WORD 'THEN' 'BEGIN'
+    S.LETTER := S.LETTER - 1;
+    'WHILE' S.LETTER <= MOST 'AND' 'NOT' IN_WORD(BYTE_AT(T, BYTE_OF_LETTER(T, 'IF' S.LETTER > MOST 'THEN' MOST 'ELSE' S.LETTER))) 'DO' S.LETTER := S.LETTER + 1;
+    'WHILE' S.LETTER <= MOST 'AND' IN_WORD(BYTE_AT(T, BYTE_OF_LETTER(T, 'IF' S.LETTER > MOST 'THEN' MOST 'ELSE' S.LETTER))) 'DO' S.LETTER := S.LETTER + 1;
+  'END'
+  'ANSWER' S;
+'END'
+
+-- ---- Finding ----
+
+-- Go to the next place WANTED is, going round from the end to the beginning.
+-- Capitals only matter if some were asked for.
+'PROCEDURE' FIND_NEXT;
+'BEGIN'
+  'IF' WANTED = "" 'THEN' 'LEAVE';
+  'LET' ANY_CASE := SMALL_LETTERS(WANTED) = WANTED;
+  'LET' N := COUNT(DOC);
+  'FOR' STEP := 0 'TO' N 'DO' 'BEGIN'
+    'LET' L := (AT.LINE - 1 + STEP) 'MOD' N + 1;
+    'LET' T := 'IF' ANY_CASE 'THEN' SMALL_LETTERS(DOC[L]) 'ELSE' DOC[L];
+    'LET' HIT := FIND(T, WANTED, 'IF' STEP = 0 'THEN' BYTE_OF_LETTER(T, AT.LETTER) 'ELSE' 1);
+    'IF' HIT > 0 'THEN' 'BEGIN'
+      'LET' LETTER := LETTERS(SLICE(T, 1, HIT - 1)) + 1;
+      'IF' L < TOP 'OR' L >= TOP + ROOM() 'THEN' TOP := 'IF' L > ROOM() / 2 'THEN' L - ROOM() / 2 'ELSE' 1;
+      GO(L, LETTER, 'FALSE');
+      GO(L, LETTER + LETTERS(WANTED), 'TRUE');
+      'IF' L < AT.LINE 'THEN' MESSAGE := "Went round to the beginning";
+      'LEAVE';
+    'END'
+  'END'
+  MESSAGE := "Not found. " + WANTED;
+'END'
+
+'PROCEDURE' REPLACE_ALL;
+'BEGIN'
+  'LET' OLD := ASKED("Replace", WANTED);
+  'IF' OLD = "" 'THEN' 'LEAVE';
+  'LET' NEW := ASKED("Replace " + OLD + " with (nothing is allowed)", "");
+  'LET' TIMES := 0;
+  'LET' LINES := DOC;
+  'FOR' L := 1 'TO' COUNT(LINES) 'DO' 'BEGIN'
+    'LET' PIECES := SPLIT(LINES[L], OLD);
+    'IF' COUNT(PIECES) > 1 'THEN' 'BEGIN'
+      TIMES := TIMES + COUNT(PIECES) - 1;
+      LINES[L] := JOINED(PIECES, NEW);
+    'END'
+  'END'
+  'IF' TIMES = 0 'THEN' 'BEGIN' MESSAGE := "Not found. " + OLD; 'LEAVE'; 'END'
+  'IF' 'NOT' AGREED("Replace " + OLD + " with " + ('IF' NEW = "" 'THEN' "nothing" 'ELSE' NEW) + "?  Places. " + TEXT_OF(TIMES)) 'THEN' 'LEAVE';
+  REMEMBER("");
+  DOC := LINES;
+  GO(AT.LINE, AT.LETTER, 'FALSE');
+  MESSAGE := "Replaced. " + TEXT_OF(TIMES);
+'END'
+
+-- ---- Copying ----
+
+-- Bytes as the terminal wants them, six bits to a character.
+'FUNCTION' IN_SIXES(T : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' DIGITS := "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  'LET' MADE := "";
+  'LET' SIZE := LENGTH(T);
+  'LET' I := 1;
+  'WHILE' I <= SIZE 'DO' 'BEGIN'
+    'LET' SUM := BYTE_AT(T, I) * 65536 + ('IF' I + 1 <= SIZE 'THEN' BYTE_AT(T, I + 1) * 256 'ELSE' 0) + ('IF' I + 2 <= SIZE 'THEN' BYTE_AT(T, I + 2) 'ELSE' 0);
+    MADE := MADE + SLICE(DIGITS, SUM / 262144 + 1, 1) + SLICE(DIGITS, SUM / 4096 'MOD' 64 + 1, 1)
+      + ('IF' I + 1 <= SIZE 'THEN' SLICE(DIGITS, SUM / 64 'MOD' 64 + 1, 1) 'ELSE' "=") + ('IF' I + 2 <= SIZE 'THEN' SLICE(DIGITS, SUM 'MOD' 64 + 1, 1) 'ELSE' "=");
+    I := I + 3;
+  'END'
+  'ANSWER' MADE;
+'END'
+
+-- Copy what is selected, or the whole line if nothing is. Other programs get it too,
+-- through the terminal.
+'PROCEDURE' COPY;
+'BEGIN'
+  COPIED := 'IF' IS_SELECTED() 'THEN' BETWEEN(FIRST_END(), LAST_END()) 'ELSE' DOC[AT.LINE] + "\n";
+  'IF' LENGTH(COPIED) <= 65536 'THEN' SAY(ESCAPE + "]52;c;" + IN_SIXES(COPIED) + CHARACTER(7));
+  MESSAGE := "Copied. " + TEXT_OF(LETTERS(COPIED));
+'END'
+
+'PROCEDURE' CUT;
+'BEGIN'
+  COPY();
+  REMEMBER("");
+  'IF' IS_SELECTED() 'THEN' REPLACE(FIRST_END(), LAST_END(), "")
+  'ELSE' 'IF' AT.LINE < COUNT(DOC) 'THEN' REPLACE(SPOT(LINE := AT.LINE, LETTER := 1), SPOT(LINE := AT.LINE + 1, LETTER := 1), "")
+  'ELSE' REPLACE(SPOT(LINE := AT.LINE, LETTER := 1), SPOT(LINE := AT.LINE, LETTER := LETTERS(DOC[AT.LINE]) + 1), "");
+'END'
+
+-- ---- Everything else ----
+
+-- A new line begins as far in as the last one did.
+'PROCEDURE' NEW_LINE;
+'BEGIN'
+  'LET' T := DOC[AT.LINE];
+  'LET' I := 1;
+  'WHILE' I <= LENGTH(T) 'AND' I < AT.LETTER 'AND' BLANK(BYTE_AT(T, 'IF' I > LENGTH(T) 'THEN' 1 'ELSE' I)) 'DO' I := I + 1;
+  WRITE_HERE("\n" + SLICE(T, 1, I - 1), "");
+'END'
+
+-- Two spaces, or a tab if that is what this file uses.
+'PROCEDURE' INDENT;
+'BEGIN'
+  'LET' STEP := 'IF' STARTS(LAST_PART(FILE_NAME), "Makefile") 'THEN' CHARACTER(9) 'ELSE' "  ";
+  'FOR' 'EACH' T 'IN' DOC 'DO' 'IF' STARTS(T, CHARACTER(9)) 'THEN' STEP := CHARACTER(9);
+  'IF' 'NOT' IS_SELECTED() 'THEN' 'BEGIN' WRITE_HERE(STEP, ""); 'LEAVE'; 'END'
+  REMEMBER("");                                 -- every line that is selected
+  'LET' B := LAST_END();
+  'FOR' L := FIRST_END().LINE 'TO' ('IF' B.LETTER = 1 'THEN' B.LINE - 1 'ELSE' B.LINE) 'DO' 'IF' DOC[L] <> "" 'THEN' DOC[L] := STEP + DOC[L];
+  HELD.LETTER := 1;
+  AT.LETTER := 1;
+'END'
+
+'PROCEDURE' OUTDENT;
+'BEGIN'
+  REMEMBER("");
+  'LET' A := 'IF' IS_SELECTED() 'THEN' FIRST_END() 'ELSE' AT;
+  'LET' B := 'IF' IS_SELECTED() 'THEN' LAST_END() 'ELSE' AT;
+  'FOR' L := A.LINE 'TO' ('IF' B.LETTER = 1 'AND' B.LINE > A.LINE 'THEN' B.LINE - 1 'ELSE' B.LINE) 'DO'
+    DOC[L] := 'IF' STARTS(DOC[L], CHARACTER(9)) 'OR' (STARTS(DOC[L], " ") 'AND' 'NOT' STARTS(DOC[L], "  ")) 'THEN' SLICE(DOC[L], 2, LENGTH(DOC[L]) - 1)
+      'ELSE' 'IF' STARTS(DOC[L], "  ") 'THEN' SLICE(DOC[L], 3, LENGTH(DOC[L]) - 2) 'ELSE' DOC[L];
+  AT.LETTER := 1;
+  'IF' HELD.LINE > 0 'THEN' HELD.LETTER := 1;
+'END'
+
+'PROCEDURE' TAKE_AWAY(OTHER : SPOT);
+'BEGIN'
+  'IF' IS_SELECTED() 'THEN' 'BEGIN' WRITE_HERE("", ""); 'LEAVE'; 'END'
+  'IF' OTHER.LINE = AT.LINE 'AND' OTHER.LETTER = AT.LETTER 'THEN' 'LEAVE';
+  REMEMBER("Take away");
+  'IF' EARLIER(OTHER, AT) 'THEN' REPLACE(OTHER, AT, "") 'ELSE' REPLACE(AT, OTHER, "");
+'END'
+
+-- Save, have the compiler look for mistakes, and go to the first.
+'PROCEDURE' CHECK;
+'BEGIN'
+  'IF' 'NOT' ENDS(FILE_NAME, ".l66") 'THEN' 'BEGIN' MESSAGE := "Only LOGIC 66 can be checked"; 'LEAVE'; 'END'
+  'IF' UNSAVED 'THEN' 'IF' 'NOT' SAVED() 'THEN' 'LEAVE';
+  'LET' OURS := FOLDER_OF(PROGRAM_PLACE()) + "../l66";
+  'LET' SAID := OUTPUT_OF(["sh", "-c", "\"$1\" check \"$2\" 2>&1; echo", "edit", 'IF' EXISTS(OURS) 'THEN' OURS 'ELSE' "l66", FILE_NAME]);
+  'IF' FIND(SAID + " ", "REJECTED", 1) = 0 'THEN' 'BEGIN'
+    MESSAGE := 'IF' TRIM(SAID) = "" 'THEN' "Accepted" 'ELSE' SHOWABLE(TRIM(SAID));
+    'LEAVE';
+  'END'
+  -- The report has "Line." and a number, and then what is wrong after "Analysis."
+  'LET' WHY := "";
+  'LET' LINE := 0;
+  'LET' IN_ANALYSIS := 'FALSE';
+  'LET' WHERE := "";
+  'FOR' 'EACH' T 'IN' SPLIT(SAID, "\n") 'DO' 'BEGIN'
+    'LET' W := TRIM(T);
+    'IF' STARTS(W, "--------") 'THEN' WHERE := TRIM(SLICE(W, 9, LENGTH(W) - 8));
+    'IF' STARTS(W, "Line.") 'AND' LINE = 0 'THEN' LINE := NUMBER_OF(TRIM(SLICE(W, 6, LENGTH(W) - 5)));
+    'IF' IN_ANALYSIS 'THEN' WHY := TRIM(WHY + " " + W);
+    'IF' STARTS(W, "Analysis.") 'THEN' IN_ANALYSIS := 'TRUE';
+  'END'
+  'IF' LAST_PART(WHERE) = LAST_PART(FILE_NAME) 'AND' LINE > 0 'THEN' GO(LINE, 1, 'FALSE') 'ELSE' WHY := WHERE + ", line " + TEXT_OF(LINE) + ". " + WHY;
+  MESSAGE := "Rejected. " + SHOWABLE(WHY);
+'END'
+
+'PROCEDURE' LEAVE_IT;
+'BEGIN'
+  'IF' UNSAVED 'THEN' 'CASE' ONE_KEY("Save it first?")
+    'OF' "Y" 'THEN' 'IF' 'NOT' SAVED() 'THEN' 'LEAVE';
+    'OF' "N" 'THEN' FORGET_ASIDE();
+    'OTHERWISE' 'LEAVE';
+  'END'
+  OPEN := 'FALSE';
+'END'
+
+'PROCEDURE' ACT_ON(P : PRESS);
+'BEGIN'
+  MESSAGE := "";
+  -- Shift with a key that moves selects.
+  'LET' SHIFT := FIND(P.NAME + " ", "Shift ", 1) > 0 'AND' P.NAME <> "Shift Tab";
+  'LET' KEY_NAME := 'IF' SHIFT 'THEN' JOINED(SPLIT(P.NAME, "Shift "), "") 'ELSE' P.NAME;
+  'CASE' KEY_NAME
+    'OF' "Text"       'THEN' 'BEGIN'
+      -- What is pasted can have any sort of line ends.
+      'LET' NEW := JOINED(SPLIT(JOINED(SPLIT(P.WRITES, CHARACTER(13) + "\n"), "\n"), CHARACTER(13)), "\n");
+      'IF' NEW <> "" 'THEN' WRITE_HERE(NEW, 'IF' LETTERS(NEW) = 1 'THEN' "Type" 'ELSE' "");
+    'END'
+    'OF' "Enter"      'THEN' NEW_LINE();
+    'OF' "Tab"        'THEN' INDENT();
+    'OF' "Shift Tab"  'THEN' OUTDENT();
+    'OF' "Backspace"  'THEN' TAKE_AWAY(STEP_BACK('FALSE'));
+    'OF' "Delete"     'THEN' TAKE_AWAY(STEP_ON('FALSE'));
+    'OF' "Ctrl W"     'THEN' TAKE_AWAY(STEP_BACK('TRUE'));
+    'OF' "Ctrl Delete" 'THEN' TAKE_AWAY(STEP_ON('TRUE'));
+    'OF' "Left"       'THEN' 'BEGIN' 'LET' S := STEP_BACK('FALSE'); GO(S.LINE, S.LETTER, SHIFT); 'END'
+    'OF' "Right"      'THEN' 'BEGIN' 'LET' S := STEP_ON('FALSE'); GO(S.LINE, S.LETTER, SHIFT); 'END'
+    'OF' "Ctrl Left"  'THEN' 'BEGIN' 'LET' S := STEP_BACK('TRUE'); GO(S.LINE, S.LETTER, SHIFT); 'END'
+    'OF' "Ctrl Right" 'THEN' 'BEGIN' 'LET' S := STEP_ON('TRUE'); GO(S.LINE, S.LETTER, SHIFT); 'END'
+    'OF' "Up"         'THEN' GO_DOWN(-1, SHIFT);
+    'OF' "Down"       'THEN' GO_DOWN(1, SHIFT);
+    'OF' "Page Up"    'THEN' GO_DOWN(-ROOM(), SHIFT);
+    'OF' "Page Down"  'THEN' GO_DOWN(ROOM(), SHIFT);
+    'OF' "Wheel Up"   'THEN' GO_DOWN(-3, 'FALSE');
+    'OF' "Wheel Down" 'THEN' GO_DOWN(3, 'FALSE');
+    'OF' "Home"       'THEN' GO(AT.LINE, 1, SHIFT);
+    'OF' "End"        'THEN' GO(AT.LINE, LETTERS(DOC[AT.LINE]) + 1, SHIFT);
+    'OF' "Ctrl Home"  'THEN' GO(1, 1, SHIFT);
+    'OF' "Ctrl End"   'THEN' GO(COUNT(DOC), LETTERS(DOC[COUNT(DOC)]) + 1, SHIFT);
+    'OF' "Ctrl A"     'THEN' 'BEGIN' GO(1, 1, 'FALSE'); GO(COUNT(DOC), LETTERS(DOC[COUNT(DOC)]) + 1, 'TRUE'); 'END'
+    'OF' "Escape"     'THEN' HELD.LINE := 0;
+    'OF' "Click"      'THEN' 'IF' P.LINE >= 3 'AND' P.LINE < 3 + ROOM() 'THEN' 'BEGIN'
+      'LET' L := TOP + P.LINE - 3;
+      'IF' L > COUNT(DOC) 'THEN' L := COUNT(DOC);
+      GO(L, LETTER_AT(DOC[L], ACROSS + P.COLUMN - MARGIN() - 1), 'FALSE');
+    'END'
+    'OF' "Ctrl S", "F2" 'THEN' 'IF' SAVED() 'THEN' LAST_ACT := "";
+    'OF' "Ctrl F"     'THEN' 'BEGIN'
+      'LET' NEW := ASKED("Find", "");
+      'IF' NEW <> "" 'THEN' 'BEGIN' WANTED := NEW; FIND_NEXT(); 'END'
+    'END'
+    'OF' "Ctrl G", "F3" 'THEN' FIND_NEXT();
+    'OF' "Ctrl R"     'THEN' REPLACE_ALL();
+    'OF' "Ctrl L"     'THEN' 'BEGIN'
+      'LET' NEW := ASKED("Go to line", "");
+      'IF' NEW <> "" 'THEN' GO(NUMBER_OF(NEW), 1, 'FALSE');
+    'END'
+    'OF' "Ctrl Z"     'THEN' UNDO();
+    'OF' "Ctrl Y"     'THEN' REDO();
+    'OF' "Ctrl C", "Ctrl Insert" 'THEN' COPY();
+    'OF' "Ctrl X"     'THEN' CUT();
+    'OF' "Ctrl V"     'THEN' 'IF' COPIED <> "" 'THEN' WRITE_HERE(COPIED, "");
+    'OF' "F9"         'THEN' CHECK();
+    'OF' "Ctrl Q", "F10" 'THEN' LEAVE_IT();
+  'END'
+  'IF' 'NOT' (KEY_NAME 'IN' ["Up", "Down", "Page Up", "Page Down", "Wheel Up", "Wheel Down"]) 'THEN' WISHED := COLUMN_OF(DOC[AT.LINE], AT.LETTER);
+'END'
+
+'PROGRAM' EDIT;
+'BEGIN'
+  'LET' WORDS := ARGUMENTS();
+  'IF' COUNT(WORDS) > 0 'THEN' OPEN_FILE(WORDS[1]);
+  TAKE_TERMINAL();
+  TITLED(('IF' FILE_NAME = "" 'THEN' "New" 'ELSE' LAST_PART(FILE_NAME)) + ". Edit");
+  'IF' COUNT(WORDS) > 1 'THEN' 'BEGIN'
+    GO(NUMBER_OF(WORDS[2]), 1, 'FALSE');
+    TOP := 'IF' AT.LINE > ROOM() / 2 'THEN' AT.LINE - ROOM() / 2 'ELSE' 1;
+  'END'
+  'IF' EXISTS(ASIDE()) 'THEN' 'BEGIN'
+    'CASE' ONE_KEY("There is unsaved work from last time. Take it back?")
+      'OF' "Y" 'THEN' 'BEGIN' REMEMBER(""); TAKE_IN(READ_FILE(ASIDE())); SET_ASIDE := 'TRUE'; GO(AT.LINE, AT.LETTER, 'FALSE'); 'END'
+      'OF' "N" 'THEN' FORGET_ASIDE();
+      'OTHERWISE' OPEN := 'FALSE';
+    'END'
+  'END'
+  'WHILE' OPEN 'DO' 'BEGIN'
+    'IF' 'NOT' MORE_PRESSED() 'THEN' DRAW("");
+    'LET' GOT := NEXT_PRESS('IF' SET_ASIDE 'THEN' -1 'ELSE' 2000);
+    'IF' COUNT(GOT) = 0 'AND' 'NOT' SET_ASIDE 'THEN'
+      'ATTEMPT' KEEP_ASIDE() 'REFUSED' WHY 'DO' 'BEGIN' SET_ASIDE := 'TRUE'; MESSAGE := "Not kept aside. " + WHY; 'END'
+    'FOR' 'EACH' P 'IN' GOT 'DO' 'IF' OPEN 'THEN' 'ATTEMPT' ACT_ON(P) 'REFUSED' WHY 'DO' MESSAGE := "Refused. " + WHY;
+  'END'
+  GIVE_TERMINAL_BACK();
+'END'

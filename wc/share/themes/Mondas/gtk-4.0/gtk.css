@@ -9,4 +9,4 @@ button:focus-visible, checkbutton:focus-visible, switch:focus-visible, row:focus
 scale:focus-visible { outline: 1px dashed @bright; outline-offset: -3px; }
 frame { border: 1px solid @line; }
 frame > border { border: none; }
-windowcontrols > button { border-color: transparent; }
+windowcontrols > button > image { -gtk-icon-size: 0; }

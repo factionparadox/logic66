@@ -1,0 +1,596 @@
+-- FILES: two folders side by side, and a way to find things in them.
+--
+-- Usage: files [folder [folder]]
+--
+-- Everything is asked for with one key, and each of those is on the bottom line.
+-- Nothing is ever thrown away for good: what is removed goes to the trash.
+
+'USE' "../lib/screen.l66";
+
+-- ---- What is known ----
+
+'RECORD' ENTRY;
+  NAME   : 'TEXT';
+  SORT   : 'NUMBER';            -- as ABOUT has it: 1 a file, 2 a folder
+  SIZE   : 'NUMBER';
+  TIME   : 'NUMBER';
+  MODE   : 'NUMBER';
+  LINKED : 'TRUTH';
+  MARKED : 'TRUTH';
+  LINE   : 'NUMBER';            -- where in the file something was found, or 0
+  SAID   : 'TEXT';              -- and what that line says
+'END'
+
+-- One side: a folder and what is in it, or what was found below it.
+'RECORD' PANE;
+  FOLDER  : 'TEXT';
+  ENTRIES : 'LIST' 'OF' ENTRY;
+  AT      : 'NUMBER';           -- which is chosen, from 1
+  TOP     : 'NUMBER';           -- the first that can be seen
+  FOUND   : 'TEXT';             -- what was looked for, or "" if this is a folder
+  HIDDEN  : 'NUMBER';           -- how many have names that can't be shown
+'END'
+
+'FACT' PANES := 'LIST' 'OF' PANE;
+'FACT' SIDE := 1;               -- the one that has the keys
+'FACT' MESSAGE := "";           -- until the next key
+'FACT' OPEN := 'TRUE';
+'FACT' SHOWS_DOTS := 'FALSE';   -- names that begin with a dot
+'FACT' HOURS := 0;              -- how far the clock here is from universal time, in seconds
+
+-- ---- Names ----
+
+'FUNCTION' INSIDE(FOLDER : 'TEXT', NAME : 'TEXT') : 'TEXT';
+'BEGIN' 'ANSWER' 'IF' STARTS(NAME, "/") 'THEN' NAME 'ELSE' 'IF' ENDS(FOLDER, "/") 'THEN' FOLDER + NAME 'ELSE' FOLDER + "/" + NAME; 'END'
+
+'FUNCTION' LAST_PART(NAME : 'TEXT') : 'TEXT';
+'BEGIN' 'LET' PARTS := SPLIT(NAME, "/"); 'ANSWER' PARTS[COUNT(PARTS)]; 'END'
+
+'FUNCTION' OUTSIDE(FOLDER : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' LAST := LAST_PART(FOLDER);
+  'LET' SIZE := LENGTH(FOLDER) - LENGTH(LAST) - 1;
+  'ANSWER' 'IF' SIZE < 1 'THEN' "/" 'ELSE' SLICE(FOLDER, 1, SIZE);
+'END'
+
+-- ---- Reading ----
+
+'FUNCTION' DESCRIBED(FOLDER : 'TEXT', NAME : 'TEXT') : ENTRY;
+'BEGIN'
+  'LET' E := ENTRY(NAME := NAME, SORT := 4, SIZE := 0, TIME := 0, MODE := 0, LINKED := 'FALSE', MARKED := 'FALSE', LINE := 0, SAID := "");
+  'ATTEMPT' 'BEGIN'
+    'LET' A := ABOUT(INSIDE(FOLDER, NAME));
+    E.SORT := A[1];
+    E.SIZE := A[2];
+    E.TIME := A[3];
+    E.MODE := A[4];
+    E.LINKED := A[5] = 1;
+  'END'
+  'REFUSED' WHY 'DO' E.SORT := 4;               -- gone already, or not for us
+  'ANSWER' E;
+'END'
+
+-- Folders first, and then by name, whatever size the letters are.
+'FUNCTION' BEFORE(A : ENTRY, B : ENTRY) : 'TRUTH';
+'BEGIN'
+  'IF' (A.SORT = 2) <> (B.SORT = 2) 'THEN' 'ANSWER' A.SORT = 2;
+  'LET' X := SMALL_LETTERS(A.NAME);
+  'LET' Y := SMALL_LETTERS(B.NAME);
+  'ANSWER' 'IF' X = Y 'THEN' A.NAME < B.NAME 'ELSE' X < Y;
+'END'
+
+-- Look in a folder. CHOSEN is the name to begin on, if it is there.
+'FUNCTION' LOOKED_IN(FOLDER : 'TEXT', CHOSEN : 'TEXT') : PANE;
+'BEGIN'
+  'LET' P := PANE(FOLDER := FOLDER, ENTRIES := 'LIST' 'OF' ENTRY, AT := 1, TOP := 1, FOUND := "", HIDDEN := 0);
+  'FOR' 'EACH' RAW 'IN' NAMES_IN(FOLDER) 'DO' 'BEGIN'
+    'LET' NAME := "";
+    'ATTEMPT' NAME := TEXT_OF(RAW) 'REFUSED' WHY 'DO' P.HIDDEN := P.HIDDEN + 1;
+    'IF' NAME <> "" 'AND' (SHOWS_DOTS 'OR' 'NOT' STARTS(NAME, ".")) 'THEN' 'ADD' DESCRIBED(FOLDER, NAME) 'TO' P.ENTRIES;
+  'END'
+  P.ENTRIES := SORTED(P.ENTRIES, BEFORE);
+  'FOR' I := 1 'TO' COUNT(P.ENTRIES) 'DO' 'IF' P.ENTRIES[I].NAME = CHOSEN 'THEN' P.AT := I;
+  'ANSWER' P;
+'END'
+
+-- Go to a folder on this side. If that can't be done, say why and stay.
+'PROCEDURE' GO_TO(FOLDER : 'TEXT', CHOSEN : 'TEXT');
+'BEGIN'
+  'ATTEMPT' PANES[SIDE] := LOOKED_IN(FOLDER, CHOSEN) 'REFUSED' WHY 'DO' MESSAGE := "Refused. " + WHY;
+'END'
+
+-- Look again at whatever is showing, since it may have changed.
+'PROCEDURE' LOOK_AGAIN;
+'BEGIN'
+  'FOR' I := 1 'TO' 2 'DO' 'BEGIN'
+    'LET' P := PANES[I];
+    'IF' P.FOUND = "" 'THEN' 'BEGIN'
+      'LET' CHOSEN := 'IF' COUNT(P.ENTRIES) > 0 'THEN' P.ENTRIES[P.AT].NAME 'ELSE' "";
+      'ATTEMPT' 'BEGIN'
+        'LET' NEW := LOOKED_IN(P.FOLDER, CHOSEN);
+        'LET' MARKED := 'TABLE' 'OF' 'TRUTH';            -- what is marked stays marked
+        'FOR' 'EACH' E 'IN' P.ENTRIES 'DO' 'IF' E.MARKED 'THEN' MARKED[E.NAME] := 'TRUE';
+        'IF' COUNT(MARKED) > 0 'THEN' 'FOR' J := 1 'TO' COUNT(NEW.ENTRIES) 'DO'
+          NEW.ENTRIES[J].MARKED := NEW.ENTRIES[J].NAME 'IN' MARKED;
+        'IF' NEW.AT = 1 'AND' COUNT(NEW.ENTRIES) > 0 'THEN' 'IF' NEW.ENTRIES[1].NAME <> CHOSEN 'THEN'
+          NEW.AT := 'IF' P.AT > COUNT(NEW.ENTRIES) 'THEN' COUNT(NEW.ENTRIES) 'ELSE' P.AT;
+        NEW.TOP := P.TOP;
+        PANES[I] := NEW;
+      'END'
+      'REFUSED' WHY 'DO' PANES[I] := LOOKED_IN("/", "");
+    'END'
+  'END'
+'END'
+
+-- ---- Words for things ----
+
+'FUNCTION' SIZE_WORDS(N : 'NUMBER') : 'TEXT';
+'BEGIN'
+  'LET' UNITS := ["", " k", " M", " G", " T"];
+  'LET' TENTHS := N * 10;
+  'LET' U := 1;
+  'WHILE' TENTHS >= 10240 'AND' U < 5 'DO' 'BEGIN' TENTHS := TENTHS / 1024; U := U + 1; 'END'
+  'ANSWER' TEXT_OF(TENTHS / 10) + ('IF' U > 1 'AND' TENTHS < 100 'THEN' "." + TEXT_OF(TENTHS 'MOD' 10) 'ELSE' "") + UNITS[U];
+'END'
+
+'FUNCTION' TWO(N : 'NUMBER') : 'TEXT';
+'BEGIN' 'ANSWER' 'IF' N < 10 'THEN' "0" + TEXT_OF(N) 'ELSE' TEXT_OF(N); 'END'
+
+-- "2026-12-23 14:41", from seconds since 1970. The days are counted from a 1st of
+-- March, so that the odd day of a leap year comes last.
+'FUNCTION' TIME_WORDS(SECONDS : 'NUMBER') : 'TEXT';
+'BEGIN'
+  'LET' S := SECONDS + HOURS;
+  'LET' DAYS := S / 86400 + 719468;
+  'LET' CENTURY4 := DAYS / 146097;
+  'LET' D := DAYS 'MOD' 146097;
+  'LET' Y := (D - D / 1460 + D / 36524 - D / 146096) / 365;
+  'LET' OF_YEAR := D - (365 * Y + Y / 4 - Y / 100);
+  'LET' M := (5 * OF_YEAR + 2) / 153;
+  'LET' DAY := OF_YEAR - (153 * M + 2) / 5 + 1;
+  'LET' MONTH := 'IF' M < 10 'THEN' M + 3 'ELSE' M - 9;
+  'LET' YEAR := Y + CENTURY4 * 400 + ('IF' MONTH <= 2 'THEN' 1 'ELSE' 0);
+  'ANSWER' TEXT_OF(YEAR) + "-" + TWO(MONTH) + "-" + TWO(DAY) + " " + TWO(S 'MOD' 86400 / 3600) + ":" + TWO(S 'MOD' 3600 / 60);
+'END'
+
+'FUNCTION' MODE_WORDS(MODE : 'NUMBER') : 'TEXT';
+'BEGIN'
+  'LET' WHOLE := "";
+  'LET' BIT := 256;
+  'FOR' I := 0 'TO' 8 'DO' 'BEGIN'
+    WHOLE := WHOLE + ('IF' MODE / BIT 'MOD' 2 = 1 'THEN' SLICE("rwx", I 'MOD' 3 + 1, 1) 'ELSE' "-");
+    BIT := BIT / 2;
+  'END'
+  'ANSWER' WHOLE;
+'END'
+
+-- ---- Drawing ----
+
+'FUNCTION' HIGH : 'NUMBER';
+'BEGIN' 'ANSWER' TERMINAL_SIZE()[1]; 'END'
+
+'FUNCTION' WIDE : 'NUMBER';
+'BEGIN' 'ANSWER' TERMINAL_SIZE()[2]; 'END'
+
+-- How many entries can be seen at once, and whether there is room for two sides.
+'FUNCTION' ROOM : 'NUMBER';
+'BEGIN' 'LET' N := HIGH() - 6; 'ANSWER' 'IF' N < 1 'THEN' 1 'ELSE' N; 'END'
+
+'FUNCTION' BOTH_FIT : 'TRUTH';
+'BEGIN' 'ANSWER' WIDE() >= 64; 'END'
+
+-- One line of a side: line I, with 1 the first entry that can be seen.
+'FUNCTION' ENTRY_LINE(P : PANE, I : 'NUMBER', ACROSS : 'NUMBER', HAS_KEYS : 'TRUTH') : 'TEXT';
+'BEGIN'
+  'LET' N := P.TOP + I - 1;
+  'IF' N > COUNT(P.ENTRIES) 'THEN' 'ANSWER' REPEATED(" ", ACROSS);
+  'LET' E := P.ENTRIES[N];
+  'LET' LAST := 'IF' E.LINE > 0 'THEN' TEXT_OF(E.LINE) 'ELSE' 'IF' E.SORT = 2 'THEN' "Folder" 'ELSE' 'IF' E.SORT = 1 'THEN' SIZE_WORDS(E.SIZE)
+             'ELSE' "Other";
+  'IF' ACROSS >= 58 'AND' E.LINE = 0 'THEN' LAST := FITTED_RIGHT(LAST, 8) + "  " + TIME_WORDS(E.TIME);
+  'LET' NAME := E.NAME + ('IF' E.LINKED 'THEN' " (link)" 'ELSE' "") + ('IF' E.LINE > 0 'THEN' "  " + TRIM(E.SAID) 'ELSE' "");
+  'LET' MARK := 'IF' E.MARKED 'THEN' "■" 'ELSE' " ";
+  'LET' WORDS := MARK + FITTED(SHOWABLE(NAME), ACROSS - LETTERS(LAST) - 3) + " " + LAST + " ";
+  'IF' N = P.AT 'AND' HAS_KEYS 'THEN' 'ANSWER' FILLED + WORDS + PLAIN;
+  'ANSWER' ('IF' E.MARKED 'OR' E.SORT = 2 'THEN' STRONG 'ELSE' PLAIN) + WORDS + PLAIN;
+'END'
+
+'FUNCTION' HEAD_LINE(P : PANE, ACROSS : 'NUMBER', HAS_KEYS : 'TRUTH') : 'TEXT';
+'BEGIN'
+  'LET' WORDS := 'IF' P.FOUND = "" 'THEN' P.FOLDER 'ELSE' "Found. " + P.FOUND + "  Below. " + P.FOLDER;
+  -- The end of a long name says more than the beginning.
+  'LET' N := LETTERS(WORDS);
+  'IF' N > ACROSS - 2 'THEN' WORDS := ".." + LETTERS_FROM(WORDS, N - ACROSS + 5, ACROSS);
+  'ANSWER' " " + ('IF' HAS_KEYS 'THEN' STRONG 'ELSE' FAINT) + WORDS + PLAIN + REPEATED(" ", ACROSS - 1 - LETTERS(WORDS));
+'END'
+
+-- What is chosen, in full, or what there is to say instead.
+'FUNCTION' READOUT(P : PANE) : 'TEXT';
+'BEGIN'
+  'IF' MESSAGE <> "" 'THEN' 'ANSWER' " " + MESSAGE;
+  'LET' MARKED := 0;
+  'LET' SIZE := 0;
+  'FOR' 'EACH' E 'IN' P.ENTRIES 'DO' 'IF' E.MARKED 'THEN' 'BEGIN' MARKED := MARKED + 1; SIZE := SIZE + E.SIZE; 'END'
+  'IF' MARKED > 0 'THEN' 'ANSWER' " Marked. " + TEXT_OF(MARKED) + "   Size. " + SIZE_WORDS(SIZE);
+  'IF' COUNT(P.ENTRIES) = 0 'THEN' 'ANSWER' " Empty.";
+  'LET' E := P.ENTRIES[P.AT];
+  'ANSWER' " " + TEXT_OF(P.AT) + " of " + TEXT_OF(COUNT(P.ENTRIES)) + "   Size. " + SIZE_WORDS(E.SIZE) + "   Changed. " + TIME_WORDS(E.TIME)
+       + "   Allows. " + MODE_WORDS(E.MODE) + ('IF' P.HIDDEN > 0 'THEN' "   Unreadable names. " + TEXT_OF(P.HIDDEN) 'ELSE' "");
+'END'
+
+-- Draw it all. If something is being asked, it takes the place of the readout, and
+-- the mark for typing goes after it.
+'PROCEDURE' DRAW(ASKING : 'TEXT');
+'BEGIN'
+  'LET' ACROSS := WIDE();
+  'LET' ONE := 'IF' BOTH_FIT() 'THEN' (ACROSS - 1) / 2 'ELSE' ACROSS;
+  'LET' MANY := ROOM();
+  'FOR' I := 1 'TO' 2 'DO' 'BEGIN'                 -- keep what is chosen in sight
+    'IF' PANES[I].AT < PANES[I].TOP 'THEN' PANES[I].TOP := PANES[I].AT;
+    'IF' PANES[I].AT >= PANES[I].TOP + MANY 'THEN' PANES[I].TOP := PANES[I].AT - MANY + 1;
+  'END'
+  'LET' LINES := 'LIST' 'OF' 'TEXT';
+  'IF' BOTH_FIT() 'THEN' 'BEGIN'
+    'ADD' HEAD_LINE(PANES[1], ONE, SIDE = 1) + FAINT + "│" + HEAD_LINE(PANES[2], ACROSS - ONE - 1, SIDE = 2) 'TO' LINES;
+    'ADD' FAINT + REPEATED("─", ONE) + "┼" + REPEATED("─", ACROSS - ONE - 1) 'TO' LINES;
+    'FOR' I := 1 'TO' MANY 'DO'
+      'ADD' ENTRY_LINE(PANES[1], I, ONE, SIDE = 1) + FAINT + "│" + ENTRY_LINE(PANES[2], I, ACROSS - ONE - 1, SIDE = 2) 'TO' LINES;
+    'ADD' FAINT + REPEATED("─", ONE) + "┴" + REPEATED("─", ACROSS - ONE - 1) 'TO' LINES;
+  'END'
+  'ELSE' 'BEGIN'
+    'ADD' HEAD_LINE(PANES[SIDE], ACROSS, 'TRUE') 'TO' LINES;
+    'ADD' FAINT + REPEATED("─", ACROSS) 'TO' LINES;
+    'FOR' I := 1 'TO' MANY 'DO' 'ADD' ENTRY_LINE(PANES[SIDE], I, ACROSS, 'TRUE') 'TO' LINES;
+    'ADD' FAINT + REPEATED("─", ACROSS) 'TO' LINES;
+  'END'
+  'LET' SAID := 'IF' ASKING <> "" 'THEN' " " + ASKING 'ELSE' READOUT(PANES[SIDE]);
+  'LET' N := LETTERS(SAID);
+  'IF' N >= ACROSS 'THEN' SAID := 'IF' ASKING <> "" 'THEN' LETTERS_FROM(SAID, N - ACROSS + 2, ACROSS) 'ELSE' FITTED(SAID, ACROSS);
+  'ADD' STRONG + SAID 'TO' LINES;
+  'ADD' "" 'TO' LINES;
+  'ADD' " " + KEY_STRIP(["F2", "Find", "F3", "Inside", "F4", "Edit", "F5", "Copy", "F6", "Move", "F7", "Folder", "F8", "Remove",
+    "Tab", "Side", "Space", "Mark", "Dot", "Hidden", "F10", "Off"], ACROSS - 1) 'TO' LINES;
+  DRAW_LINES(LINES, 'IF' ASKING <> "" 'THEN' MANY + 4 'ELSE' 0, LETTERS(SAID) + 1);
+'END'
+
+-- ---- Asking ----
+
+-- Ask for something typed. Gives "" for Escape.
+'FUNCTION' ASKED(QUESTION : 'TEXT', BEGINS : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' TYPED := BEGINS;
+  'WHILE' 'TRUE' 'DO' 'BEGIN'
+    DRAW(QUESTION + ". " + TYPED);
+    'FOR' 'EACH' P 'IN' NEXT_PRESS(-1) 'DO' 'BEGIN'
+      'IF' P.NAME = "Enter" 'THEN' 'ANSWER' TYPED;
+      'IF' P.NAME = "Escape" 'OR' P.NAME = "Ctrl C" 'THEN' 'ANSWER' "";
+      TYPED := TYPED_INTO(TYPED, P);
+    'END'
+  'END'
+  'ANSWER' "";
+'END'
+
+'FUNCTION' AGREED(QUESTION : 'TEXT') : 'TRUTH';
+'BEGIN'
+  'WHILE' 'TRUE' 'DO' 'BEGIN'
+    DRAW(QUESTION + "  Y..N  ");
+    'FOR' 'EACH' P 'IN' NEXT_PRESS(-1) 'DO' 'BEGIN'
+      'IF' P.WRITES 'IN' ["y", "Y"] 'THEN' 'ANSWER' 'TRUE';
+      'IF' P.WRITES 'IN' ["n", "N"] 'OR' P.NAME = "Escape" 'OR' P.NAME = "Ctrl C" 'THEN' 'ANSWER' 'FALSE';
+    'END'
+  'END'
+  'ANSWER' 'FALSE';
+'END'
+
+-- ---- Finding ----
+
+-- Look through everything below this folder: at names, or, with WITHIN, at what
+-- the files say. It can be stopped with Escape, and keeps what it has found.
+'PROCEDURE' SEARCH(WITHIN : 'TRUTH');
+'BEGIN'
+  'LET' WANTED := ASKED('IF' WITHIN 'THEN' "Find inside files" 'ELSE' "Find names", "");
+  'IF' WANTED = "" 'THEN' 'LEAVE';
+  'LET' START_AT := PANES[SIDE].FOLDER;
+  'LET' SMALL := SMALL_LETTERS(WANTED);
+  PANES[SIDE] := PANE(FOLDER := START_AT, ENTRIES := 'LIST' 'OF' ENTRY, AT := 1, TOP := 1, FOUND := WANTED, HIDDEN := 0);
+  'LET' WAITING := [START_AT];                  -- folders not looked in yet
+  'LET' LOOKED := 0;
+  'LET' GOING := 'TRUE';
+  'WHILE' GOING 'AND' COUNT(WAITING) > 0 'DO' 'BEGIN'
+    'LET' FOLDER := WAITING[COUNT(WAITING)];
+    'TAKE' COUNT(WAITING) 'FROM' WAITING;
+    'LET' NAMES := 'LIST' 'OF' 'BYTES';
+    'ATTEMPT' NAMES := NAMES_IN(FOLDER) 'REFUSED' WHY 'DO' LOOKED := LOOKED;      -- not for us
+    'FOR' 'EACH' RAW 'IN' NAMES 'DO' 'IF' GOING 'THEN' 'BEGIN'
+      'LET' NAME := "";
+      'ATTEMPT' NAME := TEXT_OF(RAW) 'REFUSED' WHY 'DO' NAME := "";
+      'IF' NAME <> "" 'AND' (SHOWS_DOTS 'OR' 'NOT' STARTS(NAME, ".")) 'THEN' 'BEGIN'
+        'LET' WHOLE := INSIDE(FOLDER, NAME);
+        'LET' E := DESCRIBED(FOLDER, NAME);
+        E.NAME := 'IF' START_AT = "/" 'THEN' WHOLE 'ELSE' SLICE(WHOLE, LENGTH(START_AT) + 2, LENGTH(WHOLE) - LENGTH(START_AT) - 1);
+        LOOKED := LOOKED + 1;
+        'IF' 'NOT' WITHIN 'AND' FIND(SMALL_LETTERS(NAME), SMALL, 1) > 0 'THEN' 'ADD' E 'TO' PANES[SIDE].ENTRIES;
+        'IF' WITHIN 'AND' E.SORT = 1 'AND' E.SIZE < 4194304 'THEN' 'BEGIN'
+          'LET' HIT := LINE_WITH(WHOLE, SMALL);
+          'IF' HIT.LINE > 0 'THEN' 'BEGIN'
+            E.LINE := HIT.LINE;
+            E.SAID := HIT.SAID;
+            'ADD' E 'TO' PANES[SIDE].ENTRIES;
+          'END'
+        'END'
+        -- What the kernel makes up has no end to it.
+        'IF' E.SORT = 2 'AND' 'NOT' E.LINKED 'AND' 'NOT' (WHOLE 'IN' ["/proc", "/sys", "/dev"]) 'THEN' 'ADD' WHOLE 'TO' WAITING;
+        'IF' LOOKED 'MOD' 250 = 0 'THEN' 'BEGIN'
+          MESSAGE := "Looking. " + TEXT_OF(LOOKED) + "   Found. " + TEXT_OF(COUNT(PANES[SIDE].ENTRIES)) + "   Escape. Stop";
+          DRAW("");
+          'FOR' 'EACH' P 'IN' NEXT_PRESS(0) 'DO' 'IF' P.NAME = "Escape" 'OR' P.NAME = "Ctrl C" 'THEN' GOING := 'FALSE';
+        'END'
+      'END'
+    'END'
+  'END'
+  MESSAGE := ('IF' GOING 'THEN' "Looked at. " 'ELSE' "Stopped after. ") + TEXT_OF(LOOKED) + "   Found. " + TEXT_OF(COUNT(PANES[SIDE].ENTRIES));
+'END'
+
+'RECORD' HIT_OF; LINE : 'NUMBER'; SAID : 'TEXT'; 'END'
+
+-- The first line of a file with this in it. Line 0 if there is none, or it isn't
+-- a file of text.
+'FUNCTION' LINE_WITH(FILE : 'TEXT', SMALL : 'TEXT') : HIT_OF;
+'BEGIN'
+  'LET' NONE := HIT_OF(LINE := 0, SAID := "");
+  'LET' WHOLE := "";
+  'ATTEMPT' WHOLE := READ_FILE(FILE) 'REFUSED' WHY 'DO' 'ANSWER' NONE;
+  'LET' AT := FIND(SMALL_LETTERS(WHOLE), SMALL, 1);
+  'IF' AT = 0 'THEN' 'ANSWER' NONE;
+  'LET' LINE := 1;
+  'LET' BEGINS := 1;
+  'FOR' I := 1 'TO' AT - 1 'DO' 'IF' BYTE_AT(WHOLE, I) = 10 'THEN' 'BEGIN' LINE := LINE + 1; BEGINS := I + 1; 'END'
+  'LET' DONE := AT;
+  'WHILE' DONE <= LENGTH(WHOLE) 'AND' DONE - BEGINS < 400 'AND' BYTE_AT(WHOLE, 'IF' DONE > LENGTH(WHOLE) 'THEN' 1 'ELSE' DONE) <> 10 'DO' DONE := DONE + 1;
+  'LET' SAID := "";
+  'ATTEMPT' SAID := SLICE(WHOLE, BEGINS, DONE - BEGINS) 'REFUSED' WHY 'DO' SAID := "";     -- cut within a character
+  'ANSWER' HIT_OF(LINE := LINE, SAID := SAID);
+'END'
+
+-- ---- Doing things ----
+
+-- The names, in full, of what is marked, or of what is chosen if nothing is.
+'FUNCTION' MEANT : 'LIST' 'OF' 'TEXT';
+'BEGIN'
+  'LET' P := PANES[SIDE];
+  'LET' NAMES := 'LIST' 'OF' 'TEXT';
+  'FOR' 'EACH' E 'IN' P.ENTRIES 'DO' 'IF' E.MARKED 'THEN' 'ADD' INSIDE(P.FOLDER, E.NAME) 'TO' NAMES;
+  'IF' COUNT(NAMES) = 0 'AND' COUNT(P.ENTRIES) > 0 'THEN' 'ADD' INSIDE(P.FOLDER, P.ENTRIES[P.AT].NAME) 'TO' NAMES;
+  'ANSWER' NAMES;
+'END'
+
+'FUNCTION' HOW_MANY(NAMES : 'LIST' 'OF' 'TEXT') : 'TEXT';
+'BEGIN' 'ANSWER' 'IF' COUNT(NAMES) = 1 'THEN' LAST_PART(NAMES[1]) 'ELSE' TEXT_OF(COUNT(NAMES)) + " things"; 'END'
+
+-- Run a program quietly. Refuses with the last thing it said if it fails.
+'PROCEDURE' DO_QUIETLY(WORDS : 'LIST' 'OF' 'TEXT');
+'BEGIN'
+  'LET' SAID := OUTPUT_OF(["sh", "-c", "\"$@\" 2>&1 || echo \"-\"", "files"] + WORDS);
+  'LET' LINES := SPLIT(TRIM(SAID), "\n");
+  'IF' LINES[COUNT(LINES)] = "-" 'THEN' 'REFUSE' 'IF' COUNT(LINES) > 1 'THEN' SHOWABLE(LINES[COUNT(LINES) - 1]) 'ELSE' WORDS[1] + " failed";
+'END'
+
+-- Copy or move what is meant, to the other side unless told otherwise.
+'PROCEDURE' CARRY(MOVING : 'TRUTH');
+'BEGIN'
+  'LET' NAMES := MEANT();
+  'IF' COUNT(NAMES) = 0 'THEN' 'LEAVE';
+  'LET' WORD := 'IF' MOVING 'THEN' "Move " 'ELSE' "Copy ";
+  'LET' OTHER := PANES[3 - SIDE].FOLDER;
+  'LET' USUAL := 'IF' COUNT(NAMES) = 1 'THEN' INSIDE(OTHER, LAST_PART(NAMES[1])) 'ELSE' OTHER;
+  'LET' TARGET := ASKED(WORD + HOW_MANY(NAMES) + " to", USUAL);
+  'IF' TARGET = "" 'THEN' 'LEAVE';
+  TARGET := INSIDE(PANES[SIDE].FOLDER, TARGET);
+  'LET' INTO := 'FALSE';                        -- is that a folder to put them in?
+  'IF' EXISTS(TARGET) 'THEN' INTO := ABOUT(TARGET)[1] = 2;
+  'IF' COUNT(NAMES) > 1 'AND' 'NOT' INTO 'THEN' 'REFUSE' TARGET + ". Not a folder";
+  'LET' DONE := 0;
+  'FOR' 'EACH' NAME 'IN' NAMES 'DO' 'BEGIN'
+    'LET' TO_HERE := 'IF' INTO 'THEN' INSIDE(TARGET, LAST_PART(NAME)) 'ELSE' TARGET;
+    'IF' TO_HERE = NAME 'THEN' 'REFUSE' LAST_PART(NAME) + ". Already there";
+    'IF' STARTS(TO_HERE + "/", NAME + "/") 'THEN' 'REFUSE' LAST_PART(NAME) + ". Can't go inside itself";
+    'LET' GO := 'TRUE';
+    'IF' EXISTS(TO_HERE) 'THEN' 'BEGIN'
+      GO := AGREED(LAST_PART(TO_HERE) + " is there already. Replace it?");
+      'IF' GO 'THEN' TO_TRASH(TO_HERE);
+    'END'
+    'IF' GO 'THEN' 'BEGIN'
+      MESSAGE := WORD + LAST_PART(NAME) + "..";
+      DRAW("");
+      DO_QUIETLY('IF' MOVING 'THEN' ["mv", "-n", "--", NAME, TO_HERE] 'ELSE' ["cp", "-a", "--", NAME, TO_HERE]);
+      DONE := DONE + 1;
+    'END'
+  'END'
+  'FOR' I := 1 'TO' COUNT(PANES[SIDE].ENTRIES) 'DO' PANES[SIDE].ENTRIES[I].MARKED := 'FALSE';
+  MESSAGE := ('IF' MOVING 'THEN' "Moved. " 'ELSE' "Copied. ") + TEXT_OF(DONE);
+'END'
+
+-- Put something in the trash, where other programs can find it and put it back.
+'PROCEDURE' TO_TRASH(NAME : 'TEXT');
+'BEGIN'
+  'LET' HOME := SETTING("HOME");
+  'LET' TRASH := HOME + "/.local/share/Trash";
+  'ATTEMPT' TRASH := SETTING("XDG_DATA_HOME") + "/Trash" 'REFUSED' WHY 'DO' TRASH := HOME + "/.local/share/Trash";
+  DO_QUIETLY(["mkdir", "-p", "--", TRASH + "/files", TRASH + "/info"]);
+  'IF' STARTS(NAME + "/", TRASH + "/") 'THEN' 'REFUSE' "Already in the trash";
+  'LET' KEPT_AS := LAST_PART(NAME);
+  'LET' N := 1;
+  'WHILE' EXISTS(TRASH + "/files/" + KEPT_AS) 'OR' EXISTS(TRASH + "/info/" + KEPT_AS + ".trashinfo") 'DO' 'BEGIN'
+    N := N + 1;
+    KEPT_AS := LAST_PART(NAME) + "." + TEXT_OF(N);
+  'END'
+  WRITE_FILE(TRASH + "/info/" + KEPT_AS + ".trashinfo", "[Trash Info]\nPath=" + PERCENTED(NAME) + "\nDeletionDate="
+    + TRIM(OUTPUT_OF(["date", "+%Y-%m-%dT%H:%M:%S"])) + "\n");
+  'ATTEMPT' DO_QUIETLY(["mv", "-n", "--", NAME, TRASH + "/files/" + KEPT_AS])
+  'REFUSED' WHY 'DO' 'BEGIN'
+    REMOVE(TRASH + "/info/" + KEPT_AS + ".trashinfo");
+    'REFUSE' WHY;
+  'END'
+'END'
+
+-- A name as the trash keeps it: anything unusual is % and its number.
+'FUNCTION' PERCENTED(NAME : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' WHOLE := "";
+  'FOR' I := 1 'TO' LENGTH(NAME) 'DO' 'BEGIN'
+    'LET' B := BYTE_AT(NAME, I);
+    'LET' USUAL := (B >= 97 'AND' B <= 122) 'OR' (B >= 64 'AND' B <= 90) 'OR' (B >= 45 'AND' B <= 57) 'OR' B = 95;
+    WHOLE := WHOLE + ('IF' USUAL 'THEN' CHARACTER(B)
+      'ELSE' "%" + SLICE("0123456789ABCDEF", B / 16 + 1, 1) + SLICE("0123456789ABCDEF", B 'MOD' 16 + 1, 1));
+  'END'
+  'ANSWER' WHOLE;
+'END'
+
+'PROCEDURE' DISCARD;
+'BEGIN'
+  'LET' NAMES := MEANT();
+  'IF' COUNT(NAMES) = 0 'THEN' 'LEAVE';
+  'IF' 'NOT' AGREED("Put " + HOW_MANY(NAMES) + " in the trash?") 'THEN' 'LEAVE';
+  'FOR' 'EACH' NAME 'IN' NAMES 'DO' TO_TRASH(NAME);
+  MESSAGE := "In the trash. " + HOW_MANY(NAMES);
+'END'
+
+-- Hand the terminal to the editor, and take it back afterwards.
+'PROCEDURE' EDIT(NAME : 'TEXT', LINE : 'NUMBER');
+'BEGIN'
+  'LET' HERE := PROGRAM_PLACE();
+  'LET' EDITOR := SLICE(HERE, 1, LENGTH(HERE) - LENGTH(LAST_PART(HERE))) + "edit";
+  GIVE_TERMINAL_BACK();
+  'LET' WHY_NOT := "";
+  'ATTEMPT' 'BEGIN'
+    'LET' CODE := COMMAND([EDITOR, NAME] + ('IF' LINE > 0 'THEN' [TEXT_OF(LINE)] 'ELSE' 'LIST' 'OF' 'TEXT'));
+    'IF' CODE <> 0 'THEN' WHY_NOT := "The editor ended with " + TEXT_OF(CODE);
+  'END'
+  'REFUSED' WHY 'DO' WHY_NOT := WHY;
+  TAKE_TERMINAL();
+  TITLED("Files");
+  MESSAGE := WHY_NOT;
+'END'
+
+-- Open what is chosen: a folder here, text in the editor, and anything else in
+-- whatever program is for it.
+'PROCEDURE' OPEN_CHOSEN;
+'BEGIN'
+  'LET' P := PANES[SIDE];
+  'IF' COUNT(P.ENTRIES) = 0 'THEN' 'LEAVE';
+  'LET' E := P.ENTRIES[P.AT];
+  'LET' NAME := INSIDE(P.FOLDER, E.NAME);
+  'IF' E.SORT = 2 'THEN' 'BEGIN' GO_TO(NAME, ""); 'LEAVE'; 'END'
+  'LET' IS_TEXT := E.SORT = 1 'AND' E.SIZE < 4194304;
+  'IF' IS_TEXT 'THEN' 'ATTEMPT' IS_TEXT := FIND(READ_FILE(NAME), CHARACTER(0), 1) = 0 'REFUSED' WHY 'DO' IS_TEXT := 'FALSE';
+  'IF' IS_TEXT 'THEN' 'BEGIN' EDIT(NAME, E.LINE); 'LEAVE'; 'END'
+  'LET' CODE := COMMAND(["sh", "-c", "command -v xdg-open > /dev/null && exec setsid -f xdg-open \"$1\" > /dev/null 2>&1", "files", NAME]);
+  MESSAGE := 'IF' CODE = 0 'THEN' "Opened. " + E.NAME 'ELSE' "Refused. Nothing here opens " + E.NAME;
+'END'
+
+-- Out of what was found, or out to the folder outside.
+'PROCEDURE' GO_OUT;
+'BEGIN'
+  'LET' P := PANES[SIDE];
+  'IF' P.FOUND <> "" 'THEN' GO_TO(P.FOLDER, "") 'ELSE' GO_TO(OUTSIDE(P.FOLDER), LAST_PART(P.FOLDER));
+'END'
+
+'PROCEDURE' MOVE_BY(STEP : 'NUMBER');
+'BEGIN'
+  'LET' N := COUNT(PANES[SIDE].ENTRIES);
+  'LET' TO_HERE := PANES[SIDE].AT + STEP;
+  PANES[SIDE].AT := 'IF' TO_HERE > N 'THEN' ('IF' N = 0 'THEN' 1 'ELSE' N) 'ELSE' 'IF' TO_HERE < 1 'THEN' 1 'ELSE' TO_HERE;
+'END'
+
+-- Go to the next entry that begins with a letter.
+'PROCEDURE' JUMP_TO(LETTER : 'TEXT');
+'BEGIN'
+  'LET' N := COUNT(PANES[SIDE].ENTRIES);
+  'FOR' STEP := 1 'TO' N 'DO' 'BEGIN'
+    'LET' I := (PANES[SIDE].AT + STEP - 1) 'MOD' N + 1;
+    'IF' STARTS(SMALL_LETTERS(PANES[SIDE].ENTRIES[I].NAME), SMALL_LETTERS(LETTER)) 'THEN' 'BEGIN' PANES[SIDE].AT := I; 'LEAVE'; 'END'
+  'END'
+'END'
+
+'PROCEDURE' MARK;
+'BEGIN'
+  'LET' P := PANES[SIDE];
+  'IF' COUNT(P.ENTRIES) = 0 'THEN' 'LEAVE';
+  PANES[SIDE].ENTRIES[P.AT].MARKED := 'NOT' P.ENTRIES[P.AT].MARKED;
+  MOVE_BY(1);
+'END'
+
+-- A press of the pointer: once to choose, and again on the same to open.
+'PROCEDURE' CLICKED(P : PRESS);
+'BEGIN'
+  'LET' ONE := 'IF' BOTH_FIT() 'THEN' (WIDE() - 1) / 2 'ELSE' WIDE();
+  'LET' WHICH := 'IF' 'NOT' BOTH_FIT() 'THEN' SIDE 'ELSE' 'IF' P.COLUMN <= ONE 'THEN' 1 'ELSE' 2;
+  'LET' N := PANES[WHICH].TOP + P.LINE - 3;
+  'LET' SAME := SIDE = WHICH 'AND' PANES[WHICH].AT = N;
+  SIDE := WHICH;
+  'IF' P.LINE < 3 'THEN' GO_OUT()
+  'ELSE' 'IF' P.LINE - 2 <= ROOM() 'AND' N <= COUNT(PANES[WHICH].ENTRIES) 'THEN'
+    'IF' SAME 'THEN' OPEN_CHOSEN() 'ELSE' PANES[WHICH].AT := N;
+'END'
+
+'PROCEDURE' ACT_ON(P : PRESS);
+'BEGIN'
+  MESSAGE := "";
+  'CASE' P.NAME
+    'OF' "Up"        'THEN' MOVE_BY(-1);
+    'OF' "Down"      'THEN' MOVE_BY(1);
+    'OF' "Wheel Up"  'THEN' MOVE_BY(-3);
+    'OF' "Wheel Down" 'THEN' MOVE_BY(3);
+    'OF' "Page Up"   'THEN' MOVE_BY(-ROOM());
+    'OF' "Page Down" 'THEN' MOVE_BY(ROOM());
+    'OF' "Home"      'THEN' PANES[SIDE].AT := 1;
+    'OF' "End"       'THEN' MOVE_BY(COUNT(PANES[SIDE].ENTRIES));
+    'OF' "Tab"       'THEN' SIDE := 3 - SIDE;
+    'OF' "Enter", "Right" 'THEN' OPEN_CHOSEN();
+    'OF' "Backspace", "Left", "Escape" 'THEN' GO_OUT();
+    'OF' "Insert"    'THEN' MARK();
+    'OF' "Click"     'THEN' CLICKED(P);
+    'OF' "F2", "Ctrl F" 'THEN' SEARCH('FALSE');
+    'OF' "F3"        'THEN' SEARCH('TRUE');
+    'OF' "F4"        'THEN' 'IF' COUNT(PANES[SIDE].ENTRIES) > 0 'THEN'
+      EDIT(INSIDE(PANES[SIDE].FOLDER, PANES[SIDE].ENTRIES[PANES[SIDE].AT].NAME), PANES[SIDE].ENTRIES[PANES[SIDE].AT].LINE);
+    'OF' "F5"        'THEN' CARRY('FALSE');
+    'OF' "F6"        'THEN' CARRY('TRUE');
+    'OF' "F7"        'THEN' 'BEGIN'
+      'LET' NAME := ASKED("New folder", "");
+      'IF' NAME <> "" 'THEN' 'BEGIN' MAKE_FOLDER(INSIDE(PANES[SIDE].FOLDER, NAME)); GO_TO(PANES[SIDE].FOLDER, NAME); 'END'
+    'END'
+    'OF' "F8", "Delete" 'THEN' DISCARD();
+    'OF' "F10", "Ctrl C", "Ctrl Q" 'THEN' OPEN := 'FALSE';
+    'OF' "Text"      'THEN' 'IF' P.WRITES = " " 'THEN' MARK()
+      'ELSE' 'IF' P.WRITES = "." 'THEN' SHOWS_DOTS := 'NOT' SHOWS_DOTS
+      'ELSE' JUMP_TO(P.WRITES);
+  'END'
+  -- Any of these can have changed what is there.
+  'IF' P.NAME 'IN' ["F4", "F5", "F6", "F7", "F8", "Delete", "Enter", "Text", "Click"] 'AND' P.WRITES 'IN' ["", "."] 'THEN' LOOK_AGAIN();
+'END'
+
+'PROGRAM' FILES;
+'BEGIN'
+  'LET' WORDS := ARGUMENTS();
+  'LET' HERE := TRIM(OUTPUT_OF(["pwd"]));
+  'LET' HOME := HERE;
+  'ATTEMPT' HOME := SETTING("HOME") 'REFUSED' WHY 'DO' HOME := HERE;
+  -- "+0100" is an hour ahead.
+  'LET' ZONE := TRIM(OUTPUT_OF(["date", "+%z"]));
+  'IF' LENGTH(ZONE) = 5 'THEN'
+    HOURS := (NUMBER_OF(SLICE(ZONE, 2, 2)) * 3600 + NUMBER_OF(SLICE(ZONE, 4, 2)) * 60) * ('IF' STARTS(ZONE, "-") 'THEN' -1 'ELSE' 1);
+  'FOR' I := 1 'TO' 2 'DO' 'BEGIN'
+    'LET' FOLDER := 'IF' COUNT(WORDS) >= I 'THEN' INSIDE(HERE, WORDS[I]) 'ELSE' 'IF' I = 1 'THEN' HERE 'ELSE' HOME;
+    'IF' COUNT(WORDS) >= I 'THEN' FOLDER := TRIM(OUTPUT_OF(["realpath", "--", FOLDER]));
+    'ADD' LOOKED_IN(FOLDER, "") 'TO' PANES;
+  'END'
+  TAKE_TERMINAL();
+  TITLED("Files");
+  'WHILE' OPEN 'DO' 'BEGIN'
+    'IF' 'NOT' MORE_PRESSED() 'THEN' DRAW("");
+    'FOR' 'EACH' P 'IN' NEXT_PRESS(-1) 'DO'
+      'IF' OPEN 'THEN' 'ATTEMPT' ACT_ON(P) 'REFUSED' WHY 'DO' 'BEGIN' LOOK_AGAIN(); MESSAGE := "Refused. " + WHY; 'END'
+  'END'
+  GIVE_TERMINAL_BACK();
+'END'

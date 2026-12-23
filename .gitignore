@@ -10,3 +10,5 @@ tidy-?.l66
 /wc/mondas-wc
 /wc/xdg-shell-protocol.h
 /wc/share/qt?/
+/apps/files
+/apps/edit

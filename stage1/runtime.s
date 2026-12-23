@@ -76,6 +76,8 @@
 	TEXT rt_say_override, ". 'OVERRIDE' would settle it"
 	TEXT rt_comma_line, ", line "
 	TEXT rt_no_send, "Signal. Not allowed"
+	TEXT rt_screen_ours, "\033[?1049h\033[?1000h\033[?1006h\033[?2004h"
+	TEXT rt_screen_theirs, "\033[?2004l\033[?1006l\033[?1000l\033[0m\033[?25h\033[?1049l"
 	TEXT rt_no_groups, "FOR_USER. Takes from 1 to 32 groups"
 	TEXT rt_no_host, "Host name. Not allowed"
 	TEXT rt_no_power, "Power. Only the first program can change it"
@@ -136,6 +138,8 @@ rt_start_with:	.skip 8		# for START: the surroundings to give, or 0
 rt_start_on:	.skip 8		# and the terminal, as text
 rt_started:	.skip 8		# both again, for the command being started
 rt_started_on:	.skip 8
+rt_terminal:	.skip 64		# TAKE_TERMINAL: how the keyboard was
+rt_terminal_taken: .skip 8
 rt_user:	.skip 8		# FOR_USER: the groups, kept until the next one
 rt_user_next:	.skip 8		# and whether it is for the next START
 rt_user_number:	.skip 8
@@ -169,6 +173,7 @@ _start:
 	movq %rax, rt_floor(%rip)
 	xorl %ebp, %ebp
 	call rt_main
+	call rt_put_terminal_back
 	movl $231, %eax			# exit_group(0)
 	xorl %edi, %edi
 	syscall
@@ -391,6 +396,7 @@ rt_refuse:
 	movq %rdx, rt_guard(%rip)
 	jmp *16(%rcx)
 3:	movq %rax, %rbx
+	call rt_put_terminal_back	# so that the report can be seen
 	leaq rt_head(%rip), %rax
 	call rt_complain
 	movq rt_where(%rip), %rax
@@ -452,6 +458,9 @@ rt_say:
 
 # STOP(number): end the program now, with this exit code.
 rt_stop:
+	pushq %rax
+	call rt_put_terminal_back
+	popq %rax
 	movl %eax, %edi
 	movl $231, %eax			# exit_group: every thread, if C began any
 	syscall
@@ -680,6 +689,216 @@ rt_forget_keys:
 	syscall
 	ret
 
+# TAKE_TERMINAL(): have the whole terminal, as an editor does: every key as it
+# is pressed, a screen of its own, and presses of the pointer. However the program
+# ends, the terminal is put back as it was.
+rt_take_terminal:
+	cmpq $1, rt_print_to(%rip)
+	jne 2f
+	cmpq $0, rt_terminal_taken(%rip)
+	jne 1f
+	xorl %edi, %edi
+	movl $0x5401, %esi		# TCGETS
+	leaq rt_terminal(%rip), %rdx
+	movl $16, %eax			# ioctl
+	syscall
+	testq %rax, %rax
+	js 2f
+	subq $72, %rsp
+	leaq rt_terminal(%rip), %rsi
+	movq %rsp, %rdi
+	movl $8, %ecx
+	rep movsq
+	andl $~0x5EB, (%rsp)		# nothing done to what is typed
+	andl $~0x804B, 12(%rsp)
+	movb $0, 22(%rsp)
+	movb $1, 23(%rsp)
+	xorl %edi, %edi
+	movl $0x5402, %esi		# TCSETS
+	movq %rsp, %rdx
+	movl $16, %eax
+	syscall
+	movq $1, rt_terminal_taken(%rip)
+	leaq rt_resized(%rip), %rax	# hear when the size changes, so that KEYS
+	movq %rax, (%rsp)		# comes back
+	movq $0x04000000, 8(%rsp)	# SA_RESTORER
+	leaq rt_resumed(%rip), %rax
+	movq %rax, 16(%rsp)
+	movq $0, 24(%rsp)
+	movl $28, %edi			# SIGWINCH
+	movq %rsp, %rsi
+	xorl %edx, %edx
+	movl $8, %r10d
+	movl $13, %eax			# rt_sigaction
+	syscall
+	addq $72, %rsp
+	leaq rt_screen_ours(%rip), %rax
+	movl $1, %edi
+	jmp rt_write
+1:	ret
+2:	leaq rt_no_keyboard(%rip), %rax
+	jmp rt_refuse
+
+rt_resized:
+	ret
+rt_resumed:
+	movl $15, %eax			# rt_sigreturn
+	syscall
+
+# GIVE_TERMINAL_BACK(): the end of that. Does nothing if it wasn't taken.
+rt_put_terminal_back:
+	cmpq $0, rt_terminal_taken(%rip)
+	je 1f
+	movq $0, rt_terminal_taken(%rip)
+	leaq rt_screen_theirs(%rip), %rax
+	movl $1, %edi
+	call rt_write
+	xorl %edi, %edi
+	movl $0x5402, %esi		# TCSETS
+	leaq rt_terminal(%rip), %rdx
+	movl $16, %eax
+	syscall
+1:	ret
+
+# KEYS(milliseconds): what has been typed, as bytes, waiting that long for
+# something; below 0 means for ever. Gives none if the time runs out or the size
+# of the terminal changes.
+rt_keys:
+	subq $4104, %rsp
+	movl $0, (%rsp)			# the keyboard, for something to read
+	movl $1, 4(%rsp)
+	movq %rax, %rdx
+	movq %rsp, %rdi
+	movl $1, %esi
+	movl $7, %eax			# poll
+	syscall
+	xorl %edx, %edx
+	testq %rax, %rax
+	jle 1f
+	xorl %edi, %edi
+	movq %rsp, %rsi
+	movl $4096, %edx
+	xorl %eax, %eax			# read
+	syscall
+	movq %rax, %rdx
+	cmpq $-4, %rax
+	jne 2f
+	xorl %edx, %edx
+	jmp 1f
+2:	testq %rax, %rax		# nothing more will ever come
+	jle 3f
+1:	movq %rdx, %rax
+	pushq %rdx
+	call rt_new_text
+	popq %rcx
+	movq %rsp, %rsi
+	leaq 8(%rax), %rdi
+	rep movsb
+	addq $4104, %rsp
+	ret
+3:	addq $4104, %rsp
+	leaq rt_no_keyboard(%rip), %rax
+	jmp rt_refuse
+
+# TERMINAL_SIZE(): how many lines it has, and how many characters in each. If
+# that can't be known, the size they used to be.
+rt_terminal_size:
+	pushq %rbx
+	subq $16, %rsp
+	movl $0x00500018, (%rsp)	# 24 lines of 80
+	movl $1, %edi
+	movl $0x5413, %esi		# TIOCGWINSZ
+	leaq 8(%rsp), %rdx
+	movl $16, %eax			# ioctl
+	syscall
+	testq %rax, %rax
+	js 1f
+	cmpw $0, 8(%rsp)
+	je 1f
+	movl 8(%rsp), %eax
+	movl %eax, (%rsp)
+1:	movl $2, %eax
+	xorl %ecx, %ecx
+	call rt_new_list
+	movq $2, (%rax)
+	movzwl (%rsp), %ecx
+	movq %rcx, 16(%rax)
+	movzwl 2(%rsp), %ecx
+	movq %rcx, 24(%rax)
+	addq $16, %rsp
+	popq %rbx
+	ret
+
+# ABOUT(name): five numbers about a file: its sort (1 a file, 2 a folder, 3 a
+# link, 4 anything else), how many bytes are in it, when it last changed, in
+# seconds since 1970, who may use it, as chmod counts, and 1 if it is a link. A
+# link is described by what it leads to, unless that is nowhere.
+rt_about:
+	pushq %rax
+	call rt_name
+	popq %rax
+	pushq $0			# is it a link?
+	subq $152, %rsp
+	pushq %rax
+	leaq 8(%rax), %rdi
+	leaq 8(%rsp), %rsi
+	movl $6, %eax			# lstat
+	syscall
+	movq %rax, %rcx
+	testq %rax, %rax
+	js 3f
+	movl 32(%rsp), %ecx
+	andl $0170000, %ecx
+	cmpl $0120000, %ecx
+	jne 1f
+	movq $1, 160(%rsp)
+	movq (%rsp), %rdi
+	addq $8, %rdi
+	subq $152, %rsp			# where it leads, if that is anywhere
+	movq %rsp, %rsi
+	movl $4, %eax			# stat
+	syscall
+	testq %rax, %rax
+	jne 4f
+	movq %rsp, %rsi
+	leaq 160(%rsp), %rdi
+	movl $18, %ecx
+	rep movsq
+4:	addq $152, %rsp
+	jmp 1f
+3:	popq %rax
+	addq $160, %rsp
+	jmp rt_file_trouble
+1:	popq %rax
+	movl $5, %eax
+	xorl %ecx, %ecx
+	call rt_new_list
+	movq $5, (%rax)
+	movq 152(%rsp), %rcx
+	movq %rcx, 48(%rax)
+	movl 24(%rsp), %ecx		# st_mode
+	movl %ecx, %edx
+	andl $07777, %edx
+	movq %rdx, 40(%rax)
+	andl $0170000, %ecx
+	movl $1, %edx
+	cmpl $0100000, %ecx
+	je 2f
+	movl $2, %edx
+	cmpl $0040000, %ecx
+	je 2f
+	movl $3, %edx
+	cmpl $0120000, %ecx
+	je 2f
+	movl $4, %edx
+2:	movq %rdx, 16(%rax)
+	movq 48(%rsp), %rcx
+	movq %rcx, 24(%rax)
+	movq 88(%rsp), %rcx
+	movq %rcx, 32(%rax)
+	addq $160, %rsp
+	ret
+
 # KEY(): wait for one key and give its number, without Enter and without
 # showing it. The keyboard is put back as it was, whatever the key.
 rt_key:
@@ -772,6 +991,59 @@ rt_join:
 	movq (%r9), %rcx
 	leaq 8(%r9), %rsi
 	rep movsb
+	ret
+
+# Put the text in %rcx after the one in the place at %rax. If nothing else holds
+# that one and its block has room, it stays where it is. Otherwise it moves to a
+# new block, and a large one gets room to grow: so adding to it again and again
+# doesn't copy it again and again.
+rt_grow:
+	pushq %rbx
+	pushq %r12
+	pushq %r13
+	movq %rax, %rbx			# %rbx: the place
+	movq %rcx, %r12			# %r12: what is added
+	movq (%rbx), %r8
+	movq (%r8), %r13
+	addq (%r12), %r13		# %r13: how long it will be
+	cmpq $1, -8(%r8)
+	jne 2f
+	movq -24(%r8), %rcx		# how large is the block?
+	cmpq $20, %rcx
+	ja 1f
+	movl $1, %eax
+	shlq %cl, %rax
+	movq %rax, %rcx
+1:	leaq 33(%r13), %rax
+	cmpq %rcx, %rax
+	ja 2f
+	movq %r8, %rax
+	jmp 4f
+2:	leaq 9(%r13), %rax
+	cmpq $524288, %rax		# up to here blocks double by themselves
+	jb 3f
+	addq %rax, %rax
+3:	xorl %ecx, %ecx
+	call rt_alloc
+	movq (%rbx), %rsi
+	movq (%rsi), %rcx
+	movq %rcx, (%rax)
+	addq $8, %rsi
+	leaq 8(%rax), %rdi
+	rep movsb
+	xchgq %rax, (%rbx)
+	call rt_release
+	movq (%rbx), %rax
+4:	leaq 8(%rax), %rdi
+	addq (%rax), %rdi
+	movq (%r12), %rcx
+	leaq 8(%r12), %rsi
+	rep movsb
+	movb $0, (%rdi)
+	movq %r13, (%rax)
+	popq %r13
+	popq %r12
+	popq %rbx
 	ret
 
 # Are the texts in %rax and %rcx the same? Gives 1 or 0.
