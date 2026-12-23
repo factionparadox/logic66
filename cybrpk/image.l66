@@ -1,0 +1,219 @@
+-- Making a disk that starts a computer by itself.
+--
+-- It is a file, which is then put on a USB stick by any program for that. Nothing here
+-- touches a real disk. It has two parts: a small one that the computer's firmware can
+-- read, with boot/start.efi, the kernel and the archive on it; and the disk itself,
+-- laid out as cybrpk's own folder is, so that cybrpk works on it from the inside.
+--
+-- The kernel is this computer's, with all its parts, and so is what the hardware here
+-- is sent when it is started: a wireless card and a graphics card are of no use
+-- without. So a disk made here is sure to have what this computer needs, and may not
+-- have what another does.
+
+'USE' "virtual.l66";
+
+-- What starts a disk, whichever way it is joined to the computer, and what a keyboard
+-- needs. Not every kernel has each of these as a part of its own. They are spelt as their
+-- files are.
+'LET' FOR_DISKS := ["nvme", "ahci", "sd_mod", "xhci-pci", "ehci-pci", "usb-storage", "uas", "vmd", "mmc_block", "sdhci-pci",
+                  "virtio_pci", "virtio_blk", "virtio_scsi", "usbhid", "hid-generic", "atkbd", "i8042",
+                  "crc32c_generic", "crc32c-intel", "ext4"];
+
+'LET' MIB := 1_048_576;
+
+-- ---- What the hardware is sent ----
+
+-- The files whose names begin with START_OF_IT in FOLDER, if there is such a folder.
+'FUNCTION' BEGINNING_WITH(FOLDER : 'TEXT', START_OF_IT : 'TEXT') : 'LIST' 'OF' 'TEXT';
+'BEGIN'
+  'LET' FOUND := 'LIST' 'OF' 'TEXT';
+  'IF' EXISTS(FOLDER) 'THEN' 'FOR' 'EACH' NAME 'IN' NAMES_IN(FOLDER) 'DO'
+    'ATTEMPT' 'IF' STARTS(TEXT_OF(NAME), START_OF_IT) 'THEN' 'ADD' TEXT_OF(NAME) 'TO' FOUND
+    'REFUSED' WHY 'DO' PRINT(WHY);
+  'ANSWER' SORTED(FOUND);
+'END'
+
+-- The files that NAME, as a part of the kernel asks for it, stands for. They may be
+-- pressed. It may have a * in it. And a part may ask for a newer one than there is, by
+-- the number at its end; it then goes on to try the ones before.
+'FUNCTION' SENT_AS(FOLDER : 'TEXT', NAME : 'TEXT') : 'LIST' 'OF' 'TEXT';
+'BEGIN'
+  'FOR' 'EACH' ENDING 'IN' ["", ".zst", ".xz"] 'DO'
+    'IF' EXISTS(FOLDER + "/" + NAME + ENDING) 'THEN' 'ANSWER' [NAME + ENDING];
+  'LET' PARTS := SPLIT(NAME, "/");
+  'LET' LAST := PARTS[COUNT(PARTS)];
+  'LET' INSIDE := SLICE(NAME, 1, LENGTH(NAME) - LENGTH(LAST));
+  'LET' STAR := FIND(LAST, "*", 1);
+  'LET' FOUND := 'LIST' 'OF' 'TEXT';
+  'IF' STAR > 0 'THEN' 'BEGIN'
+    'FOR' 'EACH' F 'IN' BEGINNING_WITH(FOLDER + "/" + INSIDE, SLICE(LAST, 1, STAR - 1)) 'DO' 'ADD' INSIDE + F 'TO' FOUND;
+    'ANSWER' FOUND;
+  'END'
+  'LET' DASH := 0;
+  'FOR' I := 1 'TO' LENGTH(LAST) 'DO' 'IF' BYTE_AT(LAST, I) = 45 'THEN' DASH := I;
+  'IF' DASH = 0 'THEN' 'ANSWER' [];
+  'LET' HIGHEST := -1;
+  'FOR' 'EACH' F 'IN' BEGINNING_WITH(FOLDER + "/" + INSIDE, SLICE(LAST, 1, DASH)) 'DO' 'BEGIN'
+    'LET' DIGITS := SPLIT(SLICE(F, DASH + 1, LENGTH(F) - DASH), ".")[1];
+    'ATTEMPT' 'BEGIN'
+      'LET' N := NUMBER_OF(DIGITS);
+      'IF' N > HIGHEST 'THEN' 'BEGIN' HIGHEST := N; FOUND := [INSIDE + F]; 'END'
+    'END'
+    'REFUSED' WHY 'DO' HIGHEST := HIGHEST;              -- not a number
+  'END'
+  'ANSWER' FOUND;
+'END'
+
+-- Copy what the parts of the kernel in use here ask for. Gives how many files.
+'FUNCTION' COPY_SENT(K : KERNEL, TO_HERE : 'TEXT') : 'NUMBER';
+'BEGIN'
+  'LET' FOLDER := SETTING_OR("CYBRPK_FIRMWARE", "/lib/firmware");
+  MAKE_FOLDER(TO_HERE);
+  'IF' 'NOT' EXISTS(FOLDER) 'THEN' 'ANSWER' 0;
+  -- CYBRPK_ALSO names more, for a computer with other hardware than this one.
+  'LET' IN_USE := SPLIT(SETTING_OR("CYBRPK_ALSO", ""), " ");
+  'IF' EXISTS("/proc/modules") 'THEN' 'FOR' 'EACH' LINE 'IN' SPLIT(READ_FILE("/proc/modules"), "\n") 'DO'
+    'IF' LINE <> "" 'THEN' 'ADD' SPLIT(LINE, " ")[1] 'TO' IN_USE;
+  'LET' WANTED := ["regulatory.db", "regulatory.db.p7s"];       -- what a wireless card may do in each country
+  'LET' SOUND := 'FALSE';
+  'FOR' 'EACH' NAME 'IN' IN_USE 'DO' 'BEGIN'
+    'IF' STARTS(NAME, "snd_sof") 'THEN' SOUND := 'TRUE';
+    'LET' SAID := "";
+    'IF' NAME <> "" 'THEN' 'ATTEMPT' SAID := OUTPUT_OF(["modinfo", "-k", K.RELEASE, "-F", "firmware", NAME]) 'REFUSED' WHY 'DO' SAID := "";
+    'FOR' 'EACH' LINE 'IN' SPLIT(SAID, "\n") 'DO'
+      'IF' LINE <> "" 'AND' 'NOT' (LINE 'IN' WANTED) 'AND' IS_SAFE_PATH(LINE) 'THEN' 'ADD' LINE 'TO' WANTED;
+  'END'
+  'LET' FILES := 'LIST' 'OF' 'TEXT';
+  'FOR' 'EACH' W 'IN' WANTED 'DO' 'FOR' 'EACH' F 'IN' SENT_AS(FOLDER, W) 'DO' 'IF' 'NOT' (F 'IN' FILES) 'THEN' 'ADD' F 'TO' FILES;
+  -- Sound on newer Intel computers asks for files by names it makes up as it goes.
+  'IF' SOUND 'THEN' 'FOR' 'EACH' F 'IN' BEGINNING_WITH(FOLDER + "/intel", "sof") 'DO' 'ADD' "intel/" + F 'TO' FILES;
+  -- A few hundred at a time, since a command can only be so long.
+  'LET' AT := 1;
+  'WHILE' AT <= COUNT(FILES) 'DO' 'BEGIN'
+    'LET' SOME := SLICE(FILES, AT, 'IF' COUNT(FILES) - AT + 1 < 300 'THEN' COUNT(FILES) - AT + 1 'ELSE' 300);
+    MUST(["env", "--chdir=" + FOLDER, "cp", "-rL", "--parents", "--no-preserve=mode,ownership", "--"] + SOME + [TO_HERE],
+         FOLDER + ". Can't be copied");
+    AT := AT + 300;
+  'END'
+  'ANSWER' COUNT(FILES);
+'END'
+
+-- ---- The disk ----
+
+-- Lay out the disk in a folder. What is in the store already is only linked to, so
+-- that costs nothing.
+'PROCEDURE' LAY_OUT(P : PLACES, K : KERNEL, N : 'NUMBER', TREE : 'TEXT');
+'BEGIN'
+  CLEAR(TREE);
+  'FOR' 'EACH' FOLDER 'IN' ["", "/nix", "/nix/store", "/systems", "/units", "/complete", "/work", "/home", "/kernel"] 'DO'
+    MAKE_FOLDER(TREE + FOLDER);
+  -- Everything in the store, but of the units that are made here only those in use.
+  'LET' USED := 'LIST' 'OF' 'TEXT';
+  'FOR' 'EACH' C 'IN' READ_CHOICES(SYSTEM_FOLDER(P, N) + "/units") 'DO' 'BEGIN'
+    'ADD' C.STORE_NAME 'TO' USED;
+    'IF' PLAIN_NAME(C.STORE_NAME) = "mondas-wc-1" 'THEN' 'ADD' MADE_HERE(P, "mondas-mesa") 'TO' USED;
+  'END'
+  'LET' LINKED := 'LIST' 'OF' 'TEXT';
+  'FOR' 'EACH' GIVEN_NAME 'IN' NAMES_IN(P.ROOT + "/nix/store") 'DO' 'BEGIN'
+    'LET' NAME := TEXT_OF(GIVEN_NAME);
+    'LET' OURS := 'FALSE';
+    'FOR' 'EACH' O 'IN' OWN_UNITS 'DO' 'IF' FIND(NAME, "-" + O + "-", 1) = 33 'THEN' OURS := 'TRUE';
+    'IF' 'NOT' OURS 'OR' NAME 'IN' USED 'THEN' 'BEGIN'
+      'ADD' P.ROOT + "/nix/store/" + NAME 'TO' LINKED;
+      'IF' COMPLETE(P, NAME) 'THEN' WRITE_FILE(TREE + "/complete/" + NAME, "");
+    'END'
+    'IF' COUNT(LINKED) = 300 'THEN' 'BEGIN' LINK_ALL(LINKED, TREE + "/nix/store"); LINKED := []; 'END'
+  'END'
+  'IF' COUNT(LINKED) > 0 'THEN' LINK_ALL(LINKED, TREE + "/nix/store");
+  MUST(["cp", "-a", "--", SYSTEM_FOLDER(P, N), TREE + "/systems/"], "The system. Can't be copied");
+  MAKE_LINK(TREE + "/current", "systems/" + TEXT_OF(N));
+  'IF' EXISTS(P.ROOT + "/names") 'THEN' COPY_TO(P.ROOT + "/names", TREE + "/names");
+
+  READING("Copying", "the kernel's parts");
+  MUST(["cp", "-r", "--no-preserve=ownership", "--", K.MODULES + "/.", TREE + "/kernel/modules"], K.MODULES + ". Can't be copied");
+  -- Links to where the kernel was built, which isn't on the disk.
+  'FOR' 'EACH' L 'IN' ["build", "source"] 'DO' CLEAR(TREE + "/kernel/modules/" + L);
+  READING("Hardware", TEXT_OF(COPY_SENT(K, TREE + "/kernel/firmware")) + " files that it is sent");
+
+  -- The person's folder, with the system's own file, so that it can be changed there.
+  'LET' WHO := "";
+  'FOR' 'EACH' LINE 'IN' SPLIT(READ_FILE(SYSTEM_FOLDER(P, N) + "/config/mondas/machine"), "\n") 'DO'
+    'IF' STARTS(LINE, "user ") 'THEN' WHO := SLICE(LINE, 6, LENGTH(LINE) - 5);
+  'IF' WHO <> "" 'THEN' 'BEGIN'
+    'LET' ITS := TREE + "/home/" + WHO + "/mondas";
+    MAKE_FOLDER(TREE + "/home/" + WHO);
+    MAKE_FOLDER(ITS);
+    'LET' FROM_HERE := FOLDER_PART(SYSTEM_FILE());
+    'FOR' 'EACH' GIVEN_NAME 'IN' NAMES_IN(FROM_HERE) 'DO' 'BEGIN'
+      'LET' NAME := TEXT_OF(GIVEN_NAME);
+      'IF' ENDS(NAME, ".l66") 'OR' ENDS(NAME, ".lock") 'THEN' COPY_TO(FROM_HERE + "/" + NAME, ITS + "/" + NAME);
+    'END'
+  'END'
+'END'
+
+'PROCEDURE' LINK_ALL(NAMES : 'LIST' 'OF' 'TEXT', TO_HERE : 'TEXT');
+'BEGIN' MUST(["cp", "-al", "--"] + NAMES + [TO_HERE], "The store. Can't be linked to"); 'END'
+
+-- How many MiB there are in a folder, once it is on a disk.
+'FUNCTION' MIB_IN(FOLDER : 'TEXT') : 'NUMBER';
+'BEGIN' 'ANSWER' NUMBER_OF(SPLIT(OUTPUT_OF(["du", "-s", "--block-size=1M", "--", FOLDER]), "\t")[1]); 'END'
+
+-- Make the image, with FREE GiB to spare for whatever is kept on it later.
+'PROCEDURE' MAKE_IMAGE(P : PLACES, IMAGE : 'TEXT', FREE : 'NUMBER');
+'BEGIN'
+  'LET' N := CURRENT(P);
+  'IF' N = 0 'THEN' 'REFUSE' "No system yet; cybrpk switch makes one";
+  'IF' 'NOT' EXISTS(P.ROOT + "/current/config/mondas/machine") 'THEN'
+    'REFUSE' "System " + TEXT_OF(N) + " isn't for a machine of its own; see MACHINE.ENABLE in mondas/machine.l66";
+  -- It only ever makes a new file, so it can't be given a real disk by mistake.
+  'IF' STARTS(IMAGE, "/dev/") 'THEN' 'REFUSE' IMAGE + ". Is a device; this makes a file";
+  'IF' EXISTS(IMAGE) 'THEN' 'REFUSE' IMAGE + ". Already there";
+  'LET' STARTER := MONDAS_FOLDER() + "/boot/start.efi";
+  'IF' 'NOT' EXISTS(STARTER) 'THEN' 'REFUSE' STARTER + ". Not found; make desktop builds it";
+  'FOR' 'EACH' TOOL 'IN' ["mformat", "sfdisk", "mke2fs", "modinfo"] 'DO'
+    'IF' COMMAND(["sh", "-c", "PATH=$PATH:/usr/sbin:/sbin command -v \"$1\" >/dev/null", "cybrpk", TOOL]) <> 0 'THEN'
+      'REFUSE' TOOL + ". Not found; make needs installs it";
+
+  'LET' K := FIND_KERNEL();
+  HEADING("IMAGE");
+  READING("System", TEXT_OF(N));
+  READING("Kernel", K.RELEASE + ", borrowed from this computer");
+  'LET' TREE := P.ROOT + "/work/disk";
+  LAY_OUT(P, K, N, TREE);
+  'LET' DISK := TRIM(READ_FILE("/proc/sys/kernel/random/uuid"));
+
+  -- The part for the firmware.
+  'LET' ARCHIVE := MAKE_ARCHIVE(P, K, FOR_DISKS, 'FALSE');
+  'LET' LINE := P.ROOT + "/work/line";
+  WRITE_FILE(LINE, "quiet loglevel=3 net.ifnames=0 console=tty0 mondas.disk=" + DISK + COLOURS + "\n");
+  'LET' FIRST := P.ROOT + "/work/first";
+  CLEAR(FIRST);
+  'LET' FIRST_SIZE := MIB_IN(K.FILE) + MIB_IN(ARCHIVE) + 64;    -- room for a larger kernel
+  'LET' DISK_SIZE := MIB_IN(TREE);
+  DISK_SIZE := DISK_SIZE + DISK_SIZE / 12 + 64 + FREE * 1024;
+  READING("Size", SIZE_TEXT((FIRST_SIZE + DISK_SIZE + 2) * MIB) + ", with " + TEXT_OF(FREE) + " GiB free");
+  MUST(["truncate", "-s", TEXT_OF(FIRST_SIZE) + "M", FIRST], FIRST + ". Can't be made");
+  MUST(["mformat", "-i", FIRST, "-F", "-v", "MONDAS", "::"], "mformat. Failed");
+  MUST(["mmd", "-i", FIRST, "::/EFI", "::/EFI/BOOT", "::/mondas"], "mmd. Failed");
+  'LET' PUT := ["/EFI/BOOT/BOOTX64.EFI" : STARTER, "/mondas/kernel" : K.FILE, "/mondas/archive" : ARCHIVE, "/mondas/line" : LINE];
+  'FOR' 'EACH' NAME 'IN' PUT 'DO' MUST(["mcopy", "-i", FIRST, PUT[NAME], "::" + NAME], PUT[NAME] + ". Can't be copied");
+
+  -- The whole, beginning with the list of its parts.
+  'LET' HALF_MADE := IMAGE + ".part";
+  CLEAR(HALF_MADE);
+  READING("Making", IMAGE);
+  MUST(["truncate", "-s", TEXT_OF(FIRST_SIZE + DISK_SIZE + 2) + "M", HALF_MADE], HALF_MADE + ". Can't be made");
+  'LET' PARTS := P.ROOT + "/work/parts";
+  WRITE_FILE(PARTS, "label: gpt\nstart=1MiB, size=" + TEXT_OF(FIRST_SIZE) + "MiB, type=U, name=\"Mondas start\"\n"
+    + "start=" + TEXT_OF(FIRST_SIZE + 1) + "MiB, size=" + TEXT_OF(DISK_SIZE) + "MiB, type=L, name=\"Mondas\"\n");
+  MUST(["sh", "-c", "PATH=$PATH:/usr/sbin:/sbin sfdisk --quiet \"$1\" <\"$2\"", "cybrpk", HALF_MADE, PARTS], "sfdisk. Failed");
+  MUST(["dd", "if=" + FIRST, "of=" + HALF_MADE, "bs=1M", "seek=1", "conv=notrunc,sparse", "status=none"], HALF_MADE + ". Can't be written");
+  -- Whoever uses the machine looks after it, so the disk is theirs, as this folder is.
+  MUST(["sh", "-c", "PATH=$PATH:/usr/sbin:/sbin exec mke2fs \"$@\"", "cybrpk", "-q", "-F", "-t", "ext4", "-m", "1", "-L", "MONDAS", "-U", DISK, "-d", TREE,
+        "-E", "root_owner=1000:100,offset=" + TEXT_OF((FIRST_SIZE + 1) * MIB), HALF_MADE, TEXT_OF(DISK_SIZE) + "M"], "mke2fs. Failed");
+  'FOR' 'EACH' LEFT_OVER 'IN' [TREE, FIRST, LINE, PARTS] 'DO' CLEAR(LEFT_OVER);
+  MOVE(HALF_MADE, IMAGE);
+  ANALYSIS("Done. Put it on a USB stick with any program that writes images, and start\n"
+    + "               the computer from that. Everything on the stick is replaced, and\n"
+    + "               Secure Boot has to be off");
+'END'

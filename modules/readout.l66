@@ -2,6 +2,8 @@
 --
 -- Use it with:  'USE' "mondas/readout.l66";
 
+'USE' "../lib/mark.l66";
+
 'MODULE' READOUT;
   -- Whether to have it at all.
   'OPTION' ENABLE := 'FALSE';
@@ -25,7 +27,7 @@
            'ELSE' "\"none\"") + " },\n"
         + "  \"display\": { \"separator\": " + READOUT_QUOTED(SEPARATOR) + " },\n"
         + "  \"modules\": [" + SHOWN + "]\n}\n";
-      'IF' LOGO 'THEN' 'FILE' "mondas.txt" := READOUT_MARK();
+      'IF' LOGO 'THEN' 'FILE' "mondas.txt" := MARK_OF_MONDAS();
     'END'
   'END'
 'END'
@@ -45,25 +47,4 @@
     'END'
   'END'
   'ANSWER' QUOTED + SLICE(PLAIN, FROM_HERE, LENGTH(PLAIN) - FROM_HERE + 1) + "\"";
-'END'
-
--- The mark, as text. logo/make.py draws it, and logo/mondas.txt is the same.
-'FUNCTION' READOUT_MARK : 'TEXT';
-'BEGIN'
-  'ANSWER'
-    "      ▄▄███████████▀▀▀▀▀▀▀▀▀▀█▄▄\n" +
-    "    ▄██████████████           ▀▀█▄\n" +
-    " ▄▄████████████████    ▄████████ ▀█▄▄\n" +
-    "████████      ▀████  ▄█▀      ██   ▀██\n" +
-    "████████        ███▄██        ██    ██\n" +
-    "████████         ▀██▀         ██    ██\n" +
-    "████████     █▄        ▄█     ██    ██\n" +
-    "████████     ███      ███     ██    ██\n" +
-    "████████     ████▄  ▄█▀██     ██    ██\n" +
-    "████████     ███████▀  ██     ██    ██\n" +
-    "████████     ██████    ██     ██    ██\n" +
-    "████████     ██████    ██     ██   ▄██\n" +
-    " ▀▀█████     ██████    ██     ██ ▄█▀▀\n" +
-    "    ▀███     ██████    ██     ███▀\n" +
-    "      ▀▀     ██████▄▄▄▄██     ▀▀\n";
 'END'

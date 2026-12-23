@@ -1,0 +1,178 @@
+-- Mondas on a disk of its own: finding it, and choosing which system to start.
+--
+-- The disk is laid out as cybrpk's folder is, so that cybrpk works on it as it does
+-- anywhere else, with two more folders:
+--
+--   nix, systems, current   the store, every system, and which is in use
+--   home                    people's files
+--   kernel                  the parts of the kernel, and what some hardware is sent
+--                           when it is started
+--
+-- cybrpk image makes such a disk. The kernel is told which it is by its number, as
+-- mondas.disk=...
+
+'USE' "../lib/screen.l66";
+'USE' "../lib/mark.l66";
+
+'LET' DISK_PLACE := "/disk";
+
+-- What follows NAME in a line of words, up to the next space, or "".
+'FUNCTION' WORD_AFTER(LINE : 'TEXT', NAME : 'TEXT') : 'TEXT';
+'BEGIN'
+  'FOR' 'EACH' W 'IN' SPLIT(TRIM(LINE), " ") 'DO'
+    'IF' STARTS(W, NAME) 'THEN' 'ANSWER' SLICE(W, LENGTH(NAME) + 1, LENGTH(W) - LENGTH(NAME));
+  'ANSWER' "";
+'END'
+
+-- ---- Finding it ----
+
+-- The number of the ext4 disk called NAME in /dev, written as such numbers are, or ""
+-- if it isn't one. It is kept 1024 bytes in, after a mark that says what it is.
+'FUNCTION' DISK_NUMBER(NAME : 'BYTES') : 'TEXT';
+'BEGIN'
+  'LET' HEAD := READ_PART(BYTES_OF("/dev/") + NAME, 1025, 136);
+  'IF' LENGTH(HEAD) < 136 'THEN' 'ANSWER' "";
+  'IF' BYTE_AT(HEAD, 57) <> 83 'OR' BYTE_AT(HEAD, 58) <> 239 'THEN' 'ANSWER' "";
+  'LET' NUMBER_OF_IT := "";
+  'FOR' I := 0 'TO' 15 'DO' 'BEGIN'
+    'LET' B := BYTE_AT(HEAD, 105 + I);
+    'IF' I 'IN' [4, 6, 8, 10] 'THEN' NUMBER_OF_IT := NUMBER_OF_IT + "-";
+    NUMBER_OF_IT := NUMBER_OF_IT + SLICE("0123456789abcdef", B / 16 + 1, 1) + SLICE("0123456789abcdef", B 'MOD' 16 + 1, 1);
+  'END'
+  'ANSWER' NUMBER_OF_IT;
+'END'
+
+-- The name in /dev of the disk with that number. One on a USB port takes a moment to
+-- be noticed, so look again until it is there.
+'FUNCTION' FIND_DISK(WANTED : 'TEXT') : 'TEXT';
+'BEGIN'
+  'FOR' GO := 1 'TO' 300 'DO' 'BEGIN'
+    'FOR' 'EACH' NAME 'IN' NAMES_IN("/sys/class/block") 'DO'
+      -- Some can't be read, such as a slot with no card in it.
+      'ATTEMPT' 'BEGIN' 'IF' DISK_NUMBER(NAME) = WANTED 'THEN' 'ANSWER' "/dev/" + TEXT_OF(NAME); 'END'
+      'REFUSED' WHY 'DO' SAY("");
+    'IF' GO = 20 'THEN' 'BEGIN' HEADING("MONDAS"); READING("Disk", "Waiting for it"); 'END'
+    'LET' E := NEXT_EVENT(100);
+  'END'
+  'REFUSE' "The disk " + WANTED + " isn't here";
+'END'
+
+-- ---- Choosing a system ----
+
+-- A day, such as "23 December 2026", from seconds since 1970.
+'FUNCTION' DAY_OF(SECONDS : 'NUMBER') : 'TEXT';
+'BEGIN'
+  -- Counted from the first of March, so that the odd day comes last.
+  'LET' DAYS := SECONDS / 86400 + 719468;
+  'LET' ERA := DAYS / 146097;                           -- 400 years
+  'LET' D := DAYS - ERA * 146097;
+  'LET' Y := (D - D / 1460 + D / 36524 - D / 146096) / 365;
+  D := D - (365 * Y + Y / 4 - Y / 100);
+  'LET' M := (5 * D + 2) / 153;
+  'LET' MONTHS := ["March", "April", "May", "June", "July", "August", "September", "October", "November", "December", "January", "February"];
+  'ANSWER' TEXT_OF(D - (153 * M + 2) / 5 + 1) + " " + MONTHS[M + 1] + " " + TEXT_OF(ERA * 400 + Y + ('IF' M >= 10 'THEN' 1 'ELSE' 0));
+'END'
+
+-- Every system on the disk, newest first.
+'FUNCTION' SYSTEMS_THERE : 'LIST' 'OF' 'NUMBER';
+'BEGIN'
+  'LET' FOUND := 'LIST' 'OF' 'NUMBER';
+  'FOR' 'EACH' NAME 'IN' NAMES_IN(DISK_PLACE + "/systems") 'DO'
+    'ATTEMPT' 'ADD' NUMBER_OF(TEXT_OF(NAME)) 'TO' FOUND 'REFUSED' WHY 'DO' SAY("");
+  'LET' UP := SORTED(FOUND);
+  'LET' DOWN := 'LIST' 'OF' 'NUMBER';
+  'FOR' I := 0 'TO' COUNT(UP) - 1 'DO' 'ADD' UP[COUNT(UP) - I] 'TO' DOWN;
+  'ANSWER' DOWN;
+'END'
+
+-- The page to choose from. LEFT is how long until it goes on by itself, or 0 once a
+-- key has been pressed.
+'PROCEDURE' SHOW_CHOICE(ALL : 'LIST' 'OF' 'NUMBER', AT : 'NUMBER', USUAL : 'NUMBER', LEFT : 'NUMBER');
+'BEGIN'
+  'LET' SIZE := TERMINAL_SIZE();
+  'LET' MARK := SPLIT(MARK_OF_MONDAS(), "\n");
+  'LET' BESIDE := ["", STRONG + "MONDAS", "", "Which system is to be started.", ""];
+  -- As many as fit, with the active one among them.
+  'LET' ROOM := SIZE[1] - 12;
+  'IF' ROOM < 3 'THEN' ROOM := 3;
+  'LET' FIRST := 'IF' AT > ROOM 'THEN' AT - ROOM + 1 'ELSE' 1;
+  'FOR' I := FIRST 'TO' FIRST + ROOM - 1 'DO' 'IF' I <= COUNT(ALL) 'THEN' 'BEGIN'
+    'LET' MADE := ABOUT(DISK_PLACE + "/systems/" + TEXT_OF(ALL[I]) + "/number")[3];
+    'ADD' ('IF' I = AT 'THEN' FILLED 'ELSE' PLAIN)
+      + FITTED(" " + TEXT_OF(ALL[I]) + ".  " + DAY_OF(MADE) + ('IF' ALL[I] = USUAL 'THEN' "   in use" 'ELSE' ""), 36) 'TO' BESIDE;
+  'END'
+  BESIDE := BESIDE + ["", 'IF' LEFT > 0 'THEN' "System " + TEXT_OF(ALL[AT]) + " starts in " + TEXT_OF(LEFT) + " s" 'ELSE' "",
+    "", FAINT + "Up, Down. " + PLAIN + "Choose    " + FAINT + "Enter. " + PLAIN + "Start"];
+  'LET' LINES_OF_IT := [""];
+  'FOR' I := 1 'TO' SIZE[1] - 2 'DO'
+    'ADD' "   " + FITTED('IF' I <= COUNT(MARK) 'THEN' MARK[I] 'ELSE' "", 42)
+      + ('IF' I <= COUNT(BESIDE) 'THEN' BESIDE[I] 'ELSE' "") 'TO' LINES_OF_IT;
+  DRAW_LINES(LINES_OF_IT, 0, 0);
+'END'
+
+-- Which to start. With only one there is nothing to ask, and nothing to wait for.
+-- Otherwise it is the one in use, unless a key is pressed within 3 seconds.
+'FUNCTION' CHOSEN_SYSTEM : 'NUMBER';
+'BEGIN'
+  'LET' USUAL := NUMBER_OF(TRIM(READ_FILE(DISK_PLACE + "/current/number")));
+  'LET' ALL := SYSTEMS_THERE();
+  'IF' COUNT(ALL) < 2 'THEN' 'ANSWER' USUAL;
+  'LET' AT := 1;
+  'FOR' I := 1 'TO' COUNT(ALL) 'DO' 'IF' ALL[I] = USUAL 'THEN' AT := I;
+  'LET' LEFT := 3;
+  'LET' CHOSEN := 'FALSE';
+  TAKE_TERMINAL();
+  'WHILE' 'NOT' CHOSEN 'DO' 'BEGIN'
+    SHOW_CHOICE(ALL, AT, USUAL, LEFT);
+    'LET' P := NEXT_PRESS('IF' LEFT > 0 'THEN' 1000 'ELSE' -1);
+    'IF' COUNT(P) = 0 'THEN' 'BEGIN'
+      CHOSEN := LEFT = 1;
+      LEFT := LEFT - 1;
+    'END'
+    'ELSE' 'BEGIN'
+      LEFT := 0;
+      'CASE' P[1].NAME
+        'OF' "Up"    'THEN' 'IF' AT > 1 'THEN' AT := AT - 1;
+        'OF' "Down"  'THEN' 'IF' AT < COUNT(ALL) 'THEN' AT := AT + 1;
+        'OF' "Enter" 'THEN' CHOSEN := 'TRUE';
+        'OTHERWISE' LEFT := 0;
+      'END'
+    'END'
+  'END'
+  GIVE_TERMINAL_BACK();
+  'ANSWER' ALL[AT];
+'END'
+
+-- ---- Using it ----
+
+-- Bring in the disk, and put each part of it where it is expected. The store and the
+-- system can't be written in there; cybrpk, which changes them, uses the disk itself.
+'PROCEDURE' BRING_DISK(WANTED : 'TEXT');
+'BEGIN'
+  'FOR' 'EACH' FOLDER 'IN' [DISK_PLACE, "/nix", "/system", "/home", "/lib", "/lib/modules"] 'DO' MAKE_FOLDER(FOLDER);
+  MOUNT(FIND_DISK(WANTED), DISK_PLACE, "ext4", "");
+  'LET' N := CHOSEN_SYSTEM();
+  MOUNT(DISK_PLACE + "/nix", "/nix", "bind", "ro");
+  MOUNT(DISK_PLACE + "/systems/" + TEXT_OF(N), "/system", "bind", "ro");
+  MOUNT(DISK_PLACE + "/home", "/home", "bind", "");
+  -- The kernel looks for its parts here, and programs from nixpkgs look there.
+  'LET' RELEASE := TRIM(READ_FILE("/proc/sys/kernel/osrelease"));
+  MAKE_LINK("/lib/modules/" + RELEASE, DISK_PLACE + "/kernel/modules");
+  MAKE_LINK("/lib/firmware", DISK_PLACE + "/kernel/firmware");
+  'FOR' 'EACH' F 'IN' ["/run/booted-system", "/run/booted-system/kernel-modules"] 'DO' MAKE_FOLDER(F);
+  MAKE_LINK("/run/booted-system/kernel-modules/lib", "/lib");
+'END'
+
+-- What programs are told, so that cybrpk works on this disk.
+'FUNCTION' ABOUT_DISK : 'LIST' 'OF' 'TEXT';
+'BEGIN'
+  'ANSWER' 'IF' EXISTS(DISK_PLACE) 'THEN' ["CYBRPK_ROOT=" + DISK_PLACE] 'ELSE' [];
+'END'
+
+-- Have everything on the disk before the power goes, and nothing half-written. If
+-- some program still holds a file open it can't be, but the disk's own journal then
+-- puts it right the next time.
+'PROCEDURE' LEAVE_DISK;
+'BEGIN'
+  'IF' EXISTS(DISK_PLACE) 'THEN' 'ATTEMPT' MOUNT("", DISK_PLACE, "change", "ro") 'REFUSED' WHY 'DO' READING("Disk", WHY);
+'END'

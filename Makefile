@@ -19,7 +19,7 @@ l66: stage1/l66.c stage1/runtime.s
 cybrpk/cybrpk: l66 $(wildcard cybrpk/*.l66) $(wildcard lib/*.l66)
 	./l66 build cybrpk/cybrpk.l66
 
-init/init: l66 init/init.l66 $(wildcard lib/*.l66)
+init/init: l66 $(wildcard init/*.l66) $(wildcard lib/*.l66)
 	./l66 build init/init.l66
 
 apps/%: apps/%.l66 l66 $(wildcard lib/*.l66)
@@ -28,14 +28,24 @@ apps/%: apps/%.l66 l66 $(wildcard lib/*.l66)
 # Everything that Mondas WC is built with and uses, on Debian 13, MX 25 and the like.
 NEEDS = build-essential pkg-config libwlroots-0.18-dev libxcb1-dev libxcb-ewmh-dev libxcb-icccm4-dev \
 	libwayland-dev wayland-protocols libxkbcommon-dev libfreetype-dev libdrm-dev libinput-dev \
-	libdbus-1-dev libcrypt-dev libegl-mesa0 libgl1-mesa-dri xkb-data xwayland foot grim
+	libdbus-1-dev libcrypt-dev libegl-mesa0 libgl1-mesa-dri xkb-data xwayland foot grim \
+	mtools fdisk e2fsprogs kmod
 needs:
 	sudo apt-get install -y $(NEEDS)
 
 # Not part of `all`, since not everyone has wlroots.
 wc: wc/mondas-wc
 
-desktop: all wc
+desktop: all wc boot/start.efi
+
+# What a computer's firmware runs. It isn't a program for Linux, so nothing of what C
+# usually brings along may be in it.
+BOOT_FLAGS = -std=gnu11 -Os -Wall -Wextra -ffreestanding -fpic -fvisibility=hidden -fshort-wchar -fno-stack-protector \
+	-fno-asynchronous-unwind-tables -fcf-protection=none -mno-red-zone -mgeneral-regs-only
+boot/start.efi: boot/start.c boot/head.s boot/start.ld
+	$(CC) $(BOOT_FLAGS) -c boot/start.c -o boot/start.o
+	as --64 boot/head.s -o boot/head.o
+	ld -T boot/start.ld -o $@ boot/head.o boot/start.o
 
 # wlroots' own headers ask for these, which are made from the protocols themselves.
 PROTOCOLS = wc/xdg-shell-protocol.h wc/cursor-shape-v1-protocol.h wc/pointer-constraints-unstable-v1-protocol.h
@@ -62,6 +72,6 @@ test: all
 	cybrpk/tests/run.sh
 
 clean:
-	rm -f l66 cybrpk/cybrpk init/init apps/files apps/edit apps/link wc/mondas-wc wc/*-protocol.h wc/share/qt?/styles/mondas.so
+	rm -f l66 cybrpk/cybrpk init/init apps/files apps/edit apps/link wc/mondas-wc wc/*-protocol.h wc/share/qt?/styles/mondas.so boot/*.o boot/start.efi
 
 .PHONY: all needs wc desktop qt test clean

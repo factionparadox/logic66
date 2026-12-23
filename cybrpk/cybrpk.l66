@@ -4,7 +4,7 @@
 -- on the computer. It can fetch units from nixpkgs, build whole systems from a
 -- description, go back to earlier ones, and run what is in them.
 
-'USE' "virtual.l66";
+'USE' "image.l66";
 
 -- ---- The commands ----
 
@@ -18,6 +18,7 @@
   PRINT("cybrpk options           list what can be set in the modules the file uses");
   PRINT("cybrpk systems           list every system there is");
   PRINT("cybrpk vm [here]         start the system in a virtual machine, in a window or here");
+  PRINT("cybrpk image FILE [GIB]  make a disk that starts a computer, with that much free");
   PRINT("");
   PRINT("cybrpk shell [NAME ...]  open a shell with the system's programs, and these units");
   PRINT("cybrpk fetch NAME        get a unit and everything it needs from nixpkgs");
@@ -39,6 +40,8 @@
     'OF' "update"  'THEN' 'IF' ALONE 'OR' SURE 'THEN' CHANGE_SYSTEM(FIND_PLACES(), 'TRUE', SURE) 'ELSE' KNOWN := 'FALSE';
     'OF' "back"    'THEN' 'IF' COUNT(REST) <= 1 'THEN' BACK(FIND_PLACES(), JOINED(REST, "")) 'ELSE' KNOWN := 'FALSE';
     'OF' "vm"      'THEN' 'IF' ALONE 'OR' REST = ["here"] 'THEN' START_MACHINE(FIND_PLACES(), 'NOT' ALONE) 'ELSE' KNOWN := 'FALSE';
+    'OF' "image"   'THEN' 'IF' COUNT(REST) = 1 'THEN' MAKE_IMAGE(FIND_PLACES(), REST[1], 4)
+      'ELSE' 'IF' COUNT(REST) = 2 'THEN' MAKE_IMAGE(FIND_PLACES(), REST[1], NUMBER_OF(REST[2])) 'ELSE' KNOWN := 'FALSE';
     'OF' "options" 'THEN' 'IF' ALONE 'THEN' LIST_OPTIONS() 'ELSE' KNOWN := 'FALSE';
     'OF' "systems" 'THEN' 'IF' ALONE 'THEN' LIST_SYSTEMS(FIND_PLACES()) 'ELSE' KNOWN := 'FALSE';
     'OF' "fetch"   'THEN' 'IF' COUNT(REST) = 1 'THEN' FETCH(FIND_PLACES(), REST[1]) 'ELSE' KNOWN := 'FALSE';

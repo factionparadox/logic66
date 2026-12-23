@@ -73,6 +73,41 @@
   'ANSWER' 'TRUE';
 'END'
 
+-- Does the name and version A have a later version than B? Each run of digits counts as
+-- a number, so that 1.10 comes after 1.9. One with letters in it, such as 2.0rc1, may be
+-- unfinished, so it only counts as later if the numbers do.
+'FUNCTION' IS_NEWER(A : 'TEXT', B : 'TEXT') : 'TRUTH';
+'BEGIN'
+  'LET' M := NUMBERS_IN(A);
+  'LET' N := NUMBERS_IN(B);
+  'FOR' I := 1 'TO' COUNT(M) 'DO' 'BEGIN'
+    'IF' I > COUNT(N) 'THEN' 'ANSWER' 'TRUE';
+    'IF' M[I] <> N[I] 'THEN' 'ANSWER' M[I] > N[I];
+  'END'
+  'ANSWER' 'FALSE';
+'END'
+
+-- The numbers in a name's version, up to any letter in it.
+'FUNCTION' NUMBERS_IN(NAME : 'TEXT') : 'LIST' 'OF' 'NUMBER';
+'BEGIN'
+  'LET' FOUND := 'LIST' 'OF' 'NUMBER';
+  'LET' AT := 1;
+  'FOR' I := 1 'TO' LENGTH(NAME) - 1 'DO'
+    'IF' AT = 1 'AND' IS_VERSION(SLICE(NAME, I, LENGTH(NAME) - I + 1)) 'THEN' AT := I + 1;
+  'LET' N := -1;
+  'FOR' I := AT 'TO' LENGTH(NAME) 'DO' 'BEGIN'
+    'LET' B := BYTE_AT(NAME, I);
+    'IF' B >= 48 'AND' B <= 57 'THEN' N := ('IF' N < 0 'THEN' 0 'ELSE' N) 'MOD' 1_000_000_000_000 * 10 + B - 48
+    'ELSE' 'BEGIN'
+      'IF' N >= 0 'THEN' 'ADD' N 'TO' FOUND;
+      N := -1;
+      'IF' B <> 46 'AND' B <> 45 'THEN' 'ANSWER' FOUND;
+    'END'
+  'END'
+  'IF' N >= 0 'THEN' 'ADD' N 'TO' FOUND;
+  'ANSWER' FOUND;
+'END'
+
 -- ---- Fetching ----
 
 -- UNITS and everything they need, and everything those need. Each page is
@@ -108,19 +143,25 @@
   -- It also settles which was meant when unrelated units share a name, as the
   -- program curl does with a library for Haskell: only one has programs.
   'LET' PROGRAMS := 'LIST' 'OF' 'TEXT';
-  'LET' WITH_PROGRAMS := 0;
+  'LET' WITH_PROGRAMS := 'LIST' 'OF' 'TEXT';
   'IF' 'NOT' IS_STORE_NAME(WANTED) 'THEN'
     'FOR' 'EACH' V 'IN' VERSIONS 'DO' 'BEGIN'
       'LET' PART := MATCHES(P, V + "-bin");
       'IF' COUNT(PART) > 0 'THEN' 'BEGIN'
-        PROGRAMS := PART;
-        WITH_PROGRAMS := WITH_PROGRAMS + 1;
+        PROGRAMS := PROGRAMS + PART;
+        'ADD' V 'TO' WITH_PROGRAMS;
       'END'
     'END'
-  'IF' WITH_PROGRAMS = 1 'THEN' NAMES := PROGRAMS
-  'ELSE' 'IF' COUNT(VERSIONS) > 1 'THEN' 'BEGIN'
-    'FOR' 'EACH' V 'IN' VERSIONS 'DO' READING("Found", V);
-    'REFUSE' WANTED + ". More than one version; ask for one of these in full, such as \"" + VERSIONS[1] + "\"";
+  'IF' COUNT(WITH_PROGRAMS) > 0 'THEN' 'BEGIN' VERSIONS := WITH_PROGRAMS; NAMES := PROGRAMS; 'END'
+  -- Of several versions, the newest. Any other can be asked for in full.
+  'IF' COUNT(VERSIONS) > 1 'THEN' 'BEGIN'
+    'LET' BEST := VERSIONS[1];
+    'FOR' 'EACH' V 'IN' VERSIONS 'DO' 'IF' IS_NEWER(V, BEST) 'THEN' BEST := V;
+    READING("Newest", BEST + ", of " + TEXT_OF(COUNT(VERSIONS)));
+    'LET' ITS := 'LIST' 'OF' 'TEXT';
+    'FOR' 'EACH' NAME 'IN' NAMES 'DO'
+      'IF' PLAIN_NAME(NAME) = BEST 'OR' PLAIN_NAME(NAME) = BEST + "-bin" 'THEN' 'ADD' NAME 'TO' ITS;
+    NAMES := ITS;
   'END'
   'FOR' 'EACH' NAME 'IN' NAMES 'DO' 'BEGIN'
     'LET' U := LOOK_UP(P, NAME);

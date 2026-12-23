@@ -21,7 +21,7 @@ It takes units from nixpkgs, proves them, and builds whole systems from a descri
 
 `switch` and `update` ask one question, answered with a single key. Only `y` and `n` are answers, and keys typed before the question don't count. `cybrpk switch yes` doesn't ask.
 
-A unit's name can be given as a name (`hello`), a name and version (`hello-2.12.3`), or a full store name. nixpkgs keeps the programs of some units in a part of their own, such as `curl-8.23.0-bin`, and cybrpk finds that part by itself. If a name has more than one version, and that doesn't settle which was meant, cybrpk lists them and stops.
+A unit's name can be given as a name (`hello`), a name and version (`hello-2.12.3`), or a full store name. nixpkgs keeps the programs of some units in a part of their own, such as `curl-8.23.0-bin`, and cybrpk finds that part by itself. If a name has more than one version, cybrpk takes the newest and says so; ask for another by its version.
 
 ## Systems
 
@@ -96,11 +96,27 @@ Services only run there. `cybrpk shell` doesn't start them.
 
 Sound goes to this computer's PipeWire or PulseAudio, if one of them is running. The window has no 3D of its own, so the processor draws the desktop there.
 
+## A disk that starts a computer
+
+`cybrpk image FILE` makes a disk image of the system in use, with 4 GiB free, or as many as a number after it says. Put it on a USB stick with any program that writes images, and start the computer from that.
+
+- **It only ever makes a new file.** It refuses a device, and a file that is already there. Nothing on this computer's own disk is changed.
+- **It starts by UEFI,** with `boot/start.efi`, which is part of Mondas. It isn't signed, so Secure Boot has to be off.
+- **It carries this computer's kernel,** all its modules, and the firmware that the hardware here asks for. `CYBRPK_ALSO` names more modules, for a computer with other hardware.
+- **Files on it are kept,** the ones in `/home` and the system itself. It begins with an empty home, but for a copy of `~/mondas`.
+- **It can change itself.** With `CYBRPK.ENABLE`, from `mondas/cybrpk.l66`, edit `~/mondas/system.l66` there, run `cybrpk switch`, and then `mondas restart`. `mondas-wc`, `mondas-mesa` and `mondas-cybrpk` stay as they are, since they are made from this folder.
+- **Every system can be started.** If there is more than one, a menu lists them, and goes on with the one in use after 3 seconds.
+- **Whoever is named by `MACHINE.USER` looks after it,** and can change any system on it, including what runs as the administrator.
+
+It needs `mtools`, `fdisk`, `e2fsprogs` and `kmod`, which `make needs` installs.
+
 ## Units made here
 
 `mondas-wc` isn't fetched. cybrpk makes it from the folder it is in: Mondas WC, files and edit, with the lettering, the names of the keys, and every library they need, copied from this computer. The compositor is linked again to look for those in the store and nowhere else, so nothing in the unit depends on where it runs. `make desktop` builds what it is made from.
 
 Its 32 letters stand for everything it was made from, so changing any of that and running `cybrpk switch` makes a new one. It doesn't follow the lock, and another computer may make a slightly different one.
+
+`mondas-cybrpk` is cybrpk itself, with `l66` and the modules.
 
 `mondas-mesa` is made in the same way, from this computer's Mesa: the graphics drivers that Mondas WC draws with. Programs from nixpkgs use the Mesa of nixpkgs, which suits their libraries. Both are only for graphics that Mesa drives, such as Intel's and AMD's, and not NVIDIA's own driver.
 

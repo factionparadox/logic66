@@ -366,6 +366,7 @@ The name is taken from where the file that says it is. Each file is brought in o
 | `CHARACTER(number)` | The character with that number, from 0 to 127, as text |
 | `READ_FILE(name)` | The whole of a file, as text |
 | `READ_BYTES(name)` | The whole of a file, as bytes |
+| `READ_PART(name, from, count)` | Some of it: that many bytes, the first of the file being number 1, or fewer if it ends before that. A disk can be read so |
 | `WRITE_FILE(name, data)` | Replaces a file, or makes it, from text or bytes |
 | `MAKE_FOLDER(name)` | Makes a folder |
 | `MAKE_LINK(name, target)` | Makes a link called `name` that leads to `target` |
@@ -398,7 +399,8 @@ These are for programs that look after others, such as init:
 | `GIVE(name, user, group)` | Makes a file or folder theirs, by their numbers |
 | `ALLOW(name, number)` | Says who may use a file, as `chmod` does: 448 is its 700 |
 | `SEND(number, signal)` | Sends a signal to a program, or to all of them for -1 |
-| `MOUNT(what, where, sort, options)` | Brings in a disk or a folder. Options that begin with `ro` make it read-only |
+| `MOUNT(what, where, sort, options)` | Brings in a disk or a folder. Options that begin with `ro` make it read-only. The sort `bind` shows a folder in a second place, and `change` gives a place other options |
+| `MOVE_ROOT(folder)` | Has what is mounted on that folder be the root of everything, for this program and those it starts |
 | `LOAD_MODULE(name)` | Gives the kernel a part of itself from a file |
 | `HOST_NAME(text)` | Names the computer |
 | `SET_LIMIT(limit, amount)` | The most of something that this program and those it starts may have, by the kernel's number: 7 is open files, 14 real time |
@@ -606,6 +608,7 @@ A module can set another's options. The system runs first, then the modules, wit
 |---|---|
 | `mondas/facts.l66` | What init knows by itself: the battery and the network |
 | `mondas/machine.l66` | What a machine of its own needs: a name, a shell and everyday commands |
+| `mondas/cybrpk.l66` | cybrpk in the system itself, so that it can be changed from the inside |
 | `mondas/desktop.l66` | Mondas WC and all it stands on: devices, seats, graphics drivers, lettering, the bus that programs talk over |
 | `mondas/network.l66` | A network with a cable, or a virtual machine's |
 | `mondas/wireless.l66` | Networks without a cable. `link`, or Super N, finds and joins them |

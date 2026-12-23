@@ -13,3 +13,5 @@ tidy-?.l66
 /apps/files
 /apps/edit
 /apps/link
+/boot/*.o
+/boot/start.efi

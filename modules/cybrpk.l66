@@ -1,0 +1,15 @@
+-- cybrpk in the system itself, for a machine that starts from its own disk. With it, the
+-- system's file can be changed and followed there: edit ~/mondas/system.l66, then
+-- cybrpk switch, then mondas restart.
+--
+-- Use it with:  'USE' "mondas/cybrpk.l66";
+
+'MODULE' CYBRPK;
+  -- Whether to have it at all.
+  'OPTION' ENABLE := 'FALSE';
+  -- What it runs to do its work: to fetch, to prove, to unpack, to put programs together
+  -- and to seal them off.
+  'OPTION' USES := ["coreutils", "findutils", "curl", "openssl", "xz", "zstd", "binutils", "bubblewrap"];
+
+  'IF' ENABLE 'THEN' 'CONTAINS' "mondas-cybrpk", USES;
+'END'

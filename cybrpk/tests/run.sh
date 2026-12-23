@@ -34,7 +34,7 @@ says "try before fetch" 1 "hello. Not in the system, and not fetched" "$cybrpk" 
 says "fetch"            0 "3 n 3."                 "$cybrpk" fetch hello
 says "fetch again"      0 "Download.  0 B"         "$cybrpk" fetch hello
 says "exact version"    0 "Found.     two-2.0"     "$cybrpk" fetch two-2.0
-says "several versions" 1 "two. More than one version" "$cybrpk" fetch two
+says "several versions" 0 "Newest.    two-2.0, of 2"  "$cybrpk" fetch two
 says "unknown"          1 "nothing. Unknown"       "$cybrpk" fetch nothing
 says "try outside"      1 "and not fetched"        "$cybrpk" try ../names
 if command -v bwrap > /dev/null && bwrap --ro-bind / / true 2> /dev/null; then
@@ -247,6 +247,28 @@ if command -v cpio > /dev/null; then
     cat "$work/open/modules/order" "$work/open/modules/"[dm9]*.ko > "$work/out" 2>&1
     printf '%s\n' deep.ko 9pnet_virtio.ko middle.ko 9p.ko "in 9p" "in 9pnet_virtio" "in deep" "in middle" > "$work/want"
     if cmp -s "$work/out" "$work/want" && cmp -s ../init/init "$work/open/init"; then pass; else fail "the archive is right"; fi
+fi
+# A disk that starts a computer. It is looked into with other people's tools.
+says "never a device"   1 "Is a device"                 "$cybrpk" image /dev/nothing
+echo mine > "$work/mine.img"
+says "nor over a file"  1 "Already there"               "$cybrpk" image "$work/mine.img"
+PATH=$PATH:/usr/sbin:/sbin
+if [ -e ../boot/start.efi ] && command -v mformat sfdisk mke2fs debugfs modinfo > /dev/null; then
+    mkdir -p "$work/firmware/card"; echo 9 > "$work/firmware/card/a-9.bin"; echo 10 > "$work/firmware/card/a-10.bin"; echo x > "$work/firmware/regulatory.db"
+    printf '#!/bin/sh\n[ "$5" != card ] || echo card/a-12.bin\n' > "$work/bin/modinfo"; chmod +x "$work/bin/modinfo"
+    says "image"        0 "with 1 GiB free"             env PATH="$work/bin:$PATH" CYBRPK_ALSO=card CYBRPK_FIRMWARE="$work/firmware" \
+        "$cybrpk" image "$work/m.img" 1
+    start() { sfdisk -d "$work/m.img" | sed -n "s/.*img$1 : start= *\([0-9]*\),.*/\1/p"; }
+    mtype -i "$work/m.img@@$(start 1)s" ::/mondas/line > "$work/line" 2>&1
+    mcopy -n -i "$work/m.img@@$(start 1)s" ::/EFI/BOOT/BOOTX64.EFI ::/mondas/kernel ::/mondas/archive "$work/open/" > /dev/null 2>&1
+    if cmp -s ../boot/start.efi "$work/open/BOOTX64.EFI" && cmp -s "$work/kernel" "$work/open/kernel"; then pass; else fail "what the firmware reads"; fi
+    dd if="$work/m.img" of="$work/disk" bs=512 skip="$(start 2)" status=none
+    if grep -q "mondas.disk=$(dumpe2fs -h "$work/disk" 2>/dev/null | sed -n 's/.*UUID: *//p') " "$work/line"; then pass; else fail "the kernel is told which disk"; fi
+    if e2fsck -fn "$work/disk" > "$work/out" 2>&1; then pass; else fail "the disk is sound"; fi
+    { debugfs -R "cat /current/number" "$work/disk"; debugfs -R "ls -p /kernel/firmware/card" "$work/disk"; } > "$work/out" 2>/dev/null
+    if grep -q "^$(cat "$root/current/number")" "$work/out" && grep -q /a-10.bin/ "$work/out" && ! grep -q /a-9.bin/ "$work/out"
+    then pass; else fail "what is on the disk"; fi
+    rm "$work/m.img" "$work/disk"
 fi
 echo > "$modules/modules.builtin"
 says "kernel lacks a part" 1 "Has no virtio_pci"        "$cybrpk" vm

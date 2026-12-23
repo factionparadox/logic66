@@ -10,6 +10,10 @@
   -- The person who uses it: a name in small letters, or "" for only the
   -- administrator. The shell on the screen is theirs.
   'OPTION' USER := "";
+  -- Where in the world it is, such as "Europe/London". "" keeps to universal time.
+  'OPTION' TIME_ZONE := "";
+  -- The unit that knows what the time is in each place.
+  'OPTION' ZONES := "tzdata";
   -- The unit that holds the shell.
   'OPTION' SHELL := "bash-interactive";
   -- The shell's program in that unit.
@@ -31,6 +35,7 @@
     'PROGRAM' MONDAS;
       'FILE' "machine" := "host " + HOST_NAME + "\nshell " + SHELL_PROGRAM + "\n"
         + ('IF' USER = "" 'THEN' "" 'ELSE' "user " + USER + "\n");
+      'IF' TIME_ZONE <> "" 'THEN' 'FILE' "time" := PLACE_OF(ZONES) + "/share/zoneinfo/" + TIME_ZONE + "\n";
       'FILE' "modprobe" := PLACE_OF(LOADER) + "/bin/modprobe\n";
     'END'
   'END'

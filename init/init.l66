@@ -22,6 +22,7 @@
 'USE' "../lib/report.l66";
 'USE' "../lib/text.l66";
 'USE' "facts.l66";
+'USE' "disk.l66";
 
 -- What the system's own file says about the machine. The module
 -- mondas/machine.l66 writes it.
@@ -51,6 +52,26 @@
   MOUNT(WHAT, PLACE_NAME, SORT, OPTIONS);
 'END'
 
+-- The kernel's first root is a special one: it can't be left behind, so programs that
+-- shut others off, as cybrpk, browsers and Flatpak do, can't make a root of their own
+-- from it. So move everything to an ordinary one, also in memory.
+'PROCEDURE' LEAVE_FIRST_ROOT;
+'BEGIN'
+  'LET' NEW := "/new";
+  PLACE("root", NEW, "tmpfs", "mode=755");
+  WRITE_FILE(NEW + "/init", READ_BYTES("/init"));
+  ALLOW(NEW + "/init", 493);                            -- 755
+  REMOVE("/init");
+  'IF' EXISTS("/modules") 'THEN' 'BEGIN'
+    MAKE_FOLDER(NEW + "/modules");
+    'FOR' 'EACH' NAME 'IN' NAMES_IN("/modules") 'DO' 'BEGIN'
+      WRITE_FILE(NEW + "/modules/" + TEXT_OF(NAME), READ_BYTES("/modules/" + TEXT_OF(NAME)));
+      REMOVE("/modules/" + TEXT_OF(NAME));
+    'END'
+  'END'
+  MOVE_ROOT(NEW);
+'END'
+
 -- The folders that are not on any disk: the kernel makes up what is in them.
 'PROCEDURE' MAKE_PLACES;
 'BEGIN'
@@ -73,13 +94,19 @@
 'BEGIN'
   'IF' EXISTS("/modules/order") 'THEN'
     'FOR' 'EACH' NAME 'IN' SPLIT(READ_FILE("/modules/order"), "\n") 'DO'
-      'IF' NAME <> "" 'THEN' LOAD_MODULE("/modules/" + NAME);
+      'IF' NAME <> "" 'THEN' 'BEGIN'
+        LOAD_MODULE("/modules/" + NAME);
+        REMOVE("/modules/" + NAME);                     -- the kernel has it now
+      'END'
 'END'
 
--- The store and the system in use. In a virtual machine, both are folders that
--- the computer outside lends to it, to be read and never changed.
+-- The store and the system in use. On a computer of its own, they are on its disk: see
+-- disk.l66. In a virtual machine, both are folders that the computer outside lends to
+-- it, to be read and never changed.
 'PROCEDURE' BRING_SYSTEM;
 'BEGIN'
+  'LET' DISK := WORD_AFTER(READ_FILE("/proc/cmdline"), "mondas.disk=");
+  'IF' DISK <> "" 'THEN' 'BEGIN' BRING_DISK(DISK); 'LEAVE'; 'END'
   PLACE("nix", "/nix", "9p", "ro,trans=virtio,version=9p2000.L,msize=262144,cache=loose");
   PLACE("system", "/system", "9p", "ro,trans=virtio,version=9p2000.L,msize=262144,cache=loose");
   -- Where people's own files are kept, if somewhere is lent for that. If not, they
@@ -147,6 +174,9 @@
 'BEGIN'
   'FOR' 'EACH' FOLDER 'IN' ["/etc", "/root", "/bin", "/usr", "/usr/bin", "/var"] 'DO'
     'IF' 'NOT' EXISTS(FOLDER) 'THEN' MAKE_FOLDER(FOLDER);
+  -- Some programs still look for what others leave in /run by its old name.
+  MAKE_LINK("/var/run", "/run");
+  MAKE_LINK("/var/tmp", "/tmp");
   WRITE_FILE("/etc/os-release", "NAME=\"Mondas\"\nPRETTY_NAME=\"Mondas\"\nID=mondas\n");
   WRITE_FILE("/etc/hostname", HOST + "\n");
   WRITE_FILE("/etc/hosts", "127.0.0.1 localhost " + HOST + "\n");
@@ -191,6 +221,13 @@
     MAKE_FOLDER("/etc/default");
     MAKE_LINK("/etc/default/keyboard", "/system/config/mondas/keyboard");
   'END'
+  -- What the time is here. The clock itself keeps universal time.
+  'IF' EXISTS("/system/config/mondas/time") 'THEN' 'BEGIN'
+    'LET' ZONE := TRIM(READ_FILE("/system/config/mondas/time"));
+    MAKE_LINK("/etc/localtime", ZONE);
+    'LET' FOLDER := FIND(ZONE, "/zoneinfo/", 1);
+    'IF' FOLDER > 0 'THEN' MAKE_LINK("/etc/zoneinfo", SLICE(ZONE, 1, FOLDER + 8));
+  'END'
   -- Certificates, where most programs look. The file says where they are.
   'LET' FILE := "/system/config/mondas/certificates";
   'IF' EXISTS(FILE) 'THEN' 'BEGIN'
@@ -231,7 +268,7 @@
                          "XDG_RUNTIME_DIR=" + SESSION_OF(WHO), "PATH=/system/bin:/bin",
                          "TERM=" + ('IF' STARTS(SCREEN, "/dev/ttyS") 'THEN' "vt220" 'ELSE' "linux"),
                          "XDG_CONFIG_DIRS=/system/config",
-                         "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt", "PS1=\\w> "], SCREEN);
+                         "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt", "PS1=\\w> "] + ABOUT_DISK(), SCREEN);
 'END'
 
 -- ---- Services ----
@@ -337,7 +374,7 @@
 'BEGIN'
   'ANSWER' ["HOME=" + ('IF' USER = "root" 'THEN' "/" 'ELSE' HOME_OF(USER)), "USER=" + USER, "LOGNAME=" + USER,
           "XDG_RUNTIME_DIR=" + SESSION_OF(USER), "PATH=" + FIRST + "/system/bin:/bin", "XDG_CONFIG_DIRS=/system/config",
-          "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt"];
+          "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt"] + ABOUT_DISK();
 'END'
 
 -- The usual surroundings with these as well, in place of any of the same name.
@@ -712,6 +749,7 @@
   PRINT("");
   ANALYSIS('IF' AGAIN 'THEN' "Restarting" 'ELSE' "Turning off");
   STOP_EVERYTHING();
+  LEAVE_DISK();
   'IF' AGAIN 'THEN' RESTART() 'ELSE' POWER_OFF();
 'END'
 
@@ -719,6 +757,7 @@
 
 'PROCEDURE' BE_FIRST;
 'BEGIN'
+  LEAVE_FIRST_ROOT();
   MAKE_PLACES();
   TAKE_RESTART_KEYS();
   LOAD_MODULES();

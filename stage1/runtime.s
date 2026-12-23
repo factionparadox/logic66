@@ -80,6 +80,7 @@
 	TEXT rt_screen_theirs, "\033[?2004l\033[?1006l\033[?1000l\033[0m\033[?25h\033[?1049l"
 	TEXT rt_no_groups, "FOR_USER. Takes from 1 to 32 groups"
 	TEXT rt_no_host, "Host name. Not allowed"
+	TEXT rt_no_part, "Part of a file. Begins at 1, and is up to 1 GiB"
 	TEXT rt_no_limit, "Limit. Not allowed"
 	TEXT rt_no_power, "Power. Only the first program can change it"
 	TEXT rt_no_keyboard, "Keyboard. Not there"
@@ -112,6 +113,8 @@
 	TEXT rt_reason_is, "\n    Reason.    "
 	TEXT rt_tail, "\n\n"
 rt_signals:	.quad 0x10014A03	# SIGHUP, INT, USR1, USR2, TERM, CHLD and IO
+rt_here_name:	.asciz "."
+rt_root_name:	.asciz "/"
 rt_nothing:	.asciz "/dev/null"
 rt_self:	.asciz "/proc/self/exe"
 rt_path_name:	.ascii "PATH="
@@ -2121,6 +2124,76 @@ rt_read_bytes:
 	movq %rbx, %rax
 	jmp rt_file_trouble
 
+# READ_PART(name, from, count): some of a file's bytes, the first being number 1. There
+# are fewer if it ends before that. A disk is a file too, and can only be read so.
+rt_read_part:
+	pushq %rbx
+	pushq %r12
+	pushq %r13
+	pushq %r14
+	pushq %r15
+	movq %rax, %rbx			# %rbx: the name
+	leaq -1(%rcx), %r12		# %r12: how far in to begin
+	movq %rdx, %r13			# %r13: how many are still to come
+	testq %r12, %r12
+	js 5f
+	cmpq $0x40000000, %r13		# at most 1 GiB, and not below 0
+	ja 5f
+	call rt_name
+	leaq 8(%rbx), %rdi
+	movl $0x80000, %esi		# to read, and not for other programs
+	xorl %edx, %edx
+	movl $2, %eax			# open
+	syscall
+	testq %rax, %rax
+	js 7f
+	movq %rax, %r14			# %r14: the open file
+	movq %r13, %rax
+	call rt_new_text
+	movq %rax, %r15			# %r15: what has been read
+	movq $0, (%r15)
+1:	testq %r13, %r13
+	je 2f
+	movq (%r15), %rax
+	leaq 8(%r15,%rax), %rsi
+	leaq (%r12,%rax), %r10
+	movq %r13, %rdx
+	movl %r14d, %edi
+	movl $17, %eax			# pread64
+	syscall
+	cmpq $-4, %rax			# interrupted: ask again
+	je 1b
+	testq %rax, %rax
+	js 6f
+	je 2f
+	addq %rax, (%r15)
+	subq %rax, %r13
+	jmp 1b
+2:	movl %r14d, %edi
+	movl $3, %eax			# close
+	syscall
+	movq (%r15), %rdx
+	movb $0, 8(%r15,%rdx)
+	movq %r15, %rax
+	popq %r15
+	popq %r14
+	popq %r13
+	popq %r12
+	popq %rbx
+	ret
+5:	leaq rt_no_part(%rip), %rax
+	jmp rt_refuse
+6:	pushq %rax
+	movl %r14d, %edi
+	movl $3, %eax			# close
+	syscall
+	movq %r15, %rax
+	call rt_give_back
+	popq %rax
+7:	movq %rax, %rcx
+	movq %rbx, %rax
+	jmp rt_file_trouble
+
 # Everything that can be read from the open file in %edi, as bytes, closing it
 # afterwards. Gives the kernel's error, which is below 0, if it can't be read.
 rt_read_all:
@@ -3222,7 +3295,8 @@ rt_send:
 
 # MOUNT(what, where, sort, options). Options are as the kernel takes them, and
 # may begin with "ro" for something that can only be read. The sort "bind"
-# makes a folder appear in a second place.
+# makes a folder appear in a second place, and "change" gives one that is already
+# there other options.
 rt_mount:
 	pushq %rbx
 	pushq %r12
@@ -3249,7 +3323,14 @@ rt_mount:
 	cmpb $0, 4(%rdx)
 	jne 1f
 	movl $0x1000, %r10d		# MS_BIND
-1:	cmpw $0x6F72, (%r8)		# "ro", then the end or a comma
+1:	cmpl $0x6E616863, (%rdx)	# "chan", and then "ge"
+	jne 11f
+	cmpw $0x6567, 4(%rdx)
+	jne 11f
+	cmpb $0, 6(%rdx)
+	jne 11f
+	movl $32, %r10d			# MS_REMOUNT
+11:	cmpw $0x6F72, (%r8)		# "ro", then the end or a comma
 	jne 3f
 	cmpb $0, 2(%r8)
 	je 2f
@@ -3260,6 +3341,14 @@ rt_mount:
 	orl $1, %r10d			# MS_RDONLY
 3:	movl $165, %eax			# mount
 	syscall
+	cmpl $0x1001, %r10d		# only being told a second time makes the second
+	jne 4f				# place of a folder one that can't be written in
+	testq %rax, %rax
+	js 4f
+	movl $0x1021, %r10d
+	movl $165, %eax
+	syscall
+4:
 	movq %rax, %rcx
 	movq %rbx, %rax
 	popq %r14
@@ -3269,6 +3358,43 @@ rt_mount:
 	testq %rcx, %rcx
 	js rt_file_trouble
 	ret
+
+# MOVE_ROOT(folder): have what is mounted on that folder be the root of everything, for
+# this program and all it starts. Its name is / from then on.
+rt_move_root:
+	pushq %rbx
+	movq %rax, %rbx
+	call rt_name
+	leaq 8(%rbx), %rdi
+	movl $80, %eax			# chdir
+	syscall
+	testq %rax, %rax
+	js 1f
+	leaq rt_here_name(%rip), %rdi
+	leaq rt_root_name(%rip), %rsi
+	xorl %edx, %edx
+	movl $0x2000, %r10d		# MS_MOVE
+	xorl %r8d, %r8d
+	movl $165, %eax			# mount
+	syscall
+	testq %rax, %rax
+	js 1f
+	leaq rt_here_name(%rip), %rdi
+	movl $161, %eax			# chroot
+	syscall
+	testq %rax, %rax
+	js 1f
+	leaq rt_root_name(%rip), %rdi
+	movl $80, %eax			# chdir
+	syscall
+	testq %rax, %rax
+	js 1f
+	popq %rbx
+	ret
+1:	movq %rax, %rcx
+	movq %rbx, %rax
+	popq %rbx
+	jmp rt_file_trouble
 
 # LOAD_MODULE(file): give the kernel a part of itself that is kept in a file.
 # If it has that part already, there is nothing to do.

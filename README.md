@@ -22,6 +22,7 @@ An operating system in which one file says what the computer is, and everything 
 |---|---|
 | [LOGIC 66](LANGUAGE.md) | The language, and `l66`, its compiler. It makes small programs that need nothing else |
 | [cybrpk](cybrpk/README.md) | The package manager. It reads the file above, fetches what it asks for from nixpkgs, proves it is what was signed, and keeps every earlier system to go back to |
+| [start](boot/start.c) | What the computer's firmware runs. It loads the kernel, and nothing else |
 | [init](init/init.l66) | The first program. It starts services when what they wait for is true, and stops them when it isn't |
 | [Mondas WC](wc/README.md) | The desktop: a Wayland compositor on wlroots, with one endless line of numbered columns |
 | [files, edit and link](apps/README.md) | Files side by side, an editor, and networks |
@@ -37,4 +38,4 @@ make needs && make desktop
 cybrpk/cybrpk begin desktop && cybrpk/cybrpk switch && cybrpk/cybrpk vm
 ```
 
-That opens it in a window, as a virtual machine. The file is `~/mondas/system.l66`, everything it asks for goes in `~/cybrpk`, and nothing else on the computer is changed, apart from the packages that `make needs` installs.
+That opens it in a window, as a virtual machine. `cybrpk/cybrpk image mondas.img` makes a disk image of the same thing for a USB stick, which starts a real computer: see [cybrpk](cybrpk/README.md#a-disk-that-starts-a-computer). The file is `~/mondas/system.l66`, everything it asks for goes in `~/cybrpk`, and nothing else on the computer is changed, apart from the packages that `make needs` installs.

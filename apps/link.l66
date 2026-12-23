@@ -29,7 +29,7 @@
 -- Ask wpa_cli something, and give what it says.
 'FUNCTION' TOLD(WORDS : 'LIST' 'OF' 'TEXT') : 'TEXT';
 'BEGIN'
-  'LET' SAID := TRIM(OUTPUT_OF(["sh", "-c", "wpa_cli \"$@\" 2>&1", "link"] + WORDS));
+  'LET' SAID := TRIM(OUTPUT_OF(["sh", "-c", "wpa_cli \"$@\" 2>&1 || :", "link"] + WORDS));
   -- It begins by saying which card it chose.
   'IF' STARTS(SAID, "Selected interface") 'THEN' 'BEGIN'
     'LET' STOP := FIND(SAID, "\n", 1);

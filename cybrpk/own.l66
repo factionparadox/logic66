@@ -3,14 +3,18 @@
 --
 --   mondas-wc      the compositor and what goes with it
 --   mondas-mesa    this computer's graphics drivers, for the compositor
+--   mondas-cybrpk  cybrpk and the compiler, so that Mondas can change itself
 --
 -- The first is built by this computer's own compiler, and takes every library it needs
 -- along with it, from this computer too. So nothing in it depends on where it
 -- runs, but another computer may make a slightly different one.
+--
+-- In Mondas itself there is nothing to make them from. There, the ones that the
+-- system in use has are kept.
 
 'USE' "names.l66";
 
-'LET' OWN_UNITS := ["mondas-wc", "mondas-mesa"];
+'LET' OWN_UNITS := ["mondas-wc", "mondas-mesa", "mondas-cybrpk"];
 
 -- Where Debian and what comes from it keep libraries.
 'LET' LIBRARY_FOLDER := "/usr/lib/x86_64-linux-gnu";
@@ -62,7 +66,45 @@
 -- Make the unit called NAME, unless the store has the same one already. Gives its
 -- store name.
 'FUNCTION' MADE_HERE(P : PLACES, NAME : 'TEXT') : 'TEXT';
-'BEGIN' 'ANSWER' 'IF' NAME = "mondas-mesa" 'THEN' MADE_MESA(P) 'ELSE' MADE_WC(P); 'END'
+'BEGIN'
+  'IF' 'NOT' EXISTS(MONDAS_FOLDER() + "/stage1/l66.c") 'THEN' 'BEGIN'
+    'LET' KEPT := 'IF' CURRENT(P) = 0 'THEN' "" 'ELSE' CHOSEN(READ_CHOICES(P.ROOT + "/current/units"), NAME);
+    'IF' KEPT = "" 'THEN' 'REFUSE' NAME + ". Can only be made from the folder of Mondas's own source";
+    'ANSWER' KEPT;
+  'END'
+  'ANSWER' 'CASE' NAME
+    'OF' "mondas-mesa"   'THEN' MADE_MESA(P)
+    'OF' "mondas-cybrpk" 'THEN' MADE_CYBRPK(P)
+    'OTHERWISE' MADE_WC(P)
+  'END';
+'END'
+
+-- cybrpk and l66, in folders like those they are in here, so that each finds what it
+-- needs. Neither needs a library: programs in LOGIC 66 never do, and l66, which is in C,
+-- is built again so as not to.
+'FUNCTION' MADE_CYBRPK(P : PLACES) : 'TEXT';
+'BEGIN'
+  'LET' HERE := MONDAS_FOLDER();
+  'LET' INIT := HERE + "/init/init";
+  'IF' 'NOT' EXISTS(INIT) 'THEN' 'REFUSE' INIT + ". Not found; make builds it";
+  'LET' STORE_NAME := MARK_OF([HERE + "/l66", PROGRAM_PLACE(), HERE + "/lib", HERE + "/modules", INIT]) + "-mondas-cybrpk-1";
+  'IF' STORED(P, STORE_NAME) 'THEN' 'ANSWER' STORE_NAME;
+  READING("Making", "mondas-cybrpk");
+  'LET' ASIDE := P.ROOT + "/work/made";
+  CLEAR(ASIDE);
+  'FOR' 'EACH' FOLDER 'IN' ["", "/bin", "/cybrpk", "/init"] 'DO' MAKE_FOLDER(ASIDE + FOLDER);
+  MUST(["cc", "-std=c11", "-O2", "-static", "-Wa,-I" + HERE + "/stage1", "-o", ASIDE + "/l66", HERE + "/stage1/l66.c"], "l66. Can't be built");
+  COPY_TO(PROGRAM_PLACE(), ASIDE + "/cybrpk/cybrpk");
+  COPY_TO(INIT, ASIDE + "/init/init");
+  'FOR' 'EACH' FILE 'IN' ["/cybrpk/cybrpk", "/init/init"] 'DO' MAKE_RUNNABLE(ASIDE + FILE);
+  COPY_TO(HERE + "/lib", ASIDE + "/lib");
+  COPY_TO(HERE + "/modules", ASIDE + "/modules");
+  MAKE_LINK(ASIDE + "/bin/l66", "../l66");
+  MAKE_LINK(ASIDE + "/bin/cybrpk", "../cybrpk/cybrpk");
+  MOVE(ASIDE, P.ROOT + "/nix/store/" + STORE_NAME);
+  MARK_COMPLETE(P, STORE_NAME);
+  'ANSWER' STORE_NAME;
+'END'
 
 -- The graphics drivers. The compositor is made with this computer's libraries, so
 -- it needs drivers made with the same ones, and not those in nixpkgs.
