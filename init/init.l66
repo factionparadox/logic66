@@ -14,9 +14,13 @@
 --   mondas log NAME        show what a service has printed
 --   mondas stop NAME       stop a service, until it is started
 --   mondas start NAME      start one that was stopped, or is at fault
+--   mondas facts           list the facts and rules, and what each is now
+--   mondas set NAME VALUE  set a fact by hand, whatever the hardware says
+--   mondas release NAME    let the hardware decide it again
 
 'USE' "../lib/report.l66";
 'USE' "../lib/text.l66";
+'USE' "facts.l66";
 
 -- What the system's own file says about the machine. The module
 -- mondas/machine.l66 writes it.
@@ -92,6 +96,14 @@
   'IF' EXISTS("/system/bin/sh") 'THEN' MAKE_LINK("/bin/sh", "/system/bin/sh");
   'IF' EXISTS("/system/bin/env") 'THEN' MAKE_LINK("/usr/bin/env", "/system/bin/env");
   HOST_NAME(HOST);
+  -- Certificates, where most programs look. The file says where they are.
+  'LET' FILE := "/system/config/mondas/certificates";
+  'IF' EXISTS(FILE) 'THEN' 'BEGIN'
+    MAKE_FOLDER("/etc/ssl");
+    MAKE_FOLDER("/etc/ssl/certs");
+    MAKE_LINK("/etc/ssl/certs/ca-certificates.crt", TRIM(READ_FILE(FILE)));
+    MAKE_LINK("/etc/ssl/certs/ca-bundle.crt", TRIM(READ_FILE(FILE)));
+  'END'
 'END'
 
 -- ---- The shell ----
@@ -117,7 +129,8 @@
 'BEGIN'
   'ANSWER' START([SHELL], ["HOME=/root", "USER=root", "SHELL=" + SHELL, "PATH=/system/bin:/bin",
                          "TERM=" + ('IF' STARTS(SCREEN, "/dev/ttyS") 'THEN' "vt220" 'ELSE' "linux"),
-                         "XDG_CONFIG_DIRS=/system/config", "PS1=\\w> "], SCREEN);
+                         "XDG_CONFIG_DIRS=/system/config",
+                         "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt", "PS1=\\w> "], SCREEN);
 'END'
 
 -- ---- Services ----
@@ -129,6 +142,7 @@
 --   stopping    it was asked to stop, and will be made to at DUE
 --   stopped     someone stopped it
 --   fault       it kept ending, so it is left alone
+--   resting     its 'WHILE' isn't so
 --
 -- Only this program changes them. The commands read them from /run/services,
 -- which is written whenever one changes.
@@ -142,6 +156,10 @@
   STARTS_OF_IT : 'NUMBER';
   SHORT_LIVES  : 'NUMBER';      -- how many in a row ended within 10 seconds
   LAST    : 'TEXT';             -- how it ended last time
+  ONLY    : 'LIST' 'OF' 'TEXT'; -- its 'WHILE', or nothing if it always runs
+  WANTED  : 'TRUTH';            -- is that so now?
+  WHY     : 'TEXT';             -- and why
+  HELD    : 'TRUTH';            -- was it stopped by hand?
 'END'
 
 -- Undo the marks that keep words apart in the system's list of services.
@@ -165,7 +183,7 @@
   'ANSWER' WHOLE + SLICE(MARKED, FROM_HERE, LENGTH(MARKED) - FROM_HERE + 1);
 'END'
 
-'FUNCTION' READ_SERVICES : 'LIST' 'OF' SERVICE_OF;
+'FUNCTION' READ_SERVICES(LOGIC : 'TEXT') : 'LIST' 'OF' SERVICE_OF;
 'BEGIN'
   'LET' SERVICES := 'LIST' 'OF' SERVICE_OF;
   'IF' 'NOT' EXISTS("/system/services") 'THEN' 'ANSWER' SERVICES;
@@ -175,7 +193,8 @@
       'LET' WORDS := 'LIST' 'OF' 'TEXT';
       'FOR' I := 2 'TO' COUNT(PARTS) 'DO' 'ADD' UNMARKED(PARTS[I]) 'TO' WORDS;
       'ADD' SERVICE_OF(NAME := PARTS[1], WORDS := WORDS, STATE := "waiting", P := 0, DUE := 0, SINCE := AGE(),
-                     STARTS_OF_IT := 0, SHORT_LIVES := 0, LAST := "") 'TO' SERVICES;
+                     STARTS_OF_IT := 0, SHORT_LIVES := 0, LAST := "",
+                     ONLY := CONDITION(LOGIC, PARTS[1]), WANTED := 'TRUE', WHY := "", HELD := 'FALSE') 'TO' SERVICES;
     'END'
   'ANSWER' SERVICES;
 'END'
@@ -185,7 +204,7 @@
   'LET' WHOLE := "";
   'FOR' 'EACH' S 'IN' SERVICES 'DO'
     WHOLE := WHOLE + JOINED([S.NAME, S.STATE, TEXT_OF(S.P), TEXT_OF(S.SINCE), TEXT_OF(S.STARTS_OF_IT),
-                             S.WORDS[1], S.LAST], "\t") + "\n";
+                             S.WORDS[1], S.LAST, S.WHY], "\t") + "\n";
   WRITE_FILE("/run/services.new", WHOLE);
   MOVE("/run/services.new", "/run/services");
 'END'
@@ -200,7 +219,8 @@
   S.STARTS_OF_IT := S.STARTS_OF_IT + 1;
   'ATTEMPT' 'BEGIN'
     'IF' 'NOT' EXISTS(LOG) 'THEN' WRITE_FILE(LOG, "");
-    S.P := START(S.WORDS, ["HOME=/", "PATH=" + FOLDER + ":/system/bin:/bin", "XDG_CONFIG_DIRS=/system/config"], LOG);
+    S.P := START(S.WORDS, ["HOME=/", "PATH=" + FOLDER + ":/system/bin:/bin", "XDG_CONFIG_DIRS=/system/config",
+                             "SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt"], LOG);
     S.STATE := "running";
   'END'
   'REFUSED' WHY 'DO' S := ENDED(S, WHY);
@@ -214,7 +234,12 @@
   'LET' NOW := AGE();
   S.LAST := HOW;
   S.P := 0;
-  'IF' S.STATE = "stopping" 'THEN' S.STATE := "stopped"
+  'IF' S.STATE = "stopping" 'THEN' 'BEGIN'
+    -- It may be wanted again by now.
+    S.STATE := 'IF' S.HELD 'THEN' "stopped" 'ELSE' 'IF' S.WANTED 'THEN' "waiting" 'ELSE' "resting";
+    S.DUE := NOW;
+    S.SHORT_LIVES := 0;
+  'END'
   'ELSE' 'BEGIN'
     S.SHORT_LIVES := 'IF' NOW - S.SINCE < 1000 'THEN' S.SHORT_LIVES + 1 'ELSE' 0;
     S.STATE := 'IF' S.SHORT_LIVES >= 5 'THEN' "fault" 'ELSE' "waiting";
@@ -222,6 +247,47 @@
   'END'
   S.SINCE := NOW;
   'ANSWER' S;
+'END'
+
+-- Ask a running service to stop. It has 5 seconds.
+'FUNCTION' ASKED_TO_STOP(S : SERVICE_OF) : SERVICE_OF;
+'BEGIN'
+  S.STATE := "stopping";
+  S.SINCE := AGE();
+  S.DUE := AGE() + 500;
+  SEND(-S.P, 15);
+  'ANSWER' S;
+'END'
+
+'FUNCTION' NOW_IN(S : SERVICE_OF, STATE : 'TEXT') : SERVICE_OF;
+'BEGIN'
+  S.STATE := STATE;
+  S.SINCE := AGE();
+  S.DUE := 0;
+  S.SHORT_LIVES := 0;
+  'ANSWER' S;
+'END'
+
+-- Start and stop what the facts call for.
+'FUNCTION' FOLLOWING(SERVICES : 'LIST' 'OF' SERVICE_OF, FACTS : 'LIST' 'OF' FACT_OF) : 'LIST' 'OF' SERVICE_OF;
+'BEGIN'
+  'FOR' I := 1 'TO' COUNT(SERVICES) 'DO' 'IF' COUNT(SERVICES[I].ONLY) > 0 'THEN' 'BEGIN'
+    'LET' S := SERVICES[I];
+    'ATTEMPT' 'BEGIN'
+      'LET' R := WORK_OUT(S.ONLY, FACTS);
+      S.WANTED := R.VALUE = "True";
+      S.WHY := R.WHY;
+    'END'
+    'REFUSED' REASON 'DO' 'BEGIN'
+      S.WANTED := 'FALSE';
+      S.WHY := "its condition can't be worked out: " + REASON;
+    'END'
+    'IF' 'NOT' S.WANTED 'AND' S.STATE = "running" 'THEN' S := ASKED_TO_STOP(S);
+    'IF' 'NOT' S.WANTED 'AND' S.STATE = "waiting" 'THEN' S := NOW_IN(S, "resting");
+    'IF' S.WANTED 'AND' S.STATE = "resting" 'THEN' S := NOW_IN(S, "waiting");
+    SERVICES[I] := S;
+  'END'
+  'ANSWER' SERVICES;
 'END'
 
 -- Do whatever is due.
@@ -262,25 +328,108 @@
       'LET' WANTED := READ_FILE(FILE);
       REMOVE(FILE);
       'LET' STATE := SERVICES[I].STATE;
-      'IF' WANTED = "stop" 'AND' STATE = "running" 'THEN' 'BEGIN'
-        SERVICES[I].STATE := "stopping";
-        SERVICES[I].SINCE := AGE();
-        SERVICES[I].DUE := AGE() + 500;
-        SEND(-SERVICES[I].P, 15);
-      'END'
-      'ELSE' 'IF' WANTED = "stop" 'AND' STATE = "waiting" 'THEN' 'BEGIN'
-        SERVICES[I].STATE := "stopped";
-        SERVICES[I].SINCE := AGE();
-      'END'
-      'ELSE' 'IF' WANTED = "start" 'AND' (STATE = "stopped" 'OR' STATE = "fault") 'THEN' 'BEGIN'
-        SERVICES[I].STATE := "waiting";
-        SERVICES[I].SINCE := AGE();
-        SERVICES[I].SHORT_LIVES := 0;
-        SERVICES[I].DUE := 0;
-      'END'
+      SERVICES[I].HELD := WANTED = "stop";
+      'IF' WANTED = "stop" 'AND' STATE = "running" 'THEN' SERVICES[I] := ASKED_TO_STOP(SERVICES[I])
+      'ELSE' 'IF' WANTED = "stop" 'AND' (STATE = "waiting" 'OR' STATE = "resting") 'THEN'
+        SERVICES[I] := NOW_IN(SERVICES[I], "stopped")
+      'ELSE' 'IF' WANTED = "start" 'AND' (STATE = "stopped" 'OR' STATE = "fault") 'THEN'
+        SERVICES[I] := NOW_IN(SERVICES[I], 'IF' SERVICES[I].WANTED 'THEN' "waiting" 'ELSE' "resting");
     'END'
   'END'
   'ANSWER' SERVICES;
+'END'
+
+-- ---- Facts ----
+
+-- What a file in /sys says, or "" if it can't be read. Batteries come and go.
+'FUNCTION' SAYS(FILE : 'TEXT') : 'TEXT';
+'BEGIN'
+  'ATTEMPT' 'ANSWER' TRIM(READ_FILE(FILE)) 'REFUSED' WHY 'DO' 'ANSWER' "";
+'END'
+
+-- What the hardware says, as names and values in turn. Without a battery, the
+-- machine isn't running on one, and has all the power it wants.
+'FUNCTION' HARDWARE : 'LIST' 'OF' 'TEXT';
+'BEGIN'
+  'LET' BATTERIES := 0;
+  'LET' LEVELS := 0;
+  'LET' PLUGGED := 'FALSE';
+  'LET' PLACE_NAME := "/sys/class/power_supply";
+  'IF' EXISTS(PLACE_NAME) 'THEN' 'FOR' 'EACH' NAME 'IN' NAMES_IN(PLACE_NAME) 'DO' 'BEGIN'
+    'LET' ITS := PLACE_NAME + "/" + TEXT_OF(NAME) + "/";
+    'LET' SORT := SAYS(ITS + "type");
+    -- "Device" is the battery of a mouse, or something else that is only joined on.
+    'IF' SORT = "Battery" 'AND' SAYS(ITS + "scope") <> "Device" 'AND' IS_NUMBER("0" + SAYS(ITS + "capacity")) 'THEN' 'BEGIN'
+      'LET' LEVEL := SAYS(ITS + "capacity");
+      'IF' LEVEL <> "" 'THEN' 'BEGIN'
+        BATTERIES := BATTERIES + 1;
+        LEVELS := LEVELS + NUMBER_OF(LEVEL);
+      'END'
+    'END'
+    'IF' (SORT = "Mains" 'OR' SORT = "USB") 'AND' SAYS(ITS + "online") = "1" 'THEN' PLUGGED := 'TRUE';
+  'END'
+
+  -- A way out to everywhere is a route to "00000000".
+  'LET' ONLINE := 'FALSE';
+  'FOR' 'EACH' LINE 'IN' SPLIT(SAYS("/proc/net/route"), "\n") 'DO' 'BEGIN'
+    'LET' PARTS := SPLIT(LINE, "\t");
+    'IF' COUNT(PARTS) > 2 'THEN' 'IF' PARTS[2] = "00000000" 'THEN' ONLINE := 'TRUE';
+  'END'
+  'ANSWER' ["ON_BATTERY", TEXT_OF(BATTERIES > 0 'AND' 'NOT' PLUGGED), "ONLINE", TEXT_OF(ONLINE),
+          "BATTERY_LEVEL", 'IF' BATTERIES = 0 'THEN' "100" 'ELSE' TEXT_OF(LEVELS / BATTERIES)];
+'END'
+
+-- That, apart from any that are set by hand.
+'FUNCTION' HARDWARE_FOR(FACTS : 'LIST' 'OF' FACT_OF) : 'LIST' 'OF' 'TEXT';
+'BEGIN'
+  'LET' SAID := HARDWARE();
+  'LET' NEW := 'LIST' 'OF' 'TEXT';
+  'FOR' 'EACH' F 'IN' FACTS 'DO'
+    'IF' 'NOT' F.HAND 'THEN'
+      'FOR' I := 1 'TO' COUNT(SAID) / 2 'DO'
+        'IF' SAID[2 * I - 1] = F.NAME 'THEN' 'BEGIN' 'ADD' F.NAME 'TO' NEW; 'ADD' SAID[2 * I] 'TO' NEW; 'END'
+  'ANSWER' NEW;
+'END'
+
+-- Do what the commands have asked about facts. These requests have a dash
+-- before the name, which no service's can.
+'FUNCTION' TOLD(FACTS : 'LIST' 'OF' FACT_OF) : 'LIST' 'OF' FACT_OF;
+'BEGIN'
+  'LET' NEW := 'LIST' 'OF' 'TEXT';
+  'FOR' I := 1 'TO' COUNT(FACTS) 'DO' 'BEGIN'
+    'LET' FILE := "/run/requests/-" + FACTS[I].NAME;
+    'IF' FACTS[I].SORT = "fact" 'AND' EXISTS(FILE) 'THEN' 'BEGIN'
+      'LET' WANTED := READ_FILE(FILE);
+      REMOVE(FILE);
+      FACTS[I].HAND := WANTED <> "";
+      'ADD' FACTS[I].NAME 'TO' NEW;
+      -- One that no hardware decides goes back to how it began.
+      'ADD' 'IF' WANTED <> "" 'THEN' WANTED 'ELSE' 'IF' FACTS[I].KIND = "truth" 'THEN' "False" 'ELSE' "0" 'TO' NEW;
+    'END'
+  'END'
+  'LET' SAID := HARDWARE_FOR(FACTS);              -- for any that were let go
+  'FOR' 'EACH' W 'IN' SAID 'DO' 'ADD' W 'TO' NEW;
+  'ANSWER' SETTLED(FACTS, NEW, AGE());
+'END'
+
+'PROCEDURE' TELL_FACTS(FACTS : 'LIST' 'OF' FACT_OF);
+'BEGIN'
+  'LET' WHOLE := "";
+  'FOR' 'EACH' F 'IN' FACTS 'DO'
+    WHOLE := WHOLE + JOINED([F.NAME, F.SORT, F.KIND, F.VALUE, TEXT_OF(F.HAND), TEXT_OF(F.SINCE), F.WHY, F.SAID], "\t") + "\n";
+  WRITE_FILE("/run/facts.new", WHOLE);
+  MOVE("/run/facts.new", "/run/facts");
+'END'
+
+-- Does anything depend on how full the battery is? Not every battery says when
+-- that changes, so then it has to be looked at, once a minute.
+'FUNCTION' MUST_LOOK(SERVICES : 'LIST' 'OF' SERVICE_OF, FACTS : 'LIST' 'OF' FACT_OF) : 'TRUTH';
+'BEGIN'
+  'LET' USED := 'FALSE';
+  'FOR' 'EACH' F 'IN' FACTS 'DO' 'IF' MENTIONS(F.WORDS, ["BATTERY_LEVEL"]) 'THEN' USED := 'TRUE';
+  'FOR' 'EACH' S 'IN' SERVICES 'DO' 'IF' MENTIONS(S.ONLY, ["BATTERY_LEVEL"]) 'THEN' USED := 'TRUE';
+  'IF' 'NOT' USED 'OR' 'NOT' EXISTS("/sys/class/power_supply") 'THEN' 'ANSWER' 'FALSE';
+  'ANSWER' COUNT(NAMES_IN("/sys/class/power_supply")) > 0;
 'END'
 
 -- ---- Ending ----
@@ -340,30 +489,43 @@
   READING("System", TRIM(READ_FILE("/system/number")));
   READING("Host", HOST);
   READING("Shell", 'IF' SHELL = "" 'THEN' "False" 'ELSE' SHELL);
-  'LET' SERVICES := READ_SERVICES();
+  'LET' LOGIC := 'IF' EXISTS("/system/facts") 'THEN' READ_FILE("/system/facts") 'ELSE' "";
+  'LET' SERVICES := READ_SERVICES(LOGIC);
+  'LET' FACTS := READ_FACTS(LOGIC, AGE());
   READING("Services", TEXT_OF(COUNT(SERVICES)));
   'IF' SHELL = "" 'THEN' 'REFUSE' "The system has no shell";
   'LET' TOOK := AGE();
   ANALYSIS("Operational after " + TEXT_OF(TOOK / 100) + "." + TEXT_OF(TOOK 'MOD' 100 / 10)
            + " s. mondas off turns it off");
-  WATCH(SERVICES, SHELL, TERMINAL());
+  WATCH(SERVICES, FACTS, SHELL, TERMINAL());
 'END'
 
 -- Keep the services and a shell going, and act on whatever happens. This never
 -- ends.
-'PROCEDURE' WATCH(SERVICES : 'LIST' 'OF' SERVICE_OF, SHELL : 'TEXT', SCREEN : 'TEXT');
+'PROCEDURE' WATCH(SERVICES : 'LIST' 'OF' SERVICE_OF, FACTS : 'LIST' 'OF' FACT_OF, SHELL : 'TEXT', SCREEN : 'TEXT');
 'BEGIN'
   'LET' OPENED := AGE();
   'LET' SHORT_LIVES := 0;
-  SERVICES := ATTENDED(SERVICES);
+  HEAR_HARDWARE();                      -- before looking, so nothing is missed
+  FACTS := SETTLED(FACTS, HARDWARE_FOR(FACTS), AGE());
+  TELL_FACTS(FACTS);
+  SERVICES := ATTENDED(FOLLOWING(SERVICES, FACTS));
   TELL_SERVICES(SERVICES);
   'LET' P := OPEN_SHELL(SHELL, SCREEN);
   'WHILE' 'TRUE' 'DO' 'BEGIN'
-    'LET' E := NEXT_EVENT(TIME_LEFT(SERVICES));
+    'LET' LEFT := TIME_LEFT(SERVICES);
+    'LET' LOOKING := MUST_LOOK(SERVICES, FACTS);
+    'IF' LOOKING 'AND' (LEFT < 0 'OR' LEFT > 60000) 'THEN' LEFT := 60000;
+    'LET' E := NEXT_EVENT(LEFT);
+    'LET' NEWS := COUNT(E) = 0 'AND' LOOKING;       -- time to look at the battery
     'IF' COUNT(E) = 2 'THEN' 'BEGIN'
       'IF' E[1] = 0 'AND' E[2] = 15 'THEN' FINISH('FALSE');
       'IF' E[1] = 0 'AND' E[2] = 2 'THEN' FINISH('TRUE');
-      'IF' E[1] = 0 'AND' E[2] = 10 'THEN' SERVICES := HEEDED(SERVICES);
+      'IF' E[1] = 0 'AND' E[2] = 10 'THEN' 'BEGIN'
+        FACTS := TOLD(FACTS);
+        SERVICES := HEEDED(SERVICES);
+      'END'
+      NEWS := E[1] = 0 'AND' E[2] = 29;
       'IF' E[1] = P 'THEN' 'BEGIN'
         -- A shell that ends as soon as it starts would do so for ever.
         SHORT_LIVES := 'IF' AGE() - OPENED < 100 'THEN' SHORT_LIVES + 1 'ELSE' 0;
@@ -374,7 +536,9 @@
       'FOR' I := 1 'TO' COUNT(SERVICES) 'DO'
         'IF' E[1] > 0 'AND' SERVICES[I].P = E[1] 'THEN' SERVICES[I] := ENDED(SERVICES[I], TEXT_OF(E[2]));
     'END'
-    SERVICES := ATTENDED(SERVICES);
+    'IF' NEWS 'THEN' FACTS := SETTLED(FACTS, HARDWARE_FOR(FACTS), AGE());
+    TELL_FACTS(FACTS);
+    SERVICES := ATTENDED(FOLLOWING(SERVICES, FACTS));
     TELL_SERVICES(SERVICES);
   'END'
 'END'
@@ -400,10 +564,13 @@
   PRINT("mondas off             turn the machine off");
   PRINT("mondas restart         start it again");
   PRINT("mondas services        list the services, and whether each is running");
-  PRINT("mondas why NAME        say why a service is or isn't running");
+  PRINT("mondas facts           list the facts and rules, and what each is now");
+  PRINT("mondas why NAME        say why a service, fact or rule is as it is");
   PRINT("mondas log NAME        show what a service has printed");
   PRINT("mondas stop NAME       stop a service, until it is started");
   PRINT("mondas start NAME      start one that was stopped, or is at fault");
+  PRINT("mondas set NAME VALUE  set a fact by hand, whatever the hardware says");
+  PRINT("mondas release NAME    let the hardware decide it again");
 'END'
 
 -- "3 min 12 s", from hundredths of a second.
@@ -423,14 +590,26 @@
   'REFUSE' NAME + ". Not a service here; mondas services lists them";
 'END'
 
+-- How wide a list has to be for the longest name in it to fit.
+'FUNCTION' WIDTH_FOR(LINES : 'TEXT') : 'NUMBER';
+'BEGIN'
+  'LET' WIDE := 11;
+  'FOR' 'EACH' LINE 'IN' SPLIT(LINES, "\n") 'DO' 'BEGIN'
+    'LET' ITS := LENGTH(SPLIT(LINE, "\t")[1]) + 3;
+    'IF' ITS > WIDE 'THEN' WIDE := ITS;
+  'END'
+  'ANSWER' WIDE;
+'END'
+
 'PROCEDURE' LIST_SERVICES;
 'BEGIN'
   HEADING("SERVICES");
   'LET' NONE := 'TRUE';
+  'LET' WIDE := WIDTH_FOR(READ_FILE("/run/services"));
   'FOR' 'EACH' LINE 'IN' SPLIT(READ_FILE("/run/services"), "\n") 'DO'
     'IF' LINE <> "" 'THEN' 'BEGIN'
       'LET' S := SPLIT(LINE, "\t");
-      READING(S[1], S[2] + ", " + TIME_TEXT(AGE() - NUMBER_OF(S[4])));
+      READING_IN(WIDE, S[1], S[2] + ", " + TIME_TEXT(AGE() - NUMBER_OF(S[4])));
       NONE := 'FALSE';
     'END'
   'IF' NONE 'THEN' ANALYSIS("The system has none") 'ELSE' PRINT("");
@@ -456,19 +635,79 @@
   'IF' S[3] <> "0" 'THEN' READING("Number", S[3]);
   READING("Starts", S[5]);
   'IF' S[7] <> "" 'THEN' READING("Before", ENDING(S[7]));
-  'LET' LINES := SPLIT(TRIM(READ_FILE("/run/log/" + NAME)), "\n");
+  'LET' LOG := 'IF' EXISTS("/run/log/" + NAME) 'THEN' TRIM(READ_FILE("/run/log/" + NAME)) 'ELSE' "";
+  'LET' LINES := SPLIT(LOG, "\n");
   'IF' LINES[COUNT(LINES)] <> "" 'THEN' READING("Printed", LINES[COUNT(LINES)]);
-  ANALYSIS('IF' S[2] = "running" 'THEN' "It is doing what the system asks"
+  ANALYSIS('IF' S[2] = "running" 'THEN'
+             "It is doing what the system asks" + ('IF' S[8] = "" 'THEN' "" 'ELSE' ", because " + S[8])
+      'ELSE' 'IF' S[2] = "resting" 'THEN' "It isn't called for, because " + S[8]
+      'ELSE' 'IF' S[2] = "stopping" 'AND' S[8] <> "" 'THEN' "It is stopping, and has 5 s to do so. " + S[8]
       'ELSE' 'IF' S[2] = "fault" 'THEN' "It ended 5 times in a row within 10 s of starting. mondas start " + NAME + " tries again"
       'ELSE' 'IF' S[2] = "stopped" 'THEN' "It was stopped by hand. mondas start " + NAME + " starts it"
       'ELSE' 'IF' S[2] = "stopping" 'THEN' "It was asked to stop, and has 5 s to do so"
       'ELSE' "It ended, and is about to be started again");
 'END'
 
+-- The parts of a fact's line in /run/facts, or none: see TELL_FACTS. It may be
+-- typed in small letters.
+'FUNCTION' ABOUT_FACT(NAME : 'TEXT') : 'LIST' 'OF' 'TEXT';
+'BEGIN'
+  'FOR' 'EACH' LINE 'IN' SPLIT(READ_FILE("/run/facts"), "\n") 'DO'
+    'IF' STARTS(LINE, CAPITALS(NAME) + "\t") 'THEN' 'ANSWER' SPLIT(LINE, "\t");
+  'ANSWER' 'LIST' 'OF' 'TEXT';
+'END'
+
+'PROCEDURE' LIST_FACTS;
+'BEGIN'
+  HEADING("FACTS");
+  'LET' NONE := 'TRUE';
+  'LET' WIDE := WIDTH_FOR(READ_FILE("/run/facts"));
+  'FOR' 'EACH' LINE 'IN' SPLIT(READ_FILE("/run/facts"), "\n") 'DO'
+    'IF' LINE <> "" 'THEN' 'BEGIN'
+      'LET' F := SPLIT(LINE, "\t");
+      READING_IN(WIDE, F[1], F[4] + ('IF' F[5] = "True" 'THEN' ", set by hand" 'ELSE' 'IF' F[2] = "rule" 'THEN' ", worked out" 'ELSE' ""));
+      NONE := 'FALSE';
+    'END'
+  'IF' NONE 'THEN' ANALYSIS("The system uses none") 'ELSE' PRINT("");
+'END'
+
+'PROCEDURE' SAY_WHY_FACT(F : 'LIST' 'OF' 'TEXT');
+'BEGIN'
+  HEADING(F[1]);
+  READING("Value", F[4] + ", for " + TIME_TEXT(AGE() - NUMBER_OF(F[6])));
+  'IF' F[2] = "rule" 'THEN' READING("Rule", F[8]);
+  ANALYSIS('IF' F[2] = "rule" 'THEN' ('IF' F[7] = "" 'THEN' "It is always so" 'ELSE' CAPITAL_FIRST(F[7]))
+      'ELSE' 'IF' F[5] = "True" 'THEN' "It was set by hand. mondas release " + F[1] + " lets it go"
+      'ELSE' "It is what the machine finds");
+'END'
+
+'FUNCTION' CAPITAL_FIRST(T : 'TEXT') : 'TEXT';
+'BEGIN' 'ANSWER' 'IF' STARTS(T, "it ") 'THEN' "I" + SLICE(T, 2, LENGTH(T) - 1) 'ELSE' T; 'END'
+
+-- Set a fact by hand, or with "" let it go.
+'PROCEDURE' SET_FACT(NAME : 'TEXT', GIVEN : 'TEXT');
+'BEGIN'
+  'LET' F := ABOUT_FACT(NAME);
+  'IF' COUNT(F) = 0 'THEN' 'REFUSE' NAME + ". Not a fact here; mondas facts lists them";
+  'IF' F[2] = "rule" 'THEN' 'REFUSE' F[1] + ". Is a rule, so it follows from the facts and can't be set";
+  'LET' VALUE := GIVEN;
+  'IF' F[3] = "truth" 'AND' CAPITALS(VALUE) = "TRUE" 'THEN' VALUE := "True"
+  'ELSE' 'IF' F[3] = "truth" 'AND' CAPITALS(VALUE) = "FALSE" 'THEN' VALUE := "False"
+  'ELSE' 'IF' F[3] = "truth" 'AND' VALUE <> "" 'THEN' 'REFUSE' F[1] + ". Is TRUE or FALSE"
+  'ELSE' 'IF' VALUE <> "" 'THEN'
+    'ATTEMPT' VALUE := TEXT_OF(NUMBER_OF(VALUE)) 'REFUSED' WHY 'DO' 'REFUSE' F[1] + ". Is a number";
+  LEAVE_REQUEST("-" + F[1], VALUE);
+'END'
+
 -- Leave a request for the first program, and wake it.
 'PROCEDURE' REQUEST(NAME : 'TEXT', WANTED : 'TEXT');
 'BEGIN'
   'LET' S := ABOUT_SERVICE(NAME);
+  LEAVE_REQUEST(NAME, WANTED);
+'END'
+
+'PROCEDURE' LEAVE_REQUEST(NAME : 'TEXT', WANTED : 'TEXT');
+'BEGIN'
   WRITE_FILE("/run/request", WANTED);
   MOVE("/run/request", "/run/requests/" + NAME);
   SEND(1, 10);
@@ -482,15 +721,25 @@
   'LET' NAME := 'IF' COUNT(WORDS) = 2 'THEN' WORDS[2] 'ELSE' "";
   'LET' MONDAS := EXISTS("/etc/os-release");
   'IF' MONDAS 'THEN' MONDAS := FIND(READ_FILE("/etc/os-release"), "ID=mondas\n", 1) > 0;
-  'IF' WHAT = "" 'OR' COUNT(WORDS) > 2 'THEN' HELP()
+  'IF' WHAT = "" 'OR' COUNT(WORDS) > 3 'OR' (COUNT(WORDS) = 3 'AND' WHAT <> "set") 'THEN' HELP()
   'ELSE' 'IF' 'NOT' MONDAS 'THEN' 'REFUSE' "This is not Mondas"
   'ELSE' 'IF' WHAT = "off" 'AND' NAME = "" 'THEN' SEND(1, 15)
   'ELSE' 'IF' WHAT = "restart" 'AND' NAME = "" 'THEN' SEND(1, 2)
   'ELSE' 'IF' WHAT = "services" 'AND' NAME = "" 'THEN' LIST_SERVICES()
-  'ELSE' 'IF' WHAT = "why" 'AND' NAME <> "" 'THEN' SAY_WHY(NAME)
+  'ELSE' 'IF' WHAT = "facts" 'AND' NAME = "" 'THEN' LIST_FACTS()
+  'ELSE' 'IF' WHAT = "set" 'AND' COUNT(WORDS) = 3 'THEN' 'BEGIN'
+    'IF' WORDS[3] = "" 'THEN' HELP() 'ELSE' SET_FACT(WORDS[2], WORDS[3]);
+  'END'
+  'ELSE' 'IF' WHAT = "release" 'AND' NAME <> "" 'THEN' SET_FACT(NAME, "")
+  'ELSE' 'IF' WHAT = "why" 'AND' NAME <> "" 'THEN' 'BEGIN'
+    'LET' F := ABOUT_FACT(NAME);
+    -- "network" is a service, even if there is a fact called NETWORK.
+    'IF' COUNT(F) > 0 'AND' FIND("\n" + READ_FILE("/run/services"), "\n" + NAME + "\t", 1) = 0 'THEN' SAY_WHY_FACT(F)
+    'ELSE' SAY_WHY(NAME);
+  'END'
   'ELSE' 'IF' WHAT = "log" 'AND' NAME <> "" 'THEN' 'BEGIN'
     'LET' S := ABOUT_SERVICE(NAME);
-    SAY(READ_FILE("/run/log/" + NAME));
+    'IF' EXISTS("/run/log/" + NAME) 'THEN' SAY(READ_FILE("/run/log/" + NAME));
   'END'
   'ELSE' 'IF' (WHAT = "start" 'OR' WHAT = "stop") 'AND' NAME <> "" 'THEN' REQUEST(NAME, WHAT)
   'ELSE' HELP();

@@ -1,0 +1,2 @@
+-- 2|can't join
+'FACT' N : 'TRUTH'; 'RULE' A := N = 5; 'SYSTEM' S; 'END'

@@ -10,6 +10,14 @@
   -- The unit that holds udhcpc and ip.
   'OPTION' TOOLS := "busybox";
 
+  -- The unit that holds the certificates secure addresses need. "" for none.
+  'OPTION' CERTIFICATES := "nss-cacert";
+
+  'IF' ENABLE 'AND' CERTIFICATES <> "" 'THEN' 'BEGIN'
+    'PROGRAM' MONDAS;
+      'FILE' "certificates" := PLACE_OF(CERTIFICATES) + "/etc/ssl/certs/ca-bundle.crt\n";    -- init reads this
+    'END'
+  'END'
   'IF' ENABLE 'THEN' 'BEGIN'
     -- udhcpc asks the network for an address. It leaves using one to this
     -- script, which it runs with the news as its first word.

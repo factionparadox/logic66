@@ -136,7 +136,7 @@ static const struct { const char *word; int stage, soft; } keywords[] = {
     {"RECORD",1,0},{"USE",1,0},
     {"BYTES",1,0},
     {"EXTERNAL",0,0},{"AS",0,0},
-    {"FACT",2,0},{"RULE",2,0},{"WHEN",2,0},{"CHANGED",2,0},
+    {"FACT",1,0},{"RULE",1,0},{"WHEN",2,0},{"CHANGED",2,0},
     {"SYSTEM",1,0},{"MODULE",1,0},{"OPTION",1,0},{"OVERRIDE",1,0},{"CONTAINS",1,1},{"FILE",1,1},
     {"PACKAGE",3,0},{"ASSIMILATE",3,0},
     {"VERSION",3,1},{"SOURCE",3,1},{"CHECKSUM",3,1},{"NEEDS",3,1},
@@ -478,6 +478,18 @@ typedef struct {                /* something about a module that can be set  */
 
 static Option *option;
 static int noption;
+
+typedef struct {                /* a 'FACT', or a 'RULE' if it has a value   */
+    char *name;
+    Source *src;
+    Written of;
+    Node *value;
+    int line, kind;
+    int visited;                /* 1 while its needs are being followed, 2 after */
+} Fact;
+
+static Fact *fact;
+static int nfact;
 
 static Source **file_order;     /* the files, with any a file uses before it */
 static int nfile_order;
@@ -875,8 +887,12 @@ static Node *parse_service(void)
         add_to(n, parse_value());
     while (take_sign(","));
     expect_sign(";");
+    if (take_key("WHILE")) {            /* only while this is so */
+        n->b = parse_value();
+        expect_sign(";");
+    }
     if (!take_key("END"))
-        reject(blame(), "Expected 'END' after what the service runs, but found %s", say(&now));
+        reject(blame(), "Expected 'WHILE' or 'END' after what the service runs, but found %s", say(&now));
     return n;
 }
 
@@ -1156,6 +1172,8 @@ static const struct {
     {"ARGUMENTS",     0, {0},                            K_WORDS,  "rt_arguments"},
     {"COMMAND",       1, {K_WORDS},                      K_NUMBER, "rt_command"},
     {"OUTPUT_OF",     1, {K_WORDS},                      K_TEXT,   "rt_output_of"},
+    {"PLACE_OF",      1, {K_TEXT},                       K_TEXT,   "rt_place_of"},
+    {"HEAR_HARDWARE", 0, {0},                            K_NONE,   "rt_hear_hardware"},
     {"START",         3, {K_WORDS, K_WORDS, K_TEXT},     K_NUMBER, "rt_start"},
     {"NEXT_EVENT",    1, {K_NUMBER},                     K_COUNTS, "rt_next_event"},
     {"SEND",          2, {K_NUMBER, K_NUMBER},           K_NONE,   "rt_send"},
@@ -1322,6 +1340,49 @@ static void parse_shared(void)
     shared[nshared++] = x;
 }
 
+static Fact *find_fact(const char *name)
+{
+    for (int i = 0; i < nfact; i++)
+        if (!strcmp(fact[i].name, name))
+            return &fact[i];
+    return NULL;
+}
+
+static void add_fact(Fact f)
+{
+    if (find_fact(f.name))
+        reject(f.line, "%s is already defined", f.name);
+    fact = realloc(fact, (nfact + 1) * sizeof *fact);
+    if (!fact)
+        trouble("out of memory");
+    fact[nfact++] = f;
+}
+
+/* 'FACT' NAME, NAME : kind;   or   'RULE' NAME := value; */
+static void parse_facts(void)
+{
+    Fact f = {.src = src, .line = now.line};
+    int first = nfact;
+
+    if (take_key("RULE")) {
+        f.name = expect_name("a name");
+        expect_sign(":=");
+        f.value = parse_value();
+        add_fact(f);
+    } else {
+        at++;
+        do {
+            f.name = expect_name("a name");
+            add_fact(f);
+        } while (take_sign(","));
+        expect_sign(":");
+        f.of = parse_kind();
+        for (int i = first; i < nfact; i++)
+            fact[i].of = f.of;
+    }
+    expect_sign(";");
+}
+
 /* 'OPTION' NAME := usual value;   or, if it has to be given,
    'OPTION' NAME : kind; */
 static void parse_option(char *module)
@@ -1364,12 +1425,13 @@ static void parse_file(void)
         if (is_key("USE")) { parse_use(); continue; }
         if (is_key("RECORD")) { parse_record(); continue; }
         if (is_key("LET")) { parse_shared(); continue; }
+        if (is_key("FACT") || is_key("RULE")) { parse_facts(); continue; }
         r.is_function = is_key("FUNCTION");
         r.is_system = is_key("SYSTEM");
         r.is_program = is_key("PROGRAM") || r.is_system;
         r.is_module = is_key("MODULE");
         if (!r.is_function && !r.is_program && !r.is_module && !is_key("PROCEDURE"))
-            reject(now.line, "Expected 'PROGRAM', 'SYSTEM', 'MODULE', 'PROCEDURE', 'FUNCTION', 'RECORD', 'LET' or 'USE' "
+            reject(now.line, "Expected 'PROGRAM', 'SYSTEM', 'MODULE', 'FACT', 'RULE', 'PROCEDURE', 'FUNCTION', 'RECORD', 'LET' or 'USE' "
                    "but found %s", say(&now));
         at++;
         r.name = define_name();
@@ -1874,6 +1936,9 @@ static Path *start_path(Node *n, int change)
         }
         if (!v && is_module(n->s))
             reject(n->line, "%s is a module. Name one of its options, as in %s.NAME", n->s, n->s);
+        if (!v && find_fact(n->s))
+            reject(n->line, "%s is only known while the machine runs. It can be used in a 'RULE', "
+                            "or in the 'WHILE' of a service", n->s);
         if (!v)
             reject(n->line, find_routine(n->s) || is_builtin(n->s) || find_record(n->s)
                    ? "%s needs brackets after it to be used"
@@ -1945,6 +2010,8 @@ static void finish_path(Path *p, int change)
     }
 }
 
+static void needs_system(Node *n, const char *word);
+
 /* A call to something that is part of the language. */
 static int gen_builtin(Node *n, int b)
 {
@@ -1954,6 +2021,8 @@ static int gen_builtin(Node *n, int b)
     const char *helper;
     int arg[4] = {0};
 
+    if (!strcmp(name, "PLACE_OF"))
+        needs_system(n, "PLACE_OF");
     nargs = builtin[b].nargs;
     answers = builtin[b].answers;
     helper = builtin[b].helper;
@@ -2227,6 +2296,213 @@ static void settle_unit(Node *u)
     }
 }
 
+/* ---- What is worked out while the machine runs ----
+
+   A rule, or the 'WHILE' of a service, can't be worked out here, because the
+   facts in it aren't known yet. So it goes into the description, for init to
+   work out: every value first and then what is done to them, as in
+   "ON_BATTERY NOT BATTERY_LEVEL 30 > AND". The parts that depend on no fact
+   are worked out now, and go in as plain values. */
+
+typedef struct {
+    const char *text;           /* a part that is known now                  */
+    int place, kind;            /* or where its value is kept                */
+} Piece;
+
+static Piece *piece;
+static int npiece;
+
+static void add_piece(const char *text, int place, int k)
+{
+    piece = realloc(piece, (npiece + 1) * sizeof *piece);
+    if (!piece)
+        trouble("out of memory");
+    piece[npiece++] = (Piece){text, place, k};
+}
+
+/* The fact or rule that N names, unless a value has that name. */
+static Fact *named_fact(Node *n)
+{
+    if (n->what != N_NAME || find_local(n->s) || find_shared(n->s)
+        || (here->is_module && find_option(here->name, n->s)))
+        return NULL;
+    return find_fact(n->s);
+}
+
+static int has_fact(Node *n)
+{
+    if (!n)
+        return 0;
+    if (named_fact(n) || has_fact(n->a) || has_fact(n->b) || has_fact(n->c))
+        return 1;
+    for (int i = 0; i < n->n; i++)
+        if (has_fact(n->list[i]))
+            return 1;
+    return 0;
+}
+
+/* Take N apart into pieces. Gives its kind. */
+static int watch_value(Node *n)
+{
+    Fact *f = named_fact(n);
+    int k, l;
+
+    if (f) {
+        add_piece(f->name, -1, 0);
+        return f->kind;
+    }
+    if (!has_fact(n)) {
+        k = gen_value(n);
+        if (k != K_TRUTH && k != K_NUMBER)
+            reject(n->line, "A rule works with truths and numbers, but this is %s", kind[k].say);
+        add_piece(NULL, keep(k), k);
+        return k;
+    }
+    switch (n->what) {
+    case N_NOT:
+        want(n->line, watch_value(n->a), K_TRUTH, "What follows 'NOT'");
+        add_piece("NOT", -1, 0);
+        return K_TRUTH;
+    case N_NEGATE:
+        want(n->line, watch_value(n->a), K_NUMBER, "What follows -");
+        add_piece("NEGATE", -1, 0);
+        return K_NUMBER;
+    case N_AND:
+    case N_OR:
+        want(n->line, watch_value(n->a), K_TRUTH, "What is joined by 'AND' or 'OR'");
+        want(n->line, watch_value(n->b), K_TRUTH, "What is joined by 'AND' or 'OR'");
+        add_piece(n->what == N_AND ? "AND" : "OR", -1, 0);
+        return K_TRUTH;
+    case N_BINARY:
+        k = watch_value(n->a);
+        l = watch_value(n->b);
+        if (k != l)
+            reject(n->line, "%s can't join %s and %s", n->s, kind[k].say, kind[l].say);
+        add_piece(n->s, -1, 0);
+        if (!strcmp(n->s, "=") || !strcmp(n->s, "<>"))
+            return K_TRUTH;
+        if (k != K_NUMBER)
+            reject(n->line, "%s works on numbers, but this is %s", n->s, kind[k].say);
+        return strchr("<>", *n->s) ? K_TRUTH : K_NUMBER;
+    case N_CHOICE:
+        want(n->line, watch_value(n->a), K_TRUTH, "What follows 'IF'");
+        k = watch_value(n->b);
+        if (watch_value(n->c) != k)
+            reject(n->line, "Both sides of a choice must be the same kind");
+        add_piece("IF", -1, 0);
+        return k;
+    default:
+        reject(n->line, "A fact can be used with 'AND', 'OR', 'NOT', 'IF', = and sums, but not in this");
+        return 0;
+    }
+}
+
+/* Tell the pieces as one part of the line, and forget them. */
+static void tell_pieces(void)
+{
+    emit("\tleaq rt_empty(%%rip), %%rax\n\tcall rt_tell_part\n");
+    for (int i = 0; i < npiece; i++) {
+        if (piece[i].text)
+            emit("\tleaq T%d(%%rip), %%rax\n\tcall rt_tell\n",
+                 text_literal(piece[i].text, strlen(piece[i].text)));
+        else
+            emit("\tmovq %d(%%rbp), %%rax\n\tcall %s\n", offset(piece[i].place),
+                 piece[i].kind == K_TRUTH ? "rt_tell_truth" : "rt_tell_number");
+        emit("\tleaq rt_space(%%rip), %%rax\n\tcall rt_tell\n");
+    }
+    emit("\tleaq rt_newline(%%rip), %%rax\n\tcall rt_tell\n");
+    for (int i = npiece - 1; i >= 0; i--)
+        if (!piece[i].text)
+            let_go(piece[i].place);
+    npiece = 0;
+}
+
+static Fact **fact_order;       /* with those a rule needs before it          */
+static int nfact_order;
+
+/* Follow what every name in N needs. */
+static void order_fact(Fact *f);
+static void order_facts_in(Node *n)
+{
+    if (!n)
+        return;
+    if (named_fact(n))
+        order_fact(named_fact(n));
+    order_facts_in(n->a);
+    order_facts_in(n->b);
+    order_facts_in(n->c);
+    for (int i = 0; i < n->n; i++)
+        order_facts_in(n->list[i]);
+}
+
+static Fact *following[1000];   /* the rules being followed, to show a circle */
+static int nfollowing;
+
+static void order_fact(Fact *f)
+{
+    if (f->visited == 2)
+        return;
+    if (f->visited == 1) {
+        char list[400] = "";
+        int i = nfollowing - 1;
+        while (following[i] != f)
+            i--;
+        for (; i < nfollowing; i++)
+            if (strlen(list) + strlen(following[i]->name) < 380)
+                sprintf(list + strlen(list), "%s, ", following[i]->name);
+        src = f->src;
+        reject(f->line, "Rules can't depend on themselves, but these go in a circle: %s%s", list, f->name);
+    }
+    if (nfollowing == 1000)
+        reject(f->line, "These rules depend on one another too deeply");
+    f->visited = 1;
+    following[nfollowing++] = f;
+    order_facts_in(f->value);
+    nfollowing--;
+    f->visited = 2;
+    fact_order[nfact_order++] = f;
+}
+
+static void open_frame(const char *name);
+static void close_frame(const char *name);
+
+/* Tell every fact and rule. This is made before the system itself, so that the
+   kinds of the rules are known to it, but it runs last. */
+static void gen_telling(void)
+{
+    static Routine telling = {.name = "telling"};
+
+    here = &telling;
+    nlocal = nplace = nspare = nguard = 0;
+    open_frame("telling");
+    fact_order = need((nfact + 1) * sizeof *fact_order);
+    for (int i = 0; i < nfact; i++) {
+        telling.src = src = fact[i].src;
+        if (find_shared(fact[i].name))
+            reject(fact[i].line, "%s is already defined", fact[i].name);
+        order_fact(&fact[i]);
+    }
+    for (int i = 0; i < nfact_order; i++) {
+        Fact *f = fact_order[i];
+        Node n = {.line = f->line};
+        telling.src = src = f->src;
+        telling.line = f->line;
+        needs_system(&n, f->value ? "RULE" : "FACT");
+        f->kind = f->value ? watch_value(f->value) : find_kind(&f->of);
+        if (f->kind != K_TRUTH && f->kind != K_NUMBER)
+            reject(f->line, "A fact is a truth or a number, but %s is %s", f->name, kind[f->kind].say);
+        note(f->line);
+        emit("\tleaq %s(%%rip), %%rax\n\tcall rt_tell_where\n"
+             "\tleaq T%d(%%rip), %%rax\n\tcall rt_tell\n"
+             "\tleaq T%d(%%rip), %%rax\n\tcall rt_tell_part\n",
+             f->value ? "rt_rule_is" : "rt_fact_is", text_literal(f->name, strlen(f->name)),
+             f->kind == K_TRUTH ? text_literal("truth", 5) : text_literal("number", 6));
+        tell_pieces();
+    }
+    emit("\tcall rt_leave\n\tleave\n\tret\n");
+    close_frame("telling");
+}
+
 /* 'SERVICE': its name, the unit it is from, and the words that run it. All are
    worked out first, so that nothing can interrupt the line that tells them. */
 static void gen_service(Node *n)
@@ -2256,6 +2532,14 @@ static void gen_service(Node *n)
         emit("\tmovq %d(%%rbp), %%rax\n\tcall %s\n", offset(p[i]),
              k[i] == K_TEXT ? "rt_tell_part" : "rt_tell_parts");
     emit("\tleaq rt_newline(%%rip), %%rax\n\tcall rt_tell\n");
+
+    /* When it runs has a line of its own, empty if that is always. */
+    if (n->b)
+        want(n->b->line, watch_value(n->b), K_TRUTH, "What follows 'WHILE'");
+    note(n->line);
+    emit("\tleaq rt_while_is(%%rip), %%rax\n\tcall rt_tell_where\n"
+         "\tleaq T%d(%%rip), %%rax\n\tcall rt_tell_safely\n", text_literal(n->s, n->len));
+    tell_pieces();
     for (int i = n->n - 1; i >= 0; i--)
         let_go(p[i]);
     if (from >= 0)
@@ -2699,6 +2983,7 @@ static void gen_routine(Routine *r)
         reject(r->line, "%s can reach its end without an 'ANSWER'", r->name);
     if (r->is_system) {
         gen_modules();                  /* once the system has had its say */
+        emit("\tcall u_telling\n");
         src = r->src;
     }
     if (!ended)
@@ -2717,6 +3002,7 @@ static void gen_file(void)
     file_order = need(nsource * sizeof *file_order);
     order_files(all[0], file_order, &nfile_order);
     gen_shared();
+    gen_telling();
     for (int i = 0; i < nroutine; i++) {
         gen_routine(&routine[i]);
         if (routine[i].is_program) {

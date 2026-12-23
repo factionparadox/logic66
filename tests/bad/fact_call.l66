@@ -1,0 +1,2 @@
+-- 2|but not in this
+'FACT' A : 'TRUTH'; 'RULE' B := TEXT_OF(A) = "x"; 'SYSTEM' S; 'END'

@@ -1,0 +1,2 @@
+-- 2|'PLACE_OF' only means
+'PROGRAM' P; 'BEGIN' PRINT(PLACE_OF("x")); 'END'

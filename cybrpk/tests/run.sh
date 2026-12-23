@@ -200,6 +200,22 @@ describe "'PROGRAM' A; 'FILE' \"run\" := \"#!/bin/sh\"; 'FILE' \"no\" := \"x\"; 
 "$cybrpk" switch yes > /dev/null
 if [ -x "$root/current/config/a/run" ] && [ ! -x "$root/current/config/a/no" ]; then pass; else echo > "$work/out"; fail "a script can be run"; fi
 
+# Facts go to init as they are; the places of units are settled here.
+{ echo "'USE' \"mondas/facts.l66\"; 'RULE' LOW := BATTERY_LEVEL < 5 * 4;"
+  echo "'SYSTEM' TEST; 'SERVICE' A; 'RUN' \"/bin/x\", PLACE_OF(\"nss-cacert\") + \"/y\"; 'WHILE' LOW; 'END'"
+  echo "'SERVICE' B; 'RUN' \"/bin/x\"; 'END' 'PROGRAM' P; 'FILE' \"f\" := \"at \" + PLACE_OF(\"nss-cacert\") + \"/z\"; 'END' 'END'"; } > "$CYBRPK_SYSTEM"
+says "facts"            0 "Add.       rule LOW"         "$cybrpk" switch yes
+says "a rule"           0 "BATTERY_LEVEL 20 <"          grep "rule LOW" "$root/current/facts"
+says "when it runs"     0 "while a	LOW"                cat "$root/current/facts"
+says "place in a file"  0 "at /nix/store/"              grep -E '^at /nix/store/[a-z0-9]{32}-nss-cacert-1/z$' "$root/current/config/p/f"
+says "place in a word"  0 "-nss-cacert-1/y"             cat "$root/current/services"
+says "it comes along"   0 "nss-cacert-1 service"        cat "$lock"
+says "still the same"   0 "already matches"             "$cybrpk" switch
+sed -i 's/5 \* 4/5 * 5/' "$CYBRPK_SYSTEM"
+says "rule changed"     0 "Change.    rule LOW"         "$cybrpk" switch yes
+sed -i "s/'WHILE' LOW;//" "$CYBRPK_SYSTEM"
+says "no longer waits"  0 "Remove.    while a"          "$cybrpk" switch yes
+
 # ---- A machine of its own ----
 
 says "not for a machine" 1 "see MACHINE.ENABLE"         "$cybrpk" vm
@@ -247,6 +263,22 @@ if [ -n "$CYBRPK_TEST_KERNEL" ] && command -v qemu-system-x86_64 > /dev/null; th
         'mondas start tick\r@> ' 'mondas why tick\r@State. *running' 'mondas why x\r@Not a service' \
         'grep volun /proc/1/status; sleep 9; grep volun /proc/1/status\r@(voluntary_ctxt_switches:\s+\d+)[^>]*\1' \
         'mondas off\r@Turning off'
+    # A pretend battery and plug, if the kernel has them: they make real news.
+    if grep -q '/test_power.ko' "$CYBRPK_MODULES/modules.dep"; then
+        machine "MACHINE.SHELL_PROGRAM := \"sh\"; NETWORK.ENABLE := 'TRUE'; 'END' 'USE' \"mondas/network.l66\"; 'USE' \"mondas/facts.l66\";" \
+            "'FACT' QUIET : 'TRUTH'; 'RULE' SAVING := ON_BATTERY 'AND' BATTERY_LEVEL < 30;" \
+            "'PROCEDURE' MORE; 'BEGIN' 'SERVICE' TICK; 'RUN' \"sleep\", \"1000\"; 'WHILE' ONLINE 'AND' 'NOT' (SAVING 'OR' QUIET); 'END'"
+        sed -i "s/'SYSTEM' TEST;/'SYSTEM' TEST; MORE();/" "$CYBRPK_SYSTEM"; "$cybrpk" switch yes > /dev/null
+        at=/sys/module/test_power/parameters
+        says "real facts"       0 "ON_BATTERY is True and BATTERY_LEVEL is 12" env CYBRPK_ALSO=test_power \
+            python3 tests/machine.py "$cybrpk" '@Services. *2[^>]*> ' 'sleep 3; mondas why tick\r@because ONLINE is True' \
+            'cat /etc/ssl/certs/ca-bundle.crt\r@a certificate' \
+            "echo off > $at/usb_online; echo off > $at/ac_online; echo 12 > $at/battery_capacity\\r@> " \
+            'mondas why tick\r@State. *resting' 'mondas why saving\r@LEVEL is 12' \
+            "echo on > $at/ac_online\\r@> " 'mondas services\r@tick. *running' 'mondas set quiet true\r@> ' \
+            'mondas why tick\r@because QUIET is True' 'mondas release quiet\r@> ' 'mondas services\r@tick. *running' \
+            'mondas set saving true\r@Is a rule' 'mondas set battery_level x\r@Is a number' 'mondas off\r@Turning off'
+    fi
     machine "MACHINE.SHELL_PROGRAM := \"nothing\";" > /dev/null
     sed -i 's/busybox/hello/g' "$CYBRPK_SYSTEM"; "$cybrpk" switch yes > /dev/null
     says "no shell"         1 "The system has no shell" python3 tests/machine.py "$cybrpk" "@can't go on" '@never'

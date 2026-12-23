@@ -1,0 +1,219 @@
+-- Facts and rules: what is known about the machine, and what follows from it.
+--
+-- The description gives each rule as words, with every value first and then
+-- what is done to it: "ON_BATTERY LEVEL 30 < AND". Working one out gives three
+-- things at once: the answer, the reason for it, and the rule as a person would
+-- write it.
+
+'USE' "../lib/text.l66";
+
+'RECORD' FACT_OF;
+  NAME  : 'TEXT';
+  SORT  : 'TEXT';               -- "fact", from outside, or "rule", worked out
+  KIND  : 'TEXT';               -- "truth" or "number"
+  VALUE : 'TEXT';               -- "True", "False" or a number
+  HAND  : 'TRUTH';              -- was it set by hand?
+  SINCE : 'NUMBER';             -- when it last changed
+  WORDS : 'LIST' 'OF' 'TEXT';   -- a rule's words
+  WHY   : 'TEXT';               -- why a rule is as it is
+  SAID  : 'TEXT';               -- a rule as it was written
+'END'
+
+'RECORD' REASONED;
+  VALUE : 'TEXT';
+  WHY   : 'TEXT';               -- "ON_BATTERY is True", or nothing: ""
+  SAID  : 'TEXT';
+'END'
+
+-- The words in a line, passing over the gaps.
+'FUNCTION' WORDS_IN(LINE : 'TEXT') : 'LIST' 'OF' 'TEXT';
+'BEGIN'
+  'LET' WORDS := 'LIST' 'OF' 'TEXT';
+  'FOR' 'EACH' W 'IN' SPLIT(LINE, " ") 'DO' 'IF' W <> "" 'THEN' 'ADD' W 'TO' WORDS;
+  'ANSWER' WORDS;
+'END'
+
+-- Two reasons as one, without saying anything twice.
+'FUNCTION' BOTH(A : 'TEXT', B : 'TEXT') : 'TEXT';
+'BEGIN'
+  'IF' A = "" 'THEN' 'ANSWER' B;
+  'LET' WHOLE := A;
+  'FOR' 'EACH' PART 'IN' SPLIT(B, " and ") 'DO'
+    'IF' PART <> "" 'AND' FIND(" and " + WHOLE + " and ", " and " + PART + " and ", 1) = 0 'THEN'
+      WHOLE := WHOLE + " and " + PART;
+  'ANSWER' WHOLE;
+'END'
+
+'FUNCTION' IN_BRACKETS(SAID : 'TEXT') : 'TEXT';
+'BEGIN' 'ANSWER' 'IF' FIND(SAID, " ", 1) > 0 'THEN' "(" + SAID + ")" 'ELSE' SAID; 'END'
+
+'FUNCTION' KEYWORD(W : 'TEXT') : 'TEXT';
+'BEGIN'
+  'ANSWER' 'IF' W = "AND" 'OR' W = "OR" 'OR' W = "MOD" 'THEN' "'" + W + "'" 'ELSE' W;
+'END'
+
+-- What two numbers or truths make.
+'FUNCTION' MADE_OF(W : 'TEXT', A : 'TEXT', B : 'TEXT') : 'TEXT';
+'BEGIN'
+  'IF' W = "="  'THEN' 'ANSWER' TEXT_OF(A = B);
+  'IF' W = "<>" 'THEN' 'ANSWER' TEXT_OF(A <> B);
+  'LET' X := NUMBER_OF(A);
+  'LET' Y := NUMBER_OF(B);
+  'IF' W = "<"  'THEN' 'ANSWER' TEXT_OF(X < Y);
+  'IF' W = ">"  'THEN' 'ANSWER' TEXT_OF(X > Y);
+  'IF' W = "<=" 'THEN' 'ANSWER' TEXT_OF(X <= Y);
+  'IF' W = ">=" 'THEN' 'ANSWER' TEXT_OF(X >= Y);
+  'IF' W = "+"  'THEN' 'ANSWER' TEXT_OF(X + Y);
+  'IF' W = "-"  'THEN' 'ANSWER' TEXT_OF(X - Y);
+  'IF' W = "*"  'THEN' 'ANSWER' TEXT_OF(X * Y);
+  'IF' W = "/"  'THEN' 'ANSWER' TEXT_OF(X / Y);
+  'IF' W = "MOD" 'THEN' 'ANSWER' TEXT_OF(X 'MOD' Y);
+  'REFUSE' W + ". Unknown in a rule";
+'END'
+
+-- Work a rule out. An 'AND' is False because of whatever in it is False, and
+-- True because of everything in it, so only what matters is given as a reason.
+'FUNCTION' WORK_OUT(WORDS : 'LIST' 'OF' 'TEXT', FACTS : 'LIST' 'OF' FACT_OF) : REASONED;
+'BEGIN'
+  'LET' NOTHING := REASONED(VALUE := "", WHY := "", SAID := "");
+  'LET' HELD := [NOTHING, NOTHING, NOTHING];    -- values waiting to be used
+  'LET' TOP := 3;
+  'FOR' 'EACH' W 'IN' WORDS 'DO' 'BEGIN'
+    'LET' R := NOTHING;
+    'LET' TAKES := 0;                           -- how many values it uses up
+    'IF' W = "True" 'OR' W = "False" 'THEN' R := REASONED(VALUE := W, WHY := "", SAID := W)
+    'ELSE' 'IF' W = "NOT" 'THEN' 'BEGIN'
+      R := HELD[TOP];
+      R.VALUE := TEXT_OF(R.VALUE = "False");
+      R.SAID := "'NOT' " + IN_BRACKETS(R.SAID);
+      TAKES := 1;
+    'END'
+    'ELSE' 'IF' W = "NEGATE" 'THEN' 'BEGIN'
+      R := HELD[TOP];
+      R.VALUE := TEXT_OF(-NUMBER_OF(R.VALUE));
+      R.SAID := "-" + IN_BRACKETS(R.SAID);
+      TAKES := 1;
+    'END'
+    'ELSE' 'IF' W = "IF" 'THEN' 'BEGIN'
+      'LET' ASKED := HELD[TOP - 2];
+      R := 'IF' ASKED.VALUE = "True" 'THEN' HELD[TOP - 1] 'ELSE' HELD[TOP];
+      R.WHY := BOTH(ASKED.WHY, R.WHY);
+      R.SAID := "'IF' " + ASKED.SAID + " 'THEN' " + HELD[TOP - 1].SAID + " 'ELSE' " + HELD[TOP].SAID;
+      TAKES := 3;
+    'END'
+    'ELSE' 'IF' IS_NAME(W) 'THEN' 'BEGIN'
+      'LET' KNOWN := 'FALSE';
+      'FOR' 'EACH' F 'IN' FACTS 'DO'
+        'IF' F.NAME = W 'THEN' 'BEGIN'
+          KNOWN := 'TRUE';
+          R := REASONED(VALUE := F.VALUE, WHY := W + " is " + F.VALUE, SAID := W);
+        'END'
+      'IF' 'NOT' KNOWN 'THEN' 'REFUSE' W + ". Not a fact";
+    'END'
+    'ELSE' 'IF' IS_NUMBER(W) 'THEN' R := REASONED(VALUE := W, WHY := "", SAID := W)
+    'ELSE' 'BEGIN'
+      'LET' A := HELD[TOP - 1];
+      'LET' B := HELD[TOP];
+      TAKES := 2;
+      R.SAID := IN_BRACKETS(A.SAID) + " " + KEYWORD(W) + " " + IN_BRACKETS(B.SAID);
+      'IF' W = "AND" 'OR' W = "OR" 'THEN' 'BEGIN'
+        'LET' SETTLES := 'IF' W = "AND" 'THEN' "False" 'ELSE' "True";
+        'IF' A.VALUE = SETTLES 'OR' B.VALUE = SETTLES 'THEN' 'BEGIN'
+          R.VALUE := SETTLES;
+          R.WHY := 'IF' A.VALUE = SETTLES 'THEN' A.WHY 'ELSE' B.WHY;
+        'END'
+        'ELSE' 'BEGIN'
+          R.VALUE := A.VALUE;
+          R.WHY := BOTH(A.WHY, B.WHY);
+        'END'
+      'END'
+      'ELSE' 'BEGIN'
+        R.VALUE := MADE_OF(W, A.VALUE, B.VALUE);
+        R.WHY := BOTH(A.WHY, B.WHY);
+      'END'
+    'END'
+    TOP := TOP - TAKES + 1;
+    'IF' TOP > COUNT(HELD) 'THEN' 'ADD' R 'TO' HELD 'ELSE' HELD[TOP] := R;
+  'END'
+  'ANSWER' HELD[TOP];
+'END'
+
+-- The words that aren't names have been dealt with, or are signs.
+'FUNCTION' IS_NAME(W : 'TEXT') : 'TRUTH';
+'BEGIN'
+  'IF' W = "AND" 'OR' W = "OR" 'OR' W = "MOD" 'THEN' 'ANSWER' 'FALSE';
+  'LET' B := BYTE_AT(W, 1);
+  'ANSWER' B = 95 'OR' (B >= 65 'AND' B <= 90);
+'END'
+
+'FUNCTION' IS_NUMBER(W : 'TEXT') : 'TRUTH';
+'BEGIN'
+  'LET' LAST := BYTE_AT(W, LENGTH(W));          -- "-" by itself is a sign
+  'ANSWER' LAST >= 48 'AND' LAST <= 57;
+'END'
+
+-- Read the list a system comes with. See the end of cybrpk/systems.l66.
+'FUNCTION' READ_FACTS(WHOLE : 'TEXT', NOW : 'NUMBER') : 'LIST' 'OF' FACT_OF;
+'BEGIN'
+  'LET' FACTS := 'LIST' 'OF' FACT_OF;
+  'FOR' 'EACH' LINE 'IN' SPLIT(WHOLE, "\n") 'DO'
+    'IF' STARTS(LINE, "fact ") 'OR' STARTS(LINE, "rule ") 'THEN' 'BEGIN'
+      'LET' PARTS := SPLIT(LINE, "\t");
+      'ADD' FACT_OF(NAME := SLICE(PARTS[1], 6, LENGTH(PARTS[1]) - 5), SORT := SLICE(LINE, 1, 4), KIND := PARTS[2],
+                  VALUE := 'IF' PARTS[2] = "truth" 'THEN' "False" 'ELSE' "0", HAND := 'FALSE', SINCE := NOW,
+                  WORDS := 'IF' COUNT(PARTS) > 2 'THEN' WORDS_IN(PARTS[3]) 'ELSE' 'LIST' 'OF' 'TEXT',
+                  WHY := "", SAID := "") 'TO' FACTS;
+    'END'
+  'ANSWER' FACTS;
+'END'
+
+-- When the service called NAME runs, as words. None means always.
+'FUNCTION' CONDITION(WHOLE : 'TEXT', NAME : 'TEXT') : 'LIST' 'OF' 'TEXT';
+'BEGIN'
+  'FOR' 'EACH' LINE 'IN' SPLIT(WHOLE, "\n") 'DO'
+    'IF' STARTS(LINE, "while " + NAME + "\t") 'THEN' 'ANSWER' WORDS_IN(SPLIT(LINE, "\t")[2]);
+  'ANSWER' 'LIST' 'OF' 'TEXT';
+'END'
+
+'FUNCTION' MENTIONS(WORDS : 'LIST' 'OF' 'TEXT', NAMES : 'LIST' 'OF' 'TEXT') : 'TRUTH';
+'BEGIN'
+  'FOR' 'EACH' W 'IN' WORDS 'DO' 'FOR' 'EACH' N 'IN' NAMES 'DO' 'IF' W = N 'THEN' 'ANSWER' 'TRUE';
+  'ANSWER' 'FALSE';
+'END'
+
+-- Give FACTS the values in NEW, a list of names and values in turn, and work
+-- out again only the rules that depend on something that changed. The rules
+-- come after all that they need, so once through is enough.
+--
+-- A rule that can't be worked out, such as one that divides by 0, is False or
+-- 0 and says why.
+'FUNCTION' SETTLED(FACTS : 'LIST' 'OF' FACT_OF, NEW : 'LIST' 'OF' 'TEXT', NOW : 'NUMBER') : 'LIST' 'OF' FACT_OF;
+'BEGIN'
+  'LET' MOVED := 'LIST' 'OF' 'TEXT';
+  'FOR' I := 1 'TO' COUNT(FACTS) 'DO' 'BEGIN'
+    'LET' F := FACTS[I];
+    'LET' VALUE := F.VALUE;
+    'IF' F.SORT = "fact" 'THEN' 'BEGIN'
+      'FOR' K := 1 'TO' COUNT(NEW) / 2 'DO' 'IF' NEW[2 * K - 1] = F.NAME 'THEN' VALUE := NEW[2 * K];
+    'END'
+    'ELSE' 'IF' F.SAID = "" 'OR' MENTIONS(F.WORDS, MOVED) 'THEN'     -- "" means never yet
+      'ATTEMPT' 'BEGIN'
+        'LET' R := WORK_OUT(F.WORDS, FACTS);
+        VALUE := R.VALUE;
+        F.WHY := R.WHY;
+        F.SAID := R.SAID;
+      'END'
+      'REFUSED' REASON 'DO' 'BEGIN'
+        VALUE := 'IF' F.KIND = "truth" 'THEN' "False" 'ELSE' "0";
+        F.WHY := "it can't be worked out: " + REASON;
+        'IF' F.SAID = "" 'THEN' F.SAID := JOINED(F.WORDS, " ");
+      'END'
+    'IF' VALUE <> F.VALUE 'THEN' 'BEGIN'
+      F.VALUE := VALUE;
+      F.SINCE := NOW;
+      'ADD' F.NAME 'TO' MOVED;
+    'END'
+    FACTS[I] := F;
+  'END'
+  'ANSWER' FACTS;
+'END'

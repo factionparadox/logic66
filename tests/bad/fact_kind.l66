@@ -1,0 +1,2 @@
+-- 2|A fact is a truth or a number
+'FACT' A : 'TEXT'; 'SYSTEM' S; 'END'

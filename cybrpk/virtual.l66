@@ -129,7 +129,10 @@
     + PACKED(4, "init", 33261, READ_BYTES(INIT), 0, 0);
   'LET' ORDER := "";
   'LET' N := 4;
-  'FOR' 'EACH' FILE 'IN' MODULE_FILES(K, ["virtio_pci", "9pnet_virtio", "9p", "virtio_net", "af_packet"]) 'DO' 'BEGIN'
+  'LET' WANTED := ["virtio_pci", "9pnet_virtio", "9p", "virtio_net", "af_packet"];
+  -- CYBRPK_ALSO names more, for trying out hardware that isn't there.
+  'FOR' 'EACH' NAME 'IN' SPLIT(SETTING_OR("CYBRPK_ALSO", ""), " ") 'DO' 'IF' NAME <> "" 'THEN' 'ADD' NAME 'TO' WANTED;
+  'FOR' 'EACH' FILE 'IN' MODULE_FILES(K, WANTED) 'DO' 'BEGIN'
     'LET' PIECES := SPLIT(FILE, "/");
     'LET' NAME := SPLIT(PIECES[COUNT(PIECES)], ".")[1] + ".ko";
     N := N + 1;

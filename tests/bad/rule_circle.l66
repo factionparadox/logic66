@@ -1,0 +1,3 @@
+-- 3|in a circle: B, C, B
+'FACT' F : 'TRUTH'; 'RULE' A := B;
+'RULE' B := C 'AND' F; 'RULE' C := 'NOT' B; 'SYSTEM' S; 'END'

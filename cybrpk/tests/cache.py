@@ -156,6 +156,8 @@ publish(store_name("split-1.0"), {"lib": {}})
 publish(store_name("split-0.3"), {"lib": {}})      # unrelated, with the same name
 publish(store_name("split-1.0-bin"), {"bin": {"split": ("file", b"", True)}}, needs=[store_name("split-1.0")])
 
+publish(store_name("nss-cacert-1"), {"etc": {"ssl": {"certs": {"ca-bundle.crt": ("file", b"a certificate\n", False)}}}})
+
 # Units that must be refused.
 plain = {"a": ("file", b"plain", False)}
 publish(store_name("forged-1"), plain, key=other_key)

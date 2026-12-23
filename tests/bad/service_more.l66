@@ -1,2 +1,2 @@
--- 2|Expected 'END'
+-- 2|Expected 'WHILE' or 'END'
 'SYSTEM' S; 'SERVICE' A; 'RUN' "a"; 'RUN' "b"; 'END' 'END'

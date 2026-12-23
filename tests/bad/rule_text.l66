@@ -1,0 +1,2 @@
+-- 2|A rule works with truths and numbers
+'FACT' N : 'TRUTH'; 'RULE' A := N 'AND' ("x" + "y"); 'SYSTEM' S; 'END'

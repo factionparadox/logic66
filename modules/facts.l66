@@ -1,0 +1,11 @@
+-- What init knows about the machine by itself.
+--
+-- Use it with:  'USE' "mondas/facts.l66";
+
+-- Whether it is running on its battery, and whether there is a way out to other
+-- networks.
+'FACT' ON_BATTERY, ONLINE : 'TRUTH';
+
+-- How full the battery is, from 0 to 100. Without a battery, it is 100. If
+-- anything depends on this, init wakes once a minute to look.
+'FACT' BATTERY_LEVEL : 'NUMBER';

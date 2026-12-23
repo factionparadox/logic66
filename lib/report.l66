@@ -12,9 +12,14 @@
 
 -- "    Name.      value"
 'PROCEDURE' READING(NAME : 'TEXT', VALUE : 'TEXT');
+'BEGIN' READING_IN(11, NAME, VALUE); 'END'
+
+-- The same, with the values starting WIDE places after the names do. A longer
+-- name pushes its own value along.
+'PROCEDURE' READING_IN(WIDE : 'NUMBER', NAME : 'TEXT', VALUE : 'TEXT');
 'BEGIN'
-  'LET' LINE := "    " + NAME + ".";
-  'WHILE' LENGTH(LINE) < 15 'DO' LINE := LINE + " ";
+  'LET' LINE := "    " + NAME + ". ";
+  'WHILE' LENGTH(LINE) < WIDE + 4 'DO' LINE := LINE + " ";
   PRINT(LINE + VALUE);
 'END'
 

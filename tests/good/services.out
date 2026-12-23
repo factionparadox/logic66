@@ -1,3 +1,6 @@
 service	services.l66	10	listen-here		sshd	-D	-e	a b\tc
+while	services.l66	10	listen-here	
 service	services.l66	14	Odd	x-1	/bin/y
+while	services.l66	14	Odd	
 service	services.l66	5	network	busybox-static	udhcpc	-i	eth0
+while	services.l66	5	network	

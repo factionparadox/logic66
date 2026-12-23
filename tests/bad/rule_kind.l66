@@ -1,0 +1,2 @@
+-- 2|What follows 'NOT'
+'FACT' N : 'NUMBER'; 'RULE' A := 'NOT' N; 'SYSTEM' S; 'END'

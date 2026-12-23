@@ -112,40 +112,74 @@ Sums use `+`, `-`, `*`, `/` and `'MOD'` (the remainder). Division drops the frac
 
 ## 4. Facts, rules and events
 
-**Planned.**
+These describe what a system does while it runs, so they belong to a `'SYSTEM'` and the files it uses.
 
-A **fact** comes from outside: hardware, the network, a person. Only the program that owns it can change it.
+A **fact** comes from outside: hardware, the network, a person. It is a truth or a number.
 
 A **rule** is worked out from facts and other rules. Nothing can set it directly.
 
 ```
-'FACT'  ON_BATTERY, SCREEN, INPUT, FAULT : 'TRUTH';
+'FACT' QUIET : 'TRUTH';
 
-'RULE'  DESKTOP     := SCREEN 'AND' INPUT 'AND' 'NOT' FAULT;
-'RULE'  SCREEN_RATE := 'IF' ON_BATTERY 'THEN' 60 'ELSE' 120;
+'RULE' SAVING      := ON_BATTERY 'AND' BATTERY_LEVEL < 30;
+'RULE' SCREEN_RATE := 'IF' SAVING 'THEN' 60 'ELSE' 120;
 ```
 
-An **event** acts once, at the moment something becomes true:
+A service can run only while something is so:
+
+```
+'SERVICE' BACKUP;
+  'RUN'   "backup-everything";
+  'WHILE' 'NOT' ON_BATTERY 'AND' ONLINE;
+'END'
+```
+
+- **A rule can use** other facts and rules, `'AND'`, `'OR'`, `'NOT'`, `'IF'`, comparisons and sums. Anything in it that depends on no fact, such as a function's answer or an option, is worked out when the system is built.
+- **A fact can't decide what a system contains,** because it isn't known until the machine runs. The compiler says so.
+- **When a fact changes,** only the rules that depend on it are worked out again. Otherwise init sleeps.
+- **Rules may not depend on themselves,** directly or in a circle. The compiler finds the circle and prints it.
+
+`'USE' "mondas/facts.l66";` gives the facts init finds by itself:
+
+| Fact | What it is |
+|---|---|
+| `ON_BATTERY` | Whether the machine is running on its battery |
+| `BATTERY_LEVEL` | How full the battery is, from 0 to 100; 100 if there is none |
+| `ONLINE` | Whether there is a way out to other networks |
+
+The kernel tells init when any of these may have changed. Not every battery says when its level does, so if something depends on `BATTERY_LEVEL` and there is a battery, init looks once a minute.
+
+Any other fact is set by hand, and begins as `'FALSE'` or 0. Inside Mondas:
+
+| Command | What it does |
+|---|---|
+| `mondas facts` | Lists the facts and rules, and what each is now |
+| `mondas why NAME` | Says why a rule, a fact or a service is as it is |
+| `mondas set NAME VALUE` | Sets a fact by hand, whatever the hardware says |
+| `mondas release NAME` | Lets the hardware decide it again |
+
+```
+> mondas why saving
+
+ SAVING
+ ------
+
+    Value.     False, for 6 s
+    Rule.      ON_BATTERY 'AND' (BATTERY_LEVEL < 30)
+    Analysis.
+               BATTERY_LEVEL is 50
+```
+
+### Events
+
+**Planned.** An **event** acts once, at the moment something becomes true:
 
 ```
 'WHEN' DESKTOP                'DO' START(MONDAS_WC);
 'WHEN' 'CHANGED' SCREEN_RATE  'DO' SET_RATE(SCREEN_RATE);
 ```
 
-- When a fact changes, only the rules that depend on it are worked out again. Otherwise the program sleeps. There is no polling.
-- All rules settle before any event runs, so an event never sees a half-changed system.
-- Rules may not depend on themselves, directly or in a circle. The compiler finds the circle and prints it.
-- Every rule can explain itself:
-
-```
-> why DESKTOP
-
-    Desktop.   False
-    Screen.    True
-    Input.     False
-    Analysis.
-               Input is False
-```
+All rules settle before any event runs, so an event never sees a half-changed system.
 
 ## 5. Programs
 
@@ -242,6 +276,7 @@ These are for programs that look after others, such as init:
 |---|---|
 | `START(list of text, surroundings, terminal)` | Starts another program and carries on. Gives its number. The surroundings are texts such as `"HOME=/root"`, and it gets no others. The terminal can be `""`, or a file for what the program prints |
 | `NEXT_EVENT(milliseconds)` | Sleeps until something happens, or that long; below 0 means for ever. Gives a list: a program's number and its exit code when one ends, 0 and a signal's number when this program is sent one, or nothing if the time ran out |
+| `HEAR_HARDWARE()` | From then on, `NEXT_EVENT` also gives 0 and 29 when the kernel has news of a device or the network |
 | `SEND(number, signal)` | Sends a signal to a program, or to all of them for -1 |
 | `MOUNT(what, where, sort, options)` | Brings in a disk or a folder. Options that begin with `ro` make it read-only |
 | `LOAD_MODULE(name)` | Gives the kernel a part of itself from a file |
@@ -251,7 +286,7 @@ These are for programs that look after others, such as init:
 
 `COMMAND`, `OUTPUT_OF` and `START` hand over each word exactly as it is. No shell is involved, so nothing in a word can be mistaken for an instruction.
 
-`lib/text.l66` adds `FIND`, `STARTS`, `ENDS`, `SPLIT`, `JOINED`, `TRIM`, `BLANK` and `NUMBER_OF`. It is written in LOGIC 66.
+`lib/text.l66` adds `FIND`, `STARTS`, `ENDS`, `SPLIT`, `JOINED`, `CAPITALS`, `TRIM`, `BLANK` and `NUMBER_OF`. It is written in LOGIC 66.
 
 ### Calling C
 
@@ -307,6 +342,7 @@ A **system** is a whole machine, described in one file and whatever that file us
 ```
 
 - The program's name is the folder its settings go in: `foot/foot.ini`. It follows the same rule as a unit's name, or can be given as text. It doesn't add the unit: `'CONTAINS'` does that.
+- `PLACE_OF("name")` gives the full name of a unit's folder, for settings that need one: `PLACE_OF("nss-cacert") + "/etc/ssl/certs/ca-bundle.crt"`. The unit comes with the system. It works in the words of a service too.
 - What a file holds is any text, so it can be worked out, chosen, or come from a function.
 - Any statement can go in the block, and the block can go in a procedure.
 - Giving a file twice with the same text is not a mistake. Giving it twice with different text is refused, naming both lines.
@@ -326,6 +362,7 @@ A **service** is a program that init keeps running for as long as the machine is
 
 - **`'RUN'`** gives the program and its words: text, or lists of text. No shell is involved.
 - **`'FROM'`** names the unit the program is in. The unit comes with the system, but its programs are not put among the ones people use. Without `'FROM'`, the program is one of the system's own.
+- **`'WHILE'`,** after `'RUN'`, has it run only while something is so: see section 4.
 - **It must stay in the foreground.** Most programs that go into the background by themselves have an option not to.
 - A service can be in a module, a procedure or an `'IF'`, as anything else can.
 
@@ -388,6 +425,7 @@ A module can set another's options. The system runs first, then the modules, wit
 
 | Module | What it gives |
 |---|---|
+| `mondas/facts.l66` | What init knows by itself: the battery and the network |
 | `mondas/machine.l66` | What a machine of its own needs: a name, a shell and everyday commands |
 | `mondas/network.l66` | A network with a cable, or a virtual machine's |
 | `mondas/readout.l66` | A readout of the machine, printed by fastfetch |
@@ -400,7 +438,7 @@ Compiling and running the file prints its description, one unit or file on each 
 
 ### Still to come
 
-**Planned.** Services that depend on facts, and packages built from recipes:
+**Planned.** Packages built from recipes:
 
 ```
 'PACKAGE' EXAMPLE;
@@ -413,17 +451,8 @@ Compiling and running the file prints its description, one unit or file on each 
 
 'SYSTEM' MONDAS;
   'CONTAINS' EXAMPLE;
-
-  'SERVICE' WIRELESS;
-    'RUN'  "iwd";
-    'WHILE' WIFI_WANTED;
-  'END'
-
-  'RULE' SCREEN_RATE := 'IF' ON_BATTERY 'THEN' 60 'ELSE' 120;
 'END'
 ```
-
-A service will run for as long as its `'WHILE'` is true.
 
 Every download needs a checksum, or it is rejected.
 
@@ -470,7 +499,7 @@ Building the tool needs a C compiler and `make`. `make` builds it and cybrpk, an
 | Stage | Result | State |
 |---|---|---|
 | 1 | A compiler written in C: sections 1 to 3, 5, 7 and 8 | Nearly done: `'EXTERNAL'` and comparing lists remain |
-| 2 | Facts, rules and events: section 4 | |
+| 2 | Facts, rules and events: section 4 | Facts and rules work; events remain |
 | 3 | Packages and systems: section 6, with cybrpk written in LOGIC 66 | `'SYSTEM'`, `'CONTAINS'`, settings for programs, services and modules work, and cybrpk builds systems from them: see `cybrpk/README.md` |
 | 4 | The compiler rewritten in LOGIC 66, compiled by stage 1 | |
 | 5 | That compiler compiles itself twice, and the two results match byte for byte | |

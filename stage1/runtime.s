@@ -77,6 +77,13 @@
 	TEXT rt_contains_is, "contains\t"
 	TEXT rt_file_is, "file\t"
 	TEXT rt_service_is, "service\t"
+	TEXT rt_while_is, "while\t"
+	TEXT rt_fact_is, "fact\t"
+	TEXT rt_rule_is, "rule\t"
+	TEXT rt_space, " "
+	TEXT rt_unit_mark, "\001unit "
+	TEXT rt_unit_end, "\001"
+	TEXT rt_no_hear, "Hardware. Can't be heard"
 	TEXT rt_slash, "/"
 	TEXT rt_safe_slash, "\\\\"
 	TEXT rt_safe_tab, "\\t"
@@ -87,7 +94,7 @@
 	TEXT rt_line_is, "\n\n    Line.      "
 	TEXT rt_reason_is, "\n    Reason.    "
 	TEXT rt_tail, "\n\n"
-rt_signals:	.quad 0x14A03		# SIGHUP, INT, USR1, USR2, TERM and CHLD
+rt_signals:	.quad 0x10014A03	# SIGHUP, INT, USR1, USR2, TERM, CHLD and IO
 rt_nothing:	.asciz "/dev/null"
 rt_self:	.asciz "/proc/self/exe"
 rt_path_name:	.ascii "PATH="
@@ -115,6 +122,8 @@ rt_start_on:	.skip 8		# and the terminal, as text
 rt_started:	.skip 8		# both again, for the command being started
 rt_started_on:	.skip 8
 rt_old_mask:	.skip 8		# the signals held back before NEXT_EVENT
+rt_news:	.skip 16		# where news of hardware and the network comes
+rt_news_text:	.skip 8192
 rt_holding:	.skip 8		# whether it is holding any back now
 rt_digits:	.skip 40	# room for one number, for the last report
 	.text
@@ -441,6 +450,35 @@ rt_file_given:
 	call rt_tell
 	popq %r13
 	popq %r12
+	popq %rbx
+	ret
+
+# Tell the number, or the truth, in %rax.
+rt_tell_number:
+	leaq rt_digits(%rip), %rdi
+	call rt_format
+	leaq rt_digits(%rip), %rax
+	jmp rt_tell
+rt_tell_truth:
+	testq %rax, %rax
+	leaq rt_false(%rip), %rax
+	leaq rt_true(%rip), %rcx
+	cmovneq %rcx, %rax
+	jmp rt_tell
+
+# PLACE_OF(unit): where the unit will be. That isn't known here, so this gives
+# a mark that cybrpk changes for the real name once it is settled.
+rt_place_of:
+	pushq %rbx
+	movq %rax, %rcx
+	leaq rt_unit_mark(%rip), %rax
+	call rt_join
+	movq %rax, %rbx
+	leaq rt_unit_end(%rip), %rcx
+	call rt_join
+	xchgq %rax, %rbx
+	call rt_release
+	movq %rbx, %rax
 	popq %rbx
 	ret
 
@@ -2030,6 +2068,7 @@ rt_start:
 #   a program's number, and its exit code    a program it started has ended
 #   0, and a signal's number                 it was sent SIGHUP, INT, USR1,
 #                                            USR2 or TERM
+#   0, and 29                                see HEAR_HARDWARE
 #
 # or an empty list if the time ran out.
 #
@@ -2040,15 +2079,7 @@ rt_next_event:
 	pushq %r12
 	subq $32, %rsp
 	movq %rax, %rbx
-	cmpq $0, rt_holding(%rip)
-	jne 1f
-	movq $1, rt_holding(%rip)
-	xorl %edi, %edi			# SIG_BLOCK
-	leaq rt_signals(%rip), %rsi
-	leaq rt_old_mask(%rip), %rdx
-	movl $8, %r10d
-	movl $14, %eax			# rt_sigprocmask
-	syscall
+	call rt_hold
 1:	movq $-1, %rdi			# has any program ended?
 	leaq 16(%rsp), %rsi
 	movl $1, %edx			# WNOHANG
@@ -2079,7 +2110,12 @@ rt_next_event:
 	js 1b
 	cmpq $17, %rax
 	je 1b
-	movq $0, (%rsp)
+	cmpq $29, %rax			# hardware: read all the news, so that the
+	jne 3f				# next is announced too
+	pushq %rax
+	call rt_read_news
+	popq %rax
+3:	movq $0, (%rsp)
 	movq %rax, 8(%rsp)
 	jmp 5f
 4:	movq %rax, (%rsp)
@@ -2108,6 +2144,97 @@ rt_next_event:
 	popq %r12
 	popq %rbx
 	ret
+
+# Hold back the signals NEXT_EVENT gives, from the first time on.
+rt_hold:
+	cmpq $0, rt_holding(%rip)
+	jne 1f
+	movq $1, rt_holding(%rip)
+	xorl %edi, %edi			# SIG_BLOCK
+	leaq rt_signals(%rip), %rsi
+	leaq rt_old_mask(%rip), %rdx
+	movl $8, %r10d
+	movl $14, %eax			# rt_sigprocmask
+	syscall
+1:	ret
+
+# HEAR_HARDWARE(): from now on, NEXT_EVENT also gives 0 and 29 when the kernel
+# has news of any device, or of the network. It doesn't say what the news is:
+# whoever asks can look at what they care about.
+rt_hear_hardware:
+	call rt_hold
+	movl $15, %edx			# NETLINK_KOBJECT_UEVENT: devices
+	movl $1, %ecx
+	leaq rt_news(%rip), %rdi
+	call 1f
+	xorl %edx, %edx			# NETLINK_ROUTE: links, addresses, routes
+	movl $0x51, %ecx
+	leaq rt_news+8(%rip), %rdi
+1:	cmpq $0, (%rdi)			# hearing it already
+	jne 3f
+	pushq %rbx
+	pushq %r12
+	movq %rdi, %r12
+	subq $24, %rsp
+	movq $16, (%rsp)		# the address: AF_NETLINK, and the groups
+	movl %ecx, 8(%rsp)
+	movl $16, %edi
+	movl $0x80803, %esi		# SOCK_RAW, never waiting, not for others
+	movl $41, %eax			# socket
+	syscall
+	testq %rax, %rax
+	js 4f
+	movq %rax, %rbx
+	movq %rax, %rdi
+	movq %rsp, %rsi
+	movl $12, %edx
+	movl $49, %eax			# bind
+	syscall
+	testq %rax, %rax
+	js 4f
+	movl $39, %eax			# getpid
+	syscall
+	movq %rbx, %rdi
+	movl $8, %esi			# F_SETOWN: tell this program
+	movq %rax, %rdx
+	movl $72, %eax			# fcntl
+	syscall
+	movq %rbx, %rdi
+	movl $4, %esi			# F_SETFL: with SIGIO, never waiting
+	movl $0x2800, %edx
+	movl $72, %eax
+	syscall
+	testq %rax, %rax
+	js 4f
+	movq %rbx, (%r12)
+	addq $24, %rsp
+	popq %r12
+	popq %rbx
+3:	ret
+4:	leaq rt_no_hear(%rip), %rax
+	jmp rt_refuse
+
+# Read all that has come from either, and throw it away.
+rt_read_news:
+	pushq %rbx
+	leaq rt_news(%rip), %rbx
+	call 1f
+	addq $8, %rbx
+	call 1f
+	popq %rbx
+	ret
+1:	movq (%rbx), %rdi
+	testq %rdi, %rdi
+	je 2f
+	leaq rt_news_text(%rip), %rsi
+	movl $8192, %edx
+	xorl %eax, %eax			# read
+	syscall
+	testq %rax, %rax
+	jg 1b
+	cmpq $-105, %rax		# ENOBUFS: some was lost, but there is more
+	je 1b
+2:	ret
 
 # SEND(program's number, signal's number). -1 means every program.
 rt_send:

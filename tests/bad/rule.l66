@@ -1,2 +1,2 @@
--- 2|'RULE' arrives in stage 2
-'RULE' N := A;
+-- 2|'WHEN' arrives in stage 2
+'WHEN' A 'DO' B();

@@ -87,7 +87,7 @@ Everything else works as usual: files, the network and the screen. So a program 
 
 It needs QEMU: the packages `qemu-system-x86` and, for the window, `qemu-system-gui`. Without the right to use `/dev/kvm` it still works, but slowly.
 
-With `NETWORK.ENABLE`, from `mondas/network.l66`, it gets a network through QEMU: it can reach out, and nothing outside can reach in. Secure addresses (`https`) don't work yet, because the machine has no certificates.
+With `NETWORK.ENABLE`, from `mondas/network.l66`, it gets a network through QEMU: it can reach out, and nothing outside can reach in. Certificates for secure addresses (`https`) come with it.
 
 Services only run there. `cybrpk shell` doesn't start them.
 
@@ -135,6 +135,7 @@ Units from nixpkgs expect to live in `/nix/store`. `cybrpk try` uses `bwrap` to 
 | `CYBRPK_SYSTEM` | `~/mondas/system.l66` |
 | `CYBRPK_KERNEL` | The running kernel, in `/boot` |
 | `CYBRPK_MODULES` | Its folder in `/lib/modules` |
+| `CYBRPK_ALSO` | More kernel modules for `cybrpk vm`, such as `test_power`, a pretend battery |
 | `CYBRPK_CACHE` | `https://cache.nixos.org` |
 | `CYBRPK_NAMES` | `https://channels.nixos.org/nixos-unstable/store-paths.xz` |
 | `CYBRPK_KEY` | The public key of `cache.nixos.org` |

@@ -95,3 +95,18 @@
   'END'
   'ANSWER' 'IF' NEGATIVE 'THEN' TOTAL 'ELSE' -TOTAL;
 'END'
+
+-- The same with a to z made into A to Z.
+'FUNCTION' CAPITALS(WHOLE : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' MADE := "";
+  'LET' FROM_HERE := 1;
+  'FOR' I := 1 'TO' LENGTH(WHOLE) 'DO' 'BEGIN'
+    'LET' B := BYTE_AT(WHOLE, I);
+    'IF' B >= 97 'AND' B <= 122 'THEN' 'BEGIN'
+      MADE := MADE + SLICE(WHOLE, FROM_HERE, I - FROM_HERE) + CHARACTER(B - 32);
+      FROM_HERE := I + 1;
+    'END'
+  'END'
+  'ANSWER' MADE + SLICE(WHOLE, FROM_HERE, LENGTH(WHOLE) - FROM_HERE + 1);
+'END'

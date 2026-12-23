@@ -1,0 +1,25 @@
+SAVING@0 := BATTERY 'AND' (LEVEL < 30)  = False, because BATTERY is False
+RATE@0 := 'IF' SAVING 'THEN' 60 'ELSE' -LEVEL * 2  = 0, because SAVING is False and LEVEL is 0
+SHARE@0 := 100 LEVEL /  = 0, because it can't be worked out: Division. By zero
+ANY@0 := (BATTERY 'OR' ONLINE) 'AND' ('NOT' SAVING)  = False, because BATTERY is False and ONLINE is False
+DEEP@1 := 1 - (2 + (3 + (4 + (5 + LEVEL))))  = -13, because LEVEL is 0
+
+SAVING@2 := BATTERY 'AND' (LEVEL < 30)  = True, because BATTERY is True and LEVEL is 20
+RATE@2 := 'IF' SAVING 'THEN' 60 'ELSE' -LEVEL * 2  = 60, because SAVING is True
+SHARE@2 := 100 / LEVEL  = 5, because LEVEL is 20
+ANY@0 := (BATTERY 'OR' ONLINE) 'AND' ('NOT' SAVING)  = False, because SAVING is True
+DEEP@2 := 1 - (2 + (3 + (4 + (5 + LEVEL))))  = -33, because LEVEL is 20
+
+SAVING@2 := BATTERY 'AND' (LEVEL < 30)  = True, because BATTERY is True and LEVEL is 20
+RATE@2 := 'IF' SAVING 'THEN' 60 'ELSE' -LEVEL * 2  = 60, because SAVING is True
+SHARE@2 := 100 / LEVEL  = 5, because LEVEL is 20
+ANY@0 := (BATTERY 'OR' ONLINE) 'AND' ('NOT' SAVING)  = False, because SAVING is True
+DEEP@2 := 1 - (2 + (3 + (4 + (5 + LEVEL))))  = -33, because LEVEL is 20
+
+SAVING@4 := BATTERY 'AND' (LEVEL < 30)  = False, because LEVEL is 80
+RATE@4 := 'IF' SAVING 'THEN' 60 'ELSE' -LEVEL * 2  = -160, because SAVING is False and LEVEL is 80
+SHARE@4 := 100 / LEVEL  = 1, because LEVEL is 80
+ANY@4 := (BATTERY 'OR' ONLINE) 'AND' ('NOT' SAVING)  = True, because BATTERY is True and SAVING is False
+DEEP@4 := 1 - (2 + (3 + (4 + (5 + LEVEL))))  = -93, because LEVEL is 80
+
+20

@@ -1,0 +1,21 @@
+-- How init works out rules, and the reasons it gives.
+'USE' "../../init/facts.l66";
+'PROCEDURE' SHOW(FACTS : 'LIST' 'OF' FACT_OF);
+'BEGIN'
+  'FOR' 'EACH' F 'IN' FACTS 'DO' 'IF' F.SORT = "rule" 'THEN'
+    PRINT(F.NAME + "@" + TEXT_OF(F.SINCE) + " := " + F.SAID + "  = " + F.VALUE + ", because " + F.WHY);
+  PRINT("");
+'END'
+'PROGRAM' REASONING;
+'BEGIN'
+  'LET' WHOLE := "fact BATTERY\ttruth\nfact LEVEL\tnumber\nfact ONLINE\ttruth\n"
+    + "rule SAVING\ttruth\tBATTERY LEVEL 30 < AND \nrule RATE\tnumber\tSAVING 60 LEVEL NEGATE 2 * IF \n"
+    + "rule SHARE\tnumber\t100 LEVEL / \nrule ANY\ttruth\tBATTERY ONLINE OR SAVING NOT AND \n"
+    + "rule DEEP\tnumber\t1 2 3 4 5 LEVEL + + + + - \nwhile net\tONLINE NOT\n";
+  'LET' FACTS := READ_FACTS(WHOLE, 0);
+  FACTS := SETTLED(FACTS, 'LIST' 'OF' 'TEXT', 1); SHOW(FACTS);
+  FACTS := SETTLED(FACTS, ["LEVEL", "20", "BATTERY", "True", "SAVING", "False"], 2); SHOW(FACTS);
+  FACTS := SETTLED(FACTS, ["ONLINE", "True"], 3); SHOW(FACTS);
+  FACTS := SETTLED(FACTS, ["LEVEL", "80"], 4); SHOW(FACTS);
+  PRINT(TEXT_OF(COUNT(CONDITION(WHOLE, "net"))) + TEXT_OF(COUNT(CONDITION(WHOLE, "ne"))));
+'END'

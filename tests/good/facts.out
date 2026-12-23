@@ -1,0 +1,13 @@
+service	facts.l66	16	a		x
+while	facts.l66	16	a	ONLINE SAVING = 
+service	facts.l66	17	b		y
+while	facts.l66	17	b	
+file	facts.l66	18	p/f	unit nss-cacert/x
+service	facts.l66	11	backup		b
+while	facts.l66	11	backup	True ONLINE OR 
+fact	facts.l66	4	ON_BATTERY	truth	
+fact	facts.l66	5	LEVEL	number	
+rule	facts.l66	3	SAVING	truth	ON_BATTERY LEVEL 35 < AND 
+fact	facts.l66	4	ONLINE	truth	
+rule	facts.l66	6	RATE	number	SAVING 40 LEVEL NEGATE 7 MOD 2 * IF 
+rule	facts.l66	7	STEADY	truth	False RATE 60 <> OR 

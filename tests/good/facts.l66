@@ -1,0 +1,19 @@
+-- Facts and rules go into the description, for init to work out.
+'LET' LOW := 30;
+'RULE' SAVING := ON_BATTERY 'AND' LEVEL < LOW + 5;       -- used before it is made
+'FACT' ON_BATTERY, ONLINE : 'TRUTH';
+'FACT' LEVEL : 'NUMBER';
+'RULE' RATE := 'IF' SAVING 'THEN' TWICE(20) 'ELSE' -LEVEL 'MOD' 7 * 2;
+'RULE' STEADY := 'NOT' ('IF' LOW > 5 'THEN' 'TRUE' 'ELSE' 'FALSE') 'OR' RATE <> 60;
+'MODULE' M;
+  'OPTION' ALWAYS := 'FALSE';
+  'OPTION' LEVEL := 5;                                  -- a value hides a fact
+  'SERVICE' BACKUP; 'RUN' "b"; 'WHILE' ALWAYS 'OR' (LEVEL = 5 'AND' 'TRUE') 'OR' ONLINE; 'END'
+'END'
+'FUNCTION' TWICE(N : 'NUMBER') : 'NUMBER'; 'BEGIN' 'ANSWER' N * 2; 'END'
+'SYSTEM' S;
+  M.ALWAYS := 'TRUE';
+  service a; run "x"; while online = saving; end
+  'SERVICE' B; 'RUN' "y"; 'END'
+  'PROGRAM' P; 'FILE' "f" := PLACE_OF("nss-cacert") + "/x"; 'END'
+'END'
