@@ -196,13 +196,14 @@
         WISHES := WITH_PLACES(WISHES, F.WHOLE, F.WHERE);
         'IF' 'NOT' ALREADY_GIVEN(FILES, F) 'THEN' 'ADD' F 'TO' FILES;
       'END'
-      -- "fact", "rule", "while" or "when", its name, and what there is to say of
-      -- it. A "when" has only a number for a name, and words to run.
-      'ELSE' 'IF' PARTS[1] 'IN' ["fact", "rule", "while", "when"] 'AND' COUNT(PARTS) >= 5 'THEN' 'BEGIN'
+      -- "fact", "rule", "while", "how" or "when", its name, and what there is to
+      -- say of it. A "when" has only a number for a name, and words to run. A "how"
+      -- has words in pairs, where the second can be empty.
+      'ELSE' 'IF' PARTS[1] 'IN' ["fact", "rule", "while", "when", "how"] 'AND' COUNT(PARTS) >= 5 'THEN' 'BEGIN'
         'LET' WHOLE := TRIM(PARTS[5]);
+        'LET' AS_GIVEN := PARTS[1] = "when" 'OR' PARTS[1] = "how";
         'FOR' I := 6 'TO' COUNT(PARTS) 'DO'
-          'IF' PARTS[1] = "when" 'OR' PARTS[I] <> "" 'THEN'
-            WHOLE := WHOLE + "\t" + ('IF' PARTS[1] = "when" 'THEN' PARTS[I] 'ELSE' TRIM(PARTS[I]));
+          'IF' AS_GIVEN 'OR' PARTS[I] <> "" 'THEN' WHOLE := WHOLE + "\t" + ('IF' AS_GIVEN 'THEN' PARTS[I] 'ELSE' TRIM(PARTS[I]));
         WISHES := WITH_PLACES(WISHES, WHOLE, PARTS[2] + ", line " + PARTS[3]);
         'LET' F := GIVEN(NAME := PARTS[1] + " " + PARTS[4], WHOLE := WHOLE, WHERE := PARTS[2] + ", line " + PARTS[3]);
         'IF' 'NOT' ALREADY_GIVEN(FACTS, F) 'THEN' 'ADD' F 'TO' FACTS;
@@ -327,7 +328,7 @@
   'ANSWER' KEPT;
 'END'
 
-'PROCEDURE' WRITE_LOGIC(FOLDER : 'TEXT', FACTS : 'LIST' 'OF' GIVEN);
+'PROCEDURE' WRITE_LOGIC(FOLDER : 'TEXT', FACTS : 'LIST' 'OF' GIVEN, SERVICES : 'LIST' 'OF' 'TEXT');
 'BEGIN'
   'LET' WHOLE := "";
   'FOR' 'EACH' F 'IN' FACTS 'DO' 'BEGIN'
@@ -338,6 +339,11 @@
       'IF' FIND(FIRST, "/", 1) = 0 'AND' 'NOT' STARTS(FIRST, CHARACTER(2)) 'AND' 'NOT' EXISTS(FOLDER + "/bin/" + FIRST) 'THEN'
         'REFUSE' F.WHERE + ". The system has no program called " + FIRST;
     'END'
+    -- Whatever waits for a service needs there to be one.
+    'IF' 'NOT' STARTS(F.NAME, "how ") 'THEN'
+      'FOR' 'EACH' W 'IN' SPLIT(JOINED(SPLIT(F.WHOLE, "\t"), " "), " ") 'DO'
+        'IF' STARTS(W, "READY:") 'AND' 'NOT' (SLICE(W, 7, LENGTH(W) - 6) 'IN' SERVICES) 'THEN'
+          'REFUSE' F.WHERE + ". The system has no service called " + SLICE(W, 7, LENGTH(W) - 6);
     WHOLE := WHOLE + F.NAME + "\t" + F.WHOLE + "\n";
   'END'
   WRITE_FILE(FOLDER + "/facts", WHOLE);
@@ -443,7 +449,9 @@
   WRITE_FILES(ASIDE, FILES);
   LINK_PROGRAMS(P, CHOICES, ASIDE);
   WRITE_SERVICES(P, ASIDE, SERVICES);
-  WRITE_LOGIC(ASIDE, FACTS);
+  'LET' NAMES := 'LIST' 'OF' 'TEXT';
+  'FOR' 'EACH' S 'IN' SERVICES 'DO' 'ADD' S.NAME 'TO' NAMES;
+  WRITE_LOGIC(ASIDE, FACTS, NAMES);
   MOVE(ASIDE, SYSTEM_FOLDER(P, N));
   'ANSWER' N;
 'END'
@@ -454,8 +462,9 @@
 -- count, and only y and n are answers. Escape and Ctrl-C mean no.
 'FUNCTION' AGREED(QUESTION : 'TEXT') : 'TRUTH';
 'BEGIN'
-  SAY(" " + QUESTION + "  Y..N  ");
+  -- In this order, so that no key pressed after the question is ever missed.
   FORGET_KEYS();
+  SAY(" " + QUESTION + "  Y..N  ");
   'WHILE' 'TRUE' 'DO' 'BEGIN'
     'LET' K := KEY();
     'IF' K = 121 'OR' K = 89 'THEN' 'BEGIN' PRINT("Y"); 'ANSWER' 'TRUE'; 'END'

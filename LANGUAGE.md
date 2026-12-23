@@ -383,8 +383,12 @@ These are for programs that look after others, such as init:
 | Name | What it does |
 |---|---|
 | `START(list of text, surroundings, terminal)` | Starts another program and carries on. Gives its number. The surroundings are texts such as `"HOME=/root"`, and it gets no others. The terminal can be `""`, or a file for what the program prints |
+| `FOR_USER(number, list of numbers)` | Has the next `START` run as that user, in those groups, the first being the main one |
 | `NEXT_EVENT(milliseconds)` | Sleeps until something happens, or that long; below 0 means for ever. Gives a list: a program's number and its exit code when one ends, 0 and a signal's number when this program is sent one, or nothing if the time ran out |
 | `HEAR_HARDWARE()` | From then on, `NEXT_EVENT` also gives 0 and 29 when the kernel has news of a device or the network |
+| `HEAR_FOLDER(name)` | The same, when something is put in that folder |
+| `GIVE(name, user, group)` | Makes a file or folder theirs, by their numbers |
+| `ALLOW(name, number)` | Says who may use a file, as `chmod` does: 448 is its 700 |
 | `SEND(number, signal)` | Sends a signal to a program, or to all of them for -1 |
 | `MOUNT(what, where, sort, options)` | Brings in a disk or a folder. Options that begin with `ro` make it read-only |
 | `LOAD_MODULE(name)` | Gives the kernel a part of itself from a file |
@@ -498,9 +502,38 @@ A **service** is a program that init keeps running for as long as the machine is
 
 - **`'RUN'`** gives the program and its words: text, or lists of text. No shell is involved.
 - **`'FROM'`** names the unit the program is in. The unit comes with the system, but its programs are not put among the ones people use. Without `'FROM'`, the program is one of the system's own.
-- **`'WHILE'`,** after `'RUN'`, has it run only while something is so: see section 4.
+- **`'WHILE'`** has it run only while something is so: see section 4.
 - **It must stay in the foreground.** Most programs that go into the background by themselves have an option not to.
 - A service can be in a module, a procedure or an `'IF'`, as anything else can.
+
+After `'RUN'` come any of these, in any order:
+
+| Clause | What it does |
+|---|---|
+| `'WHILE' truth;` | Runs it only while that is so |
+| `'AS' "name";` | Runs it as that person, in their own folder, and not as the administrator |
+| `'WITH' "NAME=value", ...;` | Adds to its surroundings, in place of anything usual with the same name |
+| `'MAKES' "/run/file";` | It isn't ready until it has made this file |
+| `'ONCE';` | It has one thing to do, and is ready when it has done it |
+| `'EVERY' 6 'HOURS';` | The same, but it is done again that long after. `'SECONDS'`, `'MINUTES'` and `'DAYS'` work too |
+
+**A service that needs another says so as logic.** `'READY'` and a service's name is a truth, which can be used wherever a fact can:
+
+```
+'SERVICE' SEATS;
+  'FROM'  SEATD;
+  'RUN'   "seatd", "-g", "seat";
+  'MAKES' "/run/seatd.sock";
+'END'
+
+'SERVICE' DESKTOP;
+  'RUN'   "mondas-wc";
+  'AS'    "kit";
+  'WHILE' 'READY' SEATS 'AND' BATTERY_LEVEL > 5;
+'END'
+```
+
+There is no other list of what depends on what, and no order to give. A service is ready as soon as it runs, unless it has `'MAKES'`, `'ONCE'` or `'EVERY'`. If it stops being ready, whatever needs it stops too. A task that has been done stays done, and is done again if its `'WHILE'` stops holding and then holds once more. Waiting for a service that the system hasn't got is refused before anything changes.
 
 If one ends, init starts it again, waiting a little longer each time. If it ends five times in a row within 10 seconds of starting, init leaves it alone and calls it a fault. These commands are for use inside Mondas:
 
@@ -511,6 +544,7 @@ If one ends, init starts it again, waiting a little longer each time. If it ends
 | `mondas log NAME` | Shows what it has printed since the machine started |
 | `mondas stop NAME`, `mondas start NAME` | Stops it, or starts it again |
 | `mondas off`, `mondas restart` | Turns the machine off, or restarts it |
+| `mondas sleep` | Stops everything where it is until the machine is woken |
 
 ### Modules
 

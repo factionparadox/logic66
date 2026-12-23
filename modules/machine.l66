@@ -7,6 +7,9 @@
   'OPTION' ENABLE := 'FALSE';
   -- What the machine is called.
   'OPTION' HOST_NAME := "mondas";
+  -- The person who uses it: a name in small letters, or "" for only the
+  -- administrator. The shell on the screen is theirs.
+  'OPTION' USER := "";
   -- The unit that holds the shell.
   'OPTION' SHELL := "bash-interactive";
   -- The shell's program in that unit.
@@ -18,7 +21,8 @@
     'CONTAINS' SHELL, TOOLS;
     -- init reads this. See init/init.l66.
     'PROGRAM' MONDAS;
-      'FILE' "machine" := "host " + HOST_NAME + "\nshell " + SHELL_PROGRAM + "\n";
+      'FILE' "machine" := "host " + HOST_NAME + "\nshell " + SHELL_PROGRAM + "\n"
+        + ('IF' USER = "" 'THEN' "" 'ELSE' "user " + USER + "\n");
     'END'
   'END'
 'END'

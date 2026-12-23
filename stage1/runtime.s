@@ -76,6 +76,7 @@
 	TEXT rt_say_override, ". 'OVERRIDE' would settle it"
 	TEXT rt_comma_line, ", line "
 	TEXT rt_no_send, "Signal. Not allowed"
+	TEXT rt_no_groups, "FOR_USER. Takes from 1 to 32 groups"
 	TEXT rt_no_host, "Host name. Not allowed"
 	TEXT rt_no_power, "Power. Only the first program can change it"
 	TEXT rt_no_keyboard, "Keyboard. Not there"
@@ -85,6 +86,7 @@
 	TEXT rt_file_is, "file\t"
 	TEXT rt_service_is, "service\t"
 	TEXT rt_while_is, "while\t"
+	TEXT rt_how_is, "how\t"
 	TEXT rt_c_nothing, ". Gave nothing"
 	TEXT rt_c_text, ". Gave text that is not UTF-8"
 	TEXT rt_c_refused, "C. Refused, without a proper reason"
@@ -110,6 +112,7 @@ rt_signals:	.quad 0x10014A03	# SIGHUP, INT, USR1, USR2, TERM, CHLD and IO
 rt_nothing:	.asciz "/dev/null"
 rt_self:	.asciz "/proc/self/exe"
 rt_path_name:	.ascii "PATH="
+rt_home_name:	.ascii "HOME="
 rt_usual_path:	.asciz "/usr/local/bin:/usr/bin:/bin"
 
 	.data
@@ -133,6 +136,10 @@ rt_start_with:	.skip 8		# for START: the surroundings to give, or 0
 rt_start_on:	.skip 8		# and the terminal, as text
 rt_started:	.skip 8		# both again, for the command being started
 rt_started_on:	.skip 8
+rt_user:	.skip 8		# FOR_USER: the groups, kept until the next one
+rt_user_next:	.skip 8		# and whether it is for the next START
+rt_user_number:	.skip 8
+rt_started_for:	.skip 8		# the groups, for the command being started
 rt_old_mask:	.skip 8		# the signals held back before NEXT_EVENT
 rt_news:	.skip 16		# where news of hardware and the network comes
 rt_news_text:	.skip 8192
@@ -541,6 +548,33 @@ rt_tell_parts:
 	incq %r12
 	jmp 1b
 2:	popq %r12
+	popq %rbx
+	ret
+
+# Tell a list of text, %rax, with the word in %rcx between one and the next. If
+# there are none, tell an empty one.
+rt_tell_pairs:
+	pushq %rbx
+	pushq %r12
+	pushq %r13
+	movq %rax, %rbx
+	movq %rcx, %r13
+	xorl %r12d, %r12d
+	cmpq $0, (%rbx)
+	jne 1f
+	leaq rt_empty(%rip), %rax
+	call rt_tell_part
+	jmp 2f
+1:	movq 16(%rbx,%r12,8), %rax
+	call rt_tell_part
+	incq %r12
+	cmpq (%rbx), %r12
+	jae 2f
+	movq %r13, %rax
+	call rt_tell_part
+	jmp 1b
+2:	popq %r13
+	popq %r12
 	popq %rbx
 	ret
 
@@ -2289,6 +2323,12 @@ rt_command:
 	movq %rcx, rt_started(%rip)
 	movq rt_start_on(%rip), %rcx
 	movq %rcx, rt_started_on(%rip)
+	xorl %ecx, %ecx
+	xchgq %rcx, rt_user_next(%rip)
+	testq %rcx, %rcx
+	je 9f
+	movq rt_user(%rip), %rcx
+9:	movq %rcx, rt_started_for(%rip)
 	pushq %rbx
 	pushq %r12
 	pushq %r13
@@ -2403,7 +2443,50 @@ rt_command:
 	syscall
 35:	movq $-2, %r15
 	popq %rdi
-36:	movq %rdi, %rsi
+36:	cmpq $0, rt_started_for(%rip)	# FOR_USER: become someone else
+	je 39f
+	pushq %rdi
+	movq rt_started_for(%rip), %rbx
+	movq (%rbx), %rcx
+	subq $256, %rsp			# the kernel wants groups as 32 bits each
+37:	movq 8(%rbx,%rcx,8), %rax
+	movl %eax, -4(%rsp,%rcx,4)
+	decq %rcx
+	jne 37b
+	movq %rsp, %rsi
+	movq (%rbx), %rdi
+	movl $116, %eax			# setgroups
+	syscall
+	testq %rax, %rax
+	jne 38f
+	movq 16(%rbx), %rdi		# the first group is the main one
+	movl $106, %eax			# setgid
+	syscall
+	testq %rax, %rax
+	jne 38f
+	movq rt_user_number(%rip), %rdi
+	movl $105, %eax			# setuid
+	syscall
+	testq %rax, %rax
+	jne 38f
+	movq %r13, %rdx			# and begin at home, if there is one
+70:	movq (%rdx), %rsi
+	addq $8, %rdx
+	testq %rsi, %rsi
+	je 71f
+	leaq rt_home_name(%rip), %rdi
+	movl $5, %ecx
+	repe cmpsb
+	jne 70b
+	movq %rsi, %rdi
+	movl $80, %eax			# chdir
+	syscall
+71:	addq $256, %rsp
+	popq %rdi
+	jmp 39f
+38:	movq %rax, %r15			# couldn't, so don't run it at all
+	jmp 42f
+39:	movq %rdi, %rsi
 21:	movb (%rsi), %al		# a / in the name: use it as it stands
 	incq %rsi
 	cmpb $'/', %al
@@ -2686,6 +2769,91 @@ rt_hold:
 	movl $14, %eax			# rt_sigprocmask
 	syscall
 1:	ret
+
+# FOR_USER(number, groups): have the next START run as that user, in those groups,
+# with the first as its main one. There can be up to 32 groups.
+rt_for_user:
+	movq (%rcx), %rdx
+	decq %rdx
+	cmpq $32, %rdx
+	jae 1f
+	movq %rax, rt_user_number(%rip)
+	movq rt_user(%rip), %rax	# keep the list until then
+	pushq %rcx
+	testq %rax, %rax
+	je 2f
+	call rt_release
+2:	popq %rcx
+	cmpq $0, -8(%rcx)		# below 0: part of the program itself
+	jl 3f
+	incq -8(%rcx)
+3:	movq %rcx, rt_user(%rip)
+	movq $1, rt_user_next(%rip)
+	ret
+1:	leaq rt_no_groups(%rip), %rax
+	jmp rt_refuse
+
+# GIVE(name, user, group): make a file or folder theirs.
+rt_give:
+	pushq %rcx
+	pushq %rdx
+	pushq %rax
+	call rt_name
+	popq %rax
+	leaq 8(%rax), %rdi
+	popq %rcx
+	popq %rsi
+	pushq %rcx
+	movl $94, %edx			# lchown, which takes its last in %rdx
+	popq %rcx
+	pushq %rax
+	movl %edx, %eax
+	movq %rcx, %rdx
+	syscall
+	movq %rax, %rcx
+	popq %rax
+	testq %rcx, %rcx
+	js rt_file_trouble
+	ret
+
+# ALLOW(name, number): say who may use a file, as chmod does.
+rt_allow:
+	pushq %rcx
+	pushq %rax
+	call rt_name
+	popq %rax
+	popq %rsi
+	leaq 8(%rax), %rdi
+	movl $90, %edx			# chmod
+	jmp rt_on_file
+
+# HEAR_FOLDER(name): from now on, NEXT_EVENT also gives 0 and 29 when something is
+# put in this folder.
+rt_hear_folder:
+	pushq %rax
+	call rt_hold
+	movq (%rsp), %rax
+	call rt_name
+	movq (%rsp), %rax
+	leaq 8(%rax), %rdi
+	movl $0x90000, %esi		# to read, as a folder, and not for others
+	xorl %edx, %edx
+	movl $2, %eax			# open
+	syscall
+	movq %rax, %rcx
+	popq %rax
+	testq %rcx, %rcx
+	js rt_file_trouble
+	movq %rcx, %rdi
+	movl $1026, %esi		# F_NOTIFY
+	movl $0x80000016, %edx		# written, made or renamed; again and again
+	movl $72, %eax			# fcntl
+	syscall
+	testq %rax, %rax
+	js 1f
+	ret
+1:	leaq rt_no_hear(%rip), %rax
+	jmp rt_refuse
 
 # HEAR_HARDWARE(): from now on, NEXT_EVENT also gives 0 and 29 when the kernel
 # has news of any device, or of the network. It doesn't say what the news is:

@@ -46,6 +46,7 @@
 #include <wlr/types/wlr_seat.h>
 #include <wlr/types/wlr_server_decoration.h>
 #include <wlr/types/wlr_subcompositor.h>
+#include <wlr/types/wlr_switch.h>
 #include <wlr/types/wlr_viewporter.h>
 #include <wlr/types/wlr_xcursor_manager.h>
 #include <wlr/types/wlr_xdg_decoration_v1.h>
@@ -862,6 +863,15 @@ static void asked_drag(struct wl_listener *l, void *data)
 
 /* ---- Keys and what has them ---- */
 
+/* The lid of a laptop. */
+static void switch_moved(struct wl_listener *l, void *data)
+{
+    struct wlr_switch_toggle_event *e = data;
+    struct ear *ear = wl_container_of(l, ear, heard);
+    if (e->switch_type == WLR_SWITCH_TYPE_LID && e->switch_state == WLR_SWITCH_STATE_ON)
+        note(l66_HAPPENING_LID_CLOSED, ear->about);
+}
+
 static void new_device(struct wl_listener *l, void *data)
 {
     struct wlr_input_device *d = data;
@@ -875,6 +885,9 @@ static void new_device(struct wl_listener *l, void *data)
                 libinput_device_config_tap_set_enabled(l, LIBINPUT_CONFIG_TAP_ENABLED);
         }
         wlr_cursor_attach_input_device(cursor, d);
+    } else if (d->type == WLR_INPUT_DEVICE_SWITCH) {
+        struct wlr_switch *s = wlr_switch_from_input_device(d);
+        listen_to(l66_HAPPENING_LID_CLOSED, s, &s->events.toggle, &d->events.destroy, switch_moved);
     }
 }
 

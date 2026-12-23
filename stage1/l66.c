@@ -142,6 +142,8 @@ static const struct { const char *word; int stage, soft; } keywords[] = {
     {"PACKAGE",3,0},{"ASSIMILATE",3,0},
     {"VERSION",3,1},{"SOURCE",3,1},{"CHECKSUM",3,1},{"NEEDS",3,1},
     {"BUILD",3,1},{"FROM",1,1},{"SERVICE",1,1},{"RUN",1,1},
+    {"READY",1,1},{"ONCE",1,1},{"EVERY",1,1},{"MAKES",1,1},{"WITH",1,1},
+    {"SECONDS",1,1},{"MINUTES",1,1},{"HOURS",1,1},{"DAYS",1,1},
 };
 #define NKEY ((int)(sizeof keywords / sizeof *keywords))
 
@@ -431,7 +433,7 @@ enum {
     N_BLOCK, N_LET, N_SET, N_ADD, N_DO, N_IF,           /* statements  */
     N_WHILE, N_FOR, N_EACH, N_ANSWER, N_LEAVE, N_REFUSE, N_ATTEMPT,
     N_CONTAINS, N_UNIT, N_FILE, N_SERVICE,
-    N_CASE, N_ARM, N_TAKE, N_WHEN, N_CHANGED,           /* N_CASE is a value too */
+    N_CASE, N_ARM, N_TAKE, N_WHEN, N_CHANGED, N_READY,           /* N_CASE is a value too */
 };
 
 typedef struct Node Node;
@@ -684,6 +686,7 @@ static Written parse_kind(void)
 
 static Node *parse_value(void);
 static int take_word(const char *w);
+static char *unit_name(const char *s);
 static Node *parse_when(int outside);
 static Node *parse_case(int worth, int *semi);
 static void parse_switch(void);
@@ -837,6 +840,12 @@ static Node *parse_part(void)
         n->s = t->s;
         n->len = t->len;
         at++;
+    } else if (is_key("READY") || (now.kind == T_NAME && !strcmp(now.s, "READY")
+                                   && src->tok[at + 1].kind == T_NAME)) {
+        /* 'READY' SEATS: whether a service has done what others wait for. */
+        now.kind = T_KEY;
+        n = node(N_READY, src->tok[at++].line);
+        n->s = unit_name(expect_name("the name of a service"));
     } else if (is_key("TRUE") || is_key("FALSE")) {
         n = node(N_TRUTH, t->line);
         n->num = is_key("TRUE");
@@ -1030,12 +1039,43 @@ static Node *parse_service(void)
         add_to(n, parse_value());
     while (take_sign(","));
     expect_sign(";");
-    if (take_key("WHILE")) {            /* only while this is so */
-        n->b = parse_value();
+    while (!take_key("END")) {          /* how it runs, in any order */
+        static const char *how[] = {"ONCE", "EVERY", "AS", "MAKES", "WITH", "WHILE"};
+        int line = now.line, h = 0;
+        while (h < 6 && !take_word(how[h]))
+            h++;
+        if (h == 6)
+            reject(blame(), "Expected 'WHILE', 'AS', 'MAKES', 'WITH', 'ONCE', 'EVERY' or 'END' after what the service runs, but found %s",
+                   say(&now));
+        for (Node *c = n->c; c; c = c->c)
+            if (!strcmp(c->s, how[h]))
+                reject(line, "'%s' is here twice", how[h]);
+        if (h == 5) {                   /* only while this is so */
+            if (n->b)
+                reject(line, "'WHILE' is here twice");
+            n->b = parse_value();
+        } else {
+            Node *c = node(N_SERVICE, line);
+            c->s = (char *)how[h];
+            if (h > 0)
+                do
+                    add_to(c, parse_value());
+                while (h == 4 && take_sign(","));
+            if (h == 1) {               /* 'EVERY' 6 'HOURS' */
+                static const char *unit[] = {"SECONDS", "MINUTES", "HOURS", "DAYS"};
+                static const int seconds[] = {1, 60, 3600, 86400};
+                for (int u = 0; u < 4; u++)
+                    if ((now.kind == T_NAME || now.kind == T_KEY) && !strcmp(now.s, unit[u]))
+                        c->num = seconds[u];
+                if (!c->num)
+                    reject(blame(), "Expected SECONDS, MINUTES, HOURS or DAYS but found %s", say(&now));
+                at++;
+            }
+            c->c = n->c;
+            n->c = c;
+        }
         expect_sign(";");
     }
-    if (!take_key("END"))
-        reject(blame(), "Expected 'WHILE' or 'END' after what the service runs, but found %s", say(&now));
     return n;
 }
 
@@ -1375,6 +1415,10 @@ static const struct {
     {"PLACE_OF",      1, {K_TEXT},                       K_TEXT,   "rt_place_of"},
     {"HEAR_HARDWARE", 0, {0},                            K_NONE,   "rt_hear_hardware"},
     {"START",         3, {K_WORDS, K_WORDS, K_TEXT},     K_NUMBER, "rt_start"},
+    {"FOR_USER",      2, {K_NUMBER, K_COUNTS},           K_NONE,   "rt_for_user"},
+    {"GIVE",          3, {K_EITHER, K_NUMBER, K_NUMBER}, K_NONE,   "rt_give"},
+    {"ALLOW",         2, {K_EITHER, K_NUMBER},           K_NONE,   "rt_allow"},
+    {"HEAR_FOLDER",   1, {K_TEXT},                       K_NONE,   "rt_hear_folder"},
     {"NEXT_EVENT",    1, {K_NUMBER},                     K_COUNTS, "rt_next_event"},
     {"SEND",          2, {K_NUMBER, K_NUMBER},           K_NONE,   "rt_send"},
     {"MOUNT",         4, {K_TEXT, K_TEXT, K_TEXT, K_TEXT}, K_NONE, "rt_mount"},
@@ -2622,7 +2666,7 @@ static int gen_builtin(Node *n, int b)
                     helper = "rt_slice_bytes";
             }
         } else if (arg[i]) {
-            want(n->list[i]->line, k, arg[i] == K_WORDS ? list_of(K_TEXT) : arg[i], name);
+            want(n->list[i]->line, k, arg[i] == K_WORDS ? list_of(K_TEXT) : arg[i] == K_COUNTS ? list_of(K_NUMBER) : arg[i], name);
         }
         p[i] = keep(k);
     }
@@ -2894,6 +2938,8 @@ static int gen_value(Node *n)
         emit("L%d:\n", l + 1);
         return k;
     }
+    if (n->what == N_READY)
+        reject(n->line, "Only init knows whether a service is ready, so this belongs in a 'RULE', 'WHEN' or 'WHILE' of a 'SYSTEM'");
     trouble("internal: value %d", n->what);
     return 0;
 }
@@ -3071,6 +3117,8 @@ static int has_fact(Node *n)
 {
     if (!n)
         return 0;
+    if (n->what == N_READY)
+        return 1;
     if (named_fact(n) || has_fact(n->a) || has_fact(n->b) || has_fact(n->c))
         return 1;
     for (int i = 0; i < n->n; i++)
@@ -3088,6 +3136,10 @@ static int watch_value(Node *n)
     if (f) {
         add_piece(f->name, -1, 0);
         return f->kind;
+    }
+    if (n->what == N_READY) {
+        add_piece(words("READY:%s", n->s), -1, 0);
+        return K_TRUTH;
     }
     if (!has_fact(n)) {
         k = gen_value(n);
@@ -3496,6 +3548,54 @@ static void gen_service(Node *n)
         emit("\tmovq %d(%%rbp), %%rax\n\tcall %s\n", offset(p[i]),
              k[i] == K_TEXT ? "rt_tell_part" : "rt_tell_parts");
     emit("\tleaq rt_newline(%%rip), %%rax\n\tcall rt_tell\n");
+
+    /* How it runs has a line of its own too, if there is anything to say: pairs of
+       a word and what goes with it. */
+    int nhow = 0, *hp = NULL, *hk = NULL;
+    const char **hw = NULL;
+    for (Node *c = n->c; c; c = c->c) {
+        for (int i = 0; i < (c->n ? c->n : 1); i++) {
+            hp = realloc(hp, (nhow + 1) * sizeof *hp);
+            hk = realloc(hk, (nhow + 1) * sizeof *hk);
+            hw = realloc(hw, (nhow + 1) * sizeof *hw);
+            if (!hp || !hk || !hw)
+                trouble("out of memory");
+            hw[nhow] = c->s;
+            hk[nhow] = -1;
+            if (c->num) {               /* 'EVERY': as so many seconds */
+                want(c->line, gen_value(c->list[0]), K_NUMBER, "What follows 'EVERY'");
+                emit("\timulq $%lld, %%rax\n\tcall rt_number_text\n", (long long)c->num);
+                hk[nhow] = K_TEXT;
+            } else if (c->n) {
+                hk[nhow] = gen_value(c->list[i]);
+                if (hk[nhow] != K_TEXT && (strcmp(c->s, "WITH") || kind[hk[nhow]].list_of != K_TEXT))
+                    reject(c->line, "'%s' takes text, but this is %s", c->s, kind[hk[nhow]].say);
+            }
+            hp[nhow] = hk[nhow] < 0 ? -1 : keep(hk[nhow]);
+            nhow++;
+        }
+    }
+    if (nhow) {
+        note(n->line);
+        emit("\tleaq rt_how_is(%%rip), %%rax\n\tcall rt_tell_where\n"
+             "\tleaq T%d(%%rip), %%rax\n\tcall rt_tell_safely\n", text_literal(n->s, n->len));
+    }
+    for (int i = 0; i < nhow; i++) {
+        /* A list is several of the same: a word, and then each part. */
+        emit("\tleaq T%d(%%rip), %%rax\n\tcall rt_tell_part\n", text_literal(hw[i], strlen(hw[i])));
+        if (hk[i] < 0)
+            emit("\tleaq rt_empty(%%rip), %%rax\n\tcall rt_tell_part\n");
+        else if (hk[i] == K_TEXT)
+            emit("\tmovq %d(%%rbp), %%rax\n\tcall rt_tell_part\n", offset(hp[i]));
+        else
+            emit("\tleaq T%d(%%rip), %%rcx\n\tmovq %d(%%rbp), %%rax\n\tcall rt_tell_pairs\n",
+                 text_literal(hw[i], strlen(hw[i])), offset(hp[i]));
+    }
+    if (nhow)
+        emit("\tleaq rt_newline(%%rip), %%rax\n\tcall rt_tell\n");
+    for (int i = nhow - 1; i >= 0; i--)
+        if (hp[i] >= 0)
+            let_go(hp[i]);
 
     /* When it runs has a line of its own, empty if that is always. */
     if (n->b)

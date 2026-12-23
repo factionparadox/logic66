@@ -284,6 +284,29 @@ if [ -n "$CYBRPK_TEST_KERNEL" ] && command -v qemu-system-x86_64 > /dev/null; th
             'mondas why tick\r@because QUIET is True' 'mondas release quiet\r@> ' 'mondas services\r@tick. *running' \
             'mondas log events\r@saving at 12' 'mondas set saving true\r@Is a rule' 'mondas set battery_level x\r@Is a number' 'mondas off\r@Turning off'
     fi
+    # Services that wait for one another, a task, a timed one, and a person. The
+    # folders lent to the machine are lost when it sleeps, so nothing may be started
+    # from them after that.
+    machine "MACHINE.SHELL_PROGRAM := \"sh\"; MACHINE.USER := \"kit\"; 'END'" \
+        "'RULE' ALL_WELL := 'READY' LAST 'AND' 'READY' TASK; 'PROCEDURE' MORE; 'BEGIN'" \
+        "'SERVICE' LAST; 'RUN' \"sh\", \"-c\", \"id; echo at \$PWD with \$COLOUR \$LOGNAME; exec sleep 1000\"; 'AS' \"kit\"; 'WITH' \"COLOUR=blue\", \"LOGNAME=unit\"; 'WHILE' 'READY' SLOW 'AND' 'READY' TASK; 'END'" \
+        "'SERVICE' SLOW; 'RUN' \"sh\", \"-c\", \"sleep 2; echo x > /run/slow; exec sleep 1000\"; 'MAKES' \"/run/slow\"; 'WHILE' 'READY' TASK; 'END'" \
+        "'SERVICE' TASK; 'RUN' \"sh\", \"-c\", \"echo did it\"; 'ONCE'; 'END'" \
+        "'SERVICE' OFTEN; 'RUN' \"echo\", \"again\"; 'EVERY' 2 'SECONDS'; 'END'" \
+        "'SERVICE' NOBODY; 'RUN' \"sleep\", \"9\"; 'AS' \"rose\"; 'END'" \
+        "'WHEN' ALL_WELL 'RUN' \"echo\", \"all is well\"; 'END'"
+    sed -i "s/'SYSTEM' TEST;/'SYSTEM' TEST; MORE();/; \$d" "$CYBRPK_SYSTEM"; "$cybrpk" switch yes > /dev/null
+    says "services wait"    0 "all is well"             python3 tests/machine.py "$cybrpk" '@User. *kit[^>]*> ' \
+        'mondas why last\r@slow isn.t ready' 'sleep 5; mondas services\r@last. *running[^>]*slow. *running[^>]*task. *done' \
+        'mondas log last\r@uid=1000.kit. gid=100.users.' 'mondas log last\r@at /home/kit with blue unit' 'mondas why last\r@User. *kit' \
+        'mondas why often\r@again every 2 s' 'mondas log often\r@again\s+again' 'mondas why nobody\r@no one here called rose' \
+        'mondas why all_well\r@last is ready and task is ready' 'mondas stop task\r@> ' 'mondas services\r@task. *stopped' \
+        'id\r@uid=1000' 'touch /home/kit/x /run/user/1000/y; ls -ld /home/kit\r@drwx------' 'ls /run/requests\r@denied' \
+        'grep volun /proc/1/status; mondas log events\r@all is well' 'mondas stop often\r@> ' 'mondas sleep\r@> ' '\x01c@.qemu. ' 'system_wakeup\r@.qemu. ' \
+        '\x01c@' '@' '@' '@' '\r@> ' 'echo a$((1+1))wake\r@a2wake' 'mondas off\r@Turning off'
+    machine "'END' 'PROCEDURE' MORE; 'BEGIN' 'SERVICE' A; 'RUN' \"sh\"; 'WHILE' 'READY' GHOST; 'END'"
+    sed -i "s/'SYSTEM' TEST;/'SYSTEM' TEST; MORE();/" "$CYBRPK_SYSTEM"
+    says "waits for nothing" 1 "no service called ghost" "$cybrpk" switch yes
     machine "MACHINE.SHELL_PROGRAM := \"nothing\";" > /dev/null
     sed -i 's/busybox/hello/g' "$CYBRPK_SYSTEM"; "$cybrpk" switch yes > /dev/null
     says "no shell"         1 "The system has no shell" python3 tests/machine.py "$cybrpk" "@can't go on" '@never'

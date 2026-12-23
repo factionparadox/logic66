@@ -83,6 +83,7 @@ Everything else works as usual: files, the network and the screen. So a program 
 - **The kernel is borrowed** from the computer cybrpk runs on, with the few modules it needs to read the store. It is only read.
 - **The store and the system are lent** to the machine as folders it can read and not change. Everything else in it is in memory, and gone when it is turned off.
 - **`mondas off`** turns it off and `mondas restart` restarts it. Closing the window ends it at once, which does no harm.
+- **For a desktop,** use `mondas/desktop.l66`. It says what a compositor needs underneath, and starts one as the person named by `MACHINE.USER`. `cybrpk vm` has a screen and pointer for it.
 - **`cybrpk vm here`** uses the terminal in place of a window. Ctrl-A, then X, ends it at once.
 
 It needs QEMU: the packages `qemu-system-x86` and, for the window, `qemu-system-gui`. Without the right to use `/dev/kvm` it still works, but slowly.

@@ -18,7 +18,8 @@
   WINDOW_GONE,    -- THE_WINDOW is finished with. END_WINDOW clears it away
   PRESSED,        -- THE_WINDOW was clicked in
   RENAMED,        -- THE_WINDOW has another name
-  MINUTE;         -- another minute has begun
+  MINUTE,         -- another minute has begun
+  LID_CLOSED;     -- the lid of a laptop
 
 'EXTERNAL' "wlroots-0.18", "wayland-server", "xkbcommon", "freetype2", "libdrm", "libinput";
   'HEADER' "wlroots.h";

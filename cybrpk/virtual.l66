@@ -190,7 +190,11 @@
     "-kernel", K.FILE, "-initrd", ARCHIVE,
     "-append", "quiet " + ('IF' HERE 'THEN' "console=ttyS0" 'ELSE' "console=tty0") + COLOURS,
     "-virtfs", LENT(P.ROOT + "/nix", "nix"),
-    "-virtfs", LENT(SYSTEM_FOLDER(P, NOW), "system")];
+    "-virtfs", LENT(SYSTEM_FOLDER(P, NOW), "system"),
+    -- The rest of the kernel, for whatever looks after devices to load from.
+    "-virtfs", LENT(K.MODULES, "modules"),
+    -- A screen and a pointer that a desktop can use.
+    "-vga", "virtio", "-device", "virtio-tablet-pci"];
   -- "mon:" lets Ctrl-C through to the machine, where it belongs.
   'IF' HERE 'THEN' LINE := LINE + ["-nographic", "-serial", "mon:stdio"];
   'LET' CODE := 0;

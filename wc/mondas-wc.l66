@@ -25,6 +25,7 @@
 
 -- ---- Sizes that follow from those ----
 
+'LET' IN_MONDAS := EXISTS("/bin/mondas");
 'LET' BAR := TEXT_SIZE * 2;             -- the strip across the top
 'LET' ABOVE := NAME_SIZE * 7 / 4;       -- the room for a window's name
 
@@ -400,6 +401,9 @@
 'BEGIN'
   'IF' IS_HELD("Control") 'AND' IS_HELD("Alt") 'AND' STARTS(K, "F") 'AND' LENGTH(K) > 1 'THEN'
     'ANSWER' SWITCH_CONSOLE(NUMBER_OF(SLICE(K, 2, LENGTH(K) - 1)));
+  -- Elsewhere, the rest of the computer deals with these itself.
+  'IF' IN_MONDAS 'AND' K = "XF86PowerOff" 'THEN' 'BEGIN' START_PROGRAM(["mondas", "off"]); 'ANSWER' 'TRUE'; 'END'
+  'IF' IN_MONDAS 'AND' K 'IN' ["XF86Sleep", "XF86Suspend"] 'THEN' 'BEGIN' START_PROGRAM(["mondas", "sleep"]); 'ANSWER' 'TRUE'; 'END'
   'CASE' K
     'OF' "XF86MonBrightnessUp"   'THEN' START_PROGRAM(["brightnessctl", "--quiet", "set", "5%+"]);
     'OF' "XF86MonBrightnessDown" 'THEN' START_PROGRAM(["brightnessctl", "--quiet", "set", "5%-"]);
@@ -520,6 +524,8 @@
         TIME := CLOCK();
         POWER := POWER_WORDS();
       'END'
+
+      'OF' HAPPENING.LID_CLOSED 'THEN' 'IF' IN_MONDAS 'THEN' START_PROGRAM(["mondas", "sleep"]);
 
       'OF' HAPPENING.NEW_KEYBOARD 'THEN'
         'IF' 'NOT' BEGIN_KEYBOARD(THE_KEYBOARD(), KEYBOARD_LAYOUT()) 'THEN' 'REFUSE' "Keyboard. Its layout is not known";

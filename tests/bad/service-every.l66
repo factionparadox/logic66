@@ -1,0 +1,2 @@
+-- 2|Expected SECONDS, MINUTES, HOURS or DAYS
+'SYSTEM' S; 'SERVICE' A; 'RUN' "a"; 'EVERY' 5; 'END' 'END'

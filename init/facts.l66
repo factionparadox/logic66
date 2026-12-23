@@ -9,7 +9,8 @@
 
 'RECORD' FACT_OF;
   NAME  : 'TEXT';
-  SORT  : 'TEXT';               -- "fact", from outside, or "rule", worked out
+  SORT  : 'TEXT';               -- "fact", from outside, "rule", worked out, or
+                                -- "service", whether one is ready
   KIND  : 'TEXT';               -- "truth" or "number"
   VALUE : 'TEXT';               -- "True", "False" or a number
   HAND  : 'TRUTH';              -- was it set by hand?
@@ -109,6 +110,12 @@
         'IF' F.NAME = W 'THEN' 'BEGIN'
           KNOWN := 'TRUE';
           R := REASONED(VALUE := F.VALUE, WHY := W + " is " + F.VALUE, SAID := W);
+          -- Whether a service is ready: see 'READY' in LANGUAGE.md.
+          'IF' STARTS(W, "READY:") 'THEN' 'BEGIN'
+            'LET' ITS_NAME := SLICE(W, 7, LENGTH(W) - 6);
+            R.WHY := ITS_NAME + ('IF' F.VALUE = "True" 'THEN' " is ready" 'ELSE' " isn't ready");
+            R.SAID := "'READY' " + ITS_NAME;
+          'END'
         'END'
       'IF' 'NOT' KNOWN 'THEN' 'REFUSE' W + ". Not a fact";
     'END'
@@ -170,11 +177,33 @@
   'ANSWER' FACTS;
 'END'
 
+-- A fact for each of these services: whether it is ready. No name of a person's
+-- own can have a colon in it.
+'FUNCTION' READY_FACTS(NAMES : 'LIST' 'OF' 'TEXT', NOW : 'NUMBER') : 'LIST' 'OF' FACT_OF;
+'BEGIN'
+  'LET' FACTS := 'LIST' 'OF' FACT_OF;
+  'FOR' 'EACH' N 'IN' NAMES 'DO'
+    'ADD' FACT_OF(NAME := "READY:" + N, SORT := "service", KIND := "truth", VALUE := "False", HAND := 'FALSE',
+                SINCE := NOW, WORDS := 'LIST' 'OF' 'TEXT', WHY := "", SAID := "") 'TO' FACTS;
+  'ANSWER' FACTS;
+'END'
+
 -- When the service called NAME runs, as words. None means always.
 'FUNCTION' CONDITION(WHOLE : 'TEXT', NAME : 'TEXT') : 'LIST' 'OF' 'TEXT';
 'BEGIN'
   'FOR' 'EACH' LINE 'IN' SPLIT(WHOLE, "\n") 'DO'
     'IF' STARTS(LINE, "while " + NAME + "\t") 'THEN' 'ANSWER' WORDS_IN(SPLIT(LINE, "\t")[2]);
+  'ANSWER' 'LIST' 'OF' 'TEXT';
+'END'
+
+-- How the service called NAME runs: words in pairs, such as "AS" and "root".
+'FUNCTION' HOW_IT_RUNS(WHOLE : 'TEXT', NAME : 'TEXT') : 'LIST' 'OF' 'TEXT';
+'BEGIN'
+  'FOR' 'EACH' LINE 'IN' SPLIT(WHOLE, "\n") 'DO'
+    'IF' STARTS(LINE, "how " + NAME + "\t") 'THEN' 'BEGIN'
+      'LET' PARTS := SPLIT(LINE, "\t");
+      'ANSWER' SLICE(PARTS, 2, COUNT(PARTS) - 1);
+    'END'
   'ANSWER' 'LIST' 'OF' 'TEXT';
 'END'
 
@@ -197,7 +226,7 @@
   'FOR' I := 1 'TO' COUNT(FACTS) 'DO' 'BEGIN'
     'LET' F := FACTS[I];
     'LET' VALUE := F.VALUE;
-    'IF' F.SORT = "fact" 'THEN' 'BEGIN'
+    'IF' F.SORT <> "rule" 'THEN' 'BEGIN'
       'FOR' K := 1 'TO' COUNT(NEW) / 2 'DO' 'IF' NEW[2 * K - 1] = F.NAME 'THEN' VALUE := NEW[2 * K];
     'END'
     'ELSE' 'IF' F.SAID = "" 'OR' MENTIONS(F.WORDS, MOVED) 'THEN'     -- "" means never yet

@@ -1,0 +1,2 @@
+-- 2|Only init knows whether a service is ready
+'PROGRAM' P; 'BEGIN' 'IF' 'READY' DESK 'THEN' PRINT("x"); 'END'
