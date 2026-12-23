@@ -1048,7 +1048,13 @@ static void dress(const char *share)
     snprintf(words, sizeof words, "%s/fonts.conf", share);
     setenv("FONTCONFIG_FILE", words, 1);
     setenv("GTK_THEME", "Mondas", 1);
-    setenv("QT_QPA_PLATFORMTHEME", "gtk3", 1);          /* Qt follows GTK */
+    /* Both versions of Qt look for their own half, and pass over the other. */
+    snprintf(words, sizeof words, "%s/qt6:%s/qt5", share, share);
+    setenv("QT_PLUGIN_PATH", words, 1);
+    setenv("QT_STYLE_OVERRIDE", "mondas", 1);
+    unsetenv("QT_QPA_PLATFORMTHEME");
+    setenv("QT_QPA_PLATFORM", "wayland", 1);
+    setenv("QT_WAYLAND_DISABLE_WINDOWDECORATION", "1", 1);
     setenv("GTK_OVERLAY_SCROLLING", "0", 1);
     setenv("GDK_BACKEND", "wayland", 1);
     setenv("MOZ_ENABLE_WAYLAND", "1", 1);

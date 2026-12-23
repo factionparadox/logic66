@@ -2,6 +2,7 @@
 #
 #   make          build l66, then cybrpk and init with it
 #   make wc       build the compositor, which needs wlroots 0.18
+#   make qt       build the look for Qt programs
 #   make test     build both and run every test
 #   make clean    remove what was built
 CC     ?= cc
@@ -29,11 +30,22 @@ wc/xdg-shell-protocol.h:
 wc/mondas-wc: l66 $(wildcard wc/*.l66) wc/wlroots.h wc/lettering.h wc/xdg-shell-protocol.h $(wildcard lib/*.l66)
 	./l66 build wc/mondas-wc.l66
 
+# The look for Qt programs. Each half needs that version's files for building with.
+qt: wc/share/qt5/styles/mondas.so wc/share/qt6/styles/mondas.so
+
+wc/share/qt%/styles/mondas.so: wc/qt/mondas.cpp wc/qt/mondas.json
+	@if pkg-config --exists Qt$*Widgets; then \
+		mkdir -p $(@D) && \
+		$$(pkg-config --variable=$(if $(filter 5,$*),host_bins,libexecdir) Qt$*Core)/moc wc/qt/mondas.cpp -o $(@D)/mondas.moc && \
+		$(CXX) -std=c++17 -O2 -fPIC -shared -I$(@D) $$(pkg-config --cflags Qt$*Widgets) wc/qt/mondas.cpp -o $@ \
+			$$(pkg-config --libs Qt$*Widgets) && rm $(@D)/mondas.moc; \
+	else echo "Qt $* isn't here to build with, so its programs keep their own look"; fi
+
 test: all
 	tests/run.sh
 	cybrpk/tests/run.sh
 
 clean:
-	rm -f l66 cybrpk/cybrpk init/init wc/mondas-wc wc/xdg-shell-protocol.h
+	rm -f l66 cybrpk/cybrpk init/init wc/mondas-wc wc/xdg-shell-protocol.h wc/share/qt?/styles/mondas.so
 
-.PHONY: all wc test clean
+.PHONY: all wc qt test clean

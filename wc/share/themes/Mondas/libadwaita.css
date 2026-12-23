@@ -1,0 +1,226 @@
+/*
+ * Mondas for programs made with libadwaita: the colours they look for, and then
+ * their shapes squared off. gtk-4.0/gtk.css puts this over their own look, which
+ * has the right spacing for the parts only they have.
+ */
+@define-color window_bg_color #0e2350;
+@define-color window_fg_color #a0ceff;
+@define-color window_backdrop_color #0e2350;
+@define-color window_shade_color #2f56a8;
+@define-color window_border_color #2f56a8;
+@define-color view_bg_color #0e2350;
+@define-color view_fg_color #a0ceff;
+@define-color view_backdrop_color #0e2350;
+@define-color view_shade_color #2f56a8;
+@define-color view_border_color #2f56a8;
+@define-color sidebar_bg_color #0e2350;
+@define-color sidebar_fg_color #a0ceff;
+@define-color sidebar_backdrop_color #0e2350;
+@define-color sidebar_shade_color #2f56a8;
+@define-color sidebar_border_color #2f56a8;
+@define-color secondary_sidebar_bg_color #0e2350;
+@define-color secondary_sidebar_fg_color #a0ceff;
+@define-color secondary_sidebar_backdrop_color #0e2350;
+@define-color secondary_sidebar_shade_color #2f56a8;
+@define-color secondary_sidebar_border_color #2f56a8;
+@define-color dialog_bg_color #0e2350;
+@define-color dialog_fg_color #a0ceff;
+@define-color dialog_backdrop_color #0e2350;
+@define-color dialog_shade_color #2f56a8;
+@define-color dialog_border_color #2f56a8;
+@define-color popover_bg_color #0e2350;
+@define-color popover_fg_color #a0ceff;
+@define-color popover_backdrop_color #0e2350;
+@define-color popover_shade_color #2f56a8;
+@define-color popover_border_color #2f56a8;
+@define-color thumbnail_bg_color #0e2350;
+@define-color thumbnail_fg_color #a0ceff;
+@define-color thumbnail_backdrop_color #0e2350;
+@define-color thumbnail_shade_color #2f56a8;
+@define-color thumbnail_border_color #2f56a8;
+@define-color headerbar_bg_color #0e2350;
+@define-color headerbar_fg_color #a0ceff;
+@define-color headerbar_backdrop_color #0e2350;
+@define-color headerbar_shade_color #2f56a8;
+@define-color headerbar_border_color #2f56a8;
+@define-color overview_bg_color #0e2350;
+@define-color overview_fg_color #a0ceff;
+@define-color overview_backdrop_color #0e2350;
+@define-color overview_shade_color #2f56a8;
+@define-color overview_border_color #2f56a8;
+@define-color card_bg_color #0e2350;
+@define-color card_fg_color #a0ceff;
+@define-color card_backdrop_color #0e2350;
+@define-color card_shade_color #2f56a8;
+@define-color card_border_color #2f56a8;
+@define-color active_toggle_bg_color #a0ceff;
+@define-color active_toggle_fg_color #0e2350;
+@define-color active_toggle_backdrop_color #0e2350;
+@define-color active_toggle_shade_color #2f56a8;
+@define-color active_toggle_border_color #2f56a8;
+@define-color headerbar_darker_shade_color #2f56a8;
+@define-color shade_color #2f56a8;
+@define-color scrollbar_outline_color #0e2350;
+@define-color accent_bg_color #a0ceff;
+@define-color accent_fg_color #0e2350;
+@define-color accent_color #a0ceff;
+@define-color destructive_bg_color #a0ceff;
+@define-color destructive_fg_color #0e2350;
+@define-color destructive_color #a0ceff;
+@define-color success_bg_color #a0ceff;
+@define-color success_fg_color #0e2350;
+@define-color success_color #a0ceff;
+@define-color warning_bg_color #a0ceff;
+@define-color warning_fg_color #0e2350;
+@define-color warning_color #a0ceff;
+@define-color error_bg_color #a0ceff;
+@define-color error_fg_color #0e2350;
+@define-color error_color #a0ceff;
+
+/* From version 1.6 the same go by names of this kind. */
+:root {
+  --window-bg-color: #0e2350;
+  --window-fg-color: #a0ceff;
+  --window-backdrop-color: #0e2350;
+  --window-shade-color: #2f56a8;
+  --window-border-color: #2f56a8;
+  --view-bg-color: #0e2350;
+  --view-fg-color: #a0ceff;
+  --view-backdrop-color: #0e2350;
+  --view-shade-color: #2f56a8;
+  --view-border-color: #2f56a8;
+  --sidebar-bg-color: #0e2350;
+  --sidebar-fg-color: #a0ceff;
+  --sidebar-backdrop-color: #0e2350;
+  --sidebar-shade-color: #2f56a8;
+  --sidebar-border-color: #2f56a8;
+  --secondary-sidebar-bg-color: #0e2350;
+  --secondary-sidebar-fg-color: #a0ceff;
+  --secondary-sidebar-backdrop-color: #0e2350;
+  --secondary-sidebar-shade-color: #2f56a8;
+  --secondary-sidebar-border-color: #2f56a8;
+  --dialog-bg-color: #0e2350;
+  --dialog-fg-color: #a0ceff;
+  --dialog-backdrop-color: #0e2350;
+  --dialog-shade-color: #2f56a8;
+  --dialog-border-color: #2f56a8;
+  --popover-bg-color: #0e2350;
+  --popover-fg-color: #a0ceff;
+  --popover-backdrop-color: #0e2350;
+  --popover-shade-color: #2f56a8;
+  --popover-border-color: #2f56a8;
+  --thumbnail-bg-color: #0e2350;
+  --thumbnail-fg-color: #a0ceff;
+  --thumbnail-backdrop-color: #0e2350;
+  --thumbnail-shade-color: #2f56a8;
+  --thumbnail-border-color: #2f56a8;
+  --headerbar-bg-color: #0e2350;
+  --headerbar-fg-color: #a0ceff;
+  --headerbar-backdrop-color: #0e2350;
+  --headerbar-shade-color: #2f56a8;
+  --headerbar-border-color: #2f56a8;
+  --overview-bg-color: #0e2350;
+  --overview-fg-color: #a0ceff;
+  --overview-backdrop-color: #0e2350;
+  --overview-shade-color: #2f56a8;
+  --overview-border-color: #2f56a8;
+  --card-bg-color: #0e2350;
+  --card-fg-color: #a0ceff;
+  --card-backdrop-color: #0e2350;
+  --card-shade-color: #2f56a8;
+  --card-border-color: #2f56a8;
+  --active-toggle-bg-color: #a0ceff;
+  --active-toggle-fg-color: #0e2350;
+  --active-toggle-backdrop-color: #0e2350;
+  --active-toggle-shade-color: #2f56a8;
+  --active-toggle-border-color: #2f56a8;
+  --headerbar-darker-shade-color: #2f56a8;
+  --shade-color: #2f56a8;
+  --scrollbar-outline-color: #0e2350;
+  --accent-bg-color: #a0ceff;
+  --accent-fg-color: #0e2350;
+  --accent-color: #a0ceff;
+  --destructive-bg-color: #a0ceff;
+  --destructive-fg-color: #0e2350;
+  --destructive-color: #a0ceff;
+  --success-bg-color: #a0ceff;
+  --success-fg-color: #0e2350;
+  --success-color: #a0ceff;
+  --warning-bg-color: #a0ceff;
+  --warning-fg-color: #0e2350;
+  --warning-color: #a0ceff;
+  --error-bg-color: #a0ceff;
+  --error-fg-color: #0e2350;
+  --error-color: #a0ceff;
+  --window-radius: 0;
+  --border-color: #2f56a8;
+  --border-opacity: 100%;
+  --dim-opacity: 70%;
+  --disabled-opacity: 60%;
+}
+
+/* Nothing is round, shaded or floating. */
+* {
+  font-family: "Mondas Anchor", monospace;
+  border-radius: 0;
+  box-shadow: none;
+  text-shadow: none;
+  -gtk-icon-shadow: none;
+}
+window.csd, window > contents, dialog, dialog > sheet, .card, list.boxed-list, list.boxed-list-separate > row, popover > contents,
+popover > arrow, sheet, floating-sheet > sheet, bottom-sheet > sheet, toast, .osd, .toolbar, headerbar,
+row, tab, tabbar tab, tabbar tabbox > tabboxchild, .navigation-sidebar > row, entry, spinbutton, button,
+menubutton > button, splitbutton > button, splitbutton > menubutton > button, dropdown > button,
+switch, switch > slider, check, radio, progressbar > trough, progressbar > trough > progress, scale > trough,
+scale > trough > slider, scale > trough > highlight, scrollbar > range > trough > slider, calendar, frame,
+.circular, .pill, toggle-group, toggle-group > toggle, .numeric, avatar, indicatorbin > indicator, tooltip, tooltip > contents,
+textview, .thumbnail, statuspage image, levelbar > trough > block {
+  border-radius: 0;
+  box-shadow: none;
+}
+
+/* An outline, filled in when it is on or pressed. */
+button, menubutton > button, dropdown > button, splitbutton > button, splitbutton > menubutton > button, .pill {
+  background: #0e2350;
+  color: #a0ceff;
+  border: 1px solid #5c86cc;
+  font-weight: normal;
+}
+button:hover { background: #142d64; border-color: #a0ceff; }
+button:active, button:checked, button.suggested-action, button.destructive-action { background: #a0ceff; color: #0e2350; }
+button:disabled { border-color: #2f56a8; }
+button.flat, headerbar button, windowcontrols > button, row button.flat, .toolbar button { border-color: transparent; }
+button.flat:hover, headerbar button:hover, .toolbar button:hover { border-color: #a0ceff; }
+headerbar button.suggested-action, headerbar button.destructive-action { border-color: #a0ceff; }
+
+entry, spinbutton, searchbar entry { background: #0e2350; border: 1px solid #5c86cc; outline: none; }
+entry:focus-within, spinbutton:focus-within { border-color: #a0ceff; }
+spinbutton > button { border-width: 0 0 0 1px; }
+row.entry > box, row entry, row spinbutton { border: none; }
+
+switch { background: #0e2350; border: 1px solid #5c86cc; padding: 2px; min-width: 52px; }
+switch:hover { background: #142d64; }
+switch > slider { background: #5c86cc; min-width: 24px; min-height: 18px; }
+switch:checked { background: #0e2350; border-color: #a0ceff; }
+switch:checked > slider { background: #a0ceff; }
+switch > image { opacity: 0; }
+
+check, radio { background: #0e2350; border: 1px solid #5c86cc; -gtk-icon-source: none; min-width: 14px; min-height: 14px; }
+check:checked, radio:checked { background: #a0ceff; border-color: #a0ceff; box-shadow: inset 0 0 0 3px #0e2350; }
+
+.card, list.boxed-list, list.boxed-list-separate > row, popover > contents, popover.background > contents,
+sheet, floating-sheet > sheet, toast { background: #0e2350; border: 1px solid #2f56a8; }
+popover > contents, popover.background > contents, floating-sheet > sheet, toast { border: 2px solid #a0ceff; }
+popover > arrow { background: #0e2350; border: 1px solid #a0ceff; }
+modelbutton:hover, modelbutton:selected, popover listview > row:hover { background: #a0ceff; color: #0e2350; }
+modelbutton:hover *, popover listview > row:hover * { color: #0e2350; }
+
+windowcontrols > button > image, windowcontrols > button:hover > image { background: none; border-radius: 0; }
+headerbar { border-bottom: 1px solid #2f56a8; }
+progressbar > trough, scale > trough, levelbar > trough { background: #0e2350; border: 1px solid #5c86cc; min-height: 10px; min-width: 10px; }
+scale > trough > slider { background: #a0ceff; border: 2px solid #0e2350; }
+tooltip, tooltip > contents { background: #0e2350; color: #a0ceff; border: 1px solid #a0ceff; }
+tabbar tab:selected, .navigation-sidebar > row:selected, row:selected { background: #a0ceff; color: #0e2350; }
+.navigation-sidebar > row:selected *, row:selected label, row:selected image, tabbar tab:selected * { color: #0e2350; }
+selection, *:selected > selection { background: #a0ceff; color: #0e2350; }
+.heading, .title, .title-1, .title-2, .title-3, .title-4, .large-title { font-weight: normal; }

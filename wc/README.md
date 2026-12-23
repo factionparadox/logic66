@@ -32,7 +32,9 @@ A new window takes the largest free run of columns, up to three. If there are no
 
 The strip along the top says how much of the board is in use, what is suspended, the battery and the time.
 
-Programs started from it get the same lettering, and a GTK theme to match, for GTK 3 and 4. That comes from `share/` and nothing is installed, so they look as they always did on any other desktop. Programs made with libadwaita bring a look of their own.
+Programs started from it get the same lettering, and a look to match: GTK 3 and 4, libadwaita and Qt 5 and 6. That all comes from `share/`. Nothing is installed or written to anyone's settings, so the same programs look as they always did on another desktop.
+
+The Qt part has to be built, with `make qt`. It needs `qt6-base-dev` for Qt 6 and `qtbase5-dev` for Qt 5, and leaves out whichever isn't there.
 
 - `board.l66` holds these rules, and nothing about drawing.
 - `mondas-wc.l66` is the compositor: what is known, what follows from it, and what each key does. Colours, the terminal and the modifier are at the top.
