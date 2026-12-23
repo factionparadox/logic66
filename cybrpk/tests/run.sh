@@ -241,6 +241,7 @@ says "and isn't added"      0 "/system/bin/hi"          "$cybrpk" shell -- sh -c
 says "shell inside a shell" 0 "Hello, world."           "$cybrpk" shell clash -- "$cybrpk" shell -- hello
 says "shell, unknown unit"  1 "nothing. Unknown"        "$cybrpk" shell nothing
 says "shell, bad name"      1 "Not a unit's name"       "$cybrpk" shell ../x
+says "shell inside says so" 0 "Inside."               env CYBRPK_SHELL=1 SHELL=/bin/sh "$cybrpk" shell < /dev/null
 says "shell itself"         0 "SHELL"                   env SHELL=/bin/sh "$cybrpk" shell < /dev/null
 describe "'CONTAINS' HELLO, LATER;"
 "$cybrpk" switch yes > /dev/null

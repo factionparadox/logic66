@@ -89,6 +89,10 @@
   'ANSWER' 'IF' COMPLETE(P, STORE_NAME) 'THEN' STORE_NAME 'ELSE' "";
 'END'
 
+-- Was this run from a shell that cybrpk opened?
+'FUNCTION' IN_SHELL : 'TRUTH';
+'BEGIN' 'ANSWER' SETTING_OR("CYBRPK_SHELL", "") <> ""; 'END'
+
 -- Open a shell that has the units in NAMES and the system in use, ahead of the
 -- computer's own programs. ORDER is a command to run instead of the shell.
 --
@@ -128,6 +132,17 @@
   'FOR' 'EACH' W 'IN' ["--setenv", "PATH", PATH + SETTING_OR("PATH", "/usr/local/bin:/usr/bin:/bin"), "--"]
     'DO' 'ADD' W 'TO' LINE;
 
+  -- Say so in the prompt, since nothing else shows that this is not the usual
+  -- shell. bash runs this before each prompt; other shells pass it by.
+  'IF' COUNT(ORDER) = 0 'THEN' 'BEGIN'
+    'LET' MARK := SETTING_OR("PROMPT_COMMAND", "");
+    'IF' FIND(MARK, "(mondas)", 1) = 0 'THEN'
+      MARK := "case $PS1 in '(mondas) '*) ;; *) PS1=\"(mondas) $PS1\";; esac" + ('IF' MARK = "" 'THEN' "" 'ELSE' "\n" + MARK);
+    'LET' AHEAD := ["bwrap", "--setenv", "PROMPT_COMMAND", MARK, "--setenv", "CYBRPK_SHELL", "1"];
+    'FOR' I := 2 'TO' COUNT(LINE) 'DO' 'ADD' LINE[I] 'TO' AHEAD;
+    LINE := AHEAD;
+  'END'
+
   'IF' COUNT(ORDER) > 0 'THEN' 'BEGIN'
     'FOR' 'EACH' W 'IN' ORDER 'DO' 'ADD' W 'TO' LINE;
     'LET' CODE := COMMAND(LINE);
@@ -139,7 +154,8 @@
     'FOR' 'EACH' NAME 'IN' NAMES 'DO' READING("Unit", PLAIN_NAME(AT_HAND(P, NAME)));
     'LET' NOW := CURRENT(P);
     READING("System", 'IF' NOW > 0 'THEN' TEXT_OF(NOW) 'ELSE' "none");
-    ANALYSIS("Open; exit closes it");
+    'IF' IN_SHELL() 'THEN' READING("Inside", "another one, so exit is needed once for each");
+    ANALYSIS("Open; exit closes it. sudo doesn't work until then");
     -- A shell ends with whatever its last command did: that isn't a failure.
     'LET' CODE := COMMAND(LINE);
   'END'

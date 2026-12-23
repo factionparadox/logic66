@@ -188,6 +188,7 @@
     'FOR' 'EACH' W 'IN' ["-nographic", "-serial", "mon:stdio"] 'DO' 'ADD' W 'TO' LINE;
   'LET' CODE := 0;
   'ATTEMPT' CODE := COMMAND(LINE)
-  'REFUSED' WHY 'DO' 'REFUSE' WHY + "; it comes in the packages qemu-system-x86 and qemu-system-gui";
+  'REFUSED' WHY 'DO' 'REFUSE' WHY + "; it comes in the packages qemu-system-x86 and qemu-system-gui"
+    + ('IF' IN_SHELL() 'THEN' ". sudo can't install them in this shell; close it first, with exit" 'ELSE' "");
   'IF' CODE <> 0 'THEN' 'REFUSE' "The machine ended with " + TEXT_OF(CODE);
 'END'

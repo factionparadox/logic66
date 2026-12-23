@@ -61,8 +61,9 @@ Files given in a `'PROGRAM'` block are kept in the system itself, so they change
 
 `cybrpk shell NAME ... -- COMMAND ...` runs one command instead, and ends with its exit code.
 
-Everything else works as usual: files, the network and the screen. So a program run here can do anything the user can; `cybrpk try` is the one that shuts a program off. Two things differ:
+Everything else works as usual: files, the network and the screen. So a program run here can do anything the user can; `cybrpk try` is the one that shuts a program off. Some things differ:
 
+- The prompt begins with `(mondas)`, in bash. `exit` closes the shell.
 - `sudo` doesn't work inside, because `bwrap` doesn't let programs gain rights.
 - Programs that draw with the graphics card may be slow or refuse to start, because units from nixpkgs look for its drivers where NixOS keeps them.
 
