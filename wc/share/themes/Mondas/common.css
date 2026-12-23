@@ -74,7 +74,7 @@ button.flat, toolbar button, headerbar button.titlebutton, notebook button, menu
 }
 button.flat:hover, toolbar button:hover, notebook button:hover { border-color: @bright; }
 button.link { border-color: transparent; text-decoration: underline; }
-.linked:not(.vertical) > button:not(:first-child) { border-left-width: 0; }
+.linked:not(.vertical):not(.dialog-action-area) > button:not(:first-child) { border-left-width: 0; }
 buttonbox button, .dialog-action-area button { margin: 4px; }
 
 /* ---- Switches: the filled half is the side it is on ---- */
