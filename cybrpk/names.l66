@@ -1,33 +1,7 @@
 -- Reports, finding units by name, and fetching them with all they need.
 
 'USE' "cache.l66";
-
--- ---- Reports ----
-
-'PROCEDURE' HEADING(TITLE : 'TEXT');
-'BEGIN'
-  'LET' LINE := "";
-  'FOR' I := 1 'TO' LENGTH(TITLE) 'DO' LINE := LINE + "-";
-  PRINT("");
-  PRINT(" " + TITLE);
-  PRINT(" " + LINE);
-  PRINT("");
-'END'
-
--- "    Name.      value"
-'PROCEDURE' READING(NAME : 'TEXT', VALUE : 'TEXT');
-'BEGIN'
-  'LET' LINE := "    " + NAME + ".";
-  'WHILE' LENGTH(LINE) < 15 'DO' LINE := LINE + " ";
-  PRINT(LINE + VALUE);
-'END'
-
-'PROCEDURE' ANALYSIS(FINDING : 'TEXT');
-'BEGIN'
-  PRINT("    Analysis.");
-  PRINT("               " + FINDING);
-  PRINT("");
-'END'
+'USE' "../lib/report.l66";
 
 'FUNCTION' SIZE_TEXT(SIZE : 'NUMBER') : 'TEXT';
 'BEGIN'

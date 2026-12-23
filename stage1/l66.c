@@ -1059,13 +1059,14 @@ static Record *find_record(const char *name)
 /* In the table below: */
 #define K_WORDS (-2)            /* a list of text  */
 #define K_LUMPS (-3)            /* a list of bytes */
+#define K_COUNTS (-4)           /* a list of numbers */
 
 /* Procedures and functions that are part of the language. Each is a helper
    in runtime.s. PRINT's kinds are checked by hand, to give better advice, and
    TEXT_OF and COUNT take more than one kind, so gen_builtin deals with those. */
 static const struct {
     const char *name;
-    int nargs, arg[3];          /* the kinds it takes                        */
+    int nargs, arg[4];          /* the kinds it takes                        */
     int answers;                /* the kind it gives                         */
     const char *helper;
 } builtin[] = {
@@ -1096,6 +1097,15 @@ static const struct {
     {"ARGUMENTS",     0, {0},                            K_WORDS,  "rt_arguments"},
     {"COMMAND",       1, {K_WORDS},                      K_NUMBER, "rt_command"},
     {"OUTPUT_OF",     1, {K_WORDS},                      K_TEXT,   "rt_output_of"},
+    {"START",         3, {K_WORDS, K_WORDS, K_TEXT},     K_NUMBER, "rt_start"},
+    {"NEXT_EVENT",    1, {K_NUMBER},                     K_COUNTS, "rt_next_event"},
+    {"SEND",          2, {K_NUMBER, K_NUMBER},           K_NONE,   "rt_send"},
+    {"MOUNT",         4, {K_TEXT, K_TEXT, K_TEXT, K_TEXT}, K_NONE, "rt_mount"},
+    {"LOAD_MODULE",   1, {K_TEXT},                       K_NONE,   "rt_load_module"},
+    {"HOST_NAME",     1, {K_TEXT},                       K_NONE,   "rt_host_name"},
+    {"TAKE_RESTART_KEYS", 0, {0},                        K_NONE,   "rt_take_keys"},
+    {"POWER_OFF",     0, {0},                            K_NONE,   "rt_power_off"},
+    {"RESTART",       0, {0},                            K_NONE,   "rt_restart"},
 };
 #define NBUILTIN ((int)(sizeof builtin / sizeof *builtin))
 
@@ -1879,18 +1889,18 @@ static void finish_path(Path *p, int change)
 /* A call to something that is part of the language. */
 static int gen_builtin(Node *n, int b)
 {
-    static const char *reg[] = {"%rax", "%rcx", "%rdx"};
+    static const char *reg[] = {"%rax", "%rcx", "%rdx", "%rsi"};
     const char *name = n->s;
-    int p[3], k = K_NONE, nargs, answers;
+    int p[4], k = K_NONE, nargs, answers;
     const char *helper;
-    int arg[3] = {0};
+    int arg[4] = {0};
 
     nargs = builtin[b].nargs;
     answers = builtin[b].answers;
     helper = builtin[b].helper;
     memcpy(arg, builtin[b].arg, sizeof arg);
-    if (answers == K_WORDS || answers == K_LUMPS)
-        answers = list_of(answers == K_WORDS ? K_TEXT : K_BYTES);
+    if (answers == K_WORDS || answers == K_LUMPS || answers == K_COUNTS)
+        answers = list_of(answers == K_WORDS ? K_TEXT : answers == K_LUMPS ? K_BYTES : K_NUMBER);
     if (n->n != nargs)
         reject(n->line, "%s takes %d value%s, but %d %s given", name, nargs,
                nargs == 1 ? "" : "s", n->n, n->n == 1 ? "was" : "were");

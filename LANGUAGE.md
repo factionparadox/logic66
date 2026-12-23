@@ -235,7 +235,20 @@ The name is taken from where the file that says it is. Each file is brought in o
 
 File names may be text or bytes, because Linux allows names that are not UTF-8.
 
-`COMMAND` and `OUTPUT_OF` hand over each word exactly as it is. No shell is involved, so nothing in a word can be mistaken for an instruction.
+These are for programs that look after others, such as init:
+
+| Name | What it does |
+|---|---|
+| `START(list of text, surroundings, terminal)` | Starts another program and carries on. Gives its number. The surroundings are texts such as `"HOME=/root"`, and it gets no others. The terminal can be `""` |
+| `NEXT_EVENT(milliseconds)` | Sleeps until something happens, or that long; below 0 means for ever. Gives a list: a program's number and its exit code when one ends, 0 and a signal's number when this program is sent one, or nothing if the time ran out |
+| `SEND(number, signal)` | Sends a signal to a program, or to all of them for -1 |
+| `MOUNT(what, where, sort, options)` | Brings in a disk or a folder. Options that begin with `ro` make it read-only |
+| `LOAD_MODULE(name)` | Gives the kernel a part of itself from a file |
+| `HOST_NAME(text)` | Names the computer |
+| `TAKE_RESTART_KEYS()` | Has Ctrl-Alt-Delete send a signal to the first program |
+| `POWER_OFF()`, `RESTART()` | Puts everything on its disk, then ends or restarts the machine |
+
+`COMMAND`, `OUTPUT_OF` and `START` hand over each word exactly as it is. No shell is involved, so nothing in a word can be mistaken for an instruction.
 
 `lib/text.l66` adds `FIND`, `STARTS`, `ENDS`, `SPLIT`, `JOINED`, `TRIM`, `BLANK` and `NUMBER_OF`. It is written in LOGIC 66.
 
@@ -348,6 +361,7 @@ A module can set another's options. The system runs first, then the modules, wit
 
 | Module | What it gives |
 |---|---|
+| `mondas/machine.l66` | What a machine of its own needs: a name, a shell and everyday commands |
 | `mondas/readout.l66` | A readout of the machine, printed by fastfetch |
 
 ### The description

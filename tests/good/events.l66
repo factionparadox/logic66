@@ -1,0 +1,29 @@
+-- Starting programs without waiting, and hearing what becomes of them.
+'PROGRAM' EVENTS;
+'BEGIN'
+  'LET' SURROUNDINGS := ["PATH=/usr/bin:/bin", "A=b c"];
+  PRINT(TEXT_OF(COUNT(NEXT_EVENT(0))));
+  'LET' P := START(["sh", "-c", "exit 3"], SURROUNDINGS, "");
+  'LET' E := NEXT_EVENT(-1);
+  PRINT(TEXT_OF(E[1] = P) + " " + TEXT_OF(E[2]));
+  -- it gets only what it is given
+  PRINT(TEXT_OF(START(["sh", "-c", "test \"$A\" = 'b c' && test -z \"$HOME\""], SURROUNDINGS, "") > 1));
+  PRINT(TEXT_OF(NEXT_EVENT(5000)[2]));
+  -- signals held back here are not held back there
+  P := START(["sleep", "60"], SURROUNDINGS, "");
+  PRINT(TEXT_OF(COUNT(NEXT_EVENT(30))));
+  SEND(P, 15);
+  E := NEXT_EVENT(-1);
+  PRINT(TEXT_OF(E[1] = P) + " " + TEXT_OF(E[2]));
+  SEND(P, 15);                              -- gone already: nothing to do
+  -- one sent here waits to be asked for
+  PRINT(TEXT_OF(COMMAND(["sh", "-c", "kill -USR1 $PPID"])));
+  E := NEXT_EVENT(-1);
+  PRINT(TEXT_OF(E[1]) + " " + TEXT_OF(E[2]));
+  'ATTEMPT' P := START(["/no/such"], SURROUNDINGS, "") 'REFUSED' WHY 'DO' PRINT(WHY);
+  'ATTEMPT' P := START(["true"], SURROUNDINGS, "/no/terminal") 'REFUSED' WHY 'DO' PRINT(WHY);
+  PRINT(OUTPUT_OF(["echo", "still well"]) + TEXT_OF(COUNT(NEXT_EVENT(0))));
+  'FOR' I := 1 'TO' 300 'DO' 'BEGIN' P := START(["true"], 'LIST' 'OF' 'TEXT', "") + NEXT_EVENT(-1)[2]; 'END'
+  'ATTEMPT' MOUNT("x", "/no/place", "tmpfs", "ro") 'REFUSED' WHY 'DO' PRINT(WHY);
+  'ATTEMPT' LOAD_MODULE("/no/module") 'REFUSED' WHY 'DO' PRINT(WHY);
+'END'

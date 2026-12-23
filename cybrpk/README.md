@@ -12,6 +12,7 @@ It takes units from nixpkgs, proves them, and builds whole systems from a descri
 | `cybrpk back [NUMBER]` | Returns to the system before, or to that one |
 | `cybrpk options` | Lists what can be set in the modules the file uses |
 | `cybrpk systems` | Lists every system there is |
+| `cybrpk vm [here]` | Starts the system in a virtual machine, in a window or in this terminal |
 | `cybrpk shell [NAME ...]` | Opens a shell with the system's programs, and any units named |
 | `cybrpk try NAME ...` | Runs one program shut off from everything, handing it any words that follow |
 | `cybrpk fetch NAME` | Gets one unit, outside any system |
@@ -65,6 +66,27 @@ Everything else works as usual: files, the network and the screen. So a program 
 - `sudo` doesn't work inside, because `bwrap` doesn't let programs gain rights.
 - Programs that draw with the graphics card may be slow or refuse to start, because units from nixpkgs look for its drivers where NixOS keeps them.
 
+## A virtual machine
+
+`cybrpk vm` starts the system in use as a machine of its own, with `init/init.l66` as its first program. The system has to be made for one:
+
+```
+'USE' "mondas/machine.l66";
+
+'SYSTEM' MONDAS;
+  MACHINE.ENABLE := 'TRUE';
+'END'
+```
+
+- **The kernel is borrowed** from the computer cybrpk runs on, with the few modules it needs to read the store. It is only read.
+- **The store and the system are lent** to the machine as folders it can read and not change. Everything else in it is in memory, and gone when it is turned off.
+- **`mondas off`** turns it off and `mondas restart` restarts it. Closing the window ends it at once, which does no harm.
+- **`cybrpk vm here`** uses the terminal in place of a window. Ctrl-A, then X, ends it at once.
+
+It needs QEMU: the packages `qemu-system-x86` and, for the window, `qemu-system-gui`. Without the right to use `/dev/kvm` it still works, but slowly.
+
+There is no network, sound or graphical screen in it yet, and the only user is root.
+
 ## What it needs
 
 `curl`, `openssl` (version 3), `xz`, `zstd`, and `sha256sum`. Systems and `cybrpk try` also need `bwrap`, from the bubblewrap package, and `l66`, which is looked for beside cybrpk, in the folder above it, and then along `PATH`.
@@ -105,6 +127,8 @@ Units from nixpkgs expect to live in `/nix/store`. `cybrpk try` uses `bwrap` to 
 |---|---|
 | `CYBRPK_ROOT` | `~/cybrpk` |
 | `CYBRPK_SYSTEM` | `~/mondas/system.l66` |
+| `CYBRPK_KERNEL` | The running kernel, in `/boot` |
+| `CYBRPK_MODULES` | Its folder in `/lib/modules` |
 | `CYBRPK_CACHE` | `https://cache.nixos.org` |
 | `CYBRPK_NAMES` | `https://channels.nixos.org/nixos-unstable/store-paths.xz` |
 | `CYBRPK_KEY` | The public key of `cache.nixos.org` |
@@ -113,9 +137,12 @@ Units from nixpkgs expect to live in `/nix/store`. `cybrpk try` uses `bwrap` to 
 
 `cybrpk/tests/run.sh` makes a small signed cache, with a real program in it, and fetches and runs that. It then offers units that are forged, spoiled, cut short or built to escape their folder, and checks that each is refused for the right reason. It also builds, changes, updates and goes back through a series of systems, and checks that a description can't see outside itself, that settings files can't be put anywhere else, and that the shell holds what it should. Nothing is downloaded.
 
+With `CYBRPK_TEST_KERNEL` and `CYBRPK_TEST_MODULES` naming a kernel and its modules, it also starts a real virtual machine, uses it, restarts it and turns it off.
+
 ## Still to come
 
 - Graphics drivers for programs run in the shell.
 - Building units from recipes, and changing how they are built.
 - Removing systems and units that are no longer wanted.
-- Users, services and starting the machine, which wait for Mondas to have its own init.
+- Users and services, choosing a system when the machine starts, and a kernel of its own.
+- Starting from a real disk.

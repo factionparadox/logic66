@@ -68,6 +68,9 @@
 	TEXT rt_given_late, " can't change once it has been used, as it was in "
 	TEXT rt_say_override, ". 'OVERRIDE' would settle it"
 	TEXT rt_comma_line, ", line "
+	TEXT rt_no_send, "Signal. Not allowed"
+	TEXT rt_no_host, "Host name. Not allowed"
+	TEXT rt_no_power, "Power. Only the first program can change it"
 	TEXT rt_no_keyboard, "Keyboard. Not there"
 	TEXT rt_output_bytes, ". Printed something that is not UTF-8"
 	TEXT rt_ended, ". Ended with "
@@ -83,6 +86,7 @@
 	TEXT rt_line_is, "\n\n    Line.      "
 	TEXT rt_reason_is, "\n    Reason.    "
 	TEXT rt_tail, "\n\n"
+rt_signals:	.quad 0x14A03		# SIGHUP, INT, USR1, USR2, TERM and CHLD
 rt_self:	.asciz "/proc/self/exe"
 rt_path_name:	.ascii "PATH="
 rt_usual_path:	.asciz "/usr/local/bin:/usr/bin:/bin"
@@ -104,6 +108,12 @@ rt_stack:	.skip 8		# where the kernel put the arguments
 rt_failed:	.skip 8		# why a command did not start
 rt_pipe:	.skip 8		# the two ends of a pipe, for OUTPUT_OF; or 0
 rt_printed:	.skip 8		# what came through it
+rt_start_with:	.skip 8		# for START: the surroundings to give, or 0
+rt_start_on:	.skip 8		# and the terminal, as text
+rt_started:	.skip 8		# both again, for the command being started
+rt_started_on:	.skip 8
+rt_old_mask:	.skip 8		# the signals held back before NEXT_EVENT
+rt_holding:	.skip 8		# whether it is holding any back now
 rt_digits:	.skip 40	# room for one number, for the last report
 	.text
 
@@ -1674,6 +1684,11 @@ rt_output_of:
 # The new process borrows this one's memory until it has started, so it can
 # say why it failed through rt_failed. It must never return from here.
 rt_command:
+	xorl %ecx, %ecx			# take START's wishes, so that they can't be
+	xchgq %rcx, rt_start_with(%rip)	# left for the next command
+	movq %rcx, rt_started(%rip)
+	movq rt_start_on(%rip), %rcx
+	movq %rcx, rt_started_on(%rip)
 	pushq %rbx
 	pushq %r12
 	pushq %r13
@@ -1706,7 +1721,10 @@ rt_command:
 	movq rt_stack(%rip), %rdx	# %r13: the surroundings, after the arguments
 	movq (%rdx), %rcx
 	leaq 16(%rdx,%rcx,8), %r13
-
+	cmpq $0, rt_started(%rip)
+	je 30f
+	movq rt_started(%rip), %r13
+30:
 	movq $0, rt_failed(%rip)
 	movl $58, %eax			# vfork
 	syscall
@@ -1724,8 +1742,52 @@ rt_command:
 	movl $33, %eax			# dup2
 	syscall
 	popq %rdi
-20:
-	movq %rdi, %rsi
+20:	cmpq $0, rt_holding(%rip)	# hold no signals back from it
+	je 32f
+	pushq %rdi
+	movl $2, %edi			# SIG_SETMASK
+	leaq rt_old_mask(%rip), %rsi
+	xorl %edx, %edx
+	movl $8, %r10d
+	movl $14, %eax			# rt_sigprocmask
+	syscall
+	popq %rdi
+32:	cmpq $0, rt_started(%rip)
+	je 36f
+	pushq %rdi			# START: in a session of its own
+	movl $112, %eax			# setsid
+	syscall
+	movq rt_started_on(%rip), %rdi
+	cmpq $0, (%rdi)
+	je 35f
+	addq $8, %rdi			# with this as its terminal
+	movl $2, %esi			# to read and write
+	xorl %edx, %edx
+	movl $2, %eax			# open
+	syscall
+	movq %rax, %r15
+	testq %rax, %rax
+	js 42f
+	xorl %esi, %esi
+33:	movl %r15d, %edi
+	movl $33, %eax			# dup2, over 0, 1 and 2
+	syscall
+	incl %esi
+	cmpl $3, %esi
+	jb 33b
+	cmpl $2, %r15d
+	jbe 34f
+	movl %r15d, %edi
+	movl $3, %eax			# close
+	syscall
+34:	xorl %edi, %edi
+	movl $0x540E, %esi		# TIOCSCTTY: Ctrl-C and the rest go to it
+	xorl %edx, %edx
+	movl $16, %eax			# ioctl
+	syscall
+35:	movq $-2, %r15
+	popq %rdi
+36:	movq %rdi, %rsi
 21:	movb (%rsi), %al		# a / in the name: use it as it stands
 	incq %rsi
 	cmpb $'/', %al
@@ -1819,7 +1881,15 @@ rt_command:
 	jns 59f
 	leaq rt_empty(%rip), %rax
 59:	movq %rax, rt_printed(%rip)
-60:	subq $16, %rsp
+60:	cmpq $0, rt_started(%rip)	# START doesn't wait, unless it failed
+	je 63f
+	cmpq $0, rt_failed(%rip)
+	jne 63f
+	movq %r12, %rax
+	call rt_give_back
+	movq %r14, %rax
+	jmp 62f
+63:	subq $16, %rsp
 6:	movq %r14, %rdi
 	movq %rsp, %rsi
 	xorl %edx, %edx
@@ -1864,6 +1934,270 @@ rt_command:
 	movq 16(%rbx), %rax
 	movq rt_failed(%rip), %rcx
 	jmp rt_file_trouble
+
+# START(list of text, surroundings, terminal): start another program and carry
+# on. Gives its number. The surroundings are texts like "HOME=/root", and it
+# gets no others. If a terminal is named, the program has it to itself.
+rt_start:
+	pushq %rbx
+	pushq %r12
+	pushq %rax
+	movq %rcx, %rbx
+	movq %rdx, rt_start_on(%rip)
+	movq %rdx, %rax
+	call rt_name
+	movq (%rbx), %rcx		# the addresses the kernel wants, ending in 0
+	leaq 8(,%rcx,8), %rax
+	xorl %ecx, %ecx
+	call rt_alloc
+	movq %rax, %r12
+	movq (%rbx), %rcx
+	movq $0, (%r12,%rcx,8)
+1:	testq %rcx, %rcx
+	je 2f
+	movq 8(%rbx,%rcx,8), %rax
+	pushq %rcx
+	call rt_name
+	popq %rcx
+	addq $8, %rax
+	movq %rax, -8(%r12,%rcx,8)
+	decq %rcx
+	jmp 1b
+2:	movq %r12, rt_start_with(%rip)
+	popq %rax
+	call rt_command
+	pushq %rax
+	movq %r12, %rax
+	call rt_give_back
+	popq %rax
+	popq %r12
+	popq %rbx
+	ret
+
+# NEXT_EVENT(milliseconds): sleep until something happens to this program, or
+# that long at most; below 0 means for ever. Gives a list of two numbers:
+#
+#   a program's number, and its exit code    a program it started has ended
+#   0, and a signal's number                 it was sent SIGHUP, INT, USR1,
+#                                            USR2 or TERM
+#
+# or an empty list if the time ran out.
+#
+# From the first call on, those signals are held back until this asks for
+# them, so none can slip by between two calls.
+rt_next_event:
+	pushq %rbx
+	pushq %r12
+	subq $32, %rsp
+	movq %rax, %rbx
+	cmpq $0, rt_holding(%rip)
+	jne 1f
+	movq $1, rt_holding(%rip)
+	xorl %edi, %edi			# SIG_BLOCK
+	leaq rt_signals(%rip), %rsi
+	leaq rt_old_mask(%rip), %rdx
+	movl $8, %r10d
+	movl $14, %eax			# rt_sigprocmask
+	syscall
+1:	movq $-1, %rdi			# has any program ended?
+	leaq 16(%rsp), %rsi
+	movl $1, %edx			# WNOHANG
+	xorl %r10d, %r10d
+	movl $61, %eax			# wait4
+	syscall
+	testq %rax, %rax
+	jg 4f
+	leaq rt_signals(%rip), %rdi	# no: sleep until a signal comes
+	xorl %esi, %esi
+	xorl %edx, %edx
+	testq %rbx, %rbx
+	js 2f
+	movq %rbx, %rax
+	xorl %edx, %edx
+	movl $1000, %ecx
+	divq %rcx
+	movq %rax, (%rsp)
+	imulq $1000000, %rdx, %rdx
+	movq %rdx, 8(%rsp)
+	movq %rsp, %rdx
+2:	movl $8, %r10d
+	movl $128, %eax			# rt_sigtimedwait
+	syscall
+	cmpq $-11, %rax			# the time ran out
+	je 6f
+	testq %rax, %rax		# interrupted, or a program ended
+	js 1b
+	cmpq $17, %rax
+	je 1b
+	movq $0, (%rsp)
+	movq %rax, 8(%rsp)
+	jmp 5f
+4:	movq %rax, (%rsp)
+	movl 16(%rsp), %eax
+	movl %eax, %ecx
+	andl $127, %ecx
+	leal 128(%rcx), %edx
+	shrl $8, %eax
+	andl $255, %eax
+	testl %ecx, %ecx
+	cmovne %edx, %eax
+	movq %rax, 8(%rsp)
+5:	movl $2, %eax
+	xorl %ecx, %ecx
+	call rt_new_list
+	movq $2, (%rax)
+	movq (%rsp), %rcx
+	movq %rcx, 16(%rax)
+	movq 8(%rsp), %rcx
+	movq %rcx, 24(%rax)
+	jmp 7f
+6:	xorl %eax, %eax
+	xorl %ecx, %ecx
+	call rt_new_list
+7:	addq $32, %rsp
+	popq %r12
+	popq %rbx
+	ret
+
+# SEND(program's number, signal's number). -1 means every program.
+rt_send:
+	movq %rax, %rdi
+	movq %rcx, %rsi
+	movl $62, %eax			# kill
+	syscall
+	testq %rax, %rax
+	je 1f
+	cmpq $-3, %rax			# it had already ended
+	je 1f
+	leaq rt_no_send(%rip), %rax
+	jmp rt_refuse
+1:	ret
+
+# MOUNT(what, where, sort, options). Options are as the kernel takes them, and
+# may begin with "ro" for something that can only be read. The sort "bind"
+# makes a folder appear in a second place.
+rt_mount:
+	pushq %rbx
+	pushq %r12
+	pushq %r13
+	pushq %r14
+	movq %rax, %r12
+	movq %rcx, %rbx
+	movq %rdx, %r13
+	movq %rsi, %r14
+	call rt_name
+	movq %rbx, %rax
+	call rt_name
+	movq %r13, %rax
+	call rt_name
+	movq %r14, %rax
+	call rt_name
+	leaq 8(%r12), %rdi
+	leaq 8(%rbx), %rsi
+	leaq 8(%r13), %rdx
+	leaq 8(%r14), %r8
+	xorl %r10d, %r10d
+	cmpl $0x646E6962, (%rdx)	# "bind"
+	jne 1f
+	cmpb $0, 4(%rdx)
+	jne 1f
+	movl $0x1000, %r10d		# MS_BIND
+1:	cmpw $0x6F72, (%r8)		# "ro", then the end or a comma
+	jne 3f
+	cmpb $0, 2(%r8)
+	je 2f
+	cmpb $',', 2(%r8)
+	jne 3f
+	incq %r8
+2:	addq $2, %r8
+	orl $1, %r10d			# MS_RDONLY
+3:	movl $165, %eax			# mount
+	syscall
+	movq %rax, %rcx
+	movq %rbx, %rax
+	popq %r14
+	popq %r13
+	popq %r12
+	popq %rbx
+	testq %rcx, %rcx
+	js rt_file_trouble
+	ret
+
+# LOAD_MODULE(file): give the kernel a part of itself that is kept in a file.
+# If it has that part already, there is nothing to do.
+rt_load_module:
+	pushq %rbx
+	pushq %r12
+	movq %rax, %rbx
+	call rt_name
+	leaq 8(%rbx), %rdi
+	movl $0x80000, %esi		# to read, not for other programs
+	xorl %edx, %edx
+	movl $2, %eax			# open
+	syscall
+	testq %rax, %rax
+	js 2f
+	movq %rax, %r12
+	movl %eax, %edi
+	leaq rt_empty+8(%rip), %rsi	# with no settings
+	xorl %edx, %edx
+	movl $313, %eax			# finit_module
+	syscall
+	pushq %rax
+	movl %r12d, %edi
+	movl $3, %eax			# close
+	syscall
+	popq %rax
+	testq %rax, %rax
+	je 1f
+	cmpq $-17, %rax			# EEXIST
+	jne 2f
+1:	popq %r12
+	popq %rbx
+	ret
+2:	movq %rax, %rcx
+	movq %rbx, %rax
+	popq %r12
+	popq %rbx
+	jmp rt_file_trouble
+
+# HOST_NAME(text): what this computer is called.
+rt_host_name:
+	leaq 8(%rax), %rdi
+	movq (%rax), %rsi
+	movl $170, %eax			# sethostname
+	syscall
+	testq %rax, %rax
+	je 1f
+	leaq rt_no_host(%rip), %rax
+	jmp rt_refuse
+1:	ret
+
+# TAKE_RESTART_KEYS(): have Ctrl-Alt-Delete send SIGINT to the first program,
+# in place of restarting the computer at once.
+rt_take_keys:
+	xorl %edx, %edx
+	jmp 1f
+# POWER_OFF() and RESTART(): put everything on its disk, then do it.
+rt_power_off:
+	movl $0x4321FEDC, %edx
+	jmp 1f
+rt_restart:
+	movl $0x01234567, %edx
+1:	pushq %rdx
+	movl $162, %eax			# sync
+	syscall
+	popq %rdx
+	movl $0xFEE1DEAD, %edi
+	movl $0x28121969, %esi
+	xorl %r10d, %r10d
+	movl $169, %eax			# reboot
+	syscall
+	testq %rax, %rax
+	je 2f
+	leaq rt_no_power(%rip), %rax
+	jmp rt_refuse
+2:	ret
 
 # Close both ends of the pipe, if one was made for a command that never ran.
 rt_close_pipe:

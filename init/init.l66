@@ -1,0 +1,235 @@
+-- init: the first program Mondas runs, and the last.
+--
+-- The kernel starts it with nothing but a small folder in memory. It makes the
+-- places every program expects, loads the parts of the kernel it was given,
+-- brings in the system, and opens a shell. Then it sleeps until something
+-- happens. It never looks to see whether anything has: the kernel wakes it.
+--
+-- Started by anyone else, it is the command that asks for an end:
+--
+--   mondas off         turn the machine off
+--   mondas restart     start it again
+
+'USE' "../lib/report.l66";
+'USE' "../lib/text.l66";
+
+-- What the system's own file says about the machine. The module
+-- mondas/machine.l66 writes it.
+'LET' MACHINE_FILE := "/system/config/mondas/machine";
+
+-- The value after NAME in lines of "name value", or USUAL.
+'FUNCTION' ENTRY(WHOLE : 'TEXT', NAME : 'TEXT', USUAL : 'TEXT') : 'TEXT';
+'BEGIN'
+  'FOR' 'EACH' LINE 'IN' SPLIT(WHOLE, "\n") 'DO'
+    'IF' STARTS(LINE, NAME + " ") 'THEN'
+      'ANSWER' SLICE(LINE, LENGTH(NAME) + 2, LENGTH(LINE) - LENGTH(NAME) - 1);
+  'ANSWER' USUAL;
+'END'
+
+-- How long ago the kernel started, in hundredths of a second.
+'FUNCTION' AGE : 'NUMBER';
+'BEGIN'
+  'LET' PARTS := SPLIT(SPLIT(READ_FILE("/proc/uptime"), " ")[1], ".");
+  'ANSWER' NUMBER_OF(PARTS[1]) * 100 + NUMBER_OF(PARTS[2]);
+'END'
+
+-- ---- Starting ----
+
+'PROCEDURE' PLACE(WHAT : 'TEXT', PLACE_NAME : 'TEXT', SORT : 'TEXT', OPTIONS : 'TEXT');
+'BEGIN'
+  'IF' 'NOT' EXISTS(PLACE_NAME) 'THEN' MAKE_FOLDER(PLACE_NAME);
+  MOUNT(WHAT, PLACE_NAME, SORT, OPTIONS);
+'END'
+
+-- The folders that are not on any disk: the kernel makes up what is in them.
+'PROCEDURE' MAKE_PLACES;
+'BEGIN'
+  PLACE("proc", "/proc", "proc", "");
+  PLACE("sys", "/sys", "sysfs", "");
+  PLACE("dev", "/dev", "devtmpfs", "");
+  PLACE("pts", "/dev/pts", "devpts", "mode=620,ptmxmode=666");
+  PLACE("shm", "/dev/shm", "tmpfs", "mode=1777");
+  PLACE("run", "/run", "tmpfs", "mode=755");
+  PLACE("tmp", "/tmp", "tmpfs", "mode=1777");
+'END'
+
+-- The parts of the kernel that came with this. The list has them in the order
+-- they need one another.
+'PROCEDURE' LOAD_MODULES;
+'BEGIN'
+  'IF' EXISTS("/modules/order") 'THEN'
+    'FOR' 'EACH' NAME 'IN' SPLIT(READ_FILE("/modules/order"), "\n") 'DO'
+      'IF' NAME <> "" 'THEN' LOAD_MODULE("/modules/" + NAME);
+'END'
+
+-- The store and the system in use. In a virtual machine, both are folders that
+-- the computer outside lends to it, to be read and never changed.
+'PROCEDURE' BRING_SYSTEM;
+'BEGIN'
+  PLACE("nix", "/nix", "9p", "ro,trans=virtio,version=9p2000.L,msize=262144,cache=loose");
+  PLACE("system", "/system", "9p", "ro,trans=virtio,version=9p2000.L,msize=262144,cache=loose");
+'END'
+
+-- The few files that programs look for by name.
+'PROCEDURE' WRITE_NAMES(HOST : 'TEXT', SHELL : 'TEXT');
+'BEGIN'
+  'FOR' 'EACH' FOLDER 'IN' ["/etc", "/root", "/bin", "/usr", "/usr/bin", "/var"] 'DO'
+    'IF' 'NOT' EXISTS(FOLDER) 'THEN' MAKE_FOLDER(FOLDER);
+  WRITE_FILE("/etc/os-release", "NAME=\"Mondas\"\nPRETTY_NAME=\"Mondas\"\nID=mondas\n");
+  WRITE_FILE("/etc/hostname", HOST + "\n");
+  WRITE_FILE("/etc/hosts", "127.0.0.1 localhost " + HOST + "\n");
+  WRITE_FILE("/etc/passwd", "root:x:0:0:root:/root:" + SHELL + "\n");
+  WRITE_FILE("/etc/group", "root:x:0:\n");
+  MAKE_LINK("/bin/mondas", "/init");
+  'IF' EXISTS("/system/bin/sh") 'THEN' MAKE_LINK("/bin/sh", "/system/bin/sh");
+  'IF' EXISTS("/system/bin/env") 'THEN' MAKE_LINK("/usr/bin/env", "/system/bin/env");
+  HOST_NAME(HOST);
+'END'
+
+-- ---- The shell ----
+
+-- The terminal the kernel is talking to: the last one it lists. "tty0" means
+-- whichever screen is showing, and the first of those is tty1.
+'FUNCTION' TERMINAL : 'TEXT';
+'BEGIN'
+  'LET' NAMES := SPLIT(TRIM(READ_FILE("/sys/class/tty/console/active")), " ");
+  'LET' LAST := NAMES[COUNT(NAMES)];
+  'ANSWER' "/dev/" + ('IF' LAST = "tty0" 'THEN' "tty1" 'ELSE' LAST);
+'END'
+
+-- The shell the system asks for, or failing that any it has. "" if none.
+'FUNCTION' FIND_SHELL(WANTED : 'TEXT') : 'TEXT';
+'BEGIN'
+  'FOR' 'EACH' NAME 'IN' [WANTED, "fish", "bash", "sh"] 'DO'
+    'IF' NAME <> "" 'AND' EXISTS("/system/bin/" + NAME) 'THEN' 'ANSWER' "/system/bin/" + NAME;
+  'ANSWER' "";
+'END'
+
+'FUNCTION' OPEN_SHELL(SHELL : 'TEXT', SCREEN : 'TEXT') : 'NUMBER';
+'BEGIN'
+  'ANSWER' START([SHELL], ["HOME=/root", "USER=root", "SHELL=" + SHELL, "PATH=/system/bin:/bin",
+                         "TERM=" + ('IF' STARTS(SCREEN, "/dev/ttyS") 'THEN' "vt220" 'ELSE' "linux"),
+                         "XDG_CONFIG_DIRS=/system/config", "PS1=\\w> "], SCREEN);
+'END'
+
+-- ---- Ending ----
+
+-- Ask every program to stop, give them three seconds, then insist.
+'PROCEDURE' STOP_EVERYTHING;
+'BEGIN'
+  'LET' LIMIT := AGE() + 300;
+  SEND(-1, 15);
+  SEND(-1, 1);                          -- shells ignore 15, but not this
+  'LET' WAITING := OTHERS();
+  'WHILE' WAITING 'AND' AGE() < LIMIT 'DO' 'BEGIN'
+    'LET' E := NEXT_EVENT(100);
+    WAITING := OTHERS();
+  'END'
+  'IF' WAITING 'THEN' SEND(-1, 9);
+'END'
+
+-- Is any program but this one still running? The kernel's own helpers are
+-- listed too, but they have no command line.
+'FUNCTION' OTHERS : 'TRUTH';
+'BEGIN'
+  'FOR' 'EACH' NAME 'IN' NAMES_IN("/proc") 'DO'
+    'ATTEMPT' 'BEGIN'
+      'LET' N := NUMBER_OF(TEXT_OF(NAME));
+      'IF' N > 1 'THEN'
+        'IF' LENGTH(READ_BYTES("/proc/" + TEXT_OF(N) + "/cmdline")) > 0 'THEN' 'ANSWER' 'TRUE';
+    'END'
+    'REFUSED' WHY 'DO' SAY("");         -- not a program, or just ended
+  'ANSWER' 'FALSE';
+'END'
+
+'PROCEDURE' FINISH(AGAIN : 'TRUTH');
+'BEGIN'
+  PRINT("");
+  ANALYSIS('IF' AGAIN 'THEN' "Restarting" 'ELSE' "Turning off");
+  STOP_EVERYTHING();
+  'IF' AGAIN 'THEN' RESTART() 'ELSE' POWER_OFF();
+'END'
+
+-- ---- Running ----
+
+'PROCEDURE' BE_FIRST;
+'BEGIN'
+  MAKE_PLACES();
+  TAKE_RESTART_KEYS();
+  LOAD_MODULES();
+  BRING_SYSTEM();
+  'LET' ABOUT := 'IF' EXISTS(MACHINE_FILE) 'THEN' READ_FILE(MACHINE_FILE) 'ELSE' "";
+  'LET' HOST := ENTRY(ABOUT, "host", "mondas");
+  'LET' SHELL := FIND_SHELL(ENTRY(ABOUT, "shell", ""));
+  WRITE_NAMES(HOST, SHELL);
+
+  SAY(CHARACTER(27) + "[H" + CHARACTER(27) + "[2J");    -- clear the screen
+  HEADING("MONDAS");
+  READING("Kernel", TRIM(READ_FILE("/proc/sys/kernel/osrelease")));
+  READING("System", TRIM(READ_FILE("/system/number")));
+  READING("Host", HOST);
+  READING("Shell", 'IF' SHELL = "" 'THEN' "False" 'ELSE' SHELL);
+  'IF' SHELL = "" 'THEN' 'REFUSE' "The system has no shell";
+  'LET' TOOK := AGE();
+  ANALYSIS("Operational after " + TEXT_OF(TOOK / 100) + "." + TEXT_OF(TOOK 'MOD' 100 / 10)
+           + " s. mondas off turns it off");
+  WATCH(SHELL, TERMINAL());
+'END'
+
+-- Keep a shell open, and act on whatever happens. This never ends.
+'PROCEDURE' WATCH(SHELL : 'TEXT', SCREEN : 'TEXT');
+'BEGIN'
+  'LET' OPENED := AGE();
+  'LET' SHORT_LIVES := 0;
+  'LET' P := OPEN_SHELL(SHELL, SCREEN);
+  'WHILE' 'TRUE' 'DO' 'BEGIN'
+    'LET' E := NEXT_EVENT(-1);
+    'IF' E[1] = 0 'AND' E[2] = 15 'THEN' FINISH('FALSE');
+    'IF' E[1] = 0 'AND' E[2] = 2 'THEN' FINISH('TRUE');
+    'IF' E[1] = P 'THEN' 'BEGIN'
+      -- A shell that ends as soon as it starts would do so for ever.
+      SHORT_LIVES := 'IF' AGE() - OPENED < 100 'THEN' SHORT_LIVES + 1 'ELSE' 0;
+      'IF' SHORT_LIVES = 5 'THEN' 'REFUSE' "The shell keeps ending, with " + TEXT_OF(E[2]);
+      OPENED := AGE();
+      P := OPEN_SHELL(SHELL, SCREEN);
+    'END'
+  'END'
+'END'
+
+-- The machine stops dead if its first program ends, and takes the reason with
+-- it. So show the reason, and wait for someone to read it.
+'PROCEDURE' FAIL(WHY : 'TEXT');
+'BEGIN'
+  HEADING("FAULT");
+  READING("Reason", WHY);
+  ANALYSIS("Mondas can't go on. Ctrl-Alt-Delete restarts it");
+  'WHILE' 'TRUE' 'DO' 'BEGIN'
+    'LET' E := NEXT_EVENT(-1);
+    'IF' E[1] = 0 'AND' E[2] = 15 'THEN' POWER_OFF();
+    'IF' E[1] = 0 'AND' E[2] = 2 'THEN' RESTART();
+  'END'
+'END'
+
+-- Ask the first program for an end. On any other system the first program is
+-- something else, which must be left alone.
+'PROCEDURE' ASK(WHAT : 'TEXT');
+'BEGIN'
+  'LET' SIGNAL := 'IF' WHAT = "off" 'THEN' 15 'ELSE' 'IF' WHAT = "restart" 'THEN' 2 'ELSE' 0;
+  'IF' SIGNAL = 0 'THEN' 'BEGIN'
+    PRINT("mondas off         turn the machine off");
+    PRINT("mondas restart     start it again");
+  'END'
+  'ELSE' 'BEGIN'
+    'IF' 'NOT' EXISTS("/etc/os-release") 'THEN' 'REFUSE' "This is not Mondas";
+    'IF' FIND(READ_FILE("/etc/os-release"), "ID=mondas\n", 1) = 0 'THEN' 'REFUSE' "This is not Mondas";
+    SEND(1, SIGNAL);
+  'END'
+'END'
+
+'PROGRAM' INIT;
+'BEGIN'
+  'LET' WORDS := ARGUMENTS();
+  -- The kernel starts this before there is a /proc.
+  'IF' EXISTS("/proc/1") 'THEN' ASK('IF' COUNT(WORDS) = 1 'THEN' WORDS[1] 'ELSE' "")
+  'ELSE' 'ATTEMPT' BE_FIRST() 'REFUSED' WHY 'DO' FAIL(WHY);
+'END'

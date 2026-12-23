@@ -1,0 +1,193 @@
+-- Starting a system in a virtual machine.
+--
+-- QEMU stands in for the hardware. It is given three things: a kernel, which
+-- for now is borrowed from the computer this runs on; a small archive that
+-- holds init and the parts of the kernel init has to load; and the store and
+-- the system, as folders that can be read but not changed. Nothing is written
+-- outside cybrpk's own folder, and nothing about how the computer starts is
+-- touched.
+
+'USE' "running.l66";
+
+-- ---- The archive the kernel unpacks into memory ----
+--
+-- It is in the form called newc: for each thing, thirteen numbers of eight
+-- hexadecimal digits, its name, and what is in it, with each part filled up to
+-- a multiple of four bytes.
+
+'FUNCTION' EIGHT_DIGITS(N : 'NUMBER') : 'TEXT';
+'BEGIN'
+  'LET' DIGITS := "";
+  'LET' LEFT := N;
+  'FOR' I := 1 'TO' 8 'DO' 'BEGIN'
+    DIGITS := SLICE("0123456789abcdef", LEFT 'MOD' 16 + 1, 1) + DIGITS;
+    LEFT := LEFT / 16;
+  'END'
+  'ANSWER' DIGITS;
+'END'
+
+'FUNCTION' FILLING(SIZE : 'NUMBER') : 'BYTES';
+'BEGIN'
+  'LET' FILL := BYTES_OF("");
+  'FOR' I := 1 'TO' (4 - SIZE 'MOD' 4) 'MOD' 4 'DO' FILL := FILL + BYTE(0);
+  'ANSWER' FILL;
+'END'
+
+-- One thing. MODE is its sort and who may use it, as the kernel counts them;
+-- MAJOR and MINOR say which device it is, if it is one.
+'FUNCTION' PACKED(NUMBER_OF_IT : 'NUMBER', NAME : 'TEXT', MODE : 'NUMBER', WHOLE : 'BYTES',
+                MAJOR : 'NUMBER', MINOR : 'NUMBER') : 'BYTES';
+'BEGIN'
+  'LET' HEAD := "070701";
+  'FOR' 'EACH' N 'IN' [NUMBER_OF_IT, MODE, 0, 0, 1, 0, LENGTH(WHOLE), 0, 0, MAJOR, MINOR, LENGTH(NAME) + 1, 0] 'DO'
+    HEAD := HEAD + EIGHT_DIGITS(N);
+  'LET' START_OF_IT := BYTES_OF(HEAD + NAME) + BYTE(0);
+  'ANSWER' START_OF_IT + FILLING(LENGTH(START_OF_IT)) + WHOLE + FILLING(LENGTH(WHOLE));
+'END'
+
+-- ---- The parts of the kernel ----
+
+'RECORD' KERNEL;
+  RELEASE : 'TEXT';
+  FILE    : 'TEXT';
+  MODULES : 'TEXT';     -- the folder they are in
+'END'
+
+'FUNCTION' FIND_KERNEL : KERNEL;
+'BEGIN'
+  'LET' RELEASE := TRIM(OUTPUT_OF(["uname", "-r"]));
+  'LET' K := KERNEL(RELEASE := RELEASE,
+                  FILE    := SETTING_OR("CYBRPK_KERNEL", "/boot/vmlinuz-" + RELEASE),
+                  MODULES := SETTING_OR("CYBRPK_MODULES", "/lib/modules/" + RELEASE));
+  'IF' 'NOT' EXISTS(K.FILE) 'THEN' 'REFUSE' K.FILE + ". Not found";
+  'IF' COMMAND(["test", "-r", K.FILE]) <> 0 'THEN' 'REFUSE' K.FILE + ". Only the administrator can read it";
+  'ANSWER' K;
+'END'
+
+-- Is this file, such as "kernel/fs/9p/9p.ko.zst", the module called NAME?
+'FUNCTION' IS_MODULE(FILE : 'TEXT', NAME : 'TEXT') : 'TRUTH';
+'BEGIN' 'ANSWER' FIND("/" + FILE, "/" + NAME + ".ko", 1) > 0; 'END'
+
+-- The files of the modules in WANTED and all they need, in the order they must
+-- be loaded. Those that are built into the kernel need no file.
+'FUNCTION' MODULE_FILES(K : KERNEL, WANTED : 'LIST' 'OF' 'TEXT') : 'LIST' 'OF' 'TEXT';
+'BEGIN'
+  'LET' FILES := 'LIST' 'OF' 'TEXT';
+  -- Each line is a module, a colon, and all it needs, with the deepest last.
+  'LET' LINES := SPLIT(READ_FILE(K.MODULES + "/modules.dep"), "\n");
+  'LET' BUILT_IN := READ_FILE(K.MODULES + "/modules.builtin");
+  'FOR' 'EACH' NAME 'IN' WANTED 'DO' 'BEGIN'
+    'LET' FOUND := IS_MODULE(BUILT_IN, NAME);
+    'FOR' 'EACH' LINE 'IN' LINES 'DO'
+      'IF' 'NOT' FOUND 'AND' FIND(LINE, NAME + ".ko", 1) > 0 'THEN' 'BEGIN'
+        'LET' HALVES := SPLIT(LINE, ":");
+        'IF' IS_MODULE(HALVES[1], NAME) 'THEN' 'BEGIN'
+          FOUND := 'TRUE';
+          'LET' NEEDS := SPLIT(TRIM(HALVES[2]), " ");
+          'FOR' I := 0 'TO' COUNT(NEEDS) - 1 'DO' 'BEGIN'
+            'LET' NEED := NEEDS[COUNT(NEEDS) - I];
+            'IF' NEED <> "" 'AND' 'NOT' HOLDS(FILES, NEED) 'THEN' 'ADD' NEED 'TO' FILES;
+          'END'
+          'IF' 'NOT' HOLDS(FILES, HALVES[1]) 'THEN' 'ADD' HALVES[1] 'TO' FILES;
+        'END'
+      'END'
+    'IF' 'NOT' FOUND 'THEN' 'REFUSE' "Kernel " + K.RELEASE + ". Has no " + NAME;
+  'END'
+  'ANSWER' FILES;
+'END'
+
+-- What is in a module's file, unpressed: not every kernel can do that itself.
+'FUNCTION' UNPRESSED(P : PLACES, FILE : 'TEXT') : 'BYTES';
+'BEGIN'
+  'LET' COPY := P.ROOT + "/work/module";
+  'LET' TOOL := "";
+  'IF' ENDS(FILE, ".zst") 'THEN' TOOL := "zstd";
+  'IF' ENDS(FILE, ".xz") 'THEN' TOOL := "xz";
+  'IF' ENDS(FILE, ".gz") 'THEN' TOOL := "gzip";
+  'IF' TOOL = "" 'THEN' 'ANSWER' READ_BYTES(FILE);
+  'LET' PRESSED := COPY + ('IF' TOOL = "zstd" 'THEN' ".zst" 'ELSE' 'IF' TOOL = "xz" 'THEN' ".xz" 'ELSE' ".gz");
+  CLEAR(COPY);
+  WRITE_FILE(PRESSED, READ_BYTES(FILE));
+  MUST([TOOL, "-d", "-q", "-f", "--", PRESSED], FILE + ". Can't be unpressed");
+  'LET' WHOLE := READ_BYTES(COPY);
+  CLEAR(COPY);
+  CLEAR(PRESSED);
+  'ANSWER' WHOLE;
+'END'
+
+-- Put the archive together. Gives its name.
+'FUNCTION' MAKE_ARCHIVE(P : PLACES, K : KERNEL) : 'TEXT';
+'BEGIN'
+  'LET' HERE := FOLDER_PART(PROGRAM_PLACE());
+  'LET' INIT := FOLDER_PART(HERE) + "/init/init";
+  'IF' 'NOT' EXISTS(INIT) 'THEN' 'REFUSE' INIT + ". Not found; make builds it";
+  -- 16877 is a folder and 33261 a program, both open to all to read; 8576 is a
+  -- device for one user, and 5 and 1 say it is the kernel's own console.
+  'LET' WHOLE := PACKED(1, "dev", 16877, BYTES_OF(""), 0, 0)
+    + PACKED(2, "dev/console", 8576, BYTES_OF(""), 5, 1)
+    + PACKED(3, "modules", 16877, BYTES_OF(""), 0, 0)
+    + PACKED(4, "init", 33261, READ_BYTES(INIT), 0, 0);
+  'LET' ORDER := "";
+  'LET' N := 4;
+  'FOR' 'EACH' FILE 'IN' MODULE_FILES(K, ["virtio_pci", "9pnet_virtio", "9p"]) 'DO' 'BEGIN'
+    'LET' PIECES := SPLIT(FILE, "/");
+    'LET' NAME := SPLIT(PIECES[COUNT(PIECES)], ".")[1] + ".ko";
+    N := N + 1;
+    WHOLE := WHOLE + PACKED(N, "modules/" + NAME, 33188, UNPRESSED(P, K.MODULES + "/" + FILE), 0, 0);
+    ORDER := ORDER + NAME + "\n";
+  'END'
+  WHOLE := WHOLE + PACKED(N + 1, "modules/order", 33188, BYTES_OF(ORDER), 0, 0)
+    + PACKED(0, "TRAILER!!!", 0, BYTES_OF(""), 0, 0);
+  WRITE_FILE(P.ROOT + "/work/archive", WHOLE);
+  'ANSWER' P.ROOT + "/work/archive";
+'END'
+
+-- ---- The machine ----
+
+-- The sixteen colours of the text screen, as the kernel wants them: all the
+-- reds, all the greens, all the blues. There are only two here, a pale blue on
+-- a deep one, in several strengths.
+'LET' COLOURS := " vt.default_red=8,70,90,110,80,100,120,168,60,120,140,160,130,150,170,214"
+  + " vt.default_grn=20,96,116,136,106,126,146,196,86,146,166,186,156,176,196,230"
+  + " vt.default_blu=84,170,186,202,178,194,210,244,160,212,224,238,218,232,244,255";
+
+-- QEMU takes a comma as the end of a name, unless there are two.
+'FUNCTION' COMMAS_DOUBLED(NAME : 'TEXT') : 'TEXT';
+'BEGIN' 'ANSWER' JOINED(SPLIT(NAME, ","), ",,"); 'END'
+
+'FUNCTION' LENT(FOLDER : 'TEXT', NAME : 'TEXT') : 'TEXT';
+'BEGIN'
+  'ANSWER' "local,path=" + COMMAS_DOUBLED(FOLDER) + ",mount_tag=" + NAME
+         + ",security_model=none,readonly=on,multidevs=remap";
+'END'
+
+-- Start the system in use. With HERE, it uses the terminal this was run from in
+-- place of a window.
+'PROCEDURE' START_MACHINE(P : PLACES, HERE : 'TRUTH');
+'BEGIN'
+  'LET' NOW := CURRENT(P);
+  'IF' NOW = 0 'THEN' 'REFUSE' "No system yet; cybrpk switch makes one";
+  'IF' 'NOT' EXISTS(P.ROOT + "/current/config/mondas/machine") 'THEN'
+    'REFUSE' "System " + TEXT_OF(NOW) + " isn't for a machine of its own; see MACHINE.ENABLE in mondas/machine.l66";
+  'LET' K := FIND_KERNEL();
+  HEADING("MACHINE");
+  READING("System", TEXT_OF(NOW));
+  READING("Kernel", K.RELEASE + ", borrowed from this computer");
+  'LET' ARCHIVE := MAKE_ARCHIVE(P, K);
+  READING("Archive", SIZE_TEXT(LENGTH(READ_BYTES(ARCHIVE))));
+  ANALYSIS('IF' HERE 'THEN' "Starting here. Ctrl-A, then X, ends it at once" 'ELSE' "Starting in a window");
+
+  'LET' LINE := ["qemu-system-x86_64", "-name", "Mondas", "-accel", "kvm", "-accel", "tcg", "-cpu", "max",
+    "-m", "2048", "-smp", "2", "-nic", "none",
+    "-kernel", K.FILE, "-initrd", ARCHIVE,
+    "-append", "quiet " + ('IF' HERE 'THEN' "console=ttyS0" 'ELSE' "console=tty0") + COLOURS,
+    "-virtfs", LENT(P.ROOT + "/nix", "nix"),
+    "-virtfs", LENT(SYSTEM_FOLDER(P, NOW), "system")];
+  -- "mon:" lets Ctrl-C through to the machine, where it belongs.
+  'IF' HERE 'THEN'
+    'FOR' 'EACH' W 'IN' ["-nographic", "-serial", "mon:stdio"] 'DO' 'ADD' W 'TO' LINE;
+  'LET' CODE := 0;
+  'ATTEMPT' CODE := COMMAND(LINE)
+  'REFUSED' WHY 'DO' 'REFUSE' WHY + "; it comes in the packages qemu-system-x86 and qemu-system-gui";
+  'IF' CODE <> 0 'THEN' 'REFUSE' "The machine ended with " + TEXT_OF(CODE);
+'END'

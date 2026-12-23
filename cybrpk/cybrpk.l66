@@ -4,7 +4,7 @@
 -- on the computer. It can fetch units from nixpkgs, build whole systems from a
 -- description, go back to earlier ones, and run what is in them.
 
-'USE' "running.l66";
+'USE' "virtual.l66";
 
 -- ---- The commands ----
 
@@ -16,6 +16,7 @@
   PRINT("cybrpk back [NUMBER]     return to the system before, or to that one");
   PRINT("cybrpk options           list what can be set in the modules the file uses");
   PRINT("cybrpk systems           list every system there is");
+  PRINT("cybrpk vm [here]         start the system in a virtual machine, in a window or here");
   PRINT("");
   PRINT("cybrpk shell [NAME ...]  open a shell with the system's programs, and these units");
   PRINT("cybrpk fetch NAME        get a unit and everything it needs from nixpkgs");
@@ -35,6 +36,8 @@
   'ELSE' 'IF' SORT = "update" 'AND' (ALONE 'OR' SURE) 'THEN' SWITCH(FIND_PLACES(), 'TRUE', SURE)
   'ELSE' 'IF' SORT = "back" 'AND' COUNT(WORDS) <= 2 'THEN'
     BACK(FIND_PLACES(), 'IF' ALONE 'THEN' "" 'ELSE' WORDS[2])
+  'ELSE' 'IF' SORT = "vm" 'AND' ALONE 'THEN' START_MACHINE(FIND_PLACES(), 'FALSE')
+  'ELSE' 'IF' SORT = "vm" 'AND' COUNT(WORDS) = 2 'AND' WORDS[COUNT(WORDS)] = "here" 'THEN' START_MACHINE(FIND_PLACES(), 'TRUE')
   'ELSE' 'IF' SORT = "options" 'AND' ALONE 'THEN' LIST_OPTIONS()
   'ELSE' 'IF' SORT = "systems" 'AND' ALONE 'THEN' LIST_SYSTEMS(FIND_PLACES())
   'ELSE' 'IF' SORT = "shell" 'THEN' 'BEGIN'

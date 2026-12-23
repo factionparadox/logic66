@@ -180,6 +180,51 @@ holds "its settings"    "$root/current/config/hello/a.ini" "the user"
 echo "GREET.TO_WHOM := \"x\"; 'END'" | cat "$CYBRPK_SYSTEM" - | sed "s/the user\"; 'END'/the user\";/" > "$work/two" && cp "$work/two" "$CYBRPK_SYSTEM"
 says "set twice"        1 "GREET.TO_WHOM is given differently in system.l66, line 3" "$cybrpk" switch yes
 
+# ---- A machine of its own ----
+
+says "not for a machine" 1 "see MACHINE.ENABLE"         "$cybrpk" vm
+# machine LINE...: write a system for one, with these as well
+machine() { { echo "'USE' \"mondas/machine.l66\"; 'SYSTEM' TEST; MACHINE.ENABLE := 'TRUE'; MACHINE.HOST_NAME := \"telos\";"
+    echo "MACHINE.SHELL := \"busybox\"; MACHINE.TOOLS := [\"busybox\"];"; printf '%s\n' "$@"; echo "'END'"; } > "$CYBRPK_SYSTEM"; }
+if grep -q busybox "$CYBRPK_ROOT/names"; then
+machine "MACHINE.SHELL_PROGRAM := \"sh\"; 'CONTAINS' HELLO;"
+says "machine"          0 "Add.       file mondas/machine" "$cybrpk" switch yes
+# A kernel that isn't one, with modules pressed in every way there is.
+modules="$work/modules"; mkdir -p "$modules/a"
+for name in deep:zst middle:xz 9pnet_virtio:gz 9p:; do
+    file=$modules/a/${name%:*}.ko; echo "in ${name%:*}" > "$file"
+    case $name in *:zst) zstd -q --rm "$file";; *:xz) xz "$file";; *:gz) gzip "$file";; esac
+done
+printf '%s\n' "a/9p.ko: a/middle.ko.xz a/deep.ko.zst" "a/x9p.ko: a/9p.ko" "a/9pnet_virtio.ko.gz: a/deep.ko.zst" \
+    "a/middle.ko.xz: a/deep.ko.zst" "a/deep.ko.zst:" > "$modules/modules.dep"
+echo "a/virtio_pci.ko" > "$modules/modules.builtin"; echo kernel > "$work/kernel"
+export CYBRPK_KERNEL="$work/kernel" CYBRPK_MODULES="$modules"
+mkdir "$work/bin"; printf '#!/bin/sh\nprintf "%%s\\n" "$@"\n' > "$work/bin/qemu-system-x86_64"; chmod +x "$work/bin/qemu-system-x86_64"
+says "machine starts"   0 "mount_tag=nix,security_model=none,readonly=on" env PATH="$work/bin:$PATH" "$cybrpk" vm
+if command -v cpio > /dev/null; then
+    (mkdir "$work/open" && cd "$work/open" && cpio -i --quiet --no-absolute-filenames < "$root/work/archive") 2> /dev/null
+    cat "$work/open/modules/order" "$work/open/modules/"[dm9]*.ko > "$work/out" 2>&1
+    printf '%s\n' deep.ko 9pnet_virtio.ko middle.ko 9p.ko "in 9p" "in 9pnet_virtio" "in deep" "in middle" > "$work/want"
+    if cmp -s "$work/out" "$work/want" && cmp -s ../init/init "$work/open/init"; then pass; else fail "the archive is right"; fi
+fi
+echo > "$modules/modules.builtin"
+says "kernel lacks a part" 1 "Has no virtio_pci"        "$cybrpk" vm
+unset CYBRPK_KERNEL CYBRPK_MODULES
+# With a real kernel, start it. CYBRPK_TEST_KERNEL and CYBRPK_TEST_MODULES say
+# where one is.
+if [ -n "$CYBRPK_TEST_KERNEL" ] && command -v qemu-system-x86_64 > /dev/null; then
+    export CYBRPK_KERNEL="$CYBRPK_TEST_KERNEL" CYBRPK_MODULES="$CYBRPK_TEST_MODULES"
+    says "a real start"     0 "Hello, world."           python3 tests/machine.py "$cybrpk" '@Host. *telos[^>]*> ' \
+        'hello\r@> ' 'touch /nix/x\r@Read-only' 'sleep 50\r@sleep 50' '\x03@> ' 'exit\r@> ' \
+        'mondas restart\r@Restarting[^$]*Operational[^>]*> ' 'cat /etc/os-release\r@ID=mondas' 'mondas off\r@Turning off'
+    machine "MACHINE.SHELL_PROGRAM := \"nothing\";" > /dev/null
+    sed -i 's/busybox/hello/g' "$CYBRPK_SYSTEM"; "$cybrpk" switch yes > /dev/null
+    says "no shell"         1 "The system has no shell" python3 tests/machine.py "$cybrpk" "@can't go on" '@never'
+else
+    echo "Passed over: starting a real machine (see CYBRPK_TEST_KERNEL)"
+fi
+fi
+
 # The shell: the computer as it was, with the system and other units added.
 describe "'CONTAINS' HELLO;" "'PROGRAM' HELLO; 'FILE' \"a.ini\" := \"from the system\"; 'END'"
 "$cybrpk" switch yes > /dev/null

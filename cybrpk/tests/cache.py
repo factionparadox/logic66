@@ -142,6 +142,15 @@ publish(store_name("clash-1"), {"bin": {"hi": ("file", b"another", True), b"\xe5
 publish(store_name("later-1"), {"bin": {"later": ("file", b"1", True)}})
 later = publish(store_name("later-2"), {"bin": {"later": ("file", b"2", True)}}, listed=False)
 
+# For a virtual machine: a shell and tools, if this computer has them in one
+# program that needs nothing else.
+try:
+    busybox = read("/usr/bin/busybox" if os.path.exists("/usr/bin/busybox") else "/bin/busybox")
+    tools = {name: ("link", "busybox") for name in "sh ls cat ps sleep uname mount touch dmesg stty id tty env".split()}
+    publish(store_name("busybox-1"), {"bin": {"busybox": ("file", busybox, True), **tools}})
+except OSError:
+    pass
+
 # Units that must be refused.
 plain = {"a": ("file", b"plain", False)}
 publish(store_name("forged-1"), plain, key=other_key)

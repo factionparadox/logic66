@@ -1,0 +1,24 @@
+-- What a machine needs to be used by itself, and not from another system.
+--
+-- Use it with:  'USE' "mondas/machine.l66";
+
+'MODULE' MACHINE;
+  -- Whether this system is for a machine of its own.
+  'OPTION' ENABLE := 'FALSE';
+  -- What the machine is called.
+  'OPTION' HOST_NAME := "mondas";
+  -- The unit that holds the shell.
+  'OPTION' SHELL := "bash-interactive";
+  -- The shell's program in that unit.
+  'OPTION' SHELL_PROGRAM := "bash";
+  -- The everyday commands: ls, cp, cat and so on.
+  'OPTION' TOOLS := ["coreutils"];
+
+  'IF' ENABLE 'THEN' 'BEGIN'
+    'CONTAINS' SHELL, TOOLS;
+    -- init reads this. See init/init.l66.
+    'PROGRAM' MONDAS;
+      'FILE' "machine" := "host " + HOST_NAME + "\nshell " + SHELL_PROGRAM + "\n";
+    'END'
+  'END'
+'END'
