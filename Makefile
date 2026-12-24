@@ -2,7 +2,7 @@
 #
 #   make          build l66, then cybrpk, init and the programs in apps with it
 #   make needs    install what the compositor is built with, on Debian and MX
-#   make wc       build the compositor, which needs wlroots 0.18, and Krail, the terminal
+#   make wc       build the compositor, which needs wlroots 0.18, and Krail, music and view
 #   make desktop  build all of that, ready for cybrpk to put in a system
 #   make qt       build the look for Qt programs
 #   make test     build both and run every test
@@ -11,7 +11,9 @@ CC     ?= cc
 CFLAGS ?= -O2 -Wall -Wextra
 
 # Programs that fill a terminal, and those that only print.
-APPS = files edit link shav readout talon tool
+APPS = files edit link shav readout talon tool sound guide
+# These use libraries, so they are made with the desktop.
+LINKED = krail music view
 
 all: l66 cybrpk/cybrpk init/init $(APPS:%=apps/%)
 
@@ -28,6 +30,9 @@ init/init: l66 $(wildcard init/*.l66) $(wildcard lib/*.l66)
 apps/%: apps/%.l66 l66 $(wildcard lib/*.l66)
 	./l66 build $<
 
+apps/music: apps/music.h
+apps/view: apps/view.h
+
 # These two use C as well, and take all they need of it with them.
 apps/talon: apps/talon.l66 apps/logic.l66 apps/commands.l66 apps/processes.l66 apps/widths.l66 apps/talon.h l66 $(wildcard lib/*.l66)
 	./l66 build $< $@ -static
@@ -36,14 +41,15 @@ apps/tool: apps/tool.l66 apps/tool.h l66 $(wildcard lib/*.l66)
 
 # Everything that Mondas WC is built with and uses, on Debian 13, MX 25 and the like.
 NEEDS = build-essential pkg-config libwlroots-0.18-dev libxcb1-dev libxcb-ewmh-dev libxcb-icccm4-dev \
-	libwayland-dev libwayland-bin wayland-protocols libxkbcommon-dev libfreetype-dev libfontconfig-dev libpng-dev zlib1g-dev libdrm-dev libinput-dev \
+	libwayland-dev libwayland-bin wayland-protocols libxkbcommon-dev libfreetype-dev libfontconfig-dev libpng-dev zlib1g-dev libjpeg-dev libwebp-dev \
+	libsndfile1-dev libpulse-dev poppler-utils libdrm-dev libinput-dev \
 	libdbus-1-dev libcrypt-dev libegl-mesa0 libgl1-mesa-dri xkb-data xwayland foot grim \
 	mtools fdisk e2fsprogs kmod
 needs:
 	sudo apt-get install -y $(NEEDS)
 
 # Not part of `all`, since not everyone has wlroots.
-wc: wc/mondas-wc apps/krail
+wc: wc/mondas-wc $(LINKED:%=apps/%)
 
 desktop: have-needs all wc boot/start.efi
 
@@ -99,6 +105,6 @@ test: all
 	cybrpk/tests/run.sh
 
 clean:
-	rm -f l66 cybrpk/cybrpk init/init $(APPS:%=apps/%) apps/krail apps/made/*.[ch] wc/mondas-wc wc/*-protocol.h wc/share/qt?/styles/mondas.so boot/*.o boot/start.efi
+	rm -f l66 cybrpk/cybrpk init/init $(APPS:%=apps/%) $(LINKED:%=apps/%) apps/made/*.[ch] wc/mondas-wc wc/*-protocol.h wc/share/qt?/styles/mondas.so boot/*.o boot/start.efi
 
 .PHONY: all needs wc desktop qt test clean have-needs

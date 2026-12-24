@@ -1,0 +1,366 @@
+-- MUSIC: plays what is in the music folder, by album.
+--
+-- Usage: music [folder or file]
+--
+-- What each file says of itself is remembered, so that only new ones have to be read.
+
+'USE' "../lib/machine.l66";
+'USE' "../lib/screen.l66";
+
+'EXTERNAL' "sndfile", "libpulse-simple";
+  'HEADER' "music.h";
+  'FUNCTION' PLAY_FILE(NAME : 'TEXT') : 'TRUTH';
+  'FUNCTION' THEN_FILE(NAME : 'TEXT') : 'TRUTH';
+  'PROCEDURE' HOLD_MUSIC(HOLDS : 'TRUTH');
+  'FUNCTION' MUSIC_PLAYS : 'TRUTH';
+  'FUNCTION' MUSIC_OVER : 'TRUTH';
+  'FUNCTION' MUSIC_STARTED : 'NUMBER';
+  'FUNCTION' MUSIC_WRONG : 'TEXT';
+  'FUNCTION' MUSIC_AT : 'NUMBER';
+  'FUNCTION' MUSIC_LENGTH : 'NUMBER';
+  'PROCEDURE' MUSIC_GO_TO(SECOND : 'NUMBER');
+  'PROCEDURE' MUSIC_LEVEL(LEVEL : 'NUMBER');
+  'FUNCTION' MUSIC_TAGS(NAME : 'TEXT') : 'TEXT';
+'END'
+
+'RECORD' PIECE;
+  FILE_OF : 'TEXT';
+  ALTERED : 'NUMBER';
+  TITLE   : 'TEXT';
+  ARTIST  : 'TEXT';
+  ALBUM   : 'TEXT';
+  PLACE   : 'NUMBER';           -- on the album
+  YEAR    : 'TEXT';
+  SECONDS : 'NUMBER';
+'END'
+'RECORD' ALBUM;
+  NAME   : 'TEXT';
+  BY     : 'TEXT';
+  YEAR   : 'TEXT';
+  PIECES : 'LIST' 'OF' PIECE;
+'END'
+
+'FACT' ALBUMS := 'LIST' 'OF' ALBUM;
+'FACT' SHOWN := 'LIST' 'OF' 'NUMBER';           -- which of those are shown
+'FACT' ONLY := "";
+'FACT' FINDING := 'FALSE';
+'FACT' SIDE := 1;                               -- 1 for the albums, 2 for what is on one
+'FACT' AT := [1, 1];
+'FACT' TOP := [1, 1];
+
+'FACT' QUEUE := 'LIST' 'OF' PIECE;
+'FACT' NOW := 0;                                -- which of those plays, or 0
+'FACT' COUNTED := 0;                            -- how many had begun when we last looked
+'FACT' LEVEL := 100;
+'FACT' MESSAGE := "";
+'FACT' OPEN := 'TRUE';
+
+-- ---- The library ----
+
+'FUNCTION' IS_MUSIC(NAME : 'TEXT') : 'TRUTH';
+'BEGIN'
+  'LET' SMALL := SMALL_LETTERS(NAME);
+  'FOR' 'EACH' E 'IN' [".flac", ".ogg", ".oga", ".opus", ".mp3", ".wav", ".aiff", ".aif"] 'DO' 'IF' ENDS(SMALL, E) 'THEN' 'ANSWER' 'TRUE';
+  'ANSWER' 'FALSE';
+'END'
+
+-- Every file of music in a folder and those in it.
+'FUNCTION' MUSIC_IN(FOLDER : 'TEXT', DEEP : 'NUMBER') : 'LIST' 'OF' 'TEXT';
+'BEGIN'
+  'LET' FOUND := 'LIST' 'OF' 'TEXT';
+  'FOR' 'EACH' N 'IN' FOLDER_NAMES(FOLDER) 'DO' 'IF' 'NOT' STARTS(N, ".") 'THEN' 'BEGIN'
+    'LET' WHOLE := FOLDER + "/" + N;
+    'IF' IS_MUSIC(N) 'THEN' 'ADD' WHOLE 'TO' FOUND
+    'ELSE' 'IF' DEEP < 12 'THEN' 'IF' ABOUT(WHOLE)[1] = 2 'THEN' FOUND := FOUND + MUSIC_IN(WHOLE, DEEP + 1);
+  'END'
+  'ANSWER' FOUND;
+'END'
+
+'FUNCTION' LAST_OF(NAME : 'TEXT', BACK : 'NUMBER') : 'TEXT';
+'BEGIN' 'LET' P := SPLIT(NAME, "/"); 'ANSWER' 'IF' COUNT(P) - BACK < 1 'THEN' "" 'ELSE' P[COUNT(P) - BACK]; 'END'
+
+-- One line for each: the file, when it was changed, and what music_tags gave.
+'FUNCTION' PIECE_FROM(LINE : 'TEXT') : 'LIST' 'OF' PIECE;
+'BEGIN'
+  'LET' P := SPLIT(LINE, "\t");
+  'IF' COUNT(P) < 8 'THEN' 'ANSWER' [];
+  'LET' TITLE := P[3];
+  -- One that says nothing goes by the names of the file and its folder.
+  'IF' TITLE = "" 'THEN' 'BEGIN'
+    TITLE := LAST_OF(P[1], 0);
+    'LET' PARTS := SPLIT(TITLE, ".");
+    TITLE := SLICE(TITLE, 1, LENGTH(TITLE) - LENGTH(PARTS[COUNT(PARTS)]) - 1);
+  'END'
+  'ANSWER' [PIECE(FILE_OF := P[1], ALTERED := NUMBER_IN(P[2], 0), TITLE := TITLE, ARTIST := 'IF' P[4] = "" 'THEN' "Not known" 'ELSE' P[4],
+    ALBUM := 'IF' P[5] = "" 'THEN' LAST_OF(P[1], 1) 'ELSE' P[5], PLACE := NUMBER_IN(P[6], 0), YEAR := 'IF' LENGTH(P[7]) >= 4 'THEN' LETTERS_FROM(P[7], 1, 4) 'ELSE' P[7], SECONDS := NUMBER_IN(P[8], 0))];
+'END'
+
+'PROCEDURE' READ_LIBRARY(FOLDER : 'TEXT', KEPT_IN : 'TEXT');
+'BEGIN'
+  'LET' KNOWN := 'TABLE' 'OF' 'TEXT';
+  'FOR' 'EACH' LINE 'IN' SPLIT(SAID_BY(KEPT_IN), "\n") 'DO' 'BEGIN' 'LET' T := FIND(LINE, "\t", 1); 'IF' T > 1 'THEN' KNOWN[SLICE(LINE, 1, T - 1)] := LINE; 'END'
+  'LET' FILES := MUSIC_IN(FOLDER, 0);
+  'LET' BY_FOLDER := 'TABLE' 'OF' ALBUM;
+  'LET' LINES := 'LIST' 'OF' 'TEXT';
+  'LET' READ := 0;
+  'FOR' 'EACH' F 'IN' FILES 'DO' 'IF' FIND(F, "\t", 1) = 0 'AND' FIND(F, "\n", 1) = 0 'THEN' 'BEGIN'
+    'LET' ALTERED := TEXT_OF(ABOUT(F)[3]);
+    'LET' LINE := 'IF' F 'IN' KNOWN 'THEN' KNOWN[F] 'ELSE' "";
+    'IF' 'NOT' STARTS(LINE, F + "\t" + ALTERED + "\t") 'THEN' 'BEGIN'
+      LINE := F + "\t" + ALTERED + "\t";
+      -- What isn't UTF-8 is as good as nothing.
+      'ATTEMPT' LINE := LINE + MUSIC_TAGS(F) 'REFUSED' WHY 'DO' LINE := LINE + "\t\t\t\t\t0\t";
+      READ := READ + 1;
+      'IF' READ 'MOD' 25 = 0 'THEN' 'BEGIN' MESSAGE := "Reading. " + TEXT_OF(COUNT(LINES)) + " of " + TEXT_OF(COUNT(FILES)); DRAW(); 'END'
+    'END'
+    'ADD' LINE 'TO' LINES;
+    'FOR' 'EACH' P 'IN' PIECE_FROM(LINE) 'DO' 'BEGIN'
+      -- An album is what is in one folder and has one name, whoever each piece is by.
+      'LET' KEY := SLICE(F, 1, LENGTH(F) - LENGTH(LAST_OF(F, 0))) + "\t" + P.ALBUM;
+      'IF' 'NOT' (KEY 'IN' BY_FOLDER) 'THEN' BY_FOLDER[KEY] := ALBUM(NAME := P.ALBUM, BY := P.ARTIST, YEAR := P.YEAR, PIECES := 'LIST' 'OF' PIECE);
+      'IF' BY_FOLDER[KEY].BY <> P.ARTIST 'THEN' BY_FOLDER[KEY].BY := "Several";
+      'ADD' P 'TO' BY_FOLDER[KEY].PIECES;
+    'END'
+  'END'
+  ALBUMS := 'LIST' 'OF' ALBUM;
+  'FOR' 'EACH' K 'IN' BY_FOLDER 'DO' 'BEGIN' 'LET' A := BY_FOLDER[K]; A.PIECES := SORTED(A.PIECES, EARLIER_ON); 'ADD' A 'TO' ALBUMS; 'END'
+  ALBUMS := SORTED(ALBUMS, ALBUM_BEFORE);
+  'IF' KEPT_IN <> "" 'AND' READ > 0 'THEN' 'ATTEMPT' WRITE_FILE(KEPT_IN, JOINED(LINES, "\n") + "\n") 'REFUSED' WHY 'DO' MESSAGE := WHY;
+  MESSAGE := TEXT_OF(COUNT(ALBUMS)) + " albums, " + TEXT_OF(COUNT(LINES)) + " pieces";
+  CHOOSE_SHOWN();
+'END'
+
+'FUNCTION' EARLIER_ON(A : PIECE, B : PIECE) : 'TRUTH';
+'BEGIN' 'ANSWER' 'IF' A.PLACE <> B.PLACE 'THEN' A.PLACE < B.PLACE 'ELSE' A.FILE_OF < B.FILE_OF; 'END'
+
+'FUNCTION' ALBUM_BEFORE(A : ALBUM, B : ALBUM) : 'TRUTH';
+'BEGIN'
+  'LET' X := SMALL_LETTERS(A.BY);
+  'LET' Y := SMALL_LETTERS(B.BY);
+  'IF' X <> Y 'THEN' 'ANSWER' X < Y;
+  'IF' A.YEAR <> B.YEAR 'THEN' 'ANSWER' A.YEAR < B.YEAR;
+  'ANSWER' SMALL_LETTERS(A.NAME) < SMALL_LETTERS(B.NAME);
+'END'
+
+-- Those with the words that are looked for, in their name, who they are by, or a title.
+'PROCEDURE' CHOOSE_SHOWN;
+'BEGIN'
+  'LET' SMALL := SMALL_LETTERS(ONLY);
+  SHOWN := 'LIST' 'OF' 'NUMBER';
+  'FOR' I := 1 'TO' COUNT(ALBUMS) 'DO' 'BEGIN'
+    'LET' FITS_IT := SMALL = "";
+    'IF' 'NOT' FITS_IT 'THEN' 'BEGIN'
+      'LET' WORDS := ALBUMS[I].NAME + "\n" + ALBUMS[I].BY;
+      'FOR' 'EACH' P 'IN' ALBUMS[I].PIECES 'DO' WORDS := WORDS + "\n" + P.TITLE + "\n" + P.ARTIST;
+      FITS_IT := FIND(SMALL_LETTERS(WORDS), SMALL, 1) > 0;
+    'END'
+    'IF' FITS_IT 'THEN' 'ADD' I 'TO' SHOWN;
+  'END'
+  AT := [1, 1];
+  TOP := [1, 1];
+'END'
+
+-- ---- Playing ----
+
+'PROCEDURE' PLAY_FROM(PIECES : 'LIST' 'OF' PIECE, FIRST : 'NUMBER');
+'BEGIN'
+  'IF' FIRST < 1 'OR' FIRST > COUNT(PIECES) 'THEN' 'LEAVE';
+  'IF' 'NOT' PLAY_FILE(PIECES[FIRST].FILE_OF) 'THEN' 'REFUSE' PIECES[FIRST].TITLE + ". Can't be played";
+  QUEUE := PIECES;
+  NOW := FIRST;
+  COUNTED := MUSIC_STARTED();
+  GO_ON_AFTER();
+  TITLED(QUEUE[NOW].TITLE);
+'END'
+
+-- Have the one after it ready. One that can't be read is passed over.
+'PROCEDURE' GO_ON_AFTER;
+'BEGIN'
+  'LET' N := NOW + 1;
+  'WHILE' N <= COUNT(QUEUE) 'AND' ('IF' N <= COUNT(QUEUE) 'THEN' 'NOT' THEN_FILE(QUEUE[N].FILE_OF) 'ELSE' 'FALSE') 'DO' 'TAKE' N 'FROM' QUEUE;
+  'IF' N > COUNT(QUEUE) 'THEN' 'IF' 'NOT' THEN_FILE("") 'THEN' 'LEAVE';
+'END'
+
+-- See whether it has gone on to the next by itself.
+'PROCEDURE' KEEP_UP;
+'BEGIN'
+  'LET' N := MUSIC_STARTED();
+  'IF' NOW > 0 'AND' N > COUNTED 'THEN' 'BEGIN'
+    NOW := NOW + N - COUNTED;
+    COUNTED := N;
+    'IF' NOW <= COUNT(QUEUE) 'THEN' 'BEGIN' GO_ON_AFTER(); TITLED(QUEUE[NOW].TITLE); 'END' 'ELSE' NOW := 0;
+  'END'
+  'IF' MUSIC_OVER() 'THEN' 'BEGIN' 'IF' NOW > 0 'THEN' TITLED("Music"); NOW := 0; 'END'
+  'LET' W := MUSIC_WRONG();
+  'IF' W <> "" 'THEN' MESSAGE := "Refused. " + W;
+'END'
+
+-- ---- Drawing ----
+
+'FUNCTION' CLOCK(S : 'NUMBER') : 'TEXT';
+'BEGIN'
+  'LET' M := S / 60;
+  'ANSWER' ('IF' M >= 60 'THEN' TEXT_OF(M / 60) + ":" + ('IF' M 'MOD' 60 < 10 'THEN' "0" 'ELSE' "") 'ELSE' "") + TEXT_OF(M 'MOD' 60) + ":" + ('IF' S 'MOD' 60 < 10 'THEN' "0" 'ELSE' "") + TEXT_OF(S 'MOD' 60);
+'END'
+
+'FUNCTION' ROOM : 'NUMBER';
+'BEGIN' 'LET' H := TERMINAL_SIZE()[1]; 'ANSWER' 'IF' H < 9 'THEN' 1 'ELSE' H - 8; 'END'
+
+'FUNCTION' ALBUM_SEEN : 'LIST' 'OF' ALBUM;
+'BEGIN' 'ANSWER' 'IF' AT[1] > COUNT(SHOWN) 'THEN' 'LIST' 'OF' ALBUM 'ELSE' [ALBUMS[SHOWN[AT[1]]]]; 'END'
+
+'PROCEDURE' DRAW;
+'BEGIN'
+  'LET' WIDE := TERMINAL_SIZE()[2];
+  'LET' MANY := ROOM();
+  'LET' LEFT := 'IF' WIDE < 70 'THEN' ('IF' SIDE = 1 'THEN' WIDE 'ELSE' 0) 'ELSE' WIDE * 2 / 5;
+  'LET' RIGHT := WIDE - LEFT;
+  'LET' SEEN := ALBUM_SEEN();
+  'LET' PIECES := 'IF' COUNT(SEEN) = 0 'THEN' 'LIST' 'OF' PIECE 'ELSE' SEEN[1].PIECES;
+  'FOR' S := 1 'TO' 2 'DO' 'BEGIN'
+    'LET' ALL_OF := 'IF' S = 1 'THEN' COUNT(SHOWN) 'ELSE' COUNT(PIECES);
+    'IF' AT[S] > ALL_OF 'THEN' AT[S] := ALL_OF;
+    'IF' AT[S] < 1 'THEN' AT[S] := 1;
+    'IF' AT[S] < TOP[S] 'THEN' TOP[S] := AT[S];
+    'IF' AT[S] >= TOP[S] + MANY 'THEN' TOP[S] := AT[S] - MANY + 1;
+  'END'
+  'LET' LINES := 'LIST' 'OF' 'TEXT';
+  'LET' P := MUSIC_AT();
+  'LET' LONG := MUSIC_LENGTH();
+  'IF' NOW > 0 'THEN' 'BEGIN'
+    'LET' N := QUEUE[NOW];
+    'ADD' STRONG + FITTED(" " + ('IF' MUSIC_PLAYS() 'THEN' "Playing. " 'ELSE' "Held. ") + SHOWABLE(N.TITLE) + "   " + SHOWABLE(N.ARTIST), WIDE) 'TO' LINES;
+    'LET' FOR_BAR := WIDE - 20;
+    'LET' FULL := 'IF' LONG > 0 'THEN' P * FOR_BAR / LONG 'ELSE' 0;
+    'ADD' " " + FITTED_RIGHT(CLOCK(P), 7) + " " + REPEATED("━", FULL) + FAINT + REPEATED("─", FOR_BAR - FULL) + PLAIN + " " + FITTED(CLOCK(LONG), 7) 'TO' LINES;
+  'END'
+  'ELSE' 'BEGIN' 'ADD' STRONG + " MUSIC   Nothing plays" 'TO' LINES; 'ADD' "" 'TO' LINES; 'END'
+  'ADD' FAINT + REPEATED("─", WIDE) 'TO' LINES;
+  'ADD' FAINT + ('IF' LEFT > 0 'THEN' FITTED(" Albums", LEFT) 'ELSE' "") + ('IF' RIGHT > 0 'AND' COUNT(SEEN) > 0 'THEN' FITTED(" " + SHOWABLE(SEEN[1].NAME) + ('IF' SEEN[1].YEAR = "" 'THEN' "" 'ELSE' ", " + SHOWABLE(SEEN[1].YEAR)), RIGHT) 'ELSE' "") 'TO' LINES;
+  'FOR' K := 0 'TO' MANY - 1 'DO' 'BEGIN'
+    'LET' LINE := "";
+    'IF' LEFT > 0 'THEN' 'BEGIN'
+      'LET' I := TOP[1] + K;
+      'IF' I <= COUNT(SHOWN) 'THEN' 'BEGIN'
+        'LET' A := ALBUMS[SHOWN[I]];
+        LINE := ('IF' I = AT[1] 'THEN' ('IF' SIDE = 1 'THEN' FILLED 'ELSE' STRONG) 'ELSE' PLAIN) + FITTED(" " + SHOWABLE(A.BY) + ". " + SHOWABLE(A.NAME), LEFT - 1) + PLAIN + " ";
+      'END'
+      'ELSE' LINE := FITTED('IF' K = 0 'THEN' " Nothing here" 'ELSE' "", LEFT);
+    'END'
+    'LET' I := TOP[2] + K;
+    'IF' RIGHT > 0 'AND' I <= COUNT(PIECES) 'THEN' 'BEGIN'
+      'LET' M := PIECES[I];
+      'LET' IS_ON := NOW > 0 'AND' ('IF' NOW > 0 'THEN' QUEUE[NOW].FILE_OF = M.FILE_OF 'ELSE' 'FALSE');
+      'LET' BY := 'IF' SEEN[1].BY = "Several" 'THEN' "   " + SHOWABLE(M.ARTIST) 'ELSE' "";
+      LINE := LINE + ('IF' I = AT[2] 'AND' SIDE = 2 'THEN' FILLED 'ELSE' 'IF' IS_ON 'THEN' STRONG 'ELSE' PLAIN)
+        + FITTED(('IF' IS_ON 'THEN' " > " 'ELSE' "   ") + FITTED_RIGHT(TEXT_OF('IF' M.PLACE > 0 'THEN' M.PLACE 'ELSE' I), 2) + ". " + SHOWABLE(M.TITLE) + BY, RIGHT - 9) + FITTED_RIGHT(CLOCK(M.SECONDS), 8) + " ";
+    'END'
+    'ADD' LINE 'TO' LINES;
+  'END'
+  'ADD' FAINT + REPEATED("─", WIDE) 'TO' LINES;
+  'LET' SAID := " " + ('IF' FINDING 'THEN' "Find. " + ONLY 'ELSE' 'IF' MESSAGE <> "" 'THEN' MESSAGE 'ELSE' "Level. " + TEXT_OF(LEVEL) + ('IF' ONLY = "" 'THEN' "" 'ELSE' "   Only. " + ONLY));
+  'ADD' STRONG + FITTED(SAID, WIDE) 'TO' LINES;
+  'ADD' " " + KEY_STRIP(["Enter", "Play", "Space", 'IF' MUSIC_PLAYS() 'THEN' "Hold" 'ELSE' "Go on", ", .", "Back and on", "P N", "Last and next", "- +", "Level", "/", "Find", "F5", "Look again", "F10", "Off"], WIDE - 1) 'TO' LINES;
+  DRAW_LINES(LINES, 'IF' FINDING 'THEN' COUNT(LINES) - 1 'ELSE' 0, LETTERS(SAID) + 1);
+'END'
+
+-- ---- Doing ----
+
+'PROCEDURE' ACT_ON(P : PRESS, FOLDER : 'TEXT', KEPT_IN : 'TEXT');
+'BEGIN'
+  'IF' P.NAME <> "" 'THEN' MESSAGE := "";
+  'IF' FINDING 'THEN' 'BEGIN'
+    'CASE' P.NAME
+      'OF' "Enter", "Down" 'THEN' FINDING := 'FALSE';
+      'OF' "Escape", "Ctrl C" 'THEN' 'BEGIN' FINDING := 'FALSE'; ONLY := ""; CHOOSE_SHOWN(); 'END'
+      'OTHERWISE' 'BEGIN' ONLY := TYPED_INTO(ONLY, P); CHOOSE_SHOWN(); 'END'
+    'END'
+    'LEAVE';
+  'END'
+  'LET' SEEN := ALBUM_SEEN();
+  'LET' WAS := AT[SIDE];
+  'CASE' 'IF' P.NAME = "Text" 'THEN' SMALL_LETTERS(P.WRITES) 'ELSE' P.NAME
+    'OF' "Up", "Wheel Up"     'THEN' AT[SIDE] := AT[SIDE] - 1;
+    'OF' "Down", "Wheel Down" 'THEN' AT[SIDE] := AT[SIDE] + 1;
+    'OF' "Page Up"   'THEN' AT[SIDE] := AT[SIDE] - ROOM();
+    'OF' "Page Down" 'THEN' AT[SIDE] := AT[SIDE] + ROOM();
+    'OF' "Home" 'THEN' AT[SIDE] := 1;
+    'OF' "End"  'THEN' AT[SIDE] := 1000000;
+    'OF' "Left"  'THEN' SIDE := 1;
+    'OF' "Right" 'THEN' SIDE := 2;
+    'OF' "Tab"   'THEN' SIDE := 3 - SIDE;
+    'OF' "Enter" 'THEN' 'IF' COUNT(SEEN) > 0 'THEN' PLAY_FROM(SEEN[1].PIECES, 'IF' SIDE = 1 'THEN' 1 'ELSE' AT[2]);
+    'OF' "Click" 'THEN' 'IF' P.LINE >= 5 'AND' P.LINE < 5 + ROOM() 'THEN' 'BEGIN'
+      'LET' WIDE := TERMINAL_SIZE()[2];
+      'LET' S := 'IF' WIDE < 70 'THEN' SIDE 'ELSE' 'IF' P.COLUMN <= WIDE * 2 / 5 'THEN' 1 'ELSE' 2;
+      'LET' I := TOP[S] + P.LINE - 5;
+      -- The second time it is played.
+      'IF' SIDE = S 'AND' AT[S] = I 'AND' COUNT(SEEN) > 0 'THEN' PLAY_FROM(SEEN[1].PIECES, 'IF' S = 1 'THEN' 1 'ELSE' I);
+      SIDE := S;
+      AT[S] := I;
+    'END'
+    'OF' " " 'THEN' 'IF' NOW > 0 'THEN' HOLD_MUSIC(MUSIC_PLAYS());
+    'OF' "," 'THEN' MUSIC_GO_TO(MUSIC_AT() - 10);
+    'OF' "." 'THEN' MUSIC_GO_TO(MUSIC_AT() + 10);
+    'OF' "n" 'THEN' PLAY_FROM(QUEUE, 'IF' NOW = 0 'THEN' 0 'ELSE' NOW + 1);
+    -- To the beginning of this one first, as everything that plays music does.
+    'OF' "p" 'THEN' 'IF' NOW > 0 'THEN' 'IF' MUSIC_AT() > 3 'OR' NOW = 1 'THEN' MUSIC_GO_TO(0) 'ELSE' PLAY_FROM(QUEUE, NOW - 1);
+    'OF' "+", "=", "-" 'THEN' 'BEGIN'
+      LEVEL := LEVEL + ('IF' P.WRITES = "-" 'THEN' -5 'ELSE' 5);
+      'IF' LEVEL > 100 'THEN' LEVEL := 100;
+      'IF' LEVEL < 0 'THEN' LEVEL := 0;
+      MUSIC_LEVEL(LEVEL);
+    'END'
+    'OF' "/" 'THEN' 'BEGIN' FINDING := 'TRUE'; ONLY := ""; SIDE := 1; CHOOSE_SHOWN(); 'END'
+    'OF' "F5" 'THEN' READ_LIBRARY(FOLDER, KEPT_IN);
+    'OF' "F10", "Ctrl C", "Ctrl Q", "q" 'THEN' OPEN := 'FALSE';
+    'OF' "Escape" 'THEN' 'IF' ONLY <> "" 'THEN' 'BEGIN' ONLY := ""; CHOOSE_SHOWN(); 'END' 'ELSE' OPEN := 'FALSE';
+    'OTHERWISE' 'BEGIN' 'END'
+  'END'
+  'IF' SIDE = 1 'AND' AT[1] <> WAS 'THEN' 'BEGIN' AT[2] := 1; TOP[2] := 1; 'END'
+'END'
+
+'FUNCTION' MUSIC_FOLDER : 'TEXT';
+'BEGIN'
+  'LET' HOME := SETTING("HOME");
+  'FOR' 'EACH' LINE 'IN' SPLIT(SAID_BY(HOME + "/.config/user-dirs.dirs"), "\n") 'DO' 'IF' STARTS(LINE, "XDG_MUSIC_DIR=\"") 'THEN'
+    'ANSWER' JOINED(SPLIT(SLICE(LINE, 16, LENGTH(LINE) - 16), "$HOME"), HOME);
+  'ANSWER' HOME + "/Music";
+'END'
+
+'PROGRAM' MUSIC;
+'BEGIN'
+  'LET' W := ARGUMENTS();
+  'IF' COUNT(W) > 1 'THEN' 'REFUSE' "Usage. music [folder or file]";
+  'LET' FOLDER := 'IF' COUNT(W) = 1 'THEN' W[1] 'ELSE' MUSIC_FOLDER();
+  'LET' ONE := "";
+  'IF' EXISTS(FOLDER) 'THEN' 'IF' ABOUT(FOLDER)[1] = 1 'THEN' 'BEGIN'
+    FOLDER := TRIM(OUTPUT_OF(["realpath", "--", FOLDER]));
+    ONE := FOLDER;
+    FOLDER := SLICE(ONE, 1, LENGTH(ONE) - LENGTH(LAST_OF(ONE, 0)) - 1);
+  'END'
+  'LET' KEPT_IN := "";
+  'ATTEMPT' 'BEGIN'
+    'LET' WHERE := SETTING("HOME") + "/.local/state/mondas";
+    'IF' COMMAND(["mkdir", "-p", "--", WHERE]) = 0 'THEN' KEPT_IN := WHERE + "/music";
+  'END'
+  'REFUSED' WHY 'DO' KEPT_IN := "";
+  -- Only the usual folder is remembered.
+  'IF' COUNT(W) = 1 'THEN' KEPT_IN := "";
+  TAKE_TERMINAL();
+  TITLED("Music");
+  READ_LIBRARY(FOLDER, KEPT_IN);
+  'IF' COUNT(ALBUMS) = 0 'THEN' MESSAGE := "No music in " + SHOWABLE(FOLDER);
+  'FOR' A := 1 'TO' COUNT(ALBUMS) 'DO' 'FOR' I := 1 'TO' COUNT(ALBUMS[A].PIECES) 'DO' 'IF' ALBUMS[A].PIECES[I].FILE_OF = ONE 'THEN' 'BEGIN'
+    AT := [A, I];
+    SIDE := 2;
+    'ATTEMPT' PLAY_FROM(ALBUMS[A].PIECES, I) 'REFUSED' WHY 'DO' MESSAGE := "Refused. " + WHY;
+  'END'
+  'WHILE' OPEN 'DO' 'BEGIN'
+    KEEP_UP();
+    'IF' 'NOT' MORE_PRESSED() 'THEN' DRAW();
+    -- While nothing plays, nothing changes until a key does it.
+    'FOR' 'EACH' P 'IN' NEXT_PRESS('IF' MUSIC_PLAYS() 'THEN' 1000 'ELSE' -1) 'DO' 'ATTEMPT' ACT_ON(P, FOLDER, KEPT_IN) 'REFUSED' WHY 'DO' MESSAGE := "Refused. " + WHY;
+  'END'
+  GIVE_TERMINAL_BACK();
+'END'

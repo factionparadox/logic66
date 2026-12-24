@@ -1,0 +1,389 @@
+-- GUIDE: the manuals, in columns.
+--
+-- Usage: guide [name]
+--
+-- It has what is written about Mondas, and the manual pages that programs come with. A
+-- name can be either, or a file.
+
+'USE' "../lib/machine.l66";
+'USE' "../lib/screen.l66";
+
+'RECORD' TOPIC;
+  NAME  : 'TEXT';
+  ABOUT_IT : 'TEXT';
+  FILE_OF  : 'TEXT';            -- "" for a manual page
+'END'
+
+-- What there is about Mondas: a name, the file, and what it is about.
+'LET' OWN_BOOKS := ["language" , "LANGUAGE.md", "LOGIC 66, the language", "programs", "apps/README.md", "Krail, Talon, Shav and the rest",
+  "desktop", "wc/README.md", "Mondas WC: columns, orders and settings", "cybrpk", "cybrpk/README.md", "The package manager, and describing a system",
+  "mondas", "README.md", "What all of it is"];
+
+'FACT' TOPICS := 'LIST' 'OF' TOPIC;             -- those that are listed
+'FACT' PAGES_THERE := 'LIST' 'OF' TOPIC;        -- every manual page, once somebody asks
+'FACT' HAS_ASKED := 'FALSE';
+'FACT' ONLY := "";
+'FACT' TYPING := 'FALSE';
+'FACT' AT := 1;
+'FACT' TOP := 1;
+
+'FACT' READING := 'FALSE';                      -- a book is open, and not the list
+'FACT' BOOK := "";
+'FACT' SOURCE := "";                            -- what it says, before it is laid out
+'FACT' IS_MANUAL := 'FALSE';
+'FACT' LINES_OF_BOOK := 'LIST' 'OF' 'TEXT';     -- laid out, without looks
+'FACT' LOOKS_OF_BOOK := 'LIST' 'OF' 'NUMBER';   -- how each looks: 0 plain, 1 a heading, 2 faint
+'FACT' LAID_FOR := 0;
+'FACT' FIRST := 1;
+'FACT' WANTED := "";
+'FACT' MESSAGE := "";
+'FACT' OPEN := 'TRUE';
+
+-- ---- What there is ----
+
+-- The folder that all of it is in: the one above this program's, or where a system has it.
+'FUNCTION' BOOKS_IN : 'TEXT';
+'BEGIN'
+  'LET' P := SPLIT(PROGRAM_PLACE(), "/");
+  'ANSWER' JOINED(SLICE(P, 1, COUNT(P) - 2), "/") + "/";
+'END'
+
+'PROCEDURE' LIST_TOPICS;
+'BEGIN'
+  TOPICS := 'LIST' 'OF' TOPIC;
+  'LET' SMALL := SMALL_LETTERS(ONLY);
+  'FOR' I := 1 'TO' COUNT(OWN_BOOKS) / 3 'DO' 'BEGIN'
+    'LET' T := TOPIC(NAME := OWN_BOOKS[3 * I - 2], FILE_OF := BOOKS_IN() + OWN_BOOKS[3 * I - 1], ABOUT_IT := OWN_BOOKS[3 * I]);
+    'IF' EXISTS(T.FILE_OF) 'AND' HAS_IN(T, SMALL) 'THEN' 'ADD' T 'TO' TOPICS;
+  'END'
+  -- There are thousands of the others, so they wait until some of a name is typed.
+  'IF' SMALL <> "" 'THEN' 'BEGIN'
+    'IF' 'NOT' HAS_ASKED 'THEN' 'BEGIN' HAS_ASKED := 'TRUE'; ASK_FOR_PAGES(); 'END'
+    -- Those with the very name first, then those that begin like it.
+    'FOR' TURN := 1 'TO' 3 'DO' 'FOR' 'EACH' T 'IN' PAGES_THERE 'DO' 'IF' COUNT(TOPICS) < 500 'THEN' 'BEGIN'
+      'LET' N := SMALL_LETTERS(SPLIT(T.NAME, " ")[1]);
+      'LET' ITS := 'IF' N = SMALL 'THEN' 1 'ELSE' 'IF' STARTS(N, SMALL) 'THEN' 2 'ELSE' 'IF' HAS_IN(T, SMALL) 'THEN' 3 'ELSE' 0;
+      'IF' ITS = TURN 'THEN' 'ADD' T 'TO' TOPICS;
+    'END'
+  'END'
+  AT := 1;
+  TOP := 1;
+'END'
+
+'FUNCTION' HAS_IN(T : TOPIC, SMALL : 'TEXT') : 'TRUTH';
+'BEGIN' 'ANSWER' 'IF' SMALL = "" 'THEN' 'TRUE' 'ELSE' FIND(SMALL_LETTERS(T.NAME + " " + T.ABOUT_IT), SMALL, 1) > 0; 'END'
+
+-- "ls (1)      - list directory contents"
+'PROCEDURE' ASK_FOR_PAGES;
+'BEGIN'
+  'LET' SAID := "";
+  'ATTEMPT' SAID := TEXT_OF(READ_OUT(["sh", "-c", "man -k . 2>/dev/null || :"])) 'REFUSED' WHY 'DO' SAID := "";
+  'FOR' 'EACH' LINE 'IN' SPLIT(SAID, "\n") 'DO' 'BEGIN'
+    'LET' DASH := FIND(LINE, " - ", 1);
+    'IF' DASH > 1 'THEN' 'ADD' TOPIC(NAME := TRIM(SLICE(LINE, 1, DASH - 1)), ABOUT_IT := TRIM(SLICE(LINE, DASH + 3, LENGTH(LINE) - DASH - 2)), FILE_OF := "") 'TO' PAGES_THERE;
+  'END'
+  -- Without an index of them, there are still the files.
+  'IF' COUNT(PAGES_THERE) = 0 'THEN' 'BEGIN'
+    'LET' WHERE := "/usr/share/man";
+    'ATTEMPT' WHERE := TRIM(OUTPUT_OF(["sh", "-c", "manpath 2>/dev/null || echo \"${MANPATH:-/usr/share/man}\""])) 'REFUSED' WHY 'DO' WHERE := "/usr/share/man";
+    'FOR' 'EACH' W 'IN' SPLIT(WHERE, ":") 'DO' 'FOR' S := 1 'TO' 8 'DO' 'FOR' 'EACH' N 'IN' FOLDER_NAMES(W + "/man" + TEXT_OF(S)) 'DO' 'BEGIN'
+      'LET' DOT := FIND(N, "." + TEXT_OF(S), 1);
+      'IF' DOT > 1 'THEN' 'ADD' TOPIC(NAME := SLICE(N, 1, DOT - 1) + " (" + TEXT_OF(S) + ")", ABOUT_IT := "", FILE_OF := "") 'TO' PAGES_THERE;
+    'END'
+  'END'
+'END'
+
+'FUNCTION' READ_OUT(WORDS : 'LIST' 'OF' 'TEXT') : 'BYTES';
+'BEGIN' 'ANSWER' BYTES_OF(OUTPUT_OF(WORDS)); 'END'
+
+-- ---- Laying it out ----
+
+'PROCEDURE' PUT(LINE : 'TEXT', LOOKS : 'NUMBER');
+'BEGIN' 'ADD' LINE 'TO' LINES_OF_BOOK; 'ADD' LOOKS 'TO' LOOKS_OF_BOOK; 'END'
+
+-- Words as lines of at most WIDE, the first after BEFORE and the others after as many spaces.
+'PROCEDURE' WRAP(T : 'TEXT', BEFORE : 'TEXT', WIDE : 'NUMBER', LOOKS : 'NUMBER');
+'BEGIN'
+  'LET' LINE := BEFORE;
+  'LET' INDENT := REPEATED(" ", LETTERS(BEFORE));
+  'LET' HAS_WORDS := 'FALSE';
+  'FOR' 'EACH' W 'IN' SPLIT(T, " ") 'DO' 'IF' W <> "" 'THEN' 'BEGIN'
+    'IF' HAS_WORDS 'AND' LETTERS(LINE) + 1 + LETTERS(W) > WIDE 'THEN' 'BEGIN' PUT(LINE, LOOKS); LINE := INDENT; HAS_WORDS := 'FALSE'; 'END'
+    LINE := LINE + ('IF' HAS_WORDS 'THEN' " " 'ELSE' "") + W;
+    HAS_WORDS := 'TRUE';
+    -- One that is longer than a whole line goes on over several.
+    'WHILE' LETTERS(LINE) > WIDE 'DO' 'BEGIN' PUT(LETTERS_FROM(LINE, 1, WIDE), LOOKS); LINE := INDENT + LETTERS_FROM(LINE, WIDE + 1, LETTERS(LINE)); 'END'
+  'END'
+  'IF' HAS_WORDS 'OR' BEFORE <> "" 'THEN' PUT(LINE, LOOKS);
+'END'
+
+-- Markdown's marks for how words look, taken out. [words](where) keeps only the words.
+'FUNCTION' WITHOUT_LOOKS(T : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' OUT := "";
+  'LET' I := 1;
+  'LET' IN_CODE := 'FALSE';
+  'WHILE' I <= LENGTH(T) 'DO' 'BEGIN'
+    'LET' B := BYTE_AT(T, I);
+    'LET' MANY := BYTES_IN(B);
+    'LET' LINK := 'IF' B = 91 'AND' 'NOT' IN_CODE 'THEN' FIND(T, "](", I) 'ELSE' 0;
+    'IF' B = 96 'THEN' IN_CODE := 'NOT' IN_CODE
+    'ELSE' 'IF' B = 42 'AND' 'NOT' IN_CODE 'AND' I < LENGTH(T) 'AND' 'NOT' (I > 1 'AND' BLANK(BYTE_AT(" " + T, I)) 'AND' BLANK(BYTE_AT(T + " ", I + 1))) 'THEN' 'BEGIN' 'END'
+    'ELSE' 'IF' B = 42 'AND' 'NOT' IN_CODE 'AND' I = LENGTH(T) 'THEN' 'BEGIN' 'END'
+    'ELSE' 'IF' B = 92 'AND' 'NOT' IN_CODE 'AND' I < LENGTH(T) 'THEN' 'BEGIN' MANY := 1 + BYTES_IN(BYTE_AT(T, I + 1)); OUT := OUT + SLICE(T, I + 1, MANY - 1); 'END'
+    'ELSE' 'IF' LINK > 0 'THEN' 'BEGIN'
+      'LET' STOP := FIND(T, ")", LINK);
+      OUT := OUT + WITHOUT_LOOKS(SLICE(T, I + 1, LINK - I - 1));
+      MANY := ('IF' STOP = 0 'THEN' LENGTH(T) 'ELSE' STOP) - I + 1;
+    'END'
+    'ELSE' OUT := OUT + SLICE(T, I, MANY);
+    I := I + MANY;
+  'END'
+  'ANSWER' OUT;
+'END'
+
+-- The cells of "| a | b |". A | in code doesn't end one.
+'FUNCTION' CELLS_IN(LINE : 'TEXT') : 'LIST' 'OF' 'TEXT';
+'BEGIN'
+  'LET' FOUND := 'LIST' 'OF' 'TEXT';
+  'LET' BEGINS := 2;
+  'LET' IN_CODE := 'FALSE';
+  'FOR' I := 2 'TO' LENGTH(LINE) 'DO' 'BEGIN'
+    'LET' B := BYTE_AT(LINE, I);
+    'IF' B = 96 'THEN' IN_CODE := 'NOT' IN_CODE;
+    'IF' B = 124 'AND' 'NOT' IN_CODE 'THEN' 'BEGIN' 'ADD' WITHOUT_LOOKS(TRIM(SLICE(LINE, BEGINS, I - BEGINS))) 'TO' FOUND; BEGINS := I + 1; 'END'
+  'END'
+  'ANSWER' FOUND;
+'END'
+
+'PROCEDURE' LAY_OUT(WIDE : 'NUMBER');
+'BEGIN'
+  'IF' LAID_FOR = WIDE 'THEN' 'LEAVE';
+  -- About the same place as before, if it was laid out for another width.
+  'LET' SHARE := 'IF' COUNT(LINES_OF_BOOK) > 0 'THEN' FIRST * 1000 / COUNT(LINES_OF_BOOK) 'ELSE' 0;
+  LAID_FOR := WIDE;
+  LINES_OF_BOOK := 'LIST' 'OF' 'TEXT';
+  LOOKS_OF_BOOK := 'LIST' 'OF' 'NUMBER';
+  'IF' IS_MANUAL 'THEN' 'BEGIN'
+    'LET' SAID := "";
+    'ATTEMPT' SAID := OUTPUT_OF(["sh", "-c", "MANWIDTH=$1 MANPAGER=cat PAGER=cat GROFF_NO_SGR=1 man -P cat -- $2 $3 2>/dev/null | col -bx", "guide", TEXT_OF(WIDE)] + PAGE_WORDS(BOOK))
+    'REFUSED' WHY 'DO' SAID := "";
+    -- What col leaves of a page that has other than UTF-8 in it can't be read as text.
+    'LET' BLANKS := 0;
+    'FOR' 'EACH' L 'IN' SPLIT(SAID, "\n") 'DO' 'BEGIN'
+      BLANKS := 'IF' TRIM(L) = "" 'THEN' BLANKS + 1 'ELSE' 0;
+      'IF' BLANKS < 2 'THEN' PUT(SHOWABLE(L), 'IF' L <> "" 'AND' 'NOT' STARTS(L, " ") 'THEN' 1 'ELSE' 0);
+    'END'
+    'IF' TRIM(SAID) = "" 'THEN' PUT("Nothing is written about " + BOOK, 0);
+  'END'
+  'ELSE' 'BEGIN'
+    'LET' IN_CODE := 'FALSE';
+    'LET' HEADS := 'LIST' 'OF' 'TEXT';          -- of the table that this is in
+    'LET' WORDS := "";                          -- of the paragraph so far
+    'LET' BEFORE := "";
+    'FOR' 'EACH' L 'IN' SPLIT(SOURCE + "\n", "\n") 'DO' 'BEGIN'
+      'LET' T := TRIM(L);
+      'LET' ENDS_IT := T = "" 'OR' STARTS(T, "#") 'OR' STARTS(T, "- ") 'OR' STARTS(T, "* ") 'OR' STARTS(T, "```") 'OR' STARTS(T, "|") 'OR' IN_CODE 'OR' IS_COUNTED(T);
+      'IF' ENDS_IT 'AND' (WORDS <> "" 'OR' BEFORE <> "") 'THEN' 'BEGIN' WRAP(WITHOUT_LOOKS(WORDS), BEFORE, WIDE, 0); WORDS := ""; BEFORE := ""; 'END'
+      'IF' 'NOT' STARTS(T, "|") 'THEN' HEADS := [];
+      'IF' STARTS(T, "```") 'THEN' IN_CODE := 'NOT' IN_CODE
+      'ELSE' 'IF' IN_CODE 'THEN' PUT("    " + SHOWABLE(JOINED(SPLIT(L, "\t"), "    ")), 2)
+      'ELSE' 'IF' T = "" 'THEN' 'BEGIN' 'IF' COUNT(LINES_OF_BOOK) > 0 'THEN' 'IF' LINES_OF_BOOK[COUNT(LINES_OF_BOOK)] <> "" 'THEN' PUT("", 0); 'END'
+      'ELSE' 'IF' STARTS(T, "#") 'THEN' 'BEGIN'
+        'LET' N := 1;
+        'WHILE' N < LENGTH(T) 'AND' BYTE_AT(T, N) = 35 'DO' N := N + 1;
+        'LET' H := WITHOUT_LOOKS(TRIM(SLICE(T, N, LENGTH(T) - N + 1)));
+        WRAP('IF' N <= 3 'THEN' CAPITALS(H) 'ELSE' H, "", WIDE, 1);
+        'IF' N <= 3 'THEN' PUT(REPEATED('IF' N = 2 'THEN' "━" 'ELSE' "─", 'IF' LETTERS(H) > WIDE 'THEN' WIDE 'ELSE' LETTERS(H)), 2);
+      'END'
+      'ELSE' 'IF' STARTS(T, "|") 'THEN' 'BEGIN'
+        'LET' CELLS := CELLS_IN(T);
+        'IF' COUNT(HEADS) = 0 'THEN' HEADS := CELLS
+        'ELSE' 'IF' 'NOT' STARTS(JOINED(SPLIT(T, " "), ""), "|-") 'THEN' 'BEGIN'
+          -- The first cell is the name of what the rest is about.
+          'LET' REST := "";
+          'FOR' I := 2 'TO' COUNT(CELLS) 'DO' 'IF' CELLS[I] <> "" 'THEN'
+            REST := REST + ('IF' REST = "" 'THEN' "" 'ELSE' ". ") + ('IF' COUNT(CELLS) > 2 'AND' I < COUNT(CELLS) 'AND' I <= COUNT(HEADS) 'THEN' HEADS[I] + ": " 'ELSE' "") + CELLS[I];
+          'LET' FOR_NAME := 18;
+          'IF' LETTERS(CELLS[1]) < FOR_NAME - 2 'THEN' WRAP(REST, "  " + FITTED(CELLS[1], FOR_NAME - 2) + "  ", WIDE, 0)
+          'ELSE' 'BEGIN' WRAP(CELLS[1], "  ", WIDE, 0); WRAP(REST, REPEATED(" ", FOR_NAME + 2), WIDE, 0); 'END'
+        'END'
+      'END'
+      'ELSE' 'IF' STARTS(T, "- ") 'OR' STARTS(T, "* ") 'THEN' 'BEGIN' BEFORE := REPEATED(" ", LENGTH(L) - LENGTH(TRIM(L + "x")) + 1) + "- "; WORDS := SLICE(T, 3, LENGTH(T) - 2); 'END'
+      'ELSE' 'IF' IS_COUNTED(T) 'THEN' 'BEGIN' 'LET' D := FIND(T, ". ", 1); BEFORE := "  " + SLICE(T, 1, D + 1); WORDS := SLICE(T, D + 2, LENGTH(T) - D - 1); 'END'
+      'ELSE' WORDS := WORDS + ('IF' WORDS = "" 'THEN' "" 'ELSE' " ") + T;
+    'END'
+  'END'
+  FIRST := SHARE * COUNT(LINES_OF_BOOK) / 1000;
+'END'
+
+-- "12. words"
+'FUNCTION' IS_COUNTED(T : 'TEXT') : 'TRUTH';
+'BEGIN' 'LET' D := FIND(T, ". ", 1); 'ANSWER' 'IF' D < 2 'OR' D > 4 'THEN' 'FALSE' 'ELSE' TEXT_OF(NUMBER_IN(T, -1)) = SLICE(T, 1, D - 1); 'END'
+
+-- "ls (1)" as what man wants: the part and the name.
+'FUNCTION' PAGE_WORDS(NAME : 'TEXT') : 'LIST' 'OF' 'TEXT';
+'BEGIN'
+  'LET' OPENED := FIND(NAME, " (", 1);
+  'LET' FIRST_NAME := TRIM(SPLIT('IF' OPENED > 0 'THEN' SLICE(NAME, 1, OPENED - 1) 'ELSE' NAME, ",")[1]);
+  'IF' OPENED = 0 'THEN' 'ANSWER' [FIRST_NAME];
+  'LET' STOP := FIND(NAME, ")", OPENED);
+  'ANSWER' [SLICE(NAME, OPENED + 2, STOP - OPENED - 2), FIRST_NAME];
+'END'
+
+'PROCEDURE' OPEN_BOOK(T : TOPIC);
+'BEGIN'
+  IS_MANUAL := T.FILE_OF = "";
+  SOURCE := 'IF' IS_MANUAL 'THEN' "" 'ELSE' READ_FILE(T.FILE_OF);
+  BOOK := T.NAME;
+  LINES_OF_BOOK := 'LIST' 'OF' 'TEXT';
+  LAID_FOR := 0;
+  FIRST := 1;
+  WANTED := "";
+  READING := 'TRUE';
+  TITLED("Guide. " + T.NAME);
+'END'
+
+-- ---- Drawing ----
+
+'FUNCTION' ROOM : 'NUMBER';
+'BEGIN' 'LET' H := TERMINAL_SIZE()[1]; 'ANSWER' 'IF' H < 7 'THEN' 1 'ELSE' H - 5; 'END'
+
+-- As many columns as are wide enough to read in, and how wide each one is.
+'FUNCTION' COLUMNS_HERE : 'NUMBER';
+'BEGIN' 'LET' N := TERMINAL_SIZE()[2] / 74; 'ANSWER' 'IF' N < 1 'THEN' 1 'ELSE' N; 'END'
+
+'PROCEDURE' DRAW;
+'BEGIN'
+  'LET' WIDE := TERMINAL_SIZE()[2];
+  'LET' MANY := ROOM();
+  'LET' LINES := 'LIST' 'OF' 'TEXT';
+  'LET' SAID := "";
+  'IF' READING 'THEN' 'BEGIN'
+    'LET' ACROSS := COLUMNS_HERE();
+    'LET' EACH_WIDE := WIDE / ACROSS;
+    LAY_OUT(EACH_WIDE - 3);
+    'LET' ALL_OF := COUNT(LINES_OF_BOOK);
+    'IF' FIRST > ALL_OF - MANY + 1 'THEN' FIRST := ALL_OF - MANY + 1;
+    'IF' FIRST < 1 'THEN' FIRST := 1;
+    'LET' LAST := 'IF' FIRST + MANY * ACROSS - 1 > ALL_OF 'THEN' ALL_OF 'ELSE' FIRST + MANY * ACROSS - 1;
+    'ADD' STRONG + FITTED(" GUIDE   " + SHOWABLE(BOOK) + "   " + TEXT_OF('IF' ALL_OF = 0 'THEN' 100 'ELSE' LAST * 100 / ALL_OF) + "%", WIDE) 'TO' LINES;
+    'ADD' FAINT + REPEATED("─", WIDE) 'TO' LINES;
+    'FOR' K := 0 'TO' MANY - 1 'DO' 'BEGIN'
+      'LET' LINE := "";
+      'FOR' C := 0 'TO' ACROSS - 1 'DO' 'BEGIN'
+        'LET' I := FIRST + C * MANY + K;
+        'LET' T := 'IF' I <= ALL_OF 'THEN' LINES_OF_BOOK[I] 'ELSE' "";
+        LINE := LINE + " " + ('IF' I <= ALL_OF 'THEN' ('CASE' LOOKS_OF_BOOK[I] 'OF' 1 'THEN' STRONG 'OF' 2 'THEN' FAINT 'OTHERWISE' PLAIN 'END') 'ELSE' "") + WITH_FOUND(FITTED(T, EACH_WIDE - 3)) + PLAIN + ('IF' C < ACROSS - 1 'THEN' FAINT + " │" + PLAIN 'ELSE' "");
+      'END'
+      'ADD' LINE 'TO' LINES;
+    'END'
+    SAID := " " + ('IF' TYPING 'THEN' "Find. " + WANTED 'ELSE' MESSAGE);
+  'END'
+  'ELSE' 'BEGIN'
+    'IF' AT > COUNT(TOPICS) 'THEN' AT := COUNT(TOPICS);
+    'IF' AT < 1 'THEN' AT := 1;
+    'IF' AT < TOP 'THEN' TOP := AT;
+    'IF' AT >= TOP + MANY 'THEN' TOP := AT - MANY + 1;
+    'ADD' STRONG + FITTED(" GUIDE   Type to look for something", WIDE) 'TO' LINES;
+    'ADD' FAINT + REPEATED("─", WIDE) 'TO' LINES;
+    'FOR' I := TOP 'TO' TOP + MANY - 1 'DO' 'IF' I > COUNT(TOPICS) 'THEN' 'ADD' 'IF' I = 1 'THEN' " Nothing is written about that" 'ELSE' "" 'TO' LINES
+      'ELSE' 'ADD' ('IF' I = AT 'THEN' FILLED 'ELSE' 'IF' TOPICS[I].FILE_OF <> "" 'THEN' STRONG 'ELSE' PLAIN) + FITTED(" " + FITTED(SHOWABLE(TOPICS[I].NAME), 24) + "  " + SHOWABLE(TOPICS[I].ABOUT_IT), WIDE) 'TO' LINES;
+    SAID := " Look for. " + ONLY;
+  'END'
+  'ADD' FAINT + REPEATED("─", WIDE) 'TO' LINES;
+  'ADD' STRONG + FITTED(SAID, WIDE) 'TO' LINES;
+  'ADD' " " + KEY_STRIP('IF' READING 'THEN' ["Page Down", "On", "Page Up", "Back", "/", "Find", "N", "Next one", "Tab", "Next heading", "Escape", "The list", "F10", "Off"] 'ELSE' ["Enter", "Read", "Escape", "Clear", "F10", "Off"], WIDE - 1) 'TO' LINES;
+  DRAW_LINES(LINES, 'IF' TYPING 'OR' 'NOT' READING 'THEN' COUNT(LINES) - 1 'ELSE' 0, LETTERS(SAID) + 1);
+'END'
+
+-- What is looked for stands out wherever it is.
+'FUNCTION' WITH_FOUND(T : 'TEXT') : 'TEXT';
+'BEGIN'
+  'IF' WANTED = "" 'THEN' 'ANSWER' T;
+  'LET' AT_IT := FIND(SMALL_LETTERS(T), SMALL_LETTERS(WANTED), 1);
+  'IF' AT_IT = 0 'THEN' 'ANSWER' T;
+  'ANSWER' SLICE(T, 1, AT_IT - 1) + FILLED + SLICE(T, AT_IT, LENGTH(WANTED)) + PLAIN + SLICE(T, AT_IT + LENGTH(WANTED), LENGTH(T) - AT_IT - LENGTH(WANTED) + 1);
+'END'
+
+-- ---- Doing ----
+
+'PROCEDURE' FIND_ON(BEGINS : 'NUMBER');
+'BEGIN'
+  'LET' SMALL := SMALL_LETTERS(WANTED);
+  'IF' SMALL = "" 'THEN' 'LEAVE';
+  'FOR' I := BEGINS 'TO' COUNT(LINES_OF_BOOK) 'DO' 'IF' FIND(SMALL_LETTERS(LINES_OF_BOOK[I]), SMALL, 1) > 0 'THEN' 'BEGIN' FIRST := I; 'LEAVE'; 'END'
+  'FOR' I := 1 'TO' COUNT(LINES_OF_BOOK) 'DO' 'IF' FIND(SMALL_LETTERS(LINES_OF_BOOK[I]), SMALL, 1) > 0 'THEN' 'BEGIN' FIRST := I; MESSAGE := "From the beginning again"; 'LEAVE'; 'END'
+  MESSAGE := "Not found. " + WANTED;
+'END'
+
+'PROCEDURE' HEADING_ON(STEP : 'NUMBER');
+'BEGIN'
+  'LET' I := FIRST + STEP;
+  'WHILE' I >= 1 'AND' I <= COUNT(LINES_OF_BOOK) 'DO' 'BEGIN' 'IF' LOOKS_OF_BOOK[I] = 1 'THEN' 'BEGIN' FIRST := I; 'LEAVE'; 'END' I := I + STEP; 'END'
+'END'
+
+'PROCEDURE' ACT_ON(P : PRESS);
+'BEGIN'
+  'IF' P.NAME <> "" 'THEN' MESSAGE := "";
+  'IF' P.NAME = "F10" 'OR' P.NAME = "Ctrl C" 'OR' P.NAME = "Ctrl Q" 'THEN' 'BEGIN' OPEN := 'FALSE'; 'LEAVE'; 'END'
+  'IF' 'NOT' READING 'THEN' 'BEGIN'
+    'CASE' P.NAME
+      'OF' "Up", "Wheel Up" 'THEN' AT := AT - 1;
+      'OF' "Down", "Wheel Down" 'THEN' AT := AT + 1;
+      'OF' "Page Up" 'THEN' AT := AT - ROOM();
+      'OF' "Page Down" 'THEN' AT := AT + ROOM();
+      'OF' "Click" 'THEN' 'IF' P.LINE >= 3 'THEN' 'BEGIN' 'LET' I := TOP + P.LINE - 3; 'IF' I = AT 'AND' I <= COUNT(TOPICS) 'THEN' OPEN_BOOK(TOPICS[AT]) 'ELSE' AT := I; 'END'
+      'OF' "Enter" 'THEN' 'IF' AT <= COUNT(TOPICS) 'THEN' OPEN_BOOK(TOPICS[AT]);
+      'OF' "Escape" 'THEN' 'IF' ONLY = "" 'THEN' OPEN := 'FALSE' 'ELSE' 'BEGIN' ONLY := ""; LIST_TOPICS(); 'END'
+      'OTHERWISE' 'BEGIN' 'LET' WAS := ONLY; ONLY := TYPED_INTO(ONLY, P); 'IF' ONLY <> WAS 'THEN' LIST_TOPICS(); 'END'
+    'END'
+    'LEAVE';
+  'END'
+  'IF' TYPING 'THEN' 'BEGIN'
+    'CASE' P.NAME
+      'OF' "Enter" 'THEN' 'BEGIN' TYPING := 'FALSE'; FIND_ON(FIRST); 'END'
+      'OF' "Escape" 'THEN' 'BEGIN' TYPING := 'FALSE'; WANTED := ""; 'END'
+      'OTHERWISE' WANTED := TYPED_INTO(WANTED, P);
+    'END'
+    'LEAVE';
+  'END'
+  'CASE' 'IF' P.NAME = "Text" 'THEN' SMALL_LETTERS(P.WRITES) 'ELSE' P.NAME
+    'OF' "Up" 'THEN' FIRST := FIRST - 1;
+    'OF' "Down", "Enter" 'THEN' FIRST := FIRST + 1;
+    'OF' "Wheel Up" 'THEN' FIRST := FIRST - 3;
+    'OF' "Wheel Down" 'THEN' FIRST := FIRST + 3;
+    -- A column at a time with the arrows, and all of them with the pages.
+    'OF' "Left" 'THEN' FIRST := FIRST - ROOM();
+    'OF' "Right" 'THEN' FIRST := FIRST + ROOM();
+    'OF' "Page Up", "Backspace", "b" 'THEN' FIRST := FIRST - ROOM() * COLUMNS_HERE();
+    'OF' "Page Down", " " 'THEN' 'IF' FIRST + ROOM() * COLUMNS_HERE() <= COUNT(LINES_OF_BOOK) 'THEN' FIRST := FIRST + ROOM() * COLUMNS_HERE();
+    'OF' "Home" 'THEN' FIRST := 1;
+    'OF' "End" 'THEN' FIRST := COUNT(LINES_OF_BOOK) - ROOM() * COLUMNS_HERE() + 1;
+    'OF' "Tab" 'THEN' HEADING_ON(1);
+    'OF' "Shift Tab" 'THEN' HEADING_ON(-1);
+    'OF' "/", "Ctrl F" 'THEN' 'BEGIN' TYPING := 'TRUE'; WANTED := ""; 'END'
+    'OF' "n" 'THEN' FIND_ON(FIRST + 1);
+    'OF' "Escape", "q" 'THEN' 'BEGIN' READING := 'FALSE'; 'IF' COUNT(TOPICS) = 0 'THEN' LIST_TOPICS(); TITLED("Guide"); 'END'
+    'OTHERWISE' 'BEGIN' 'END'
+  'END'
+'END'
+
+'PROGRAM' GUIDE;
+'BEGIN'
+  'LET' W := ARGUMENTS();
+  'IF' COUNT(W) > 1 'THEN' 'REFUSE' "Usage. guide [name]";
+  LIST_TOPICS();
+  'IF' COUNT(W) = 1 'THEN' 'BEGIN'
+    'FOR' 'EACH' T 'IN' TOPICS 'DO' 'IF' T.NAME = SMALL_LETTERS(W[1]) 'THEN' OPEN_BOOK(T);
+    'IF' 'NOT' READING 'AND' FIND(W[1], "/", 1) + FIND(W[1], ".", 1) > 0 'AND' EXISTS(W[1]) 'THEN' OPEN_BOOK(TOPIC(NAME := W[1], ABOUT_IT := "", FILE_OF := W[1]));
+    'IF' 'NOT' READING 'THEN' OPEN_BOOK(TOPIC(NAME := W[1], ABOUT_IT := "", FILE_OF := ""));
+  'END'
+  TAKE_TERMINAL();
+  TITLED('IF' READING 'THEN' "Guide. " + BOOK 'ELSE' "Guide");
+  'WHILE' OPEN 'DO' 'BEGIN'
+    'IF' 'NOT' MORE_PRESSED() 'THEN' DRAW();
+    'FOR' 'EACH' P 'IN' NEXT_PRESS(-1) 'DO' 'ATTEMPT' ACT_ON(P) 'REFUSED' WHY 'DO' MESSAGE := "Refused. " + WHY;
+  'END'
+  GIVE_TERMINAL_BACK();
+'END'

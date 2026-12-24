@@ -1,6 +1,6 @@
 # Programs
 
-Programs written in LOGIC 66. `make` builds all but Krail, and they work in any terminal. `make wc` or `make desktop` builds Krail, which works on any Wayland desktop.
+Programs written in LOGIC 66. `make` builds all but Krail, music and view, and `make wc` or `make desktop` builds those. Krail works on any Wayland desktop, and the rest in any terminal, except that view needs one that shows pictures as Krail does.
 
 | Program | What it is | In Mondas WC, Alt and then |
 |---|---|---|
@@ -10,6 +10,10 @@ Programs written in LOGIC 66. `make` builds all but Krail, and they work in any 
 | files | Files, side by side | E |
 | edit | An editor | I |
 | link | Networks | N |
+| sound | Where sound comes out, and how loud each program is | O |
+| music | Plays your music, by album | M |
+| view | Pictures, and documents such as PDF | Files opens them in it |
+| guide | The manuals, in columns | G |
 | tool | Small jobs, such as copying | |
 | readout | What the machine is, beside the mark of Mondas | |
 
@@ -93,6 +97,41 @@ What sh has for `if`, loops and functions isn't there, as LOGIC 66 does that. Sc
 `apps/tool ORDER words`. In Talon each order works by itself: `list`, `copy`, `move`, `remove`, `show`, `search`, `sizes`, `running` and `count`. `tool` alone says what each takes. They have names of their own because scripts count on `ls` and `cp` being just as they always were.
 
 `copy` and `move` never write over anything without asking, and `remove` uses the trash.
+
+## Sound
+
+`apps/sound`
+
+Lists where sound comes out and goes in, and every program that makes or takes some. Left and Right set the level of one, Space turns it off and on, and Enter has everything use that output or input. It asks PipeWire, through `wpctl`. It goes no higher than 100, as past that sound is only distorted.
+
+## Music
+
+`apps/music [folder or file]`
+
+Without one it plays from your music folder. The albums are at the left and what is on them at the right. It plays FLAC, Ogg, Opus, MP3, WAV and AIFF, one piece after another without a gap, and works two seconds ahead so that the processor can sleep.
+
+| Keys | What they do |
+|---|---|
+| Enter | Plays the album, or from that piece on |
+| Space | Holds it, and goes on |
+| , and . | Ten seconds back, and on |
+| P and N | The last one, and the next |
+| /  | Finds an album by its name, who it is by, or what is on it |
+| F5 | Looks for new files |
+
+What each file says about itself is remembered in `~/.local/state/mondas/music`, so only new ones have to be read. The keyboard's own keys for music don't reach it yet.
+
+## View
+
+`apps/view file or folder`
+
+Shows PNG, JPEG and WebP, and PDF and SVG if `pdftoppm` and `rsvg-convert` are there. Page Down and Page Up go through the pages, or the rest of the folder. `+` and `-` change the size, and then the arrows move about. In Krail, Ctrl Shift P shows the real colours.
+
+## Guide
+
+`apps/guide [name]`
+
+Has these manuals and every manual page on the machine, laid out in as many columns as fit. Typing looks for one. While reading, `/` finds words, N the next place, and Tab goes to the next heading. A name can also be a file in Markdown.
 
 ## Shav
 

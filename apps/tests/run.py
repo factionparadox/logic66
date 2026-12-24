@@ -275,6 +275,63 @@ t.wait(b"nothing", 0.3)
 check("talon off", t.ended)
 check("history is private", os.stat(HOME + "/.local/state/mondas/talon").st_mode & 0o777 == 0o600)
 
+# ---- sound, with a wpctl that only writes down what it is asked ----
+put("fake/wpctl", """#!/bin/sh
+printf '%s\\n' "$*" >> "$HOME/heard"
+case "$1 $2" in
+  "status ") printf 'Audio\\n ├─ Sinks:\\n │  *   46. Speakers      [vol: 0.45]\\n │      47. Headphones    [vol: 1.00 MUTED]\\n ├─ Sources:\\n │  *   50. Microphone  [vol: 0.80]\\n └─ Streams:\\n        52. Firefox\\n             53. output_FL       > Speakers:playback_FL\\t[active]\\nVideo\\n ├─ Sinks:\\n │      60. Camera\\n' ;;
+  "get-volume 52") echo "Volume: 0.30" ;;
+esac
+""")
+os.chmod(path("fake/wpctl"), 0o755)
+t = Terminal("sound")
+check("all of it", all(w in t.seen for w in (b"Speakers", b"Headphones", b"Microphone", b"Firefox")) and b"output_FL" not in t.seen and b"Camera" not in t.seen)
+t.press("\x1b[D", DOWN, " ", "\r", END, "\x1b[C")
+said = get("home/heard")
+check("levels", "set-volume -l 1.0 46 5%-\n" in said and "set-volume -l 1.0 52 5%+\n" in said)
+check("off and chosen", "set-mute 47 toggle\n" in said and "set-default 47\n" in said)
+t.press("\r")
+check("a program can't be chosen", b"Only an output" in t.seen)
+t.press(F10)
+
+# ---- guide ----
+put("doc.md", "# One\n\nSome *plain* `words` here, [a link](x) and\nmore.\n\n- first\n- second\n\n| Key | Does |\n|---|---|\n| `a|b` | Something |\n\n```\ncode *stays*\n```\n")
+t = Terminal("guide", "./doc.md")
+check("laid out", b"ONE" in t.seen and b"Some plain words here, a link and more." in t.seen and b"a|b               Something" in t.seen and b"code *stays*" in t.seen)
+t.press("/", "second\r")
+check("found", b"\x1b[0;7msecond" in t.seen)
+t.press("\x1b")
+check("its list", b"LOGIC 66, the language" in t.seen)
+t.press("cybrpk", "\r")
+check("one of ours", b"cybrpk" in t.seen and b"%" in t.seen)
+t.press(F10)
+t.wait(b"nothing", 0.3)
+check("guide off", t.ended)
+
+# ---- music and view, if they were built ----
+if os.path.exists(os.path.join(APPS, "music")):
+    import wave
+    os.makedirs(path("tunes/Set"))
+    for n in "ab":
+        w = wave.open(path("tunes/Set/%s.wav" % n), "wb")
+        w.setparams((1, 2, 8000, 0, "NONE", ""))
+        w.writeframes(b"\0\0" * 8000 * 61)
+        w.close()
+    put("tunes/Set/broken.flac", "not music")
+    os.environ["PULSE_SERVER"] = "/nowhere"
+    t = Terminal("music", "tunes")
+    check("albums", b"Not known. Set" in t.seen and b"1:01" in t.seen and b"3 pieces" in t.seen)
+    t.press("\t", "\r")
+    t.wait(b"heard", 3)
+    check("says when it can't be heard", b"heard" in t.seen)
+    t.press("/", "zzz")
+    check("nothing found", b"Nothing here" in t.seen)
+    t.press("\x1b", F10)
+if os.path.exists(os.path.join(APPS, "view")):
+    put("x.png", "not one")
+    t = Terminal("view", "x.png")
+    check("view says what it needs", b"can't show pictures" in t.seen)
+
 # Pictures in Krail are a program of their own to test, as they need no window for that.
 if os.path.exists(os.path.join(APPS, "krail")):
     built = path("pictures")

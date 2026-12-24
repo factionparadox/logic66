@@ -1,0 +1,197 @@
+-- SOUND: where sound comes out and goes in, and how loud each program is.
+--
+-- Usage: sound
+--
+-- It asks PipeWire, through wpctl. In Mondas, SOUND.ENABLE sets that up.
+
+'USE' "../lib/machine.l66";
+'USE' "../lib/screen.l66";
+
+'SWITCH' PART := OUTPUTS, INPUTS, PROGRAMS;
+'RECORD' ENTRY;
+  IN_PART : PART;
+  ID      : 'TEXT';
+  NAME    : 'TEXT';
+  LEVEL   : 'NUMBER';           -- in hundredths, or -1 if it has none
+  IS_OFF  : 'TRUTH';
+  IN_USE  : 'TRUTH';            -- the one that sound goes to, or comes from
+'END'
+
+'FACT' ENTRIES := 'LIST' 'OF' ENTRY;
+'FACT' AT := 1;
+'FACT' TOP := 1;
+'FACT' MESSAGE := "";
+'FACT' OPEN := 'TRUE';
+
+-- ---- Asking ----
+
+'FUNCTION' TOLD(WORDS : 'LIST' 'OF' 'TEXT') : 'TEXT';
+'BEGIN'
+  -- Whatever looks after sound may be stuck, and shouldn't take this with it.
+  'ATTEMPT' 'ANSWER' OUTPUT_OF(["timeout", "2", "wpctl"] + WORDS) 'REFUSED' WHY 'DO' 'REFUSE' "Nothing looks after sound here";
+'END'
+
+'PROCEDURE' HAVE_IT(WORDS : 'LIST' 'OF' 'TEXT');
+'BEGIN' 'LET' SAID := TOLD(WORDS); 'END'
+
+-- What wpctl draws is a tree. The part about sound comes first:
+--
+--    ├─ Sinks:
+--    │  *   50. Built-in Audio Analog Stereo   [vol: 0.40]
+--    └─ Streams:
+--           60. Firefox
+--                75. output_FL   > ALC:playback_FL   [active]
+'PROCEDURE' READ_ALL;
+'BEGIN'
+  'LET' CHOSEN := 'IF' COUNT(ENTRIES) > 0 'THEN' ENTRIES[AT].ID 'ELSE' "";
+  'LET' FOUND := 'LIST' 'OF' ENTRY;
+  'LET' ABOUT_SOUND := 'FALSE';
+  'LET' HEAD := "";
+  'FOR' 'EACH' LINE 'IN' SPLIT(TOLD(["status"]), "\n") 'DO' 'BEGIN'
+    'IF' LINE = "Audio" 'THEN' ABOUT_SOUND := 'TRUE' 'ELSE' 'IF' LINE = "Video" 'OR' LINE = "Settings" 'THEN' ABOUT_SOUND := 'FALSE';
+    'IF' ABOUT_SOUND 'THEN' 'BEGIN'
+      'LET' T := LINE;
+      'FOR' 'EACH' TWIG 'IN' ["├─", "└─", "│"] 'DO' T := JOINED(SPLIT(T, TWIG), " ");
+      T := TRIM(T);
+      'LET' CHOICE := STARTS(T, "*");
+      'IF' CHOICE 'THEN' T := TRIM(SLICE(T, 2, LENGTH(T) - 1));
+      'IF' ENDS(T, ":") 'AND' FIND(T, ".", 1) = 0 'THEN' HEAD := T
+      'ELSE' 'IF' HEAD 'IN' ["Sinks:", "Sources:", "Streams:"] 'AND' FIND(T, " > ", 1) = 0 'AND' FIND(T, " < ", 1) = 0 'THEN' 'BEGIN'
+        'LET' DOT := FIND(T, ". ", 1);
+        'LET' ID := 'IF' DOT > 1 'THEN' SLICE(T, 1, DOT - 1) 'ELSE' "";
+        'IF' ID <> "" 'AND' NUMBER_IN(ID, -1) >= 0 'THEN' 'BEGIN'
+          'LET' NAME := SLICE(T, DOT + 2, LENGTH(T) - DOT - 1);
+          'LET' MARK := FIND(NAME, "[vol: ", 1);
+          'LET' SAID := "";
+          'IF' MARK > 0 'THEN' 'BEGIN' SAID := SLICE(NAME, MARK + 6, LENGTH(NAME) - MARK - 6); NAME := SLICE(NAME, 1, MARK - 1); 'END'
+          -- For a program it has to be asked by itself: "Volume: 0.40 [MUTED]"
+          'ELSE' 'ATTEMPT' 'BEGIN' SAID := TRIM(TOLD(["get-volume", ID])); SAID := 'IF' STARTS(SAID, "Volume: ") 'THEN' SLICE(SAID, 9, LENGTH(SAID) - 8) 'ELSE' ""; 'END' 'REFUSED' WHY 'DO' SAID := "";
+          'ADD' ENTRY(IN_PART := 'CASE' HEAD 'OF' "Sinks:" 'THEN' PART.OUTPUTS 'OF' "Sources:" 'THEN' PART.INPUTS 'OTHERWISE' PART.PROGRAMS 'END', ID := ID, NAME := SHOWABLE(TRIM(NAME)),
+            LEVEL := HUNDREDTHS(SAID), IS_OFF := FIND(SAID + " ", "MUTED", 1) > 0, IN_USE := CHOICE) 'TO' FOUND;
+        'END'
+      'END'
+    'END'
+  'END'
+  ENTRIES := FOUND;
+  'IF' AT > COUNT(ENTRIES) 'THEN' AT := COUNT(ENTRIES);
+  'IF' AT < 1 'THEN' AT := 1;
+  'FOR' I := 1 'TO' COUNT(ENTRIES) 'DO' 'IF' ENTRIES[I].ID = CHOSEN 'THEN' AT := I;
+'END'
+
+-- "0.45" as 45, or -1
+'FUNCTION' HUNDREDTHS(T : 'TEXT') : 'NUMBER';
+'BEGIN'
+  'LET' POINT := FIND(T, ".", 1);
+  'IF' POINT < 2 'OR' POINT + 2 > LENGTH(T) 'THEN' 'ANSWER' -1;
+  'ANSWER' NUMBER_IN(T, 0) * 100 + NUMBER_IN(SLICE(T, POINT + 1, 2), 0);
+'END'
+
+-- ---- Drawing ----
+
+'FUNCTION' MARKS(LEVEL : 'NUMBER') : 'TEXT';
+'BEGIN'
+  'LET' WHOLE := "";
+  'FOR' I := 1 'TO' 20 'DO' WHOLE := WHOLE + ('IF' LEVEL >= I * 5 - 2 'THEN' "|" 'ELSE' ".");
+  'ANSWER' WHOLE;
+'END'
+
+'FUNCTION' HEAD_OF(P : PART) : 'TEXT';
+'BEGIN' 'ANSWER' 'CASE' P 'OF' PART.OUTPUTS 'THEN' " Out" 'OF' PART.INPUTS 'THEN' " In" 'OF' PART.PROGRAMS 'THEN' " Programs" 'END'; 'END'
+
+-- Which entry each line of the list is, with 0 for one that is only a heading.
+'FUNCTION' ROWS : 'LIST' 'OF' 'NUMBER';
+'BEGIN'
+  'LET' R := 'LIST' 'OF' 'NUMBER';
+  'FOR' I := 1 'TO' COUNT(ENTRIES) 'DO' 'BEGIN'
+    'LET' NEW := 'IF' I = 1 'THEN' 'TRUE' 'ELSE' ENTRIES[I].IN_PART <> ENTRIES[I - 1].IN_PART;
+    'IF' NEW 'THEN' 'BEGIN' 'IF' I > 1 'THEN' 'ADD' 0 'TO' R; 'ADD' -I 'TO' R; 'END'
+    'ADD' I 'TO' R;
+  'END'
+  'ANSWER' R;
+'END'
+
+'PROCEDURE' DRAW;
+'BEGIN'
+  'LET' HIGH := TERMINAL_SIZE()[1];
+  'LET' WIDE := TERMINAL_SIZE()[2];
+  'LET' MANY := 'IF' HIGH < 7 'THEN' 1 'ELSE' HIGH - 6;
+  'LET' R := ROWS();
+  'FOR' I := 1 'TO' COUNT(R) 'DO' 'IF' R[I] = AT 'THEN' 'BEGIN'
+    'IF' I < TOP 'THEN' TOP := I;
+    'IF' I >= TOP + MANY 'THEN' TOP := I - MANY + 1;
+    'IF' AT = 1 'THEN' TOP := 1;
+  'END'
+  'LET' FOR_NAME := WIDE - 38;
+  'LET' LINES := 'LIST' 'OF' 'TEXT';
+  'LET' NOW := "Nothing";
+  'FOR' 'EACH' E 'IN' ENTRIES 'DO' 'IF' E.IN_USE 'AND' E.IN_PART = PART.OUTPUTS 'THEN' NOW := E.NAME;
+  'ADD' STRONG + FITTED(" SOUND   Comes out of. " + NOW, WIDE) 'TO' LINES;
+  'ADD' FAINT + REPEATED("─", WIDE) 'TO' LINES;
+  'FOR' K := TOP 'TO' TOP + MANY - 1 'DO'
+    'IF' K > COUNT(R) 'THEN' 'ADD' 'IF' K = 1 'THEN' " Nothing makes or takes sound" 'ELSE' "" 'TO' LINES
+    'ELSE' 'IF' R[K] = 0 'THEN' 'ADD' "" 'TO' LINES
+    'ELSE' 'IF' R[K] < 0 'THEN' 'ADD' FAINT + HEAD_OF(ENTRIES[-R[K]].IN_PART) 'TO' LINES
+    'ELSE' 'BEGIN'
+      'LET' E := ENTRIES[R[K]];
+      'LET' WORDS := FITTED("   " + E.NAME, FOR_NAME) + " " + ('IF' E.LEVEL < 0 'THEN' REPEATED(" ", 24) 'ELSE' FITTED_RIGHT(TEXT_OF(E.LEVEL), 3) + " " + MARKS(E.LEVEL)) + "  "
+        + FITTED('IF' E.IS_OFF 'THEN' "Off" 'ELSE' 'IF' E.IN_USE 'THEN' "In use" 'ELSE' "", 11);
+      'ADD' ('IF' R[K] = AT 'THEN' FILLED 'ELSE' 'IF' E.IN_USE 'THEN' STRONG 'ELSE' PLAIN) + FITTED(WORDS, WIDE) 'TO' LINES;
+    'END'
+  'ADD' FAINT + REPEATED("─", WIDE) 'TO' LINES;
+  'ADD' STRONG + FITTED(" " + MESSAGE, WIDE) 'TO' LINES;
+  'ADD' " " + KEY_STRIP(["Left Right", "Level", "Space", "Off and on", "Enter", "Use this one", "F10", "Off"], WIDE - 1) 'TO' LINES;
+  DRAW_LINES(LINES, 0, 0);
+'END'
+
+-- ---- Doing ----
+
+-- No louder than it was made to be: past 100 it is only distorted.
+'PROCEDURE' LOUDER_BY(MANY : 'NUMBER');
+'BEGIN'
+  'IF' COUNT(ENTRIES) = 0 'THEN' 'LEAVE';
+  'LET' E := ENTRIES[AT];
+  'IF' E.LEVEL < 0 'THEN' 'REFUSE' E.NAME + ". It has no level";
+  HAVE_IT(["set-volume", "-l", "1.0", E.ID, TEXT_OF('IF' MANY < 0 'THEN' -MANY 'ELSE' MANY) + "%" + ('IF' MANY < 0 'THEN' "-" 'ELSE' "+")]);
+'END'
+
+'PROCEDURE' ACT_ON(P : PRESS);
+'BEGIN'
+  'IF' P.NAME <> "" 'THEN' MESSAGE := "";
+  'LET' N := COUNT(ENTRIES);
+  'CASE' 'IF' P.NAME = "Text" 'THEN' P.WRITES 'ELSE' P.NAME
+    'OF' "Up"    'THEN' 'IF' AT > 1 'THEN' AT := AT - 1;
+    'OF' "Down"  'THEN' 'IF' AT < N 'THEN' AT := AT + 1;
+    'OF' "Home"  'THEN' AT := 1;
+    'OF' "End"   'THEN' 'IF' N > 0 'THEN' AT := N;
+    'OF' "Left", "-", "Wheel Down" 'THEN' LOUDER_BY(-5);
+    'OF' "Right", "+", "=", "Wheel Up" 'THEN' LOUDER_BY(5);
+    'OF' " ", "m" 'THEN' 'IF' N > 0 'THEN' HAVE_IT(["set-mute", ENTRIES[AT].ID, "toggle"]);
+    'OF' "Click" 'THEN' 'BEGIN'
+      'LET' R := ROWS();
+      'LET' K := TOP + P.LINE - 3;
+      'IF' P.LINE >= 3 'AND' K <= COUNT(R) 'THEN' 'IF' R[K] > 0 'THEN' AT := R[K];
+    'END'
+    'OF' "Enter" 'THEN' 'IF' N > 0 'THEN' 'BEGIN'
+      'IF' ENTRIES[AT].IN_PART = PART.PROGRAMS 'THEN' 'REFUSE' "Only an output or an input can be chosen";
+      HAVE_IT(["set-default", ENTRIES[AT].ID]);
+      MESSAGE := "In use. " + ENTRIES[AT].NAME;
+    'END'
+    'OF' "F10", "Escape", "Ctrl C", "Ctrl Q", "q" 'THEN' OPEN := 'FALSE';
+    'OTHERWISE' 'BEGIN' 'END'
+  'END'
+'END'
+
+'PROGRAM' SOUND;
+'BEGIN'
+  TAKE_TERMINAL();
+  TITLED("Sound");
+  'WHILE' OPEN 'DO' 'BEGIN'
+    'IF' 'NOT' MORE_PRESSED() 'THEN' 'BEGIN'
+      'ATTEMPT' READ_ALL() 'REFUSED' WHY 'DO' 'BEGIN' ENTRIES := 'LIST' 'OF' ENTRY; MESSAGE := "Refused. " + WHY; 'END'
+      DRAW();
+    'END'
+    -- Programs come and go, so look again now and then.
+    'FOR' 'EACH' P 'IN' NEXT_PRESS(2000) 'DO' 'ATTEMPT' ACT_ON(P) 'REFUSED' WHY 'DO' MESSAGE := "Refused. " + WHY;
+  'END'
+  GIVE_TERMINAL_BACK();
+'END'

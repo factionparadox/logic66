@@ -1,0 +1,252 @@
+-- VIEW: pictures, and documents a page at a time.
+--
+-- Usage: view file or folder
+--
+-- It draws by kitty's orders, so it needs a terminal that takes those, as Krail does.
+-- PNG, JPEG and WebP are read here. For PDF it needs pdftoppm, and for SVG rsvg-convert.
+
+'USE' "../lib/machine.l66";
+'USE' "../lib/screen.l66";
+
+'EXTERNAL' "libpng", "libjpeg", "libwebp";
+  'HEADER' "view.h";
+  'FUNCTION' PICTURE_READ(NAME : 'TEXT') : 'TRUTH';
+  'FUNCTION' PICTURE_ACROSS : 'NUMBER';
+  'FUNCTION' PICTURE_DOWN : 'NUMBER';
+  -- Two numbers go in each: the first, times 2 to the 20, and the second.
+  'FUNCTION' PICTURE_SIZED(PLACE : 'NUMBER', PART : 'NUMBER', SIZE : 'NUMBER') : 'TEXT';
+  'FUNCTION' TERMINAL_DOTS : 'NUMBER';
+'END'
+
+'LET' PAIR := 1048576;
+
+'FACT' FILES := 'LIST' 'OF' 'TEXT';             -- all that can be gone through
+'FACT' AT := 1;
+'FACT' PAGES := 0;                              -- of a document, or 0 for a picture
+'FACT' PAGE := 1;
+'FACT' ZOOM := 100;                             -- 100 is as large as fits
+'FACT' MIDDLE := [500, 500];                    -- what is in the middle, in thousandths
+'FACT' MESSAGE := "";
+'FACT' STALE := 'TRUE';                         -- the picture has to be drawn again
+'FACT' OPEN := 'TRUE';
+'FACT' READ_FOR := "";                          -- the size a page was made for
+
+'FUNCTION' SORT_OF_FILE(NAME : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' SMALL := SMALL_LETTERS(NAME);
+  'FOR' 'EACH' E 'IN' [".png", ".jpg", ".jpeg", ".webp"] 'DO' 'IF' ENDS(SMALL, E) 'THEN' 'ANSWER' "picture";
+  'IF' ENDS(SMALL, ".pdf") 'THEN' 'ANSWER' "document";
+  'ANSWER' 'IF' ENDS(SMALL, ".svg") 'THEN' "drawing" 'ELSE' "";
+'END'
+
+'FUNCTION' LAST_OF(NAME : 'TEXT') : 'TEXT';
+'BEGIN' 'LET' P := SPLIT(NAME, "/"); 'ANSWER' P[COUNT(P)]; 'END'
+
+-- ---- Reading ----
+
+-- A folder of our own to put pages in, made when it is first wanted.
+'FACT' OWN_FOLDER := "";
+'FUNCTION' ASIDE_IN : 'TEXT';
+'BEGIN'
+  'IF' OWN_FOLDER = "" 'THEN' OWN_FOLDER := TRIM(OUTPUT_OF(["mktemp", "-d", "/tmp/view-XXXXXX"]));
+  'ANSWER' OWN_FOLDER;
+'END'
+
+-- Read what is to be seen. A page or a drawing is made as large as it will be looked at.
+'PROCEDURE' READ_IT(ACROSS : 'NUMBER', DOWN : 'NUMBER');
+'BEGIN'
+  'LET' F := FILES[AT];
+  'LET' SORT := SORT_OF_FILE(F);
+  'LET' KEY := F + "\n" + TEXT_OF(PAGE) + ('IF' SORT = "picture" 'THEN' "" 'ELSE' "\n" + TEXT_OF(ACROSS * ZOOM / 100) + "\n" + TEXT_OF(DOWN * ZOOM / 100));
+  'IF' KEY = READ_FOR 'THEN' 'LEAVE';
+  'IF' SORT = "picture" 'THEN' 'BEGIN'
+    'IF' 'NOT' PICTURE_READ(F) 'THEN' 'REFUSE' "It can't be read as a picture";
+    READ_FOR := KEY;
+    'LEAVE';
+  'END'
+  'LET' OUT := ASIDE_IN() + "/page";
+  'IF' EXISTS(OUT + ".png") 'THEN' REMOVE(OUT + ".png");
+  -- One that would be larger than 6000 dots is made larger afterwards instead.
+  'LET' W := 'IF' ACROSS * ZOOM / 100 > 6000 'THEN' 6000 'ELSE' ACROSS * ZOOM / 100;
+  'LET' H := 'IF' DOWN * ZOOM / 100 > 6000 'THEN' 6000 'ELSE' DOWN * ZOOM / 100;
+  'IF' SORT = "document" 'THEN' 'BEGIN'
+    'IF' PAGES = 0 'THEN' 'BEGIN'
+      'LET' SAID := "";
+      'ATTEMPT' SAID := OUTPUT_OF(["pdfinfo", "--", F]) 'REFUSED' WHY 'DO' 'REFUSE' "Documents need pdftoppm and pdfinfo, or this one is broken";
+      PAGES := NUMBER_IN(AFTER_NAME(SAID, "Pages:"), 1);
+      'LET' SIZE := SPLIT(AFTER_NAME(SAID, "Page size:"), " ");
+      'IF' COUNT(SIZE) < 3 'THEN' PAGE_SHAPE := [210, 297] 'ELSE' PAGE_SHAPE := [NUMBER_IN(SIZE[1], 210), NUMBER_IN(SIZE[3], 297)];
+      'IF' PAGE_SHAPE[1] < 1 'OR' PAGE_SHAPE[2] < 1 'THEN' PAGE_SHAPE := [210, 297];
+    'END'
+    -- As wide as it can be, unless it would then be too high.
+    'LET' BY_WIDTH := W * PAGE_SHAPE[2] / PAGE_SHAPE[1] <= H;
+    'IF' COMMAND(["pdftoppm", "-q", "-png", "-singlefile", "-f", TEXT_OF(PAGE), "-l", TEXT_OF(PAGE), "-scale-to-x", 'IF' BY_WIDTH 'THEN' TEXT_OF(W) 'ELSE' "-1",
+      "-scale-to-y", 'IF' BY_WIDTH 'THEN' "-1" 'ELSE' TEXT_OF(H), "--", F, OUT]) <> 0 'THEN' 'REFUSE' "Page " + TEXT_OF(PAGE) + ". It can't be drawn";
+  'END'
+  'ELSE' 'IF' COMMAND(["rsvg-convert", "-a", "-w", TEXT_OF(W), "-h", TEXT_OF(H), "-o", OUT + ".png", "--", F]) <> 0 'THEN' 'REFUSE' "Drawings need rsvg-convert, or this one is broken";
+  'IF' 'NOT' PICTURE_READ(OUT + ".png") 'THEN' 'REFUSE' "It can't be read as a picture";
+  READ_FOR := KEY;
+'END'
+'FACT' PAGE_SHAPE := [210, 297];
+
+-- ---- Drawing ----
+
+'FUNCTION' CODED(NAME : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' L := "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  'LET' OUT := "";
+  'LET' I := 1;
+  'WHILE' I <= LENGTH(NAME) 'DO' 'BEGIN'
+    'LET' N := 0;
+    'LET' MANY := 0;
+    'FOR' K := 0 'TO' 2 'DO' 'BEGIN' N := N * 256; 'IF' I + K <= LENGTH(NAME) 'THEN' 'BEGIN' N := N + BYTE_AT(NAME, I + K); MANY := MANY + 1; 'END' 'END'
+    OUT := OUT + SLICE(L, N / 262144 + 1, 1) + SLICE(L, N / 4096 'MOD' 64 + 1, 1) + ('IF' MANY > 1 'THEN' SLICE(L, N / 64 'MOD' 64 + 1, 1) 'ELSE' "=") + ('IF' MANY > 2 'THEN' SLICE(L, N 'MOD' 64 + 1, 1) 'ELSE' "=");
+    I := I + 3;
+  'END'
+  'ANSWER' OUT;
+'END'
+
+'PROCEDURE' DRAW;
+'BEGIN'
+  'LET' HIGH := TERMINAL_SIZE()[1];
+  'LET' WIDE := TERMINAL_SIZE()[2];
+  'LET' ROOM := 'IF' HIGH < 6 'THEN' 1 'ELSE' HIGH - 5;
+  -- A cell in dots. One that doesn't say is taken to be of the usual size.
+  'LET' D := TERMINAL_DOTS();
+  'LET' CELL := 'IF' D < PAIR 'THEN' [9, 18] 'ELSE' [D / PAIR / WIDE, D 'MOD' PAIR / HIGH];
+  'LET' ACROSS := WIDE * CELL[1];
+  'LET' DOWN := ROOM * CELL[2];
+  'LET' ORDERS := "";
+  'IF' STALE 'THEN' 'BEGIN'
+    STALE := 'FALSE';
+    ORDERS := ESCAPE + "_Ga=d,d=A,q=2" + ESCAPE + "\\";
+    'ATTEMPT' 'BEGIN'
+      READ_IT(ACROSS, DOWN);
+      'LET' W := PICTURE_ACROSS();
+      'LET' H := PICTURE_DOWN();
+      -- How large all of it would be, and then the part there is room for.
+      'LET' BY_WIDTH := W * DOWN >= H * ACROSS;
+      'LET' FULL_W := ('IF' BY_WIDTH 'THEN' ACROSS 'ELSE' W * DOWN / H) * ZOOM / 100;
+      -- A small picture isn't made larger until somebody asks.
+      'IF' ZOOM = 100 'AND' FULL_W > W 'THEN' FULL_W := W;
+      'IF' FULL_W < 1 'THEN' FULL_W := 1;
+      'LET' FULL_H := FULL_W * H / W;
+      'IF' FULL_H < 1 'THEN' FULL_H := 1;
+      'LET' SHOWN_W := 'IF' FULL_W > ACROSS 'THEN' ACROSS 'ELSE' FULL_W;
+      'LET' SHOWN_H := 'IF' FULL_H > DOWN 'THEN' DOWN 'ELSE' FULL_H;
+      'LET' PART_W := 'IF' SHOWN_W = FULL_W 'THEN' W 'ELSE' AT_LEAST_ONE(W * SHOWN_W / FULL_W);
+      'LET' PART_H := 'IF' SHOWN_H = FULL_H 'THEN' H 'ELSE' AT_LEAST_ONE(H * SHOWN_H / FULL_H);
+      'LET' X := WITHIN_IT(MIDDLE[1] * W / 1000 - PART_W / 2, W - PART_W);
+      'LET' Y := WITHIN_IT(MIDDLE[2] * H / 1000 - PART_H / 2, H - PART_H);
+      MIDDLE := [(X + PART_W / 2) * 1000 / W, (Y + PART_H / 2) * 1000 / H];
+      'LET' FILE_OF := PICTURE_SIZED(X * PAIR + Y, PART_W * PAIR + PART_H, SHOWN_W * PAIR + SHOWN_H);
+      'IF' FILE_OF = "" 'THEN' 'REFUSE' "There is no room in /tmp";
+      ORDERS := ORDERS + ESCAPE + "[" + TEXT_OF(3 + (DOWN - SHOWN_H) / 2 / CELL[2]) + ";" + TEXT_OF(1 + (ACROSS - SHOWN_W) / 2 / CELL[1]) + "H"
+        + ESCAPE + "_Ga=T,f=32,t=t,q=2,C=1,s=" + TEXT_OF(SHOWN_W) + ",v=" + TEXT_OF(SHOWN_H) + ";" + CODED(FILE_OF) + ESCAPE + "\\";
+    'END'
+    'REFUSED' WHY 'DO' MESSAGE := "Refused. " + WHY;
+  'END'
+  'LET' LINES := 'LIST' 'OF' 'TEXT';
+  'ADD' STRONG + FITTED(" VIEW   " + SHOWABLE(LAST_OF(FILES[AT])) + ('IF' PAGES > 0 'THEN' "   Page. " + TEXT_OF(PAGE) + " of " + TEXT_OF(PAGES) 'ELSE' "   " + TEXT_OF(PICTURE_ACROSS()) + " x " + TEXT_OF(PICTURE_DOWN()))
+    + ('IF' COUNT(FILES) > 1 'THEN' "   File. " + TEXT_OF(AT) + " of " + TEXT_OF(COUNT(FILES)) 'ELSE' "") + ('IF' ZOOM <> 100 'THEN' "   Size. " + TEXT_OF(ZOOM) + "%" 'ELSE' ""), WIDE) 'TO' LINES;
+  'ADD' FAINT + REPEATED("─", WIDE) 'TO' LINES;
+  'FOR' I := 1 'TO' ROOM 'DO' 'ADD' "" 'TO' LINES;
+  'ADD' FAINT + REPEATED("─", WIDE) 'TO' LINES;
+  'ADD' STRONG + FITTED(" " + MESSAGE, WIDE) 'TO' LINES;
+  'ADD' " " + KEY_STRIP(["Page Down", 'IF' PAGES > 0 'THEN' "Next page" 'ELSE' "Next", "Page Up", "Last", "+ -", "Size", "0", "As it fits", "Arrows", 'IF' ZOOM > 100 'THEN' "Move" 'ELSE' "", "F10", "Off"], WIDE - 1) 'TO' LINES;
+  DRAW_LINES(LINES, 0, 0);
+  'IF' ORDERS <> "" 'THEN' SAY(ORDERS);
+'END'
+
+'FUNCTION' AT_LEAST_ONE(N : 'NUMBER') : 'NUMBER';
+'BEGIN' 'ANSWER' 'IF' N < 1 'THEN' 1 'ELSE' N; 'END'
+'FUNCTION' WITHIN_IT(N : 'NUMBER', MOST : 'NUMBER') : 'NUMBER';
+'BEGIN' 'ANSWER' 'IF' N < 0 'THEN' 0 'ELSE' 'IF' N > MOST 'THEN' MOST 'ELSE' N; 'END'
+
+-- ---- Doing ----
+
+'PROCEDURE' GO_TO_FILE(I : 'NUMBER');
+'BEGIN'
+  'IF' I < 1 'OR' I > COUNT(FILES) 'THEN' 'BEGIN' MESSAGE := 'IF' I < 1 'THEN' "That is the first" 'ELSE' "That is the last"; 'LEAVE'; 'END'
+  AT := I;
+  PAGES := 0;
+  PAGE := 1;
+  ZOOM := 100;
+  MIDDLE := [500, 500];
+  TITLED(LAST_OF(FILES[AT]));
+'END'
+
+-- Through the pages of a document, and past either end of it to the next file.
+'PROCEDURE' STEP_BY(MANY : 'NUMBER');
+'BEGIN'
+  'IF' PAGES > 0 'AND' PAGE + MANY >= 1 'AND' PAGE + MANY <= PAGES 'THEN' 'BEGIN' PAGE := PAGE + MANY; MIDDLE := [500, 'IF' ZOOM > 100 'THEN' 0 'ELSE' 500]; 'END'
+  'ELSE' GO_TO_FILE(AT + MANY);
+'END'
+
+'PROCEDURE' ACT_ON(P : PRESS);
+'BEGIN'
+  'IF' P.NAME = "" 'THEN' 'LEAVE';
+  MESSAGE := "";
+  STALE := 'TRUE';
+  'LET' STEP := 'IF' ZOOM > 100 'THEN' 25000 / ZOOM 'ELSE' 0;
+  'CASE' 'IF' P.NAME = "Text" 'THEN' SMALL_LETTERS(P.WRITES) 'ELSE' P.NAME
+    'OF' "Page Down", " ", "n", "Enter" 'THEN' STEP_BY(1);
+    'OF' "Page Up", "Backspace", "p" 'THEN' STEP_BY(-1);
+    'OF' "Left"  'THEN' 'IF' STEP = 0 'THEN' STEP_BY(-1) 'ELSE' MIDDLE[1] := MIDDLE[1] - STEP;
+    'OF' "Right" 'THEN' 'IF' STEP = 0 'THEN' STEP_BY(1) 'ELSE' MIDDLE[1] := MIDDLE[1] + STEP;
+    'OF' "Up", "Wheel Up" 'THEN' 'IF' STEP = 0 'THEN' STEP_BY(-1) 'ELSE' MIDDLE[2] := MIDDLE[2] - STEP;
+    'OF' "Down", "Wheel Down" 'THEN' 'IF' STEP = 0 'THEN' STEP_BY(1) 'ELSE' MIDDLE[2] := MIDDLE[2] + STEP;
+    'OF' "Home" 'THEN' 'IF' PAGES > 0 'THEN' PAGE := 1 'ELSE' GO_TO_FILE(1);
+    'OF' "End"  'THEN' 'IF' PAGES > 0 'THEN' PAGE := PAGES 'ELSE' GO_TO_FILE(COUNT(FILES));
+    'OF' "+", "=" 'THEN' 'IF' ZOOM < 1600 'THEN' ZOOM := ZOOM * 5 / 4;
+    'OF' "-" 'THEN' 'IF' ZOOM > 20 'THEN' ZOOM := 'IF' ZOOM = 125 'THEN' 100 'ELSE' ZOOM * 4 / 5;
+    'OF' "0" 'THEN' 'BEGIN' ZOOM := 100; MIDDLE := [500, 500]; 'END'
+    'OF' "F10", "Escape", "Ctrl C", "Ctrl Q", "q" 'THEN' OPEN := 'FALSE';
+    'OTHERWISE' STALE := 'FALSE';
+  'END'
+  -- Close to 100 it is 100, so that there's a way back to it with + and - as well.
+  'IF' ZOOM > 92 'AND' ZOOM < 110 'THEN' ZOOM := 100;
+'END'
+
+-- Can this terminal show pictures? One that can answers before it says what it is.
+'FUNCTION' SHOWS_PICTURES : 'TRUTH';
+'BEGIN'
+  SAY(ESCAPE + "_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA" + ESCAPE + "\\" + ESCAPE + "[c");
+  'LET' SAID := BYTES_OF("");
+  'FOR' I := 1 'TO' 20 'DO' 'BEGIN'
+    'LET' GOT := KEYS(100);
+    SAID := SAID + GOT;
+    'FOR' K := 1 'TO' LENGTH(SAID) 'DO' 'IF' BYTE_AT(SAID, K) = 99 'AND' K = LENGTH(SAID) 'THEN' 'BEGIN'
+      'FOR' M := 1 'TO' LENGTH(SAID) - 1 'DO' 'IF' BYTE_AT(SAID, M) = 79 'AND' BYTE_AT(SAID, M + 1) = 75 'THEN' 'ANSWER' 'TRUE';
+      'ANSWER' 'FALSE';
+    'END'
+  'END'
+  'ANSWER' 'FALSE';
+'END'
+
+'PROGRAM' VIEW;
+'BEGIN'
+  'LET' W := ARGUMENTS();
+  'IF' COUNT(W) <> 1 'THEN' 'REFUSE' "Usage. view file or folder";
+  'IF' 'NOT' EXISTS(W[1]) 'THEN' 'REFUSE' W[1] + ". No such file";
+  'LET' NAME := TRIM(OUTPUT_OF(["realpath", "--", W[1]]));
+  'LET' IS_FOLDER := ABOUT(NAME)[1] = 2;
+  'IF' 'NOT' IS_FOLDER 'AND' SORT_OF_FILE(NAME) = "" 'THEN' 'REFUSE' W[1] + ". Not a picture or a document that this knows. edit reads text";
+  -- With a file, the rest of its folder is there to go through as well.
+  'LET' FOLDER := 'IF' IS_FOLDER 'THEN' NAME 'ELSE' SLICE(NAME, 1, LENGTH(NAME) - LENGTH(LAST_OF(NAME)) - 1);
+  'FOR' 'EACH' N 'IN' FOLDER_NAMES('IF' FOLDER = "" 'THEN' "/" 'ELSE' FOLDER) 'DO' 'IF' SORT_OF_FILE(N) <> "" 'AND' 'NOT' STARTS(N, ".") 'THEN' 'ADD' FOLDER + "/" + N 'TO' FILES;
+  'IF' COUNT(FILES) = 0 'THEN' 'REFUSE' W[1] + ". Nothing in it to see";
+  'FOR' I := 1 'TO' COUNT(FILES) 'DO' 'IF' FILES[I] = NAME 'THEN' AT := I;
+  TAKE_TERMINAL();
+  'IF' 'NOT' SHOWS_PICTURES() 'THEN' 'BEGIN' GIVE_TERMINAL_BACK(); 'REFUSE' "This terminal can't show pictures. Krail can"; 'END'
+  GO_TO_FILE(AT);
+  'LET' SIZE := TERMINAL_SIZE();
+  'WHILE' OPEN 'DO' 'BEGIN'
+    'IF' SIZE <> TERMINAL_SIZE() 'THEN' 'BEGIN' SIZE := TERMINAL_SIZE(); STALE := 'TRUE'; 'END'
+    'IF' 'NOT' MORE_PRESSED() 'THEN' DRAW();
+    'FOR' 'EACH' P 'IN' NEXT_PRESS(-1) 'DO' ACT_ON(P);
+  'END'
+  SAY(ESCAPE + "_Ga=d,d=A,q=2" + ESCAPE + "\\");
+  GIVE_TERMINAL_BACK();
+  'IF' OWN_FOLDER <> "" 'THEN' 'BEGIN' 'IF' EXISTS(OWN_FOLDER + "/page.png") 'THEN' REMOVE(OWN_FOLDER + "/page.png"); 'IF' COMMAND(["rmdir", "--", OWN_FOLDER]) <> 0 'THEN' 'LEAVE'; 'END'
+'END'

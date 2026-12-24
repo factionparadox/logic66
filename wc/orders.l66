@@ -13,9 +13,9 @@
 
 -- Every order there is, for whoever is typing one, and what can follow it.
 'LET' ORDER_WORDS := [
-  "BACK", "CLOSE", "EDIT", "END", "FILES", "FIRST", "GO", "HOLD", "KEYS", "LANGUAGE", "LAST", "LEFT", "LINK",
-  "LOCK", "MOVE", "NARROWER", "OFF", "ON", "ORDER", "PICTURE", "REGISTER", "RESTART", "RESUME", "RIGHT", "RUN",
-  "SEE", "SLEEP", "STATUS", "TERMINAL", "WHOLE", "WIDER", "WIDTH"];
+  "BACK", "CLOSE", "EDIT", "END", "FILES", "FIRST", "GO", "GUIDE", "HOLD", "KEYS", "LANGUAGE", "LAST", "LEFT", "LINK",
+  "LOCK", "MOVE", "MUSIC", "NARROWER", "OFF", "ON", "ORDER", "PICTURE", "REGISTER", "RESTART", "RESUME", "RIGHT", "RUN",
+  "SEE", "SLEEP", "SOUND", "STATUS", "TERMINAL", "WHOLE", "WIDER", "WIDTH"];
 
 -- What each key stands for until someone says otherwise. Digits aren't among them: they
 -- always go to a column.
@@ -24,7 +24,7 @@
   'LET' ALL_OF := 'LIST' 'OF' CHORD;
   'FOR' 'EACH' LINE 'IN' [
     -- Programs.
-    "t TERMINAL", "space RUN", "e FILES", "i EDIT", "n LINK", "c STATUS",
+    "t TERMINAL", "space RUN", "e FILES", "i EDIT", "n LINK", "c STATUS", "o SOUND", "m MUSIC", "g GUIDE",
     "w RUN firefox", "d RUN firefox --new-window https://discord.com/app", "v RUN vlc",
     "a TERMINAL ani-cli", "p RUN protonvpn-app",
     -- The window that is active.

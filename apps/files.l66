@@ -355,14 +355,24 @@
 
 -- Hand the terminal to the editor, and take it back afterwards.
 'PROCEDURE' EDIT(NAME : 'TEXT', LINE : 'NUMBER');
+'BEGIN' HAND_OVER("edit", [NAME] + ('IF' LINE > 0 'THEN' [TEXT_OF(LINE)] 'ELSE' 'LIST' 'OF' 'TEXT')); 'END'
+
+-- Where one of the programs beside this one is, or "" if it hasn't been built.
+'FUNCTION' BESIDE(PROGRAM_NAME : 'TEXT') : 'TEXT';
 'BEGIN'
   'LET' HERE := PROGRAM_PLACE();
-  'LET' EDITOR := SLICE(HERE, 1, LENGTH(HERE) - LENGTH(LAST_PART(HERE))) + "edit";
+  'LET' WHERE := SLICE(HERE, 1, LENGTH(HERE) - LENGTH(LAST_PART(HERE))) + PROGRAM_NAME;
+  'ANSWER' 'IF' EXISTS(WHERE) 'THEN' WHERE 'ELSE' "";
+'END'
+
+'PROCEDURE' HAND_OVER(PROGRAM_NAME : 'TEXT', WORDS : 'LIST' 'OF' 'TEXT');
+'BEGIN'
   GIVE_TERMINAL_BACK();
   'LET' WHY_NOT := "";
   'ATTEMPT' 'BEGIN'
-    'LET' CODE := COMMAND([EDITOR, NAME] + ('IF' LINE > 0 'THEN' [TEXT_OF(LINE)] 'ELSE' 'LIST' 'OF' 'TEXT'));
-    'IF' CODE <> 0 'THEN' WHY_NOT := "The editor ended with " + TEXT_OF(CODE);
+    'IF' BESIDE(PROGRAM_NAME) = "" 'THEN' 'REFUSE' PROGRAM_NAME + " isn't here";
+    'LET' CODE := COMMAND([BESIDE(PROGRAM_NAME)] + WORDS);
+    'IF' CODE <> 0 'THEN' WHY_NOT := PROGRAM_NAME + " ended with " + TEXT_OF(CODE);
   'END'
   'REFUSED' WHY 'DO' WHY_NOT := WHY;
   TAKE_TERMINAL();
@@ -370,8 +380,16 @@
   MESSAGE := WHY_NOT;
 'END'
 
--- Open what is chosen: a folder here, text in the editor, and anything else in
--- whatever program is for it.
+-- What a name ends with, for those that view and music are for.
+'FUNCTION' MEANT_FOR(NAME : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' PARTS := SPLIT(SMALL_LETTERS(NAME), ".");
+  'LET' LAST := 'IF' COUNT(PARTS) < 2 'THEN' "" 'ELSE' PARTS[COUNT(PARTS)];
+  'ANSWER' 'IF' LAST 'IN' ["png", "jpg", "jpeg", "webp", "pdf", "svg"] 'THEN' "view" 'ELSE' 'IF' LAST 'IN' ["flac", "ogg", "oga", "opus", "mp3", "wav", "aiff", "aif"] 'THEN' "music" 'ELSE' "";
+'END'
+
+-- Open what is chosen: a folder here, text in the editor, a picture or music in the
+-- programs for those, and anything else in whatever program is for it.
 'PROCEDURE' OPEN_CHOSEN;
 'BEGIN'
   'LET' P := PANES[SIDE];
@@ -379,6 +397,8 @@
   'LET' E := P.ENTRIES[P.AT];
   'LET' NAME := INSIDE(P.FOLDER, E.NAME);
   'IF' E.SORT = 2 'THEN' 'BEGIN' GO_TO(NAME, ""); 'LEAVE'; 'END'
+  'LET' WITH_IT := MEANT_FOR(NAME);
+  'IF' E.SORT = 1 'AND' WITH_IT <> "" 'THEN' 'IF' BESIDE(WITH_IT) <> "" 'THEN' 'BEGIN' HAND_OVER(WITH_IT, [NAME]); 'LEAVE'; 'END'
   'LET' IS_TEXT := E.SORT = 1 'AND' E.SIZE < 4194304;
   'IF' IS_TEXT 'THEN' 'ATTEMPT' IS_TEXT := FIND(READ_FILE(NAME), CHARACTER(0), 1) = 0 'REFUSED' WHY 'DO' IS_TEXT := 'FALSE';
   'IF' IS_TEXT 'THEN' 'BEGIN' EDIT(NAME, E.LINE); 'LEAVE'; 'END'

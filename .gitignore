@@ -17,6 +17,10 @@ tidy-?.l66
 /apps/readout
 /apps/talon
 /apps/tool
+/apps/sound
+/apps/guide
+/apps/music
+/apps/view
 /boot/*.o
 /boot/start.efi
 __pycache__/
