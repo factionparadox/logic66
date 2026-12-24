@@ -529,6 +529,11 @@ After `'RUN'` come any of these, in any order:
 | `'MAKES' "/run/file";` | It isn't ready until it has made this file |
 | `'ONCE';` | It has one thing to do, and is ready when it has done it |
 | `'EVERY' 6 'HOURS';` | The same, but it is done again that long after. `'SECONDS'`, `'MINUTES'` and `'DAYS'` work too |
+| `'MEMORY' 512;` | It gets no more than so many megabytes. What goes over is ended |
+| `'PROCESSOR' 50;` | It gets no more than so many hundredths of one processor. 200 is two whole ones |
+| `'HIDES' "/home", ...;` | It can't look in these |
+| `'OFFLINE';` | It has no network |
+| `'SETTING' "Name" := "value";` | Anything else that systemd has a name for and `cybrpk/README.md` lists, such as `"ProtectSystem" := "strict"` |
 
 **A service that needs another says so as logic.** `'READY'` and a service's name is a truth, which can be used wherever a fact can:
 
@@ -547,6 +552,23 @@ After `'RUN'` come any of these, in any order:
 ```
 
 There is no other list of what depends on what, and no order to give. A service is ready as soon as it runs, unless it has `'MAKES'`, `'ONCE'` or `'EVERY'`. If it stops being ready, whatever needs it stops too. A task that has been done stays done, and is done again if its `'WHILE'` stops holding and then holds once more. Waiting for a service that the system hasn't got is refused before anything changes.
+
+Everything that a service starts belongs to it. When the service stops or ends, all of that does too.
+
+**Many units already say how their own service is to be run**, in the files that systemd reads. `'ASSIMILATE'` takes one as it is:
+
+```
+'ASSIMILATE' "upower.service" 'FROM' UPOWER;
+
+'SERVICE' BROKER;
+  'FROM'       MOSQUITTO;
+  'ASSIMILATE' "mosquitto.service";
+  'MEMORY'     64;                      -- what is said here goes before what the file says
+  'SETTING'    "Person" := "mosquitto";
+'END'
+```
+
+In a line of its own, the service is called what the file is: `UPOWER` here. In a `'SERVICE'` it takes the place of `'RUN'`, and any of the clauses above can follow. If there is a `'RUN'` after it, that is what runs, with everything else as the file says. `cybrpk/README.md` has what becomes of such a file.
 
 If one ends, init starts it again, waiting a little longer each time. If it ends five times in a row within 10 seconds of starting, init leaves it alone and calls it a fault. These commands are for use inside Mondas:
 
@@ -615,6 +637,8 @@ A module can set another's options. The system runs first, then the modules, wit
 | `mondas/network.l66` | A network with a cable, or a virtual machine's |
 | `mondas/wireless.l66` | Networks without a cable. `link`, or Alt and then N, finds and joins them |
 | `mondas/sound.l66` | Sound, by PipeWire |
+| `mondas/bus.l66` | The bus that services and programs ask each other for things over, and an answer for those that ask systemd-logind |
+| `mondas/bluetooth.l66` | Bluetooth, by BlueZ, as its own unit describes it |
 | `mondas/power.l66` | Slower and cooler on the battery, faster on the mains, by a rule |
 | `mondas/readout.l66` | A readout of the machine beside the mark of Mondas, printed by fastfetch |
 

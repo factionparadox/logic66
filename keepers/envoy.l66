@@ -1,0 +1,450 @@
+-- ENVOY: answers on the system's bus what programs from nixpkgs ask of systemd-logind.
+--
+-- Usage: envoy                  for init to run
+--
+-- Programs ask it who is there, whether that is whose screen it is, and for the machine to
+-- sleep or turn off. They also ask it to wait: not to sleep in the middle of something, or to
+-- be told first. Everything that comes of it is done by init, as when a person asks.
+--
+-- It also answers the bus itself, which asks systemd to start whatever a program wants to
+-- talk to. In Mondas that runs already or isn't there, and this says which.
+
+'USE' "../lib/bus.l66";
+'USE' "../lib/people.l66";
+
+'EXTERNAL';
+  'HEADER' "envoy.h";
+  'FUNCTION' HOLD_NEW : 'NUMBER';
+  'FUNCTION' HOLD_THEIRS : 'NUMBER';
+  'PROCEDURE' HOLD_GIVEN;
+  'PROCEDURE' HOLD_END(FD : 'NUMBER');
+  'FUNCTION' LOOK_OUT(FOLDER : 'TEXT') : 'NUMBER';
+  'PROCEDURE' LOOK_DONE(FD : 'NUMBER');
+  'FUNCTION' NOW_MS : 'NUMBER';
+'END'
+
+'LET' LOGIN := "org.freedesktop.login1";
+'LET' LOGIN_AT := "/org/freedesktop/login1";
+'LET' SYSTEMD := "org.freedesktop.systemd1";
+'LET' SESSION_AT := "/org/freedesktop/login1/session/_31";
+'LET' USER_AT := "/org/freedesktop/login1/user/_1000";
+'LET' SEAT_AT := "/org/freedesktop/login1/seat/seat0";
+'LET' NEWS_PLACE := "/run/envoy";
+'LET' LONGEST_DELAY := 5000;                    -- how long those who asked can hold up a sleep
+
+-- Someone who has asked for something not to happen, or to be told first.
+'RECORD' HOLDER;
+  FD   : 'NUMBER';
+  WHAT : 'LIST' 'OF' 'TEXT';
+  WHO  : 'TEXT';
+  WHY  : 'TEXT';
+  MODE : 'TEXT';                -- "block", "block-weak" or "delay"
+  USER : 'NUMBER';
+  PID  : 'NUMBER';
+'END'
+'FACT' HOLDERS := 'LIST' 'OF' HOLDER;
+'FACT' PERSON := "";                            -- whose machine this is, or "" if nobody's
+'FACT' SLEEP_SOON := 0;                         -- when it sleeps at the latest, or 0
+'FACT' END_SOON := 0;                           -- the same for "off" or "restart"
+'FACT' END_HOW := "";
+'FACT' LOCKED := 'FALSE';
+'FACT' IDLE := 'FALSE';
+
+'FUNCTION' HELD(WHAT : 'TEXT', MODE : 'TEXT') : 'TRUTH';
+'BEGIN' 'FOR' 'EACH' H 'IN' HOLDERS 'DO' 'IF' WHAT 'IN' H.WHAT 'AND' STARTS(H.MODE, MODE) 'THEN' 'ANSWER' 'TRUE'; 'ANSWER' 'FALSE'; 'END'
+'FUNCTION' ALL_HELD(MODE : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' OUT := 'LIST' 'OF' 'TEXT';
+  'FOR' 'EACH' H 'IN' HOLDERS 'DO' 'IF' STARTS(H.MODE, MODE) 'THEN' 'FOR' 'EACH' W 'IN' H.WHAT 'DO' 'IF' 'NOT' (W 'IN' OUT) 'THEN' 'ADD' W 'TO' OUT;
+  'ANSWER' JOINED(OUT, ":");
+'END'
+
+-- The compositor looks for this before the screen goes off.
+'PROCEDURE' TELL_IDLE;
+'BEGIN'
+  'LET' FILE := NEWS_PLACE + "/busy";
+  'IF' HELD("idle", "block") 'AND' 'NOT' EXISTS(FILE) 'THEN' WRITE_FILE(FILE, "")
+  'ELSE' 'IF' 'NOT' HELD("idle", "block") 'AND' EXISTS(FILE) 'THEN' REMOVE(FILE);
+'END'
+
+-- ---- Asking init ----
+
+'PROCEDURE' ASK_INIT(WHAT : 'TEXT');
+'BEGIN'
+  WRITE_FILE("/run/requests/.new=" + WHAT, "");
+  MOVE("/run/requests/.new=" + WHAT, "/run/requests/=" + WHAT);
+'END'
+
+'FUNCTION' ONE_TRUTH(T : 'TRUTH') : 'BYTES';
+'BEGIN' 'ANSWER' PUT_TRUTH(NONE_YET(), T); 'END'
+'PROCEDURE' TELL_ALL(MEMBER : 'TEXT', T : 'TRUTH');
+'BEGIN' SEND_SIGNAL(LOGIN_AT, LOGIN + ".Manager", MEMBER, "b", ONE_TRUTH(T)); 'END'
+
+-- It is about to sleep: tell everyone, and let it once all who asked for time are done.
+'PROCEDURE' BEFORE_SLEEP;
+'BEGIN'
+  'IF' SLEEP_SOON > 0 'THEN' 'LEAVE';
+  TELL_ALL("PrepareForSleep", 'TRUE');
+  SLEEP_SOON := NOW_MS() + LONGEST_DELAY;
+'END'
+'PROCEDURE' BEFORE_END(HOW : 'TEXT');
+'BEGIN'
+  'IF' END_SOON > 0 'THEN' 'LEAVE';
+  TELL_ALL("PrepareForShutdown", 'TRUE');
+  END_HOW := HOW;
+  END_SOON := NOW_MS() + LONGEST_DELAY;
+'END'
+'PROCEDURE' SEE_IF_DONE;
+'BEGIN'
+  'IF' SLEEP_SOON > 0 'THEN' 'IF' NOW_MS() >= SLEEP_SOON 'OR' 'NOT' HELD("sleep", "delay") 'THEN' 'BEGIN' SLEEP_SOON := 0; ASK_INIT("sleep-now"); 'END'
+  'IF' END_SOON > 0 'THEN' 'IF' NOW_MS() >= END_SOON 'OR' 'NOT' HELD("shutdown", "delay") 'THEN' 'BEGIN' END_SOON := 0; ASK_INIT(END_HOW); 'END'
+'END'
+'PROCEDURE' HEAR_INIT;
+'BEGIN'
+  'FOR' 'EACH' N 'IN' ["sleeping", "awake"] 'DO' 'IF' EXISTS(NEWS_PLACE + "/" + N) 'THEN' 'BEGIN'
+    REMOVE(NEWS_PLACE + "/" + N);
+    'IF' N = "sleeping" 'THEN' BEFORE_SLEEP() 'ELSE' TELL_ALL("PrepareForSleep", 'FALSE');
+  'END'
+'END'
+
+-- ---- What it answers ----
+
+'FUNCTION' NUMBER_ABOUT(WHAT : 'TEXT', SENDER : 'TEXT') : 'NUMBER';
+'BEGIN' BUS_CALL(BUS_ITSELF, "/org/freedesktop/DBus", BUS_ITSELF, WHAT, "s", PUT_TEXT(NONE_YET(), SENDER)); 'ANSWER' TAKE_NUMBER(); 'END'
+
+-- Only the administrator, and the person whose machine it is.
+'FUNCTION' MAY_ASK(M : MESSAGE) : 'TRUTH';
+'BEGIN'
+  'LET' U := NUMBER_ABOUT("GetConnectionUnixUser", M.SENDER);
+  'IF' U = 0 'OR' (U = USER_NUMBER 'AND' PERSON <> "") 'THEN' 'ANSWER' 'TRUE';
+  REFUSE_CALL(M, "org.freedesktop.DBus.Error.AccessDenied", "Only the person whose machine this is can ask for that");
+  'ANSWER' 'FALSE';
+'END'
+
+'FUNCTION' CAN_SLEEP : 'TRUTH';
+'BEGIN' 'ATTEMPT' 'ANSWER' FIND(READ_FILE("/sys/power/state"), "mem", 1) > 0 'REFUSED' WHY 'DO' 'ANSWER' 'FALSE'; 'END'
+
+'PROCEDURE' ANSWER_TEXT(M : MESSAGE, KIND : 'TEXT', T : 'TEXT');
+'BEGIN' ANSWER_CALL(M, KIND, PUT_TEXT(NONE_YET(), T)); 'END'
+'PROCEDURE' ANSWER_DONE(M : MESSAGE);
+'BEGIN' ANSWER_CALL(M, "", NONE_YET()); 'END'
+
+'PROCEDURE' INHIBIT(M : MESSAGE);
+'BEGIN'
+  'LET' WHAT := SPLIT(TAKE_TEXT(), ":");
+  'LET' WHO := TAKE_TEXT();
+  'LET' WHY := TAKE_TEXT();
+  'LET' MODE := TAKE_TEXT();
+  'IF' 'NOT' (MODE 'IN' ["block", "block-weak", "delay"]) 'THEN' 'BEGIN' REFUSE_CALL(M, "org.freedesktop.DBus.Error.InvalidArgs", "Not a mode: " + MODE); 'LEAVE'; 'END'
+  'LET' U := NUMBER_ABOUT("GetConnectionUnixUser", M.SENDER);
+  'LET' P := NUMBER_ABOUT("GetConnectionUnixProcessID", M.SENDER);
+  'IF' COUNT(HOLDERS) >= 100 'THEN' 'BEGIN' REFUSE_CALL(M, "org.freedesktop.DBus.Error.LimitsExceeded", "Too many are holding something up"); 'LEAVE'; 'END'
+  'LET' FD := HOLD_NEW();
+  ANSWER_WITH_FILE(M, "h", PUT_NUMBER(NONE_YET(), 0), HOLD_THEIRS());
+  HOLD_GIVEN();
+  BUS_WATCH(FD);
+  'ADD' HOLDER(FD := FD, WHAT := WHAT, WHO := WHO, WHY := WHY, MODE := MODE, USER := U, PID := P) 'TO' HOLDERS;
+  TELL_IDLE();
+'END'
+
+'PROCEDURE' ASK_FOR(M : MESSAGE, WHAT : 'TEXT');
+'BEGIN'
+  'IF' 'NOT' MAY_ASK(M) 'THEN' 'LEAVE';
+  'IF' HELD('IF' WHAT = "sleep" 'THEN' "sleep" 'ELSE' "shutdown", "block") 'THEN' 'BEGIN'
+    REFUSE_CALL(M, "org.freedesktop.login1.BlockedByInhibitorLock", "Something is running that must not be interrupted");
+    'LEAVE';
+  'END'
+  ANSWER_DONE(M);
+  'IF' WHAT = "sleep" 'THEN' BEFORE_SLEEP() 'ELSE' BEFORE_END(WHAT);
+'END'
+
+-- Everything there is to know of the machine, the person's session, the person and the seat, each
+-- as a kind and what it is.
+'FUNCTION' KNOWN(OBJECT : 'TEXT') : 'TABLE' 'OF' 'BYTES';
+'BEGIN'
+  'LET' K := 'TABLE' 'OF' 'BYTES';
+  'LET' HERE := PERSON <> "";
+  'CASE' OBJECT
+    'OF' LOGIN_AT 'THEN' 'BEGIN'
+      K["IdleHint"] := A_TRUTH(IDLE);
+      K["PreparingForSleep"] := A_TRUTH(SLEEP_SOON > 0);
+      K["PreparingForShutdown"] := A_TRUTH(END_SOON > 0);
+      K["LidClosed"] := A_TRUTH(LID_SHUT());
+      K["OnExternalPower"] := A_TRUTH(ON_MAINS());
+      K["Docked"] := A_TRUTH('FALSE');
+      K["BlockInhibited"] := A_TEXT("s", ALL_HELD("block"));
+      K["DelayInhibited"] := A_TEXT("s", ALL_HELD("delay"));
+      K["InhibitDelayMaxUSec"] := PUT_LARGE(PUT_KIND(NONE_YET(), "t"), LONGEST_DELAY * 1000);
+      K["HandlePowerKey"] := A_TEXT("s", "ignore");
+      K["HandleLidSwitch"] := A_TEXT("s", "suspend");
+      K["NCurrentSessions"] := PUT_LARGE(PUT_KIND(NONE_YET(), "t"), 'IF' HERE 'THEN' 1 'ELSE' 0);
+    'END'
+    'OF' SESSION_AT 'THEN' 'BEGIN'
+      K["Id"] := A_TEXT("s", "1");
+      K["Name"] := A_TEXT("s", PERSON);
+      K["User"] := PUT_TEXT(PUT_NUMBER(PUT_GAP(PUT_KIND(NONE_YET(), "(uo)"), 8), USER_NUMBER), USER_AT);
+      K["Seat"] := PUT_TEXT(PUT_TEXT(PUT_GAP(PUT_KIND(NONE_YET(), "(so)"), 8), "seat0"), SEAT_AT);
+      K["VTNr"] := PUT_NUMBER(PUT_KIND(NONE_YET(), "u"), 1);
+      K["Type"] := A_TEXT("s", "wayland");
+      K["Class"] := A_TEXT("s", "user");
+      K["Desktop"] := A_TEXT("s", "mondas");
+      K["State"] := A_TEXT("s", "active");
+      K["Active"] := A_TRUTH('TRUE');
+      K["Remote"] := A_TRUTH('FALSE');
+      K["LockedHint"] := A_TRUTH(LOCKED);
+      K["IdleHint"] := A_TRUTH(IDLE);
+    'END'
+    'OF' USER_AT 'THEN' 'BEGIN'
+      K["UID"] := PUT_NUMBER(PUT_KIND(NONE_YET(), "u"), USER_NUMBER);
+      K["GID"] := PUT_NUMBER(PUT_KIND(NONE_YET(), "u"), GROUPS["users"]);
+      K["Name"] := A_TEXT("s", PERSON);
+      K["State"] := A_TEXT("s", "active");
+      K["RuntimePath"] := A_TEXT("s", "/run/user/" + TEXT_OF(USER_NUMBER));
+      K["Display"] := PUT_TEXT(PUT_TEXT(PUT_GAP(PUT_KIND(NONE_YET(), "(so)"), 8), "1"), SESSION_AT);
+      K["Linger"] := A_TRUTH('TRUE');
+      K["IdleHint"] := A_TRUTH(IDLE);
+    'END'
+    'OF' SEAT_AT 'THEN' 'BEGIN'
+      K["Id"] := A_TEXT("s", "seat0");
+      K["ActiveSession"] := PUT_TEXT(PUT_TEXT(PUT_GAP(PUT_KIND(NONE_YET(), "(so)"), 8), "1"), SESSION_AT);
+      K["CanGraphical"] := A_TRUTH('TRUE');
+      K["CanTTY"] := A_TRUTH('TRUE');
+      K["IdleHint"] := A_TRUTH(IDLE);
+    'END'
+  'END'
+  'ANSWER' K;
+'END'
+'FUNCTION' A_TRUTH(T : 'TRUTH') : 'BYTES';
+'BEGIN' 'ANSWER' PUT_TRUTH(PUT_KIND(NONE_YET(), "b"), T); 'END'
+'FUNCTION' A_TEXT(KIND : 'TEXT', T : 'TEXT') : 'BYTES';
+'BEGIN' 'ANSWER' PUT_TEXT(PUT_KIND(NONE_YET(), KIND), T); 'END'
+'FUNCTION' ON_MAINS : 'TRUTH';
+'BEGIN'
+  'ATTEMPT' 'FOR' 'EACH' N 'IN' NAMES_IN("/sys/class/power_supply") 'DO' 'BEGIN'
+    'LET' AT := "/sys/class/power_supply/" + TEXT_OF(N);
+    'IF' TRIM(READ_FILE(AT + "/type")) = "Battery" 'THEN' 'IF' TRIM(READ_FILE(AT + "/status")) = "Discharging" 'THEN' 'ANSWER' 'FALSE';
+  'END'
+  'REFUSED' WHY 'DO' 'ANSWER' 'TRUE';
+  'ANSWER' 'TRUE';
+'END'
+'FUNCTION' LID_SHUT : 'TRUTH';
+'BEGIN'
+  'LET' AT := "/proc/acpi/button/lid";
+  'ATTEMPT' 'IF' EXISTS(AT) 'THEN' 'FOR' 'EACH' N 'IN' NAMES_IN(AT) 'DO' 'IF' FIND(READ_FILE(AT + "/" + TEXT_OF(N) + "/state"), "closed", 1) > 0 'THEN' 'ANSWER' 'TRUE'
+  'REFUSED' WHY 'DO' 'ANSWER' 'FALSE';
+  'ANSWER' 'FALSE';
+'END'
+
+-- What something was asked about by one of the names that all have for it.
+'FUNCTION' OBJECT_IS(OBJECT : 'TEXT') : 'TEXT';
+'BEGIN'
+  'IF' OBJECT 'IN' [LOGIN_AT + "/session/self", LOGIN_AT + "/session/auto"] 'THEN' 'ANSWER' SESSION_AT;
+  'IF' OBJECT = LOGIN_AT + "/user/self" 'THEN' 'ANSWER' USER_AT;
+  'IF' OBJECT 'IN' [LOGIN_AT + "/seat/self", LOGIN_AT + "/seat/auto"] 'THEN' 'ANSWER' SEAT_AT;
+  'ANSWER' OBJECT;
+'END'
+
+'PROCEDURE' ANSWER_PROPERTIES(M : MESSAGE);
+'BEGIN'
+  'LET' K := KNOWN(OBJECT_IS(M.OBJECT));
+  'IF' M.MEMBER = "Get" 'THEN' 'BEGIN'
+    'LET' WHOSE := TAKE_TEXT();
+    'LET' NAME := TAKE_TEXT();
+    'IF' NAME 'IN' K 'THEN' ANSWER_CALL(M, "v", K[NAME])
+    'ELSE' REFUSE_CALL(M, "org.freedesktop.DBus.Error.UnknownProperty", WHOSE + " has no " + NAME + " here");
+    'LEAVE';
+  'END'
+  'IF' M.MEMBER = "GetAll" 'THEN' 'BEGIN'
+    -- A list of names and what they are. Each begins at a multiple of 8, and so has to be put
+    -- where it will be, for the gaps in it to be right.
+    'LET' ITEMS := NONE_YET();
+    'FOR' 'EACH' NAME 'IN' K 'DO' ITEMS := PUT_VALUE(PUT_TEXT(PUT_GAP(ITEMS, 8), NAME), K[NAME]);
+    ANSWER_CALL(M, "a{sv}", PUT_LIST(NONE_YET(), ITEMS, 8));
+    'LEAVE';
+  'END'
+  REFUSE_CALL(M, "org.freedesktop.DBus.Error.PropertyReadOnly", "That can't be set");
+'END'
+-- Put what was put together by itself after something else, which moves the gaps in it.
+'FUNCTION' PUT_VALUE(B : 'BYTES', V : 'BYTES') : 'BYTES';
+'BEGIN'
+  'LET' N := BYTE_AT(V, 1);
+  'LET' KIND := TEXT_OF(SLICE(V, 2, N));
+  B := PUT_KIND(B, KIND);
+  -- Only these kinds are made here.
+  TAKING := V;
+  TAKEN := N + 2;
+  'IF' STARTS(KIND, "(") 'THEN' 'BEGIN' TAKE_GAP(8); B := PUT_GAP(B, 8); KIND := SLICE(KIND, 2, LENGTH(KIND) - 2); 'END'
+  'FOR' I := 1 'TO' LENGTH(KIND) 'DO' 'CASE' SLICE(KIND, I, 1)
+    'OF' "b", "u" 'THEN' B := PUT_NUMBER(B, TAKE_NUMBER());
+    'OF' "t" 'THEN' 'BEGIN' TAKE_GAP(8); 'LET' LOW := TAKE_NUMBER(); B := PUT_LARGE(B, LOW + TAKE_NUMBER() * 4294967296); 'END'
+    'OTHERWISE' B := PUT_TEXT(B, TAKE_TEXT());
+  'END'
+  'ANSWER' B;
+'END'
+
+'PROCEDURE' ANSWER_MANAGER(M : MESSAGE);
+'BEGIN'
+  'LET' N := M.MEMBER;
+  'LET' HERE := PERSON <> "";
+  'IF' N = "Inhibit" 'THEN' 'BEGIN' INHIBIT(M); 'LEAVE'; 'END'
+  'IF' N 'IN' ["PowerOff", "PowerOffWithFlags", "Halt", "HaltWithFlags"] 'THEN' 'BEGIN' ASK_FOR(M, "off"); 'LEAVE'; 'END'
+  'IF' N 'IN' ["Reboot", "RebootWithFlags"] 'THEN' 'BEGIN' ASK_FOR(M, "restart"); 'LEAVE'; 'END'
+  'IF' N 'IN' ["Suspend", "SuspendWithFlags", "Sleep"] 'THEN' 'BEGIN' ASK_FOR(M, "sleep"); 'LEAVE'; 'END'
+  'IF' N 'IN' ["CanPowerOff", "CanReboot", "CanHalt"] 'THEN' 'BEGIN' ANSWER_TEXT(M, "s", "yes"); 'LEAVE'; 'END'
+  'IF' N 'IN' ["CanSuspend", "CanSleep"] 'THEN' 'BEGIN' ANSWER_TEXT(M, "s", 'IF' CAN_SLEEP() 'THEN' "yes" 'ELSE' "na"); 'LEAVE'; 'END'
+  'IF' STARTS(N, "Can") 'THEN' 'BEGIN' ANSWER_TEXT(M, "s", "na"); 'LEAVE'; 'END'
+  'IF' N 'IN' ["GetSession", "GetSessionByPID"] 'AND' HERE 'THEN' 'BEGIN' ANSWER_TEXT(M, "o", SESSION_AT); 'LEAVE'; 'END'
+  'IF' N 'IN' ["GetUser", "GetUserByPID"] 'AND' HERE 'THEN' 'BEGIN' ANSWER_TEXT(M, "o", USER_AT); 'LEAVE'; 'END'
+  'IF' N = "GetSeat" 'AND' HERE 'THEN' 'BEGIN' ANSWER_TEXT(M, "o", SEAT_AT); 'LEAVE'; 'END'
+  'IF' N 'IN' ["GetSession", "GetSessionByPID", "GetUser", "GetUserByPID", "GetSeat"] 'THEN' 'BEGIN' REFUSE_CALL(M, "org.freedesktop.login1.NoSuchSession", "Nobody is here"); 'LEAVE'; 'END'
+  'LET' ITEMS := NONE_YET();
+  'IF' N = "ListSessions" 'THEN' 'BEGIN'
+    'IF' HERE 'THEN' ITEMS := PUT_TEXT(PUT_TEXT(PUT_TEXT(PUT_NUMBER(PUT_TEXT(ITEMS, "1"), USER_NUMBER), PERSON), "seat0"), SESSION_AT);
+    ANSWER_CALL(M, "a(susso)", PUT_LIST(NONE_YET(), ITEMS, 8));
+    'LEAVE';
+  'END'
+  'IF' N = "ListUsers" 'THEN' 'BEGIN'
+    'IF' HERE 'THEN' ITEMS := PUT_TEXT(PUT_TEXT(PUT_NUMBER(ITEMS, USER_NUMBER), PERSON), USER_AT);
+    ANSWER_CALL(M, "a(uso)", PUT_LIST(NONE_YET(), ITEMS, 8));
+    'LEAVE';
+  'END'
+  'IF' N = "ListSeats" 'THEN' 'BEGIN' ANSWER_CALL(M, "a(so)", PUT_LIST(NONE_YET(), PUT_TEXT(PUT_TEXT(ITEMS, "seat0"), SEAT_AT), 8)); 'LEAVE'; 'END'
+  'IF' N = "ListInhibitors" 'THEN' 'BEGIN'
+    'FOR' 'EACH' H 'IN' HOLDERS 'DO'
+      ITEMS := PUT_NUMBER(PUT_NUMBER(PUT_TEXT(PUT_TEXT(PUT_TEXT(PUT_TEXT(PUT_GAP(ITEMS, 8), JOINED(H.WHAT, ":")), H.WHO), H.WHY), H.MODE), H.USER), H.PID);
+    ANSWER_CALL(M, "a(ssssuu)", PUT_LIST(NONE_YET(), ITEMS, 8));
+    'LEAVE';
+  'END'
+  'IF' N 'IN' ["LockSession", "LockSessions", "UnlockSession", "UnlockSessions"] 'THEN' 'BEGIN'
+    'IF' MAY_ASK(M) 'THEN' 'BEGIN' SEND_SIGNAL(SESSION_AT, LOGIN + ".Session", 'IF' STARTS(N, "Lock") 'THEN' "Lock" 'ELSE' "Unlock", "", NONE_YET()); ANSWER_DONE(M); 'END'
+    'LEAVE';
+  'END'
+  NOT_HERE(M);
+'END'
+
+'PROCEDURE' ANSWER_SESSION(M : MESSAGE);
+'BEGIN'
+  'LET' N := M.MEMBER;
+  'IF' N 'IN' ["SetIdleHint", "SetLockedHint", "Lock", "Unlock", "SetBrightness", "Activate", "SetType"] 'THEN' 'BEGIN'
+    'IF' 'NOT' MAY_ASK_AND_KEEP(M) 'THEN' 'LEAVE';
+    'IF' N = "SetIdleHint" 'THEN' IDLE := TAKE_TRUTH();
+    'IF' N = "SetLockedHint" 'THEN' LOCKED := TAKE_TRUTH();
+    'IF' N 'IN' ["Lock", "Unlock"] 'THEN' SEND_SIGNAL(SESSION_AT, LOGIN + ".Session", N, "", NONE_YET());
+    'IF' N = "SetBrightness" 'THEN' 'BEGIN'
+      'LET' SORT := TAKE_TEXT();
+      'LET' NAME := TAKE_TEXT();
+      'LET' FILE := "/sys/class/" + SORT + "/" + NAME + "/brightness";
+      'IF' 'NOT' (SORT 'IN' ["backlight", "leds"]) 'OR' FIND(NAME, "/", 1) > 0 'OR' 'NOT' EXISTS(FILE) 'THEN' 'BEGIN' REFUSE_CALL(M, "org.freedesktop.DBus.Error.InvalidArgs", "There is no such light"); 'LEAVE'; 'END'
+      WRITE_FILE(FILE, TEXT_OF(TAKE_NUMBER()));
+    'END'
+    ANSWER_DONE(M);
+    'LEAVE';
+  'END'
+  NOT_HERE(M);
+'END'
+-- Asking the bus who someone is puts something else in place of what they said, so that has
+-- to be put back.
+'FUNCTION' MAY_ASK_AND_KEEP(M : MESSAGE) : 'TRUTH';
+'BEGIN' 'LET' SAID := TAKING; 'LET' IT_MAY := MAY_ASK(M); TAKING := SAID; TAKEN := 0; 'ANSWER' IT_MAY; 'END'
+
+'PROCEDURE' NOT_HERE(M : MESSAGE);
+'BEGIN' REFUSE_CALL(M, "org.freedesktop.DBus.Error.UnknownMethod", M.MEMBER + " isn't something that Mondas can do"); 'END'
+
+-- The bus wants something started that a program has asked for. All that the system has is
+-- running, or is kept from it for a reason, so all there is to do is to say when it is neither.
+'PROCEDURE' ANSWER_BUS(UNIT : 'TEXT');
+'BEGIN'
+  'LET' WHY := "Mondas has no service that answers as " + UNIT;
+  'IF' EXISTS("/run/services") 'THEN' 'FOR' 'EACH' LINE 'IN' SPLIT(READ_FILE("/run/services"), "\n") 'DO' 'IF' LINE <> "" 'THEN' 'BEGIN'
+    'LET' P := SPLIT(LINE, "\t");
+    'LET' FILE := "/system/enclosed/" + P[1];
+    'LET' SAYS := 'IF' EXISTS(FILE) 'THEN' READ_FILE(FILE) 'ELSE' "";
+    'IF' P[1] + ".service" = UNIT 'OR' (STARTS(UNIT, "dbus-") 'AND' FIND("\n" + SAYS, "\nready\tbus\t" + SLICE(UNIT, 6, LENGTH(UNIT) - 13) + "\n", 1) > 0) 'THEN'
+      WHY := 'IF' P[2] 'IN' ["running", "waiting"] 'THEN' "" 'ELSE' P[1] + " isn't running: mondas why " + P[1];
+  'END'
+  'IF' WHY <> "" 'THEN'
+    SEND_MESSAGE(A_MESSAGE(SORT_OF_MESSAGE.SIGNAL, "/org/freedesktop/systemd1", SYSTEMD + ".Activator", "ActivationFailure", "sss"),
+                 PUT_TEXT(PUT_TEXT(PUT_TEXT(NONE_YET(), UNIT), SYSTEMD + ".NoSuchUnit"), WHY), BUS_ITSELF, -1);
+'END'
+
+'PROCEDURE' ANSWER_ONE(M : MESSAGE);
+'BEGIN'
+  'IF' M.SORT = SORT_OF_MESSAGE.SIGNAL 'AND' M.MEMBER = "ActivationRequest" 'AND' M.SENDER = BUS_ITSELF 'THEN' ANSWER_BUS(TAKE_TEXT());
+  'IF' M.SORT <> SORT_OF_MESSAGE.CALL 'THEN' 'LEAVE';
+  'IF' M.INTERFACE = "org.freedesktop.DBus.Properties" 'THEN' ANSWER_PROPERTIES(M)
+  'ELSE' 'IF' M.INTERFACE = "org.freedesktop.DBus.Peer" 'THEN' ANSWER_DONE(M)
+  'ELSE' 'IF' M.INTERFACE = "org.freedesktop.DBus.Introspectable" 'THEN' ANSWER_TEXT(M, "s", INTROSPECTED(M.OBJECT))
+  'ELSE' 'IF' M.INTERFACE 'IN' [LOGIN + ".Manager", ""] 'AND' M.OBJECT = LOGIN_AT 'THEN' ANSWER_MANAGER(M)
+  'ELSE' 'IF' M.INTERFACE 'IN' [LOGIN + ".Session", ""] 'AND' OBJECT_IS(M.OBJECT) = SESSION_AT 'THEN' ANSWER_SESSION(M)
+  'ELSE' NOT_HERE(M);
+'END'
+-- Enough for programs that look first at what can be asked.
+'FUNCTION' INTROSPECTED(OBJECT : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' OUT := "<!DOCTYPE node PUBLIC \"-//freedesktop//DTD D-BUS Object Introspection 1.0//EN\" \"http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd\">\n<node>\n";
+  'IF' OBJECT = LOGIN_AT 'THEN' 'BEGIN'
+    'LET' ASKS := ["Inhibit" : "ssss>h", "ListSessions" : ">a(susso)", "ListUsers" : ">a(uso)", "ListSeats" : ">a(so)", "ListInhibitors" : ">a(ssssuu)", "GetSession" : "s>o", "GetSessionByPID" : "u>o",
+                 "GetUser" : "u>o", "GetSeat" : "s>o", "PowerOff" : "b>", "Reboot" : "b>", "Suspend" : "b>", "CanPowerOff" : ">s", "CanReboot" : ">s", "CanSuspend" : ">s", "LockSession" : "s>"];
+    OUT := OUT + " <interface name=\"" + LOGIN + ".Manager\">\n";
+    'FOR' 'EACH' A 'IN' ASKS 'DO' 'BEGIN'
+      'LET' P := SPLIT(ASKS[A], ">");
+      OUT := OUT + "  <method name=\"" + A + "\">";
+      'FOR' I := 1 'TO' LENGTH(P[1]) 'DO' OUT := OUT + "<arg type=\"" + SLICE(P[1], I, 1) + "\" direction=\"in\"/>";
+      'IF' P[2] <> "" 'THEN' OUT := OUT + "<arg type=\"" + P[2] + "\" direction=\"out\"/>";
+      OUT := OUT + "</method>\n";
+    'END'
+    OUT := OUT + "  <signal name=\"PrepareForSleep\"><arg type=\"b\"/></signal>\n  <signal name=\"PrepareForShutdown\"><arg type=\"b\"/></signal>\n </interface>\n";
+  'END'
+  'LET' K := KNOWN(OBJECT_IS(OBJECT));
+  'IF' COUNT(K) > 0 'THEN' 'BEGIN'
+    'LET' SORT := 'CASE' OBJECT_IS(OBJECT) 'OF' LOGIN_AT 'THEN' "Manager" 'OF' SESSION_AT 'THEN' "Session" 'OF' USER_AT 'THEN' "User" 'OTHERWISE' "Seat" 'END';
+    OUT := OUT + " <interface name=\"" + LOGIN + "." + SORT + "\">\n";
+    'FOR' 'EACH' N 'IN' K 'DO' OUT := OUT + "  <property name=\"" + N + "\" type=\"" + TEXT_OF(SLICE(K[N], 2, BYTE_AT(K[N], 1))) + "\" access=\"read\"/>\n";
+    OUT := OUT + " </interface>\n";
+  'END'
+  'ANSWER' OUT + "</node>\n";
+'END'
+
+'PROCEDURE' LET_GO(FD : 'NUMBER');
+'BEGIN'
+  'LET' KEPT := 'LIST' 'OF' HOLDER;
+  'FOR' 'EACH' H 'IN' HOLDERS 'DO' 'IF' H.FD <> FD 'THEN' 'ADD' H 'TO' KEPT;
+  HOLDERS := KEPT;
+  BUS_UNWATCH(FD);
+  HOLD_END(FD);
+  TELL_IDLE();
+'END'
+
+'PROGRAM' ENVOY;
+'BEGIN'
+  'IF' EXISTS("/etc/passwd") 'THEN' 'FOR' 'EACH' LINE 'IN' SPLIT(READ_FILE("/etc/passwd"), "\n") 'DO' 'BEGIN'
+    'LET' P := SPLIT(LINE, ":");
+    'IF' COUNT(P) > 3 'THEN' 'IF' P[3] = TEXT_OF(USER_NUMBER) 'THEN' PERSON := P[1];
+  'END'
+  'IF' 'NOT' EXISTS(NEWS_PLACE) 'THEN' MAKE_FOLDER(NEWS_PLACE);
+  'IF' EXISTS(NEWS_PLACE + "/busy") 'THEN' REMOVE(NEWS_PLACE + "/busy");
+  'LET' NEWS := LOOK_OUT(NEWS_PLACE);
+  BUS_JOIN(SYSTEM_BUS_PLACE);
+  'FOR' 'EACH' N 'IN' [LOGIN, SYSTEMD] 'DO' 'IF' 'NOT' BUS_BECOME(N) 'THEN' 'REFUSE' N + ". Someone else is that already";
+  -- Programs look for this to see whether there is anyone like it to ask, without asking.
+  'FOR' 'EACH' F 'IN' ["/run/systemd", "/run/systemd/seats", "/run/systemd/sessions", "/run/systemd/users"] 'DO' 'IF' 'NOT' EXISTS(F) 'THEN' MAKE_FOLDER(F);
+  'IF' PERSON <> "" 'THEN' 'BEGIN'
+    WRITE_FILE("/run/systemd/sessions/1", "UID=1000\nUSER=" + PERSON + "\nACTIVE=1\nIS_DISPLAY=1\nSTATE=active\nREMOTE=0\nTYPE=wayland\nCLASS=user\nSEAT=seat0\nVTNR=1\n");
+    WRITE_FILE("/run/systemd/users/1000", "NAME=" + PERSON + "\nSTATE=active\nDISPLAY=1\nSESSIONS=1\nSEATS=seat0\nACTIVE_SESSIONS=1\nONLINE_SESSIONS=1\nACTIVE_SEATS=seat0\nONLINE_SEATS=seat0\n");
+    WRITE_FILE("/run/systemd/seats/seat0", "IS_SEAT0=1\nCAN_MULTI_SESSION=1\nCAN_TTY=1\nCAN_GRAPHICAL=1\nACTIVE=1\nACTIVE_UID=1000\nSESSIONS=1\nUIDS=1000\n");
+  'END'
+  WRITE_FILE(NEWS_PLACE + "/ready", "");
+  BUS_WATCH(NEWS);
+  'WHILE' 'TRUE' 'DO' 'BEGIN'
+    SEE_IF_DONE();
+    'LET' MS := -1;
+    'IF' SLEEP_SOON > 0 'OR' END_SOON > 0 'THEN' MS := 100;
+    'IF' COUNT(WAITING_ONES) = 0 'THEN' 'BEGIN'
+      'LET' N := BUS_WAIT(MS);
+      'IF' N = 2 'THEN' 'REFUSE' "The bus is gone";
+      'IF' N = 3 'THEN' 'IF' BUS_WHICH() = NEWS 'THEN' 'BEGIN' LOOK_DONE(NEWS); HEAR_INIT(); 'END' 'ELSE' LET_GO(BUS_WHICH());
+      'IF' N = 1 'THEN' 'ATTEMPT' ANSWER_ONE(OPENED(BUS_MESSAGE())) 'REFUSED' WHY 'DO' PRINT(WHY);
+    'END'
+    'ELSE' 'ATTEMPT' ANSWER_ONE(BUS_NEXT(0)) 'REFUSED' WHY 'DO' PRINT(WHY);
+  'END'
+'END'

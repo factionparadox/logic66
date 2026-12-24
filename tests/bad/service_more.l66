@@ -1,2 +1,2 @@
--- 2|Expected 'WHILE', 'AS', 'MAKES', 'WITH', 'ONCE', 'EVERY' or 'END'
+-- 2|Expected 'WHILE', 'AS', 'MAKES', 'WITH', 'ONCE', 'EVERY', 'MEMORY'
 'SYSTEM' S; 'SERVICE' A; 'RUN' "a"; 'RUN' "b"; 'END' 'END'

@@ -53,6 +53,37 @@ If any of this fails, the system in use stays exactly as it was.
 
 If two units have a program of the same name, the one asked for first is used, and cybrpk says so.
 
+## Services from nixpkgs
+
+A unit often holds a file that tells systemd how to run its service. `'ASSIMILATE'` in a system's description takes that file, and `switch` turns it into words for Mondas's own init and for `enclose`, which starts the service: see `keepers/README.md`. LANGUAGE.md, section 6, has how it is written.
+
+```
+'USE' "mondas/bus.l66";
+
+'SYSTEM' MONDAS;
+  SYSTEM_BUS.ENABLE := 'TRUE';
+  'ASSIMILATE' "upower.service" 'FROM' UPOWER;
+'END'
+```
+
+**This isn't NixOS.** What NixOS calls `services.NAME.enable` is written in the Nix language and isn't in the unit, so cybrpk can't use it. Those modules also write a service's settings and make up a file for it if the unit has none. Here you give the settings, as a `'FILE'`, and each folder of those is found in `/etc` too: `'PROGRAM' BLUETOOTH; 'FILE' "main.conf"` is `/etc/bluetooth/main.conf`.
+
+**What becomes of each setting:**
+
+| | |
+|---|---|
+| Done | `Type` with all its sorts, the `Exec` lines, `Restart`, sockets that the service names, `User`, `Group`, `DynamicUser`, the `...Directory` settings, `Environment`, `EnvironmentFile`, limits (`MemoryMax`, `CPUQuota`, `TasksMax`, `Limit...`, `Nice`), `WatchdogSec`, `ConditionPath...` |
+| Done, for safety | `Protect...`, `Private...` except `PrivateUsers`, `ReadOnlyPaths` and its like, `Restrict...`, `CapabilityBoundingSet`, `AmbientCapabilities`, `NoNewPrivileges`, `MemoryDenyWriteExecute`, `SystemCallFilter` |
+| Waited for | Other services in the system that it names, the bus, the network, and devices |
+| Passed over | Anything else that could matter, such as `PrivateUsers`, `IPAddressDeny`, `NoExecPaths`, and `RestrictNamespaces` with only some of them. `switch` names each one, and so does `mondas why NAME` |
+| Refused | What the service can't be right without: `RootDirectory`, `LoadCredential`, sockets with `Accept=yes`. Also anything that you ask for yourself and that isn't done |
+
+Two things are done differently. `SystemCallFilter` refuses the calls that do harm, by the same groups, but lets through harmless ones that aren't on a service's list. And sockets are opened as the service starts, which is with the machine, and not when somebody first calls.
+
+**Whom services run as.** Each gets a number from 200 to 899, and the lock keeps it, since what a service has stored belongs to that number. A few services start as the administrator and then become someone else by themselves. If the unit doesn't say whom, `'SETTING' "Person" := "avahi";` makes that person. It is the one setting that is Mondas's own.
+
+**What services store** is in `/var`. In Mondas that is kept in `/home/.mondas/var`, beside people's files, and isn't part of any system, so going back to an earlier one leaves it as it is.
+
 ## Settings files
 
 Files given in a `'PROGRAM'` block are kept in the system itself, so they change and go back with it. In `cybrpk shell` and `cybrpk try` they are in `/system/config`, and `XDG_CONFIG_DIRS` leads programs there.
@@ -120,7 +151,7 @@ It needs `mtools`, `fdisk`, `e2fsprogs` and `kmod`, which `make needs` installs.
 
 Its 32 letters stand for everything it was made from, so changing any of that and running `cybrpk switch` makes a new one. It doesn't follow the lock, and another computer may make a slightly different one.
 
-`mondas-cybrpk` is cybrpk itself, with `l66` and the modules.
+`mondas-cybrpk` is cybrpk itself, with `l66` and the modules. `mondas-keepers` is `enclose`, `scribe` and `envoy`, and comes along when a service needs them.
 
 `mondas-mesa` is made in the same way, from this computer's Mesa: the graphics drivers that Mondas WC draws with. Programs from nixpkgs use the Mesa of nixpkgs, which suits their libraries. Both are only for graphics that Mesa drives, such as Intel's and AMD's, and not NVIDIA's own driver.
 

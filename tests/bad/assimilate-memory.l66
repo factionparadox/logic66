@@ -1,0 +1,7 @@
+-- 5|
+'SYSTEM' T;
+  'SERVICE' A;
+    'RUN' "a";
+    'MEMORY' "64M";
+  'END'
+'END'

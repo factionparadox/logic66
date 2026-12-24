@@ -1,8 +1,16 @@
 # Keepers
 
-Two programs that run underneath the desktop, for as long as the machine is on. They do what eudev and seatd do, and other programs can't tell the difference.
+Programs that run underneath the others for as long as the machine is on. Two look after devices and seats, as eudev and seatd do. The other three are for services, and do the parts of systemd that services from nixpkgs count on. init does the rest.
 
-They are new, and a machine whose keys don't work is hard to put right, so the others are what a system gets unless it asks:
+| Program | In place of |
+|---|---|
+| `devices` | eudev, or systemd-udevd |
+| `seats` | seatd |
+| `enclose` | what systemd does to a service as it starts it |
+| `scribe` | syslog and systemd-journald |
+| `envoy` | systemd-logind |
+
+The last three come by themselves when something in a system needs them. The first two don't: they are new, and a machine whose keys don't work is hard to put right, so eudev and seatd are what a system gets unless it asks:
 
 ```
 DESKTOP.OWN_DEVICES := 'TRUE';
@@ -35,6 +43,27 @@ Whoever can read a keyboard can read everything that is typed on it, so programs
 
 `seats [GROUP]` is all there is to it: who may come to it. It speaks as seatd does, at `/run/seatd.sock`.
 
+## enclose
+
+A service that has anything said of what it may use, see or do is started by this, and so is every one that a unit describes. It reads `/system/enclosed/NAME`, which cybrpk wrote, puts everything in place, and then becomes the service. Nothing of it is left, except while init has to be told when the service is ready.
+
+- **Before:** makes its folders, opens its sockets, waits for the device or the network that it can't do without, and does what is to be done first.
+- **What it can see:** a `/tmp` or `/dev` or network of its own, homes that aren't there, everything else only to be looked at.
+- **What it can do:** as someone who isn't the administrator, with only the rights it needs, only the sorts of socket it uses, and without the kernel's calls that do most harm.
+- **After:** hears from the service that it is ready, or sees its name on the bus. Ends one that was to say regularly that it is well, and stops.
+
+If something that was asked for can't be done, the service isn't started, and `mondas log NAME` says why. The exception is a limit on memory or the like that the kernel here doesn't have, which is written in the log.
+
+## scribe
+
+Listens where programs expect syslog and systemd's journal, and puts what each says with what it printed, for `mondas log NAME`. The kernel says who is speaking. What comes from programs that aren't services is in `mondas log others`.
+
+## envoy
+
+Answers on the system's bus as systemd-logind: who is here, whose screen it is, sleeping, restarting and turning off. Only the machine's own person and the administrator can ask for the last three.
+
+Programs can also ask it to hold something up. One that is given time before the machine sleeps gets it, up to 5 seconds. While something shows a film, the screen stays on. While something must not be interrupted, no other program can turn the machine off or have it sleep. `mondas off` and `mondas sleep` still do, since those are you.
+
 ## Tests
 
-`keepers/tests/run.py` tries whatever doesn't need devices of its own. The rest was compared in a virtual machine: for a keyboard, a mouse, a tablet, two sound cards, a disc drive and a network card, `devices` writes down what eudev does.
+`keepers/tests/enclose.py` starts something for each thing that enclose does, and looks at it from the inside. `keepers/tests/envoy.py` asks envoy what programs ask, over a bus with the same rules as a system's. `keepers/tests/scribe.py` speaks to scribe. `keepers/tests/run.py` tries whatever doesn't need devices of its own. The rest was compared in a virtual machine: for a keyboard, a mouse, a tablet, two sound cards, a disc drive and a network card, `devices` writes down what eudev does.

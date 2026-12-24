@@ -13,7 +13,7 @@ CFLAGS ?= -O2 -Wall -Wextra
 # Programs that fill a terminal, and those that only print.
 APPS = files edit link shav readout talon tool sound guide
 # What looks after devices and seats.
-KEEPERS = keepers/seats keepers/devices
+KEEPERS = keepers/seats keepers/devices keepers/enclose keepers/envoy keepers/scribe
 # These use libraries, so they are made with the desktop.
 LINKED = krail music view
 
@@ -50,6 +50,7 @@ apps/tool: apps/tool.l66 apps/tool.h l66 $(wildcard lib/*.l66)
 	./l66 build $< $@ -static
 
 keepers/devices: keepers/sorts.l66
+keepers/enclose keepers/envoy: lib/bus.h
 keepers/%: keepers/%.l66 keepers/%.h l66 $(wildcard lib/*.l66)
 	./l66 build $< $@ -static
 
@@ -118,6 +119,9 @@ test: all
 	tests/stages.sh
 	apps/tests/run.py
 	keepers/tests/run.py
+	keepers/tests/enclose.py
+	keepers/tests/envoy.py
+	keepers/tests/scribe.py
 	cybrpk/tests/run.sh
 
 clean:

@@ -1,0 +1,15 @@
+service	assimilate.l66	4	bluetooth	bluez	bluetooth.service
+how	assimilate.l66	4	bluetooth	ASSIMILATE	bluetooth.service
+while	assimilate.l66	4	bluetooth	
+service	assimilate.l66	5	getty-tty1	util-linux	getty@tty1.service
+how	assimilate.l66	5	getty-tty1	ASSIMILATE	getty@tty1.service
+while	assimilate.l66	5	getty-tty1	
+service	assimilate.l66	6	broker	mosquitto	mosquitto.service
+how	assimilate.l66	6	broker	SET	MemoryMax=50M	ASSIMILATE	mosquitto.service
+while	assimilate.l66	6	broker	READY:bluetooth 
+service	assimilate.l66	12	other	mosquitto	mosquitto	-v
+how	assimilate.l66	12	other	SET	Person=mosquitto	ASSIMILATE	mosquitto.service
+while	assimilate.l66	12	other	
+service	assimilate.l66	18	tight		hello
+how	assimilate.l66	18	tight	SET	Nice=5	SET	PrivateNetwork=yes	SET	InaccessiblePaths=/home	SET	InaccessiblePaths=/root	SET	CPUQuota=25%
+while	assimilate.l66	18	tight	

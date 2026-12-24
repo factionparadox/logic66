@@ -1,0 +1,6 @@
+-- 3|Expected 'RUN' and what the service runs
+'SYSTEM' T;
+  'SERVICE' A;
+    'MEMORY' 64;
+  'END'
+'END'

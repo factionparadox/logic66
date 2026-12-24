@@ -1,0 +1,727 @@
+-- Service files: what a unit from nixpkgs says of how its own service is to be run, in the
+-- files that systemd reads. Here one is turned into what Mondas's init and enclose go by.
+--
+-- Each thing that a file says is done, or is of no use here, or is told to whoever runs
+-- cybrpk as passed over. What a service can't be right without is refused, and so is
+-- anything that the description of the system says itself and that can't be done.
+
+'USE' "cache.l66";
+'USE' "../lib/people.l66";
+
+-- When this changes what comes out, the number does too, so that systems follow.
+'LET' ASSIMILATED_AS := "1";
+
+'FACT' KEYS := 'TABLE' 'OF' 'LIST' 'OF' 'TEXT';         -- "Service.ExecStart" and the like, and what each was given
+'FACT' DEALT_WITH := 'TABLE' 'OF' 'TRUTH';
+'FACT' ENCLOSED := 'LIST' 'OF' 'TEXT';                  -- lines for enclose
+'FACT' FOR_INIT := 'LIST' 'OF' 'TEXT';                  -- words in pairs, for init
+'FACT' NEEDS_FIRST := 'LIST' 'OF' 'TEXT';               -- the service files of what it waits for
+'FACT' PASSED := 'LIST' 'OF' 'TEXT';
+'FACT' PEOPLE := 'TABLE' 'OF' 'NUMBER';                 -- "person NAME" or "group NAME", and the number
+'FACT' HOMES := 'TABLE' 'OF' 'TEXT';
+'FACT' MEMBERS := 'TABLE' 'OF' 'TEXT';
+'FACT' THIS_FILE := "";                                 -- "foo@bar.service", or "" without one
+'FACT' THIS_NAME := "";                                 -- what the system calls it
+'FACT' THIS_UNIT := "";                                 -- where its unit is, as a system sees it
+'FACT' SYSTEM_BIN := "";                                -- the programs of the system that is being made
+'FACT' STORE_ROOT := "";                                -- and what comes before that from here
+
+'PROCEDURE' ENCLOSE_SAYS(WORDS : 'LIST' 'OF' 'TEXT');
+'BEGIN' 'FOR' I := 1 'TO' COUNT(WORDS) 'DO' WORDS[I] := MARKED(WORDS[I]); 'ADD' JOINED(WORDS, "\t") 'TO' ENCLOSED; 'END'
+'PROCEDURE' INIT_SAYS(WHAT : 'TEXT', WORTH : 'TEXT');
+'BEGIN' 'ADD' WHAT 'TO' FOR_INIT; 'ADD' MARKED(WORTH) 'TO' FOR_INIT; 'END'
+'FUNCTION' MARKED(T : 'TEXT') : 'TEXT';
+'BEGIN' 'ANSWER' JOINED(SPLIT(JOINED(SPLIT(JOINED(SPLIT(T, "\\"), "\\\\"), "\n"), "\\n"), "\t"), "\\t"); 'END'
+
+-- ---- Reading a file ----
+
+-- Follow a link from a unit, which leads to where it is in a system and not from here.
+'FUNCTION' FROM_HERE(PATH : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' AT := STORE_ROOT + PATH;
+  'FOR' I := 1 'TO' 8 'DO' 'BEGIN'
+    'LET' TO_WHAT := "";
+    'ATTEMPT' TO_WHAT := TRIM(OUTPUT_OF(["readlink", "--", AT])) 'REFUSED' WHY 'DO' 'ANSWER' AT;
+    'IF' STARTS(TO_WHAT, "/nix/") 'THEN' AT := STORE_ROOT + TO_WHAT
+    'ELSE' 'IF' STARTS(TO_WHAT, "/") 'THEN' AT := TO_WHAT
+    'ELSE' 'BEGIN' 'LET' P := SPLIT(AT, "/"); AT := JOINED(SLICE(P, 1, COUNT(P) - 1), "/") + "/" + TO_WHAT; 'END'
+  'END'
+  'ANSWER' AT;
+'END'
+'FUNCTION' IS_THERE(PATH : 'TEXT') : 'TRUTH';
+'BEGIN' 'IF' EXISTS(STORE_ROOT + PATH) 'THEN' 'ANSWER' 'TRUE'; 'ANSWER' EXISTS(FROM_HERE(PATH)); 'END'
+
+'LET' FILE_FOLDERS := ["/lib/systemd/system", "/etc/systemd/system", "/share/systemd/system"];
+'FUNCTION' FILE_OF(NAME : 'TEXT') : 'TEXT';
+'BEGIN'
+  'FOR' 'EACH' F 'IN' FILE_FOLDERS 'DO' 'BEGIN'
+    'LET' FOLDER := THIS_UNIT + F;
+    'IF' 'NOT' EXISTS(STORE_ROOT + FOLDER) 'THEN' 'BEGIN' 'LET' LED := FROM_HERE(FOLDER); 'IF' EXISTS(LED) 'THEN' FOLDER := SLICE(LED, LENGTH(STORE_ROOT) + 1, LENGTH(LED) - LENGTH(STORE_ROOT)); 'END'
+    'IF' IS_THERE(FOLDER + "/" + NAME) 'THEN' 'ANSWER' FOLDER + "/" + NAME;
+  'END'
+  'ANSWER' "";
+'END'
+
+-- One thing that was said. Nothing at all after the = takes back what was said before.
+'PROCEDURE' SAY_KEY(KEY : 'TEXT', WORTH : 'TEXT');
+'BEGIN'
+  'IF' 'NOT' (KEY 'IN' KEYS) 'OR' WORTH = "" 'THEN' KEYS[KEY] := 'LIST' 'OF' 'TEXT';
+  -- These say something by being empty.
+  'IF' WORTH <> "" 'OR' KEY 'IN' ["Service.CapabilityBoundingSet"] 'THEN' 'ADD' WORTH 'TO' KEYS[KEY];
+'END'
+'PROCEDURE' READ_KEYS(WHOLE : 'TEXT');
+'BEGIN'
+  'LET' SECTION := "";
+  'LET' LINE := "";
+  'FOR' 'EACH' RAW 'IN' SPLIT(WHOLE, "\n") 'DO' 'BEGIN'
+    'LET' L := TRIM(RAW);
+    'IF' STARTS(L, "#") 'OR' STARTS(L, ";") 'THEN' SAY("")               -- even in the middle of a long line
+    'ELSE' 'IF' ENDS(L, "\\") 'THEN' LINE := LINE + SLICE(L, 1, LENGTH(L) - 1) + " "
+    'ELSE' 'BEGIN'
+      L := TRIM(LINE + L);
+      LINE := "";
+      'LET' EQUALS := FIND(L, "=", 1);
+      'IF' STARTS(L, "[") 'THEN' SECTION := SLICE(L, 2, LENGTH(L) - 2)
+      'ELSE' 'IF' EQUALS > 1 'THEN' SAY_KEY(SECTION + "." + TRIM(SLICE(L, 1, EQUALS - 1)), TRIM(SLICE(L, EQUALS + 1, LENGTH(L) - EQUALS)));
+    'END'
+  'END'
+'END'
+'PROCEDURE' READ_WITH_ADDITIONS(NAME : 'TEXT');
+'BEGIN'
+  READ_KEYS(READ_FILE(FROM_HERE(FILE_OF(NAME))));
+  'LET' MORE := FILE_OF(NAME + ".d");
+  'IF' MORE <> "" 'THEN' 'BEGIN'
+    'LET' NAMES := 'LIST' 'OF' 'TEXT';
+    'FOR' 'EACH' N 'IN' NAMES_IN(FROM_HERE(MORE)) 'DO' 'ADD' TEXT_OF(N) 'TO' NAMES;
+    'FOR' 'EACH' N 'IN' SORTED(NAMES) 'DO' 'IF' ENDS(N, ".conf") 'THEN' READ_KEYS(READ_FILE(FROM_HERE(MORE + "/" + N)));
+  'END'
+'END'
+
+-- ---- What the words mean ----
+
+'FUNCTION' BARE(NAME : 'TEXT') : 'TEXT';                -- without what follows its last dot
+'BEGIN' 'LET' P := SPLIT(NAME, "."); 'ANSWER' 'IF' COUNT(P) = 1 'THEN' NAME 'ELSE' JOINED(SLICE(P, 1, COUNT(P) - 1), "."); 'END'
+'FUNCTION' INSTANCE : 'TEXT';                           -- what follows the @ in foo@bar.service
+'BEGIN' 'LET' N := FIND(THIS_FILE, "@", 1); 'ANSWER' 'IF' N = 0 'THEN' "" 'ELSE' SLICE(BARE(THIS_FILE), N + 1, LENGTH(BARE(THIS_FILE)) - N); 'END'
+
+-- Put in what stands for something that is only known here, such as %i.
+'FUNCTION' SPECIFIED(T : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' OUT := "";
+  'LET' I := 1;
+  'WHILE' I <= LENGTH(T) 'DO' 'BEGIN'
+    'LET' N := FIND(T, "%", I);
+    'IF' N = 0 'OR' N = LENGTH(T) 'THEN' 'BEGIN' OUT := OUT + SLICE(T, I, LENGTH(T) - I + 1); I := LENGTH(T) + 1; 'END'
+    'ELSE' 'BEGIN'
+      'LET' LETTER := SLICE(T, N + 1, 1);
+      'LET' FULL := 'IF' THIS_FILE = "" 'THEN' THIS_NAME 'ELSE' BARE(THIS_FILE);
+      OUT := OUT + SLICE(T, I, N - I) + 'CASE' LETTER
+        'OF' "%" 'THEN' "%"
+        'OF' "i", "I" 'THEN' INSTANCE()
+        'OF' "n" 'THEN' FULL + ".service"
+        'OF' "N" 'THEN' FULL
+        'OF' "p", "P" 'THEN' SPLIT(FULL, "@")[1]
+        'OF' "j", "J" 'THEN' SPLIT(FULL, "-")[COUNT(SPLIT(FULL, "-"))]
+        'OF' "t" 'THEN' "/run"
+        'OF' "S" 'THEN' "/var/lib"
+        'OF' "C" 'THEN' "/var/cache"
+        'OF' "L" 'THEN' "/var/log"
+        'OF' "E" 'THEN' "/etc"
+        'OF' "T", "V" 'THEN' "/tmp"
+        'OF' "h" 'THEN' "/root"
+        'OF' "u" 'THEN' "root"
+        'OF' "U", "G" 'THEN' "0"
+        'OF' "a" 'THEN' "x86-64"
+        'OF' "o" 'THEN' "mondas"
+        'OTHERWISE' "%" + LETTER 'END';
+      I := N + 2;
+    'END'
+  'END'
+  'ANSWER' OUT;
+'END'
+
+-- Everything that this was given, and what it was given last.
+'FUNCTION' ALL_OF(KEY : 'TEXT') : 'LIST' 'OF' 'TEXT';
+'BEGIN'
+  DEALT_WITH[KEY] := 'TRUE';
+  'LET' OUT := 'LIST' 'OF' 'TEXT';
+  'IF' KEY 'IN' KEYS 'THEN' 'FOR' 'EACH' V 'IN' KEYS[KEY] 'DO' 'ADD' SPECIFIED(V) 'TO' OUT;
+  'ANSWER' OUT;
+'END'
+'FUNCTION' ONE_OF(KEY : 'TEXT', OTHERWISE_IT_IS : 'TEXT') : 'TEXT';
+'BEGIN' 'LET' ALL := ALL_OF(KEY); 'ANSWER' 'IF' COUNT(ALL) = 0 'THEN' OTHERWISE_IT_IS 'ELSE' ALL[COUNT(ALL)]; 'END'
+'FUNCTION' MEANS_YES(T : 'TEXT') : 'TRUTH';
+'BEGIN' 'ANSWER' SMALL_LETTERS(T) 'IN' ["yes", "true", "on", "1", "y", "t"]; 'END'
+'FUNCTION' MEANS_NO(T : 'TEXT') : 'TRUTH';
+'BEGIN' 'ANSWER' SMALL_LETTERS(T) 'IN' ["no", "false", "off", "0", "n", "f", ""]; 'END'
+'FUNCTION' YES(KEY : 'TEXT') : 'TRUTH';
+'BEGIN' 'ANSWER' MEANS_YES(ONE_OF(KEY, "no")); 'END'
+
+-- Take a line apart into words, which can be in quotes.
+'FUNCTION' WORDS_OF(LINE : 'TEXT') : 'LIST' 'OF' 'TEXT';
+'BEGIN'
+  'LET' OUT := 'LIST' 'OF' 'TEXT';
+  'LET' WORD := "";
+  'LET' IN_ONE := 'FALSE';
+  'LET' QUOTE := "";
+  'LET' I := 1;
+  'WHILE' I <= LENGTH(LINE) 'DO' 'BEGIN'
+    -- As far as the next that means something, so that no letter is cut in half.
+    'LET' N := I;
+    'WHILE' N <= LENGTH(LINE) 'AND' 'NOT' (BYTE_AT(LINE, 'IF' N <= LENGTH(LINE) 'THEN' N 'ELSE' 1) 'IN' [32, 9, 34, 39, 92]) 'DO' N := N + 1;
+    'IF' N > I 'THEN' 'BEGIN' WORD := WORD + SLICE(LINE, I, N - I); IN_ONE := 'TRUE'; I := N; 'END'
+    'ELSE' 'BEGIN'
+      'LET' C := SLICE(LINE, I, 1);
+      'IF' C = "\\" 'THEN' 'BEGIN'
+        'LET' NEXT := 'IF' I < LENGTH(LINE) 'THEN' SLICE_WHOLE(LINE, I + 1) 'ELSE' "\\";
+        'IF' NEXT = "x" 'AND' I + 3 <= LENGTH(LINE) 'THEN' 'BEGIN' WORD := WORD + CHARACTER(HEX_IN(SLICE(LINE, I + 2, 2))); I := I + 2; 'END'
+        'ELSE' WORD := WORD + 'CASE' NEXT 'OF' "n" 'THEN' "\n" 'OF' "t" 'THEN' "\t" 'OF' "s" 'THEN' " " 'OF' "\\", "\"", "'" 'THEN' NEXT 'OTHERWISE' "\\" + NEXT 'END';
+        I := I + 1 + LENGTH(NEXT);
+        IN_ONE := 'TRUE';
+      'END'
+      'ELSE' 'BEGIN'
+        'IF' C = QUOTE 'THEN' QUOTE := ""
+        'ELSE' 'IF' QUOTE <> "" 'THEN' WORD := WORD + C
+        'ELSE' 'IF' C = "\"" 'OR' C = "'" 'THEN' 'BEGIN' QUOTE := C; IN_ONE := 'TRUE'; 'END'
+        'ELSE' 'BEGIN' 'IF' IN_ONE 'THEN' 'ADD' WORD 'TO' OUT; WORD := ""; IN_ONE := 'FALSE'; 'END'
+        I := I + 1;
+      'END'
+    'END'
+  'END'
+  'IF' QUOTE <> "" 'THEN' 'REFUSE' THIS_FILE + ". A quote isn't closed: " + LINE;
+  'IF' IN_ONE 'THEN' 'ADD' WORD 'TO' OUT;
+  'ANSWER' OUT;
+'END'
+-- The whole character that begins here.
+'FUNCTION' SLICE_WHOLE(T : 'TEXT', I : 'NUMBER') : 'TEXT';
+'BEGIN' 'LET' B := BYTE_AT(T, I); 'ANSWER' SLICE(T, I, 'IF' B < 128 'THEN' 1 'ELSE' 'IF' B < 224 'THEN' 2 'ELSE' 'IF' B < 240 'THEN' 3 'ELSE' 4); 'END'
+'FUNCTION' HEX_IN(T : 'TEXT') : 'NUMBER';
+'BEGIN' 'LET' N := 0; 'FOR' I := 1 'TO' LENGTH(T) 'DO' N := N * 16 + FIND("0123456789abcdef", SMALL_LETTERS(SLICE(T, I, 1)), 1) - 1; 'ANSWER' 'IF' N < 1 'OR' N > 127 'THEN' 63 'ELSE' N; 'END'
+'FUNCTION' ALL_WORDS_OF(KEY : 'TEXT') : 'LIST' 'OF' 'TEXT';
+'BEGIN' 'LET' OUT := 'LIST' 'OF' 'TEXT'; 'FOR' 'EACH' V 'IN' ALL_OF(KEY) 'DO' OUT := OUT + WORDS_OF(V); 'ANSWER' OUT; 'END'
+
+-- "0750" as a number.
+'FUNCTION' OCTAL(T : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' N := 0;
+  'FOR' I := 1 'TO' LENGTH(T) 'DO' 'BEGIN'
+    'LET' D := BYTE_AT(T, I) - 48;
+    'IF' D < 0 'OR' D > 7 'THEN' 'REFUSE' THIS_FILE + ". Not a mode: " + T;
+    N := N * 8 + D;
+  'END'
+  'ANSWER' TEXT_OF(N);
+'END'
+'FUNCTION' IS_DIGITS(T : 'TEXT') : 'TRUTH';
+'BEGIN' 'FOR' I := 1 'TO' LENGTH(T) 'DO' 'IF' BYTE_AT(T, I) < 48 'OR' BYTE_AT(T, I) > 57 'THEN' 'ANSWER' 'FALSE'; 'ANSWER' T <> ""; 'END'
+-- "1min 30s" in thousandths of a second. No end to it is -1.
+'FUNCTION' TIME_IN(T : 'TEXT') : 'NUMBER';
+'BEGIN'
+  'IF' T = "infinity" 'THEN' 'ANSWER' -1;
+  'LET' ALL := 0;
+  'LET' I := 1;
+  'WHILE' I <= LENGTH(T) 'DO' 'BEGIN'
+    'LET' DIGITS := "";
+    'WHILE' SLICE(T, I, 'IF' I <= LENGTH(T) 'THEN' 1 'ELSE' 0) 'IN' [" ", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9"] 'DO' 'BEGIN' DIGITS := DIGITS + TRIM(SLICE(T, I, 1)); I := I + 1; 'END'
+    'LET' UNIT := "";
+    'WHILE' I <= LENGTH(T) 'AND' 'NOT' (SLICE(T, 'IF' I <= LENGTH(T) 'THEN' I 'ELSE' 1, 1) 'IN' [" ", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]) 'DO' 'BEGIN' UNIT := UNIT + SLICE(T, I, 1); I := I + 1; 'END'
+    'IF' DIGITS = "" 'THEN' 'REFUSE' THIS_FILE + ". Not a time: " + T;
+    'LET' N := NUMBER_OF(DIGITS);
+    ALL := ALL + 'CASE' UNIT
+      'OF' "", "s", "sec", "second", "seconds" 'THEN' N * 1000
+      'OF' "ms", "msec" 'THEN' N
+      'OF' "us", "usec" 'THEN' N / 1000
+      'OF' "m", "min", "minute", "minutes" 'THEN' N * 60000
+      'OF' "h", "hr", "hour", "hours" 'THEN' N * 3600000
+      'OF' "d", "day", "days" 'THEN' N * 86400000
+      'OTHERWISE' -1 'END';
+  'END'
+  'ANSWER' ALL;
+'END'
+-- "64M" in bytes, and "infinity" as the word that the caller has for no limit.
+'FUNCTION' SIZE_IN(T : 'TEXT', NO_LIMIT : 'TEXT') : 'TEXT';
+'BEGIN'
+  'IF' T = "infinity" 'OR' T = "" 'THEN' 'ANSWER' NO_LIMIT;
+  'LET' TIMES := 'CASE' SLICE(T, LENGTH(T), 1) 'OF' "K" 'THEN' 1024 'OF' "M" 'THEN' 1048576 'OF' "G" 'THEN' 1073741824 'OF' "T" 'THEN' 1099511627776 'OTHERWISE' 1 'END';
+  'LET' DIGITS := 'IF' TIMES = 1 'THEN' T 'ELSE' SLICE(T, 1, LENGTH(T) - 1);
+  'IF' 'NOT' IS_DIGITS(DIGITS) 'THEN' 'REFUSE' THIS_FILE + ". Not an amount: " + T;
+  'ANSWER' TEXT_OF(NUMBER_OF(DIGITS) * TIMES);
+'END'
+
+-- ---- People ----
+
+-- Give a name a number, if it has none yet. They stay as they are from then on, since what
+-- a service keeps is only its own by that number.
+'FUNCTION' NEXT_NUMBER : 'NUMBER';
+'BEGIN'
+  'LET' USED := 'TABLE' 'OF' 'TRUTH';
+  'FOR' 'EACH' P 'IN' PEOPLE 'DO' USED[TEXT_OF(PEOPLE[P])] := 'TRUE';
+  'FOR' N := 200 'TO' 899 'DO' 'IF' 'NOT' (TEXT_OF(N) 'IN' USED) 'THEN' 'ANSWER' N;
+  'REFUSE' "There are no numbers left for people that services run as";
+'END'
+'PROCEDURE' NEED_GROUP(NAME : 'TEXT');
+'BEGIN'
+  'IF' NAME = "" 'OR' IS_DIGITS(NAME) 'OR' NAME 'IN' GROUPS 'OR' ("group " + NAME) 'IN' PEOPLE 'THEN' 'LEAVE';
+  CHECK_PERSON(NAME);
+  PEOPLE["group " + NAME] := NEXT_NUMBER();
+'END'
+'PROCEDURE' NEED_PERSON(NAME : 'TEXT');
+'BEGIN'
+  'IF' NAME = "" 'OR' IS_DIGITS(NAME) 'OR' NAME 'IN' ["root", "nobody"] 'OR' ("person " + NAME) 'IN' PEOPLE 'THEN' 'LEAVE';
+  CHECK_PERSON(NAME);
+  -- The same number for the group of that name, unless that has another already.
+  'LET' N := NEXT_NUMBER();
+  PEOPLE["person " + NAME] := N;
+  'IF' 'NOT' (NAME 'IN' GROUPS) 'AND' 'NOT' (("group " + NAME) 'IN' PEOPLE) 'THEN' PEOPLE["group " + NAME] := N;
+'END'
+'PROCEDURE' CHECK_PERSON(NAME : 'TEXT');
+'BEGIN'
+  'FOR' I := 1 'TO' LENGTH(NAME) 'DO' 'BEGIN'
+    'LET' B := BYTE_AT(NAME, I);
+    'IF' 'NOT' ((B >= 97 'AND' B <= 122) 'OR' (B >= 65 'AND' B <= 90) 'OR' (B >= 48 'AND' B <= 57) 'OR' B = 95 'OR' B = 45) 'OR' LENGTH(NAME) > 31 'THEN'
+      'REFUSE' THIS_FILE + ". Not a name for someone: " + NAME;
+  'END'
+'END'
+-- Those lines for init, that it adds to the ones that are always there.
+'FUNCTION' PEOPLE_LINES : 'TEXT';
+'BEGIN'
+  'LET' OUT := "";
+  'FOR' 'EACH' P 'IN' PEOPLE 'DO' 'BEGIN'
+    'LET' W := SPLIT(P, " ");
+    'IF' W[1] = "person" 'THEN' OUT := OUT + JOINED(["person", W[2], TEXT_OF(PEOPLE[P]), TEXT_OF('IF' W[2] 'IN' GROUPS 'THEN' GROUPS[W[2]] 'ELSE' PEOPLE["group " + W[2]]),
+                                                    'IF' W[2] 'IN' HOMES 'THEN' HOMES[W[2]] 'ELSE' "/var/empty"], "\t") + "\n"
+    'ELSE' OUT := OUT + JOINED(["group", W[2], TEXT_OF(PEOPLE[P]), 'IF' W[2] 'IN' MEMBERS 'THEN' MEMBERS[W[2]] 'ELSE' ""], "\t") + "\n";
+  'END'
+  'ANSWER' OUT;
+'END'
+
+-- What a unit says in its own files of who there has to be.
+'PROCEDURE' READ_SYSUSERS;
+'BEGIN'
+  'FOR' 'EACH' FILE 'IN' FILES_IN("/lib/sysusers.d") 'DO' 'FOR' 'EACH' LINE 'IN' SPLIT(READ_FILE(FILE), "\n") 'DO' 'IF' TRIM(LINE) <> "" 'AND' 'NOT' STARTS(TRIM(LINE), "#") 'THEN' 'BEGIN'
+    'LET' W := WORDS_OF(LINE);
+    'WHILE' COUNT(W) < 6 'DO' 'ADD' "-" 'TO' W;
+    'CASE' SLICE(W[1], 1, 1)
+      'OF' "u" 'THEN' 'BEGIN' NEED_PERSON(W[2]); 'IF' W[5] <> "-" 'AND' W[5] <> "/" 'THEN' HOMES[W[2]] := W[5]; 'END'
+      'OF' "g" 'THEN' NEED_GROUP(W[2]);
+      'OF' "m" 'THEN' 'BEGIN' NEED_PERSON(W[2]); NEED_GROUP(W[3]);
+        'IF' W[3] 'IN' GROUPS 'THEN' 'ADD' "sysusers " + LINE 'TO' PASSED
+        'ELSE' MEMBERS[W[3]] := ('IF' W[3] 'IN' MEMBERS 'THEN' MEMBERS[W[3]] + "," 'ELSE' "") + W[2]; 'END'
+    'END'
+  'END'
+'END'
+'FUNCTION' FILES_IN(FOLDER : 'TEXT') : 'LIST' 'OF' 'TEXT';
+'BEGIN'
+  'LET' OUT := 'LIST' 'OF' 'TEXT';
+  'LET' HERE := FROM_HERE(THIS_UNIT + FOLDER);
+  'IF' EXISTS(HERE) 'THEN' 'FOR' 'EACH' N 'IN' NAMES_IN(HERE) 'DO' 'IF' ENDS(TEXT_OF(N), ".conf") 'THEN' 'ADD' FROM_HERE(THIS_UNIT + FOLDER + "/" + TEXT_OF(N)) 'TO' OUT;
+  'ANSWER' SORTED(OUT);
+'END'
+
+-- And which files and folders have to be there.
+'PROCEDURE' READ_TMPFILES;
+'BEGIN'
+  'FOR' 'EACH' FILE 'IN' FILES_IN("/lib/tmpfiles.d") 'DO' 'FOR' 'EACH' LINE 'IN' SPLIT(READ_FILE(FILE), "\n") 'DO' 'IF' TRIM(LINE) <> "" 'AND' 'NOT' STARTS(TRIM(LINE), "#") 'THEN' 'BEGIN'
+    'LET' W := WORDS_OF(SPECIFIED(LINE));
+    'WHILE' COUNT(W) < 7 'DO' 'ADD' "-" 'TO' W;
+    'FOR' I := 3 'TO' 5 'DO' 'BEGIN'
+      'WHILE' STARTS(W[I], "~") 'OR' STARTS(W[I], ":") 'DO' W[I] := SLICE(W[I], 2, LENGTH(W[I]) - 1);
+      'IF' W[I] = "-" 'THEN' W[I] := "";
+    'END'
+    'LET' SORT := SLICE(W[1], 1, 1);
+    'IF' SORT 'IN' ["d", "D", "v", "q", "Q", "f", "F", "L", "C"] 'AND' STARTS(W[2], "/") 'THEN' 'BEGIN'
+      NEED_PERSON(W[4]);
+      NEED_GROUP(W[5]);
+      'LET' WHAT := 'IF' W[7] = "-" 'THEN' "" 'ELSE' JOINED(SLICE(W, 7, COUNT(W) - 6), " ");
+      'IF' STARTS(W[2], "/var/run/") 'THEN' W[2] := SLICE(W[2], 5, LENGTH(W[2]) - 4);
+      ENCLOSE_SAYS(["make", SORT + ('IF' FIND(W[1], "+", 1) > 0 'THEN' "+" 'ELSE' ""), W[2], 'IF' W[3] = "" 'THEN' "" 'ELSE' OCTAL(W[3]), W[4], W[5], WHAT]);
+    'END'
+    'ELSE' 'IF' 'NOT' (SORT 'IN' ["x", "X", "r", "R", "z", "Z"]) 'THEN' 'ADD' "tmpfiles " + TRIM(LINE) 'TO' PASSED;
+  'END'
+'END'
+
+-- ---- What it runs ----
+
+-- Where a program is. Units hold the places of everything they need, except where someone
+-- has left one from another sort of system in a file.
+'FUNCTION' PROGRAM_AT(NAME : 'TEXT') : 'TEXT';
+'BEGIN'
+  'IF' STARTS(NAME, "/nix/store/") 'THEN' 'BEGIN' 'IF' 'NOT' IS_THERE(NAME) 'THEN' 'REFUSE' THIS_FILE + ". Runs " + NAME + ", which isn't there"; 'ANSWER' NAME; 'END'
+  'LET' P := SPLIT(NAME, "/");
+  'LET' LAST := P[COUNT(P)];
+  'FOR' 'EACH' F 'IN' ["/bin/", "/sbin/", "/libexec/"] 'DO' 'IF' IS_THERE(THIS_UNIT + F + LAST) 'THEN' 'ANSWER' THIS_UNIT + F + LAST;
+  'IF' LAST 'IN' ["sh", "env"] 'THEN' 'ANSWER' 'IF' LAST = "sh" 'THEN' "/bin/sh" 'ELSE' "/usr/bin/env";
+  -- Everyday commands, which are in the system if it has any.
+  'IF' STARTS(NAME, "/system/") 'THEN' 'ANSWER' NAME;
+  'IF' COUNT(P) = 1 'OR' STARTS(NAME, "/usr/") 'OR' STARTS(NAME, "/bin/") 'OR' STARTS(NAME, "/sbin/") 'THEN' 'BEGIN'
+    'IF' 'NOT' HAS_NAME(SYSTEM_BIN, LAST) 'THEN' 'REFUSE' THIS_FILE + ". Runs " + LAST + ", which is neither in its unit nor among the system's programs";
+    'ANSWER' "/system/bin/" + LAST;
+  'END'
+  'REFUSE' THIS_FILE + ". Runs " + NAME + ", which isn't in its unit";
+'END'
+
+-- The links there lead to where things are in a system, and so may lead nowhere from here.
+'FUNCTION' HAS_NAME(FOLDER : 'TEXT', NAME : 'TEXT') : 'TRUTH';
+'BEGIN' 'ATTEMPT' 'ANSWER' ABOUT(FOLDER + "/" + NAME)[1] > 0 'REFUSED' WHY 'DO' 'ANSWER' 'FALSE'; 'END'
+
+'PROCEDURE' COMMANDS_OF(KEY : 'TEXT', AS_WHAT : 'TEXT');
+'BEGIN'
+  'FOR' 'EACH' V 'IN' ALL_OF("Service." + KEY) 'DO' 'BEGIN'
+    'LET' ALL := WORDS_OF(V);
+    'ADD' ";" 'TO' ALL;
+    'LET' WORDS := 'LIST' 'OF' 'TEXT';
+    'FOR' 'EACH' W 'IN' ALL 'DO' 'IF' W <> ";" 'THEN' 'ADD' W 'TO' WORDS 'ELSE' 'IF' COUNT(WORDS) > 0 'THEN' 'BEGIN'
+      'LET' MARKS := "";
+      'LET' TWICE := 'FALSE';
+      'WHILE' SLICE(WORDS[1], 1, 'IF' WORDS[1] = "" 'THEN' 0 'ELSE' 1) 'IN' ["-", "+", "!", ":", "@", "|"] 'DO' 'BEGIN'
+        'LET' M := SLICE(WORDS[1], 1, 1);
+        'IF' M = "@" 'THEN' TWICE := 'TRUE'
+        'ELSE' 'IF' M = "!" 'AND' FIND(MARKS, "!", 1) > 0 'THEN' MARKS := JOINED(SPLIT(MARKS, "!"), "")    -- !! is only for old kernels
+        'ELSE' MARKS := MARKS + M;
+        WORDS[1] := SLICE(WORDS[1], 2, LENGTH(WORDS[1]) - 1);
+      'END'
+      MARKS := JOINED(SPLIT(MARKS, "!"), "+");
+      -- With an @, the second word is only what the program is to think that it is called.
+      'IF' TWICE 'AND' COUNT(WORDS) > 1 'THEN' 'TAKE' 2 'FROM' WORDS;
+      WORDS[1] := PROGRAM_AT(WORDS[1]);
+      ENCLOSE_SAYS([AS_WHAT, MARKS] + WORDS);
+      WORDS := [];
+    'END'
+  'END'
+'END'
+
+-- ---- Everything else ----
+
+-- What there is no harm in leaving out: words for people, or for tools that Mondas doesn't
+-- have, or what is so here anyway.
+'LET' OF_NO_USE := ["Unit.Description", "Unit.Documentation", "Unit.DefaultDependencies", "Unit.PartOf", "Unit.Before", "Unit.Conflicts", "Unit.StartLimitIntervalSec",
+  "Unit.StartLimitInterval", "Unit.StartLimitBurst", "Unit.OnFailure", "Unit.ReloadPropagatedFrom", "Unit.PropagatesReloadTo", "Unit.StopWhenUnneeded", "Unit.RefuseManualStart",
+  "Unit.RefuseManualStop", "Unit.IgnoreOnIsolate", "Unit.CollectMode", "Unit.AllowIsolate", "Unit.ConditionVirtualization", "Unit.ConditionCapability", "Unit.X-StopOnRemoval",
+  "Install.WantedBy", "Install.RequiredBy", "Install.UpheldBy", "Install.Alias", "Install.Also", "Install.DefaultInstance",
+  "Service.ExecReload", "Service.StandardOutput", "Service.StandardError", "Service.SyslogIdentifier", "Service.SyslogLevel", "Service.SyslogFacility", "Service.SyslogLevelPrefix",
+  "Service.LogLevelMax", "Service.LogRateLimitIntervalSec", "Service.LogRateLimitBurst", "Service.LogExtraFields", "Service.LogsDirectoryQuota", "Service.NotifyAccess",
+  "Service.TimeoutStartSec", "Service.TimeoutAbortSec", "Service.StartLimitInterval", "Service.StartLimitBurst", "Service.StartLimitIntervalSec", "Service.RestartPreventExitStatus",
+  "Service.RestartForceExitStatus", "Service.RestartSteps", "Service.RestartMaxDelaySec", "Service.RestartMode", "Service.SuccessExitStatus", "Service.SendSIGHUP", "Service.SendSIGKILL",
+  "Service.FinalKillSignal", "Service.RestartKillSignal", "Service.WatchdogSignal", "Service.GuessMainPID", "Service.RuntimeDirectoryPreserve", "Service.Slice", "Service.CPUAccounting", "Service.MemoryAccounting",
+  "Service.TasksAccounting", "Service.IOAccounting", "Service.BlockIOAccounting", "Service.IPAccounting", "Service.PassEnvironment", "Service.RemoveIPC", "Service.KeyringMode",
+  "Service.SystemCallErrorNumber", "Service.PrivateMounts", "Service.MountFlags", "Service.UtmpIdentifier", "Service.UtmpMode", "Service.IgnoreSIGPIPE", "Service.TimeoutStartFailureMode",
+  "Service.TimeoutStopFailureMode", "Service.ExitType", "Service.FileDescriptorStoreMax", "Service.OOMPolicy", "Service.ManagedOOMPreference", "Service.CoredumpFilter", "Service.TimerSlackNSec",
+  "Service.PermissionsStartOnly", "Service.ReloadSignal", "Service.SetLoginEnvironment", "Service.StandardInput"];
+-- What a service that asks for it can't be run without.
+'LET' TOO_MUCH := ["Service.RootDirectory", "Service.RootImage", "Service.RootMStack", "Service.MountImages", "Service.ExtensionImages", "Service.ExtensionDirectories", "Service.PAMName", "Service.TTYPath",
+  "Service.LoadCredential", "Service.LoadCredentialEncrypted", "Service.ImportCredential", "Service.SetCredential", "Service.SetCredentialEncrypted", "Service.NetworkNamespacePath", "Service.JoinsNamespaceOf",
+  "Service.OpenFile", "Service.StandardInputText", "Service.StandardInputData"];
+
+'PROCEDURE' SAY_SHUT(KEY : 'TEXT', WHAT : 'TEXT');
+'BEGIN' 'IF' 'NOT' MEANS_NO(ONE_OF("Service." + KEY, "no")) 'THEN' ENCLOSE_SAYS(["shut", WHAT]); 'END'
+'PROCEDURE' SAY_NEVER(KEY : 'TEXT', WHAT : 'TEXT');
+'BEGIN' 'IF' YES("Service." + KEY) 'THEN' ENCLOSE_SAYS(["never", WHAT]); 'END'
+
+-- Lines that each give more, or with a ~ before them, take away.
+'PROCEDURE' SAY_SETS(KEY : 'TEXT', AS_WHAT : 'TEXT');
+'BEGIN'
+  'FOR' 'EACH' V 'IN' ALL_OF("Service." + KEY) 'DO' 'BEGIN'
+    'LET' TAKES := STARTS(V, "~");
+    ENCLOSE_SAYS([AS_WHAT, 'IF' TAKES 'THEN' "not" 'ELSE' "only"] + WORDS_OF('IF' TAKES 'THEN' SLICE(V, 2, LENGTH(V) - 1) 'ELSE' V));
+  'END'
+'END'
+'PROCEDURE' SAY_PLACES(KEY : 'TEXT', AS_WHAT : 'TEXT');
+'BEGIN' 'FOR' 'EACH' P 'IN' ALL_WORDS_OF("Service." + KEY) 'DO' ENCLOSE_SAYS(["place", AS_WHAT, P]); 'END'
+'PROCEDURE' SAY_BINDS(KEY : 'TEXT', AS_WHAT : 'TEXT');
+'BEGIN'
+  'FOR' 'EACH' P 'IN' ALL_WORDS_OF("Service." + KEY) 'DO' 'BEGIN'
+    'LET' PARTS := SPLIT(P, ":");
+    'LET' BARE_ONE := 'IF' STARTS(PARTS[1], "-") 'THEN' SLICE(PARTS[1], 2, LENGTH(PARTS[1]) - 1) 'ELSE' PARTS[1];
+    ENCLOSE_SAYS(["place", AS_WHAT, PARTS[1], 'IF' COUNT(PARTS) > 1 'THEN' PARTS[2] 'ELSE' BARE_ONE]);
+  'END'
+'END'
+'PROCEDURE' SAY_FOLDERS(KEY : 'TEXT', WHERE : 'TEXT', AROUND_AS : 'TEXT');
+'BEGIN'
+  'LET' MODE := OCTAL(ONE_OF("Service." + KEY + "Mode", "0755"));
+  'FOR' 'EACH' F 'IN' ALL_WORDS_OF("Service." + KEY) 'DO' 'BEGIN'
+    'LET' NAME := SPLIT(F, ":")[1];
+    'IF' FIND(F, ":", 1) > 0 'THEN' 'ADD' KEY + "=" + F + " (only the first of those)" 'TO' PASSED;
+    'IF' STARTS(NAME, "/") 'OR' FIND(NAME, "..", 1) > 0 'THEN' 'REFUSE' THIS_FILE + ". Not a folder's name: " + NAME;
+    ENCLOSE_SAYS(["folder", AROUND_AS, WHERE + NAME, MODE]);
+  'END'
+'END'
+'PROCEDURE' SAY_MOST(KEY : 'TEXT', FILE : 'TEXT');
+'BEGIN'
+  'LET' V := ONE_OF("Service." + KEY, "");
+  'IF' V = "" 'THEN' 'LEAVE';
+  ENCLOSE_SAYS(["most", FILE, 'IF' ENDS(V, "%") 'THEN' V 'ELSE' SIZE_IN(V, "max")]);
+'END'
+
+'LET' LIMITS := ["CPU" : 0, "FSIZE" : 1, "DATA" : 2, "STACK" : 3, "CORE" : 4, "RSS" : 5, "NPROC" : 6, "NOFILE" : 7, "MEMLOCK" : 8, "AS" : 9, "LOCKS" : 10, "SIGPENDING" : 11,
+               "MSGQUEUE" : 12, "NICE" : 13, "RTPRIO" : 14, "RTTIME" : 15];
+'LET' SIGNALS := ["SIGHUP" : 1, "SIGINT" : 2, "SIGQUIT" : 3, "SIGKILL" : 9, "SIGUSR1" : 10, "SIGUSR2" : 12, "SIGTERM" : 15, "SIGCONT" : 18, "SIGWINCH" : 28];
+'FUNCTION' SIGNAL_IS(T : 'TEXT') : 'TEXT';
+'BEGIN'
+  'IF' IS_DIGITS(T) 'THEN' 'ANSWER' T;
+  'LET' NAME := 'IF' STARTS(T, "SIG") 'THEN' T 'ELSE' "SIG" + T;
+  'IF' 'NOT' (NAME 'IN' SIGNALS) 'THEN' 'REFUSE' THIS_FILE + ". Not a signal: " + T;
+  'ANSWER' TEXT_OF(SIGNALS[NAME]);
+'END'
+
+-- What has to be there before it starts. One that has to be there or another does isn't
+-- something that can be waited for, so it is passed over.
+'PROCEDURE' SAY_CONDITIONS;
+'BEGIN'
+  'LET' SORTS := ["PathExists" : "exists", "PathIsDirectory" : "folder", "DirectoryNotEmpty" : "holds", "FileNotEmpty" : "written", "PathIsSymbolicLink" : "exists", "PathIsMountPoint" : "exists"];
+  'FOR' 'EACH' FIRST 'IN' ["Condition", "Assert"] 'DO' 'FOR' 'EACH' S 'IN' SORTS 'DO' 'FOR' 'EACH' V 'IN' ALL_OF("Unit." + FIRST + S) 'DO' 'BEGIN'
+    'LET' NOT_SO := STARTS(V, "!");
+    'IF' STARTS(V, "|") 'THEN' 'ADD' FIRST + S + "=" + V 'TO' PASSED
+    'ELSE' ENCLOSE_SAYS(["when", SORTS[S], 'IF' NOT_SO 'THEN' "not" 'ELSE' "is", 'IF' NOT_SO 'THEN' SLICE(V, 2, LENGTH(V) - 1) 'ELSE' V]);
+  'END'
+'END'
+
+-- Sockets that systemd would have opened for it. They are opened as it starts, and not kept
+-- from one start to the next.
+'PROCEDURE' SAY_SOCKETS;
+'BEGIN'
+  'LET' WANTED := ALL_WORDS_OF("Service.Sockets");
+  'LET' ITS := ('IF' THIS_FILE = "" 'THEN' THIS_NAME 'ELSE' BARE(THIS_FILE)) + ".socket";
+  'FOR' 'EACH' K 'IN' ["Unit.Requires", "Unit.Wants", "Unit.BindsTo", "Install.Also"] 'DO' 'IF' ITS 'IN' ALL_WORDS_OF(K) 'AND' 'NOT' (ITS 'IN' WANTED) 'THEN' 'ADD' ITS 'TO' WANTED;
+  'FOR' 'EACH' FILE 'IN' WANTED 'DO' 'IF' FILE_OF(FILE) <> "" 'THEN' 'BEGIN'
+    -- Read by itself, and then put back what was there.
+    'LET' KEPT := KEYS;
+    KEYS := 'TABLE' 'OF' 'LIST' 'OF' 'TEXT';
+    READ_WITH_ADDITIONS(FILE);
+    'IF' YES("Socket.Accept") 'THEN' 'REFUSE' FILE + ". Has a new one started for each that calls, which can't be done";
+    'LET' MODE := OCTAL(ONE_OF("Socket.SocketMode", "0666"));
+    'LET' USER := ONE_OF("Socket.SocketUser", "");
+    'LET' GROUP := ONE_OF("Socket.SocketGroup", "");
+    'LET' NAME := ONE_OF("Socket.FileDescriptorName", FILE);
+    NEED_PERSON(USER);
+    NEED_GROUP(GROUP);
+    'LET' SORTS := ["ListenStream" : 1, "ListenDatagram" : 2, "ListenSequentialPacket" : 5];
+    'FOR' 'EACH' S 'IN' SORTS 'DO' 'FOR' 'EACH' AT 'IN' ALL_OF("Socket." + S) 'DO'
+      ENCLOSE_SAYS(["socket", TEXT_OF(SORTS[S]), 'IF' STARTS(AT, "/var/run/") 'THEN' SLICE(AT, 5, LENGTH(AT) - 4) 'ELSE' AT, MODE, USER, GROUP, NAME]);
+    'FOR' 'EACH' K 'IN' KEYS 'DO' 'IF' STARTS(K, "Socket.") 'AND' 'NOT' (K 'IN' DEALT_WITH) 'AND' 'NOT' (K 'IN' ["Socket.PassCredentials", "Socket.Service", "Socket.RemoveOnStop", "Socket.Symlinks", "Socket.Accept", "Socket.Backlog"]) 'THEN'
+      'ADD' SLICE(K, 8, LENGTH(K) - 7) + "=" + JOINED(KEYS[K], " ") 'TO' PASSED;
+    KEYS := KEPT;
+  'END'
+'END'
+
+-- Turn what KEYS holds into what enclose, init and the system go by.
+'PROCEDURE' TRANSLATE;
+'BEGIN'
+  SAY_CONDITIONS();
+  -- ---- How it is started, stopped, and known to be ready ----
+  'LET' TYPE := ONE_OF("Service.Type", 'IF' COUNT(ALL_OF("Service.BusName")) > 0 'THEN' "dbus" 'ELSE' 'IF' COUNT(ALL_OF("Service.ExecStart")) = 0 'THEN' "oneshot" 'ELSE' "simple");
+  'IF' COUNT(ALL_OF("Service.ExecStart")) = 0 'THEN' 'REFUSE' THIS_FILE + ". Has nothing to run";
+  'LET' READY_FILE := "/run/ready/" + THIS_NAME;
+  'LET' PID_FILE := ONE_OF("Service.PIDFile", "");
+  'IF' STARTS(PID_FILE, "/var/run/") 'THEN' PID_FILE := SLICE(PID_FILE, 5, LENGTH(PID_FILE) - 4);
+  'IF' PID_FILE <> "" 'AND' 'NOT' STARTS(PID_FILE, "/") 'THEN' PID_FILE := "/run/" + PID_FILE;
+  'LET' BUS_AS := ONE_OF("Service.BusName", "");
+  'CASE' TYPE
+    'OF' "simple", "exec", "idle" 'THEN' SAY("");
+    'OF' "notify", "notify-reload" 'THEN' ENCLOSE_SAYS(["ready", "notify"]);
+    'OF' "dbus"    'THEN' 'BEGIN' 'IF' BUS_AS = "" 'THEN' 'REFUSE' THIS_FILE + ". Doesn't say what it is called on the bus"; ENCLOSE_SAYS(["ready", "bus", BUS_AS]); 'END'
+    'OF' "forking" 'THEN' ENCLOSE_SAYS(["ready", "forked"] + ('IF' PID_FILE = "" 'THEN' 'LIST' 'OF' 'TEXT' 'ELSE' [PID_FILE]));
+    'OF' "oneshot" 'THEN' ENCLOSE_SAYS(["once"]);
+    'OTHERWISE' 'REFUSE' THIS_FILE + ". Not a type of service: " + TYPE;
+  'END'
+  'IF' TYPE 'IN' ["notify", "notify-reload", "dbus", "forking"] 'OR' (TYPE <> "oneshot" 'AND' COUNT(ALL_OF("Service.ExecStartPost")) > 0) 'THEN' 'BEGIN'
+    'IF' TYPE 'IN' ["simple", "exec", "idle"] 'THEN' ENCLOSE_SAYS(["ready", "exec"]);
+    INIT_SAYS("MAKES", READY_FILE);
+  'END'
+  'IF' TYPE = "oneshot" 'THEN' INIT_SAYS("ONCE", "");
+  'IF' TYPE = "dbus" 'OR' BUS_AS <> "" 'THEN' 'ADD' "dbus.service" 'TO' NEEDS_FIRST;
+  COMMANDS_OF("ExecCondition", "before");
+  COMMANDS_OF("ExecStartPre", "before");
+  COMMANDS_OF("ExecStart", "start");
+  COMMANDS_OF("ExecStartPost", "after");
+  'IF' COUNT(ALL_OF("Service.ExecStop")) > 0 'THEN' 'BEGIN' COMMANDS_OF("ExecStop", "stop"); INIT_SAYS("STOPS", ""); 'END'
+  'LET' AGAIN := ONE_OF("Service.Restart", "no");
+  INIT_SAYS("AGAIN", 'CASE' AGAIN 'OF' "no" 'THEN' "no" 'OF' "always", "on-success" 'THEN' "always" 'OTHERWISE' "on-failure" 'END');
+  'LET' PAUSE := TIME_IN(ONE_OF("Service.RestartSec", "0"));
+  'IF' PAUSE > 0 'THEN' INIT_SAYS("PAUSE", TEXT_OF(PAUSE / 10));
+  'LET' PATIENCE := TIME_IN(ONE_OF("Service.TimeoutStopSec", ONE_OF("Service.TimeoutSec", "5")));
+  'IF' PATIENCE <> 5000 'THEN' INIT_SAYS("PATIENCE", TEXT_OF('IF' PATIENCE < 1 'OR' PATIENCE > 600000 'THEN' 60000 'ELSE' PATIENCE / 10));
+  'LET' SIGNAL := ONE_OF("Service.KillSignal", "");
+  'IF' SIGNAL <> "" 'THEN' INIT_SAYS("SIGNAL", SIGNAL_IS(SIGNAL));
+  'IF' ONE_OF("Service.KillMode", "") 'IN' ["process", "mixed", "none"] 'THEN' INIT_SAYS("SPARES", "");
+  'IF' YES("Service.RemainAfterExit") 'THEN' INIT_SAYS("STAYS", "");
+  'LET' DOG := TIME_IN(ONE_OF("Service.WatchdogSec", "0"));
+  'IF' DOG > 0 'THEN' ENCLOSE_SAYS(["watchdog", TEXT_OF(DOG)]);
+
+  -- ---- What it needs first ----
+  'FOR' 'EACH' K 'IN' ["Requires", "Requisite", "BindsTo", "Wants", "After"] 'DO' 'FOR' 'EACH' N 'IN' ALL_WORDS_OF("Unit." + K) 'DO' 'BEGIN'
+    'IF' ENDS(N, ".service") 'AND' 'NOT' (N 'IN' NEEDS_FIRST) 'THEN' 'ADD' N 'TO' NEEDS_FIRST;
+    'IF' N = "dbus.socket" 'AND' 'NOT' ("dbus.service" 'IN' NEEDS_FIRST) 'THEN' 'ADD' "dbus.service" 'TO' NEEDS_FIRST;
+    -- Only at the start: it isn't stopped because a cable is pulled out.
+    'IF' N = "network-online.target" 'AND' 'NOT' ("when\tonline\tis\t-" 'IN' ENCLOSED) 'THEN' ENCLOSE_SAYS(["when", "online", "is", "-"]);
+  'END'
+  SAY_SOCKETS();
+
+  -- ---- Who it is, and its folders ----
+  -- Some change who they are by themselves, and only need there to be someone. No file says
+  -- so: this is Mondas's own.
+  'FOR' 'EACH' N 'IN' ALL_WORDS_OF("Service.Person") 'DO' NEED_PERSON(N);
+  'LET' USER := ONE_OF("Service.User", 'IF' YES("Service.DynamicUser") 'THEN' SLICE(THIS_NAME, 1, 'IF' LENGTH(THIS_NAME) > 31 'THEN' 31 'ELSE' LENGTH(THIS_NAME)) 'ELSE' "");
+  'LET' GROUP := ONE_OF("Service.Group", "");
+  'IF' USER <> "" 'THEN' 'BEGIN' 'IF' 'NOT' IS_PERSON_HERE(USER) 'THEN' NEED_PERSON(USER); ENCLOSE_SAYS(["user", USER]); 'END'
+  'IF' GROUP <> "" 'THEN' 'BEGIN' NEED_GROUP(GROUP); ENCLOSE_SAYS(["group", GROUP]); 'END'
+  'FOR' 'EACH' G 'IN' ALL_WORDS_OF("Service.SupplementaryGroups") 'DO' 'BEGIN' NEED_GROUP(G); ENCLOSE_SAYS(["groups", G]); 'END'
+  SAY_FOLDERS("RuntimeDirectory", "/run/", "RUNTIME_DIRECTORY");
+  SAY_FOLDERS("StateDirectory", "/var/lib/", "STATE_DIRECTORY");
+  SAY_FOLDERS("CacheDirectory", "/var/cache/", "CACHE_DIRECTORY");
+  SAY_FOLDERS("LogsDirectory", "/var/log/", "LOGS_DIRECTORY");
+  SAY_FOLDERS("ConfigurationDirectory", "/etc/", "CONFIGURATION_DIRECTORY");
+  'LET' WITHIN := ONE_OF("Service.WorkingDirectory", "");
+  'IF' WITHIN <> "" 'THEN' ENCLOSE_SAYS(["within", WITHIN]);
+
+  -- ---- What is around it ----
+  ENCLOSE_SAYS(["env", "PATH=" + ('IF' THIS_UNIT = "" 'THEN' "" 'ELSE' THIS_UNIT + "/bin:") + "/system/bin:/bin"]);
+  'FOR' 'EACH' E 'IN' ALL_WORDS_OF("Service.Environment") 'DO' ENCLOSE_SAYS(["env", E]);
+  'FOR' 'EACH' E 'IN' ALL_OF("Service.EnvironmentFile") 'DO' ENCLOSE_SAYS(["envfile", E]);
+  'FOR' 'EACH' E 'IN' ALL_WORDS_OF("Service.UnsetEnvironment") 'DO' ENCLOSE_SAYS(["unset", E]);
+
+  -- ---- How much it may use ----
+  'FOR' 'EACH' M 'IN' ["MemoryMax", "MemoryHigh", "MemoryMin", "MemoryLow", "MemoryLimit", "MemorySwapMax"] 'DO'
+    SAY_MOST(M, 'CASE' M 'OF' "MemoryHigh" 'THEN' "memory.high" 'OF' "MemoryMin" 'THEN' "memory.min" 'OF' "MemoryLow" 'THEN' "memory.low" 'OF' "MemorySwapMax" 'THEN' "memory.swap.max"
+                       'OTHERWISE' "memory.max" 'END');
+  SAY_MOST("TasksMax", "pids.max");
+  'LET' QUOTA := ONE_OF("Service.CPUQuota", "");
+  'IF' QUOTA <> "" 'THEN' 'BEGIN'
+    'LET' DIGITS := JOINED(SPLIT(QUOTA, "%"), "");
+    'IF' 'NOT' IS_DIGITS(DIGITS) 'THEN' 'REFUSE' THIS_FILE + ". Not a share: " + QUOTA;
+    ENCLOSE_SAYS(["most", "cpu.max", TEXT_OF(NUMBER_OF(DIGITS) * 1000) + " 100000"]);
+  'END'
+  'LET' WEIGHT := ONE_OF("Service.CPUWeight", "");
+  'IF' WEIGHT <> "" 'THEN' ENCLOSE_SAYS(['IF' WEIGHT = "idle" 'THEN' "most" 'ELSE' "most", 'IF' WEIGHT = "idle" 'THEN' "cpu.idle" 'ELSE' "cpu.weight", 'IF' WEIGHT = "idle" 'THEN' "1" 'ELSE' WEIGHT]);
+  'LET' IO := ONE_OF("Service.IOWeight", "");
+  'IF' IO <> "" 'THEN' ENCLOSE_SAYS(["most", "io.weight", "default " + IO]);
+  'FOR' 'EACH' L 'IN' LIMITS 'DO' 'BEGIN'
+    'LET' V := ONE_OF("Service.Limit" + L, "");
+    'IF' V <> "" 'THEN' 'BEGIN'
+      'LET' BOTH := SPLIT(V, ":");
+      ENCLOSE_SAYS(["limit", TEXT_OF(LIMITS[L]), SIZE_IN(BOTH[1], "-1"), SIZE_IN(BOTH[COUNT(BOTH)], "-1")]);
+    'END'
+  'END'
+  'LET' NICE := ONE_OF("Service.Nice", "");
+  'IF' NICE <> "" 'THEN' ENCLOSE_SAYS(["nice", NICE]);
+  'LET' OOM := ONE_OF("Service.OOMScoreAdjust", "");
+  'IF' OOM <> "" 'THEN' ENCLOSE_SAYS(["oom", OOM]);
+  'LET' MASK := ONE_OF("Service.UMask", "");
+  'IF' MASK <> "" 'THEN' ENCLOSE_SAYS(["umask", OCTAL(MASK)]);
+  'LET' POLICY := ONE_OF("Service.CPUSchedulingPolicy", "");
+  'LET' PRIORITY := ONE_OF("Service.CPUSchedulingPriority", 'IF' POLICY 'IN' ["fifo", "rr"] 'THEN' "1" 'ELSE' "0");
+  'IF' POLICY <> "" 'THEN' ENCLOSE_SAYS(["turns", 'CASE' POLICY 'OF' "fifo" 'THEN' "1" 'OF' "rr" 'THEN' "2" 'OF' "batch" 'THEN' "3" 'OF' "idle" 'THEN' "5" 'OTHERWISE' "0" 'END', PRIORITY]);
+
+  -- ---- What it may see and do ----
+  'LET' SYSTEM_IS := SMALL_LETTERS(ONE_OF("Service.ProtectSystem", 'IF' YES("Service.DynamicUser") 'THEN' "strict" 'ELSE' "no"));
+  -- In Mondas nobody can change the programs anyway, which is all that "yes" is about.
+  'IF' SYSTEM_IS 'IN' ["full", "strict"] 'THEN' ENCLOSE_SAYS(["system", SYSTEM_IS]);
+  'LET' HOME_IS := SMALL_LETTERS(ONE_OF("Service.ProtectHome", 'IF' YES("Service.DynamicUser") 'THEN' "read-only" 'ELSE' "no"));
+  'IF' 'NOT' MEANS_NO(HOME_IS) 'THEN' ENCLOSE_SAYS(["home", HOME_IS]);
+  SAY_SHUT("PrivateTmp", "tmp");
+  'IF' YES("Service.DynamicUser") 'AND' 'NOT' ("shut\ttmp" 'IN' ENCLOSED) 'THEN' ENCLOSE_SAYS(["shut", "tmp"]);
+  SAY_SHUT("PrivateDevices", "devices");
+  SAY_SHUT("PrivateNetwork", "network");
+  SAY_SHUT("PrivateIPC", "ipc");
+  SAY_SHUT("ProtectHostname", "hostname");
+  SAY_SHUT("ProtectClock", "clock");
+  SAY_SHUT("ProtectKernelTunables", "tunables");
+  SAY_SHUT("ProtectKernelModules", "modules");
+  SAY_SHUT("ProtectKernelLogs", "logs");
+  SAY_SHUT("ProtectControlGroups", "groups");
+  'IF' 'NOT' (ONE_OF("Service.ProtectProc", "default") 'IN' ["default", ""]) 'THEN' ENCLOSE_SAYS(["shut", "proc"]);
+  'IF' ONE_OF("Service.ProcSubset", "all") <> "all" 'THEN' 'ADD' "ProcSubset=pid" 'TO' PASSED;
+  'FOR' 'EACH' T 'IN' ALL_WORDS_OF("Service.TemporaryFileSystem") 'DO' 'BEGIN' 'LET' B := SPLIT(T, ":"); ENCLOSE_SAYS(["place", "temp", B[1], 'IF' COUNT(B) > 1 'THEN' B[2] 'ELSE' ""]); 'END'
+  SAY_BINDS("BindPaths", "bind");
+  SAY_BINDS("BindReadOnlyPaths", "show");
+  SAY_PLACES("InaccessiblePaths", "hide");
+  SAY_PLACES("InaccessibleDirectories", "hide");
+  SAY_PLACES("ReadOnlyPaths", "read");
+  SAY_PLACES("ReadOnlyDirectories", "read");
+  SAY_PLACES("ReadWritePaths", "write");
+  SAY_PLACES("ReadWriteDirectories", "write");
+  SAY_SETS("CapabilityBoundingSet", "rights");
+  'LET' GIVEN := ALL_WORDS_OF("Service.AmbientCapabilities");
+  'IF' COUNT(GIVEN) > 0 'THEN' ENCLOSE_SAYS(["give"] + GIVEN);
+  'IF' YES("Service.NoNewPrivileges") 'OR' YES("Service.DynamicUser") 'THEN' ENCLOSE_SAYS(["no-new"]);
+  SAY_SETS("SystemCallFilter", "calls");
+  -- Once anything is refused, so is every call in the way of older programs.
+  'IF' COUNT(ALL_OF("Service.SystemCallArchitectures")) > 0 'THEN' ENCLOSE_SAYS(["calls", "not", "@obsolete"]);
+  SAY_SETS("RestrictAddressFamilies", "sockets");
+  'LET' SPACES := ONE_OF("Service.RestrictNamespaces", "no");
+  'IF' MEANS_YES(SPACES) 'THEN' ENCLOSE_SAYS(["never", "places"])
+  'ELSE' 'IF' 'NOT' MEANS_NO(SPACES) 'THEN' 'ADD' "RestrictNamespaces=" + SPACES 'TO' PASSED;
+  SAY_NEVER("RestrictRealtime", "realtime");
+  SAY_NEVER("LockPersonality", "personality");
+  SAY_NEVER("RestrictSUIDSGID", "setuid");
+  'IF' YES("Service.DynamicUser") 'AND' 'NOT' ("never\tsetuid" 'IN' ENCLOSED) 'THEN' ENCLOSE_SAYS(["never", "setuid"]);
+  SAY_NEVER("MemoryDenyWriteExecute", "code");
+'END'
+
+-- Is this someone the system has, and not one that only services run as?
+'FACT' PERSON_HERE := "";
+'FUNCTION' IS_PERSON_HERE(NAME : 'TEXT') : 'TRUTH';
+'BEGIN' 'ANSWER' NAME = PERSON_HERE 'AND' NAME <> ""; 'END'
+
+-- Look at one service. FILE is the name of its file, or "" if there is none; RUNS what it is
+-- to run instead of what that says, if anything; and ADDED what the description says of it, as "Name=value".
+'PROCEDURE' ASSIMILATE_ONE(NAME : 'TEXT', FILE : 'TEXT', UNIT : 'TEXT', RUNS : 'LIST' 'OF' 'TEXT', ADDED : 'LIST' 'OF' 'TEXT', AS_WHOM : 'TEXT', WHERE : 'TEXT');
+'BEGIN'
+  KEYS := 'TABLE' 'OF' 'LIST' 'OF' 'TEXT';
+  DEALT_WITH := 'TABLE' 'OF' 'TRUTH';
+  ENCLOSED := [];
+  FOR_INIT := [];
+  NEEDS_FIRST := [];
+  PASSED := [];
+  THIS_FILE := FILE;
+  THIS_NAME := NAME;
+  THIS_UNIT := UNIT;
+  PERSON_HERE := AS_WHOM;
+  'IF' FILE <> "" 'THEN' 'BEGIN'
+    -- foo@bar.service is in foo@.service, unless there is one for just that.
+    'LET' N := FIND(FILE, "@", 1);
+    'LET' HELD_IN := 'IF' FILE_OF(FILE) = "" 'AND' N > 0 'THEN' SLICE(FILE, 1, N) + ".service" 'ELSE' FILE;
+    'IF' FILE_OF(HELD_IN) = "" 'THEN' 'REFUSE' WHERE + ". " + UNIT + " has no " + FILE + WHICH_ARE_THERE();
+    'IF' N > 0 'AND' INSTANCE() = "" 'THEN' 'REFUSE' WHERE + ". " + FILE + " needs a name after the @";
+    READ_WITH_ADDITIONS(HELD_IN);
+    READ_SYSUSERS();
+    READ_TMPFILES();
+  'END'
+  'ELSE' SAY_KEY("Service.Restart", "always");
+  'LET' ASKED_HERE := 'TABLE' 'OF' 'TRUTH';
+  'FOR' 'EACH' A 'IN' ADDED 'DO' 'BEGIN'
+    'LET' E := FIND(A, "=", 1);
+    'IF' E < 2 'THEN' 'REFUSE' WHERE + ". Not a setting: " + A;
+    'LET' K := SLICE(A, 1, E - 1);
+    'LET' KEY := ('IF' STARTS(K, "Condition") 'OR' STARTS(K, "Assert") 'OR' K 'IN' ["After", "Requires", "Wants", "BindsTo", "Requisite"] 'THEN' "Unit." 'ELSE' "Service.") + K;
+    SAY_KEY(KEY, SLICE(A, E + 1, LENGTH(A) - E));
+    ASKED_HERE[KEY] := 'TRUE';
+  'END'
+  'IF' AS_WHOM <> "" 'THEN' 'BEGIN' KEYS["Service.User"] := [AS_WHOM]; KEYS["Service.DynamicUser"] := ["no"]; 'END'
+  'IF' COUNT(RUNS) > 0 'THEN' KEYS["Service.ExecStart"] := ["/bin/sh"];         -- only to stand for it: see below
+  'FOR' 'EACH' K 'IN' TOO_MUCH 'DO' 'IF' K 'IN' KEYS 'THEN' 'IF' COUNT(KEYS[K]) > 0 'THEN' 'REFUSE' WHERE + ". " + FILE + " needs " + SPLIT(K, ".")[2] + ", which Mondas can't do";
+  'ATTEMPT' TRANSLATE() 'REFUSED' WHY 'DO' 'REFUSE' WHERE + ". " + WHY;
+  -- What it is to run was given word by word, and nothing in it means anything else.
+  'IF' COUNT(RUNS) > 0 'THEN' 'FOR' I := 1 'TO' COUNT(ENCLOSED) 'DO' 'IF' STARTS(ENCLOSED[I], "start\t") 'THEN' 'BEGIN'
+    'LET' LINE := "start\t:";
+    'FOR' 'EACH' R 'IN' RUNS 'DO' LINE := LINE + "\t" + MARKED(R);
+    ENCLOSED[I] := LINE;
+  'END'
+  -- And whatever nobody has looked at yet.
+  'FOR' 'EACH' K 'IN' KEYS 'DO' 'IF' 'NOT' (K 'IN' DEALT_WITH) 'AND' COUNT(KEYS[K]) > 0 'THEN' 'BEGIN'
+    'LET' SECTION := SPLIT(K, ".")[1];
+    'LET' PLAIN_KEY := SLICE(K, LENGTH(SECTION) + 2, LENGTH(K) - LENGTH(SECTION) - 1);
+    'IF' K 'IN' ASKED_HERE 'THEN' 'REFUSE' WHERE + ". Mondas can't do " + PLAIN_KEY;
+    'IF' 'NOT' (K 'IN' OF_NO_USE) 'AND' 'NOT' STARTS(PLAIN_KEY, "X-") 'THEN' 'IF' 'NOT' (MEANS_NO(KEYS[K][COUNT(KEYS[K])]) 'AND' SECTION = "Service") 'THEN'
+      'ADD' PLAIN_KEY + "=" + JOINED(KEYS[K], " ") 'TO' PASSED;
+  'END'
+  'FOR' 'EACH' P 'IN' PASSED 'DO' ENCLOSE_SAYS(["passed", P]);
+'END'
+-- What there is, for someone who got the name wrong.
+'FUNCTION' WHICH_ARE_THERE : 'TEXT';
+'BEGIN'
+  'LET' ALL := 'LIST' 'OF' 'TEXT';
+  'FOR' 'EACH' F 'IN' FILE_FOLDERS 'DO' 'BEGIN'
+    'LET' HERE := FROM_HERE(THIS_UNIT + F);
+    'IF' EXISTS(HERE) 'THEN' 'FOR' 'EACH' N 'IN' NAMES_IN(HERE) 'DO' 'IF' ENDS(TEXT_OF(N), ".service") 'AND' 'NOT' (TEXT_OF(N) 'IN' ALL) 'THEN' 'ADD' TEXT_OF(N) 'TO' ALL;
+  'END'
+  'ANSWER' 'IF' COUNT(ALL) = 0 'THEN' ", nor any other service file" 'ELSE' "; it has " + JOINED(SORTED(ALL), ", ");
+'END'

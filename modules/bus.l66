@@ -1,0 +1,81 @@
+-- The system's own bus, over which services and programs ask each other for things, and what
+-- answers on it in place of systemd-logind. Most services from nixpkgs that a unit
+-- describes want the first, and a good few the second.
+--
+-- Use it with:  'USE' "mondas/bus.l66";
+--
+-- Whatever else is in the system can say who may be called what on it, and who may ask them:
+-- those files are found in every unit that the system has.
+
+'USE' "machine.l66";
+
+'MODULE' SYSTEM_BUS;
+  -- Whether to have it at all.
+  'OPTION' ENABLE := 'FALSE';
+  -- The unit that it is in.
+  'OPTION' SOURCE := "dbus";
+  -- Whether to have what answers in place of systemd-logind.
+  'OPTION' LOGIN := 'TRUE';
+
+  'IF' ENABLE 'THEN' 'BEGIN'
+    'PROGRAM' MONDAS;
+      'FILE' "system-bus.conf" := """
+        <!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
+          "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+        <busconfig>
+          <type>system</type>
+          <listen>unix:path=/run/dbus/system_bus_socket</listen>
+          <auth>EXTERNAL</auth>
+          <servicedir>/system/dbus/system-services</servicedir>
+          <policy context="default">
+            <!-- Nobody is called anything, and nobody is asked for anything, unless a file says so. -->
+            <allow user="*"/>
+            <deny own="*"/>
+            <deny send_type="method_call"/>
+            <allow send_type="signal"/>
+            <allow send_requested_reply="true" send_type="method_return"/>
+            <allow send_requested_reply="true" send_type="error"/>
+            <allow receive_type="method_call"/>
+            <allow receive_type="method_return"/>
+            <allow receive_type="error"/>
+            <allow receive_type="signal"/>
+            <allow send_destination="org.freedesktop.DBus" send_interface="org.freedesktop.DBus"/>
+            <allow send_destination="org.freedesktop.DBus" send_interface="org.freedesktop.DBus.Introspectable"/>
+            <allow send_destination="org.freedesktop.DBus" send_interface="org.freedesktop.DBus.Properties"/>
+            <allow send_destination="org.freedesktop.DBus" send_interface="org.freedesktop.DBus.Peer"/>
+            <deny send_destination="org.freedesktop.DBus" send_interface="org.freedesktop.DBus" send_member="UpdateActivationEnvironment"/>
+            <deny send_destination="org.freedesktop.DBus" send_interface="org.freedesktop.DBus.Debug.Stats"/>
+            <deny send_destination="org.freedesktop.DBus" send_interface="org.freedesktop.systemd1.Activator"/>
+          </policy>
+          <policy user="root">
+            <allow send_destination="org.freedesktop.DBus" send_interface="org.freedesktop.systemd1.Activator"/>
+            <allow send_destination="org.freedesktop.DBus" send_interface="org.freedesktop.DBus.Monitoring"/>
+            <allow own="org.freedesktop.login1"/>
+            <allow own="org.freedesktop.systemd1"/>
+          </policy>
+          <policy context="default">
+            <!-- envoy sees for itself who asks for what. -->
+            <allow send_destination="org.freedesktop.login1"/>
+          </policy>
+          <includedir>/system/dbus/system.d</includedir>
+        </busconfig>
+        """;
+    'END'
+    'SERVICE' SYSTEM_BUS;
+      'FROM'    SOURCE;
+      'RUN'     "dbus-daemon", "--nofork", "--nopidfile", "--systemd-activation", "--config-file=/system/config/mondas/system-bus.conf";
+      'SETTING' "User" := "messagebus";
+      'SETTING' "RuntimeDirectory" := "dbus";
+      'SETTING' "LimitNOFILE" := "16384";
+      'MAKES'   "/run/dbus/system_bus_socket";
+    'END'
+    'IF' LOGIN 'THEN' 'BEGIN'
+      'SERVICE' ENVOY;
+        'FROM'  "mondas-keepers";
+        'RUN'   "envoy";
+        'WHILE' 'READY' SYSTEM_BUS;
+        'MAKES' "/run/envoy/ready";
+      'END'
+    'END'
+  'END'
+'END'

@@ -4,6 +4,7 @@
 --   mondas-wc      the compositor and what goes with it
 --   mondas-mesa    this computer's graphics drivers, for the compositor
 --   mondas-cybrpk  cybrpk and the compiler, so that Mondas can change itself
+--   mondas-keepers what services are started with, and what they find in systemd's place
 --
 -- The first is built by this computer's own compiler, and takes every library it needs
 -- along with it, from this computer too. So nothing in it depends on where it
@@ -22,7 +23,9 @@
 'LET' KEEPERS_OF_IT := ["seats", "devices"];
 -- What the guide shows.
 'LET' BOOKS_OF_IT := ["README.md", "LANGUAGE.md", "apps/README.md", "wc/README.md", "cybrpk/README.md", "keepers/README.md"];
-'LET' OWN_UNITS := ["mondas-wc", "mondas-mesa", "mondas-cybrpk"];
+'LET' OWN_UNITS := ["mondas-wc", "mondas-mesa", "mondas-cybrpk", "mondas-keepers"];
+-- What starts services, and stands in for systemd where they ask it something.
+'LET' FOR_SERVICES := ["enclose", "envoy", "scribe"];
 
 -- Where Debian and what comes from it keep libraries.
 'LET' LIBRARY_FOLDER := "/usr/lib/x86_64-linux-gnu";
@@ -75,6 +78,9 @@
 -- store name.
 'FUNCTION' MADE_HERE(P : PLACES, NAME : 'TEXT') : 'TEXT';
 'BEGIN'
+  -- These come along with cybrpk, so that a system can be given its first such service from
+  -- the inside.
+  'IF' NAME = "mondas-keepers" 'AND' EXISTS(MONDAS_FOLDER() + "/keepers/enclose") 'THEN' 'ANSWER' MADE_KEEPERS(P);
   'IF' 'NOT' EXISTS(MONDAS_FOLDER() + "/compiler/l66.l66") 'THEN' 'BEGIN'
     'LET' KEPT := 'IF' CURRENT(P) = 0 'THEN' "" 'ELSE' CHOSEN(READ_CHOICES(P.ROOT + "/current/units"), NAME);
     'IF' KEPT = "" 'THEN' 'REFUSE' NAME + ". Can only be made from the folder of Mondas's own source";
@@ -83,6 +89,7 @@
   'ANSWER' 'CASE' NAME
     'OF' "mondas-mesa"   'THEN' MADE_MESA(P)
     'OF' "mondas-cybrpk" 'THEN' MADE_CYBRPK(P)
+    'OF' "mondas-keepers" 'THEN' MADE_KEEPERS(P)
     'OTHERWISE' MADE_WC(P)
   'END';
 'END'
@@ -94,20 +101,51 @@
   'LET' HERE := MONDAS_FOLDER();
   'LET' INIT := HERE + "/init/init";
   'IF' 'NOT' EXISTS(INIT) 'THEN' 'REFUSE' INIT + ". Not found; make builds it";
-  'LET' STORE_NAME := MARK_OF([HERE + "/l66", PROGRAM_PLACE(), HERE + "/lib", HERE + "/modules", INIT]) + "-mondas-cybrpk-1";
+  'LET' KEEPERS := 'LIST' 'OF' 'TEXT';
+  'FOR' 'EACH' F 'IN' FOR_SERVICES 'DO' 'ADD' HERE + "/keepers/" + F 'TO' KEEPERS;
+  'FOR' 'EACH' K 'IN' KEEPERS 'DO' 'IF' 'NOT' EXISTS(K) 'THEN' 'REFUSE' K + ". Not found; make builds it";
+  'LET' STORE_NAME := MARK_OF([HERE + "/l66", PROGRAM_PLACE(), HERE + "/lib", HERE + "/modules", INIT] + KEEPERS) + "-mondas-cybrpk-2";
   'IF' STORED(P, STORE_NAME) 'THEN' 'ANSWER' STORE_NAME;
   READING("Making", "mondas-cybrpk");
   'LET' ASIDE := P.ROOT + "/work/made";
   CLEAR(ASIDE);
-  'FOR' 'EACH' FOLDER 'IN' ["", "/bin", "/cybrpk", "/init"] 'DO' MAKE_FOLDER(ASIDE + FOLDER);
+  'FOR' 'EACH' FOLDER 'IN' ["", "/bin", "/cybrpk", "/init", "/keepers"] 'DO' MAKE_FOLDER(ASIDE + FOLDER);
   COPY_TO(HERE + "/l66", ASIDE + "/l66");
   COPY_TO(PROGRAM_PLACE(), ASIDE + "/cybrpk/cybrpk");
   COPY_TO(INIT, ASIDE + "/init/init");
   'FOR' 'EACH' FILE 'IN' ["/l66", "/cybrpk/cybrpk", "/init/init"] 'DO' MAKE_RUNNABLE(ASIDE + FILE);
+  'FOR' 'EACH' F 'IN' FOR_SERVICES 'DO' 'BEGIN'
+    COPY_TO(HERE + "/keepers/" + F, ASIDE + "/keepers/" + F);
+    MAKE_RUNNABLE(ASIDE + "/keepers/" + F);
+  'END'
   COPY_TO(HERE + "/lib", ASIDE + "/lib");
   COPY_TO(HERE + "/modules", ASIDE + "/modules");
   MAKE_LINK(ASIDE + "/bin/l66", "../l66");
   MAKE_LINK(ASIDE + "/bin/cybrpk", "../cybrpk/cybrpk");
+  MOVE(ASIDE, P.ROOT + "/nix/store/" + STORE_NAME);
+  MARK_COMPLETE(P, STORE_NAME);
+  'ANSWER' STORE_NAME;
+'END'
+
+-- Each of these is one file, that needs no library.
+'FUNCTION' MADE_KEEPERS(P : PLACES) : 'TEXT';
+'BEGIN'
+  'LET' FILES := 'LIST' 'OF' 'TEXT';
+  'FOR' 'EACH' F 'IN' FOR_SERVICES 'DO' 'BEGIN'
+    'LET' FILE := MONDAS_FOLDER() + "/keepers/" + F;
+    'IF' 'NOT' EXISTS(FILE) 'THEN' 'REFUSE' FILE + ". Not found; make builds it";
+    'ADD' FILE 'TO' FILES;
+  'END'
+  'LET' STORE_NAME := MARK_OF(FILES) + "-mondas-keepers-1";
+  'IF' STORED(P, STORE_NAME) 'THEN' 'ANSWER' STORE_NAME;
+  READING("Making", "mondas-keepers");
+  'LET' ASIDE := P.ROOT + "/work/made";
+  CLEAR(ASIDE);
+  'FOR' 'EACH' FOLDER 'IN' ["", "/bin"] 'DO' MAKE_FOLDER(ASIDE + FOLDER);
+  'FOR' I := 1 'TO' COUNT(FILES) 'DO' 'BEGIN'
+    COPY_TO(FILES[I], ASIDE + "/bin/" + FOR_SERVICES[I]);
+    MAKE_RUNNABLE(ASIDE + "/bin/" + FOR_SERVICES[I]);
+  'END'
   MOVE(ASIDE, P.ROOT + "/nix/store/" + STORE_NAME);
   MARK_COMPLETE(P, STORE_NAME);
   'ANSWER' STORE_NAME;

@@ -1,0 +1,31 @@
+make	d	/run/tended	488	tended	tenders	
+make	L+	/run/tended/link				/etc/x
+when	exists	not	/etc/no-tending
+ready	notify
+before	-	STORE-tended-1/libexec/helper	--one	two  three	fA $$x
+before	+	/bin/sh	-c	echo %p is tended
+start		STORE-tended-1/bin/tended	--config	/etc/tended.conf	${EXTRA}	$MORE
+stop		STORE-tended-1/bin/tended	--stop
+watchdog	30000
+when	online	is	-
+user	tended
+groups	audio
+groups	tenders
+folder	STATE_DIRECTORY	/var/lib/tended	448
+folder	STATE_DIRECTORY	/var/lib/tended/more	448
+env	PATH=STORE-tended-1/bin:/system/bin:/bin
+env	ONLY=this
+envfile	-/etc/tended.env
+most	memory.max	1073741824
+most	cpu.max	150000 100000
+limit	7	1024	4096
+umask	63
+system	strict
+home	yes
+shut	tmp
+rights	only
+give	CAP_NET_RAW
+calls	only	@system-service
+calls	not	@privileged	@resources
+passed	RestrictNamespaces=user net
+passed	PrivateUsers=yes

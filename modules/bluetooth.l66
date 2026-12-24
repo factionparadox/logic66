@@ -1,0 +1,31 @@
+-- Bluetooth: keyboards, mice and headphones without a cable.
+--
+-- Use it with:  'USE' "mondas/bluetooth.l66";
+--
+-- In a terminal, bluetoothctl finds things and joins them: "scan on", then "pair" and
+-- "connect" with the address that it shows. What it knows is kept from then on.
+
+'USE' "bus.l66";
+
+'MODULE' BLUETOOTH;
+  'OPTION' ENABLE := 'FALSE';
+  -- Whether it is on from the start.
+  'OPTION' POWER_ON := 'TRUE';
+  -- The unit that it is in, which also says how it is to be run.
+  'OPTION' SOURCE := "bluez";
+
+  'IF' ENABLE 'THEN' 'BEGIN'
+    'IF' 'NOT' SYSTEM_BUS.ENABLE 'THEN' 'REFUSE' "BLUETOOTH. Needs the system's bus: SYSTEM_BUS.ENABLE := 'TRUE';";
+    'CONTAINS' SOURCE;
+    'PROGRAM' BLUETOOTH;
+      'FILE' "main.conf" := "[Policy]\nAutoEnable=" + ('IF' POWER_ON 'THEN' "true" 'ELSE' "false") + "\n";
+      -- With nothing in these, it goes by what it thinks best.
+      'FILE' "input.conf" := "[General]\n";
+      'FILE' "network.conf" := "[General]\n";
+    'END'
+    'SERVICE' BLUETOOTH;
+      'FROM'       SOURCE;
+      'ASSIMILATE' "bluetooth.service";
+    'END'
+  'END'
+'END'

@@ -178,6 +178,73 @@ for salt, needs, what in (("gpu", [glibc, extra, gpu], b"heavy"), ("less", [glib
                           ("", [glibc, extra], b"usual"), ("musl", [musl], b"musl")):
     publish(store_name("fox-1", salt), {"bin": {"fox": ("file", b"#!/bin/sh\necho " + what + b"\n", True)}}, needs=needs)
 
+# Units that describe services of their own, as systemd has it.
+tended = store_name("tended-1")
+at = "/nix/store/%s" % tended
+unit_file = lambda text: ("file", text.replace("@out@", at).encode(), False)
+publish(tended, {
+    "bin": {"tended": ("file", b"#!/bin/sh\nexec sleep 1000\n", True)},
+    "libexec": {"helper": ("file", b"", True)},
+    "etc": {"systemd": {"system": {"tended.service": ("link", "/nix/store/%s/lib/systemd/system/tended.service" % tended)}}},
+    "lib": {
+        "sysusers.d": {"tended.conf": unit_file("#Type Name\nu tended - \"Who tends\" /var/lib/tended\ng tenders -\nm tended tenders\n")},
+        "tmpfiles.d": {"tended.conf": unit_file("d /run/tended 0750 tended tenders - -\nL+ /run/tended/link - - - - /etc/x\nr /run/old\n")},
+        "systemd": {"system": {
+            "tended.service": unit_file("""
+[Unit]
+Description=Something
+After=network-online.target other.service dbus.service
+ConditionPathExists=!/etc/no-tending
+[Service]
+Type=notify
+# in the middle
+ExecStartPre=-/usr/bin/helper --one "two  three" 'f\\x41 $$x' ; +/bin/sh -c "echo %%p is %p"
+ExecStart=@@out@/bin/tended called-this \\
+    # still in the middle
+    --config /etc/%N.conf ${EXTRA} $MORE
+ExecStop=tended --stop
+Environment="A=b c" D=%t/e
+Environment=F=1
+EnvironmentFile=-/etc/tended.env
+Restart=on-failure
+RestartSec=1min 500ms
+TimeoutStopSec=20
+KillMode=mixed
+KillSignal=SIGINT
+User=tended
+SupplementaryGroups=audio tenders
+StateDirectory=tended tended/more
+StateDirectoryMode=0700
+MemoryMax=1G
+CPUQuota=150%
+LimitNOFILE=1024:4K
+UMask=0077
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateUsers=yes
+RestrictNamespaces=user net
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+CapabilityBoundingSet=
+AmbientCapabilities=CAP_NET_RAW
+WatchdogSec=30
+StandardOutput=journal
+[Install]
+WantedBy=multi-user.target
+"""),
+            "tended.service.d": {"more.conf": unit_file("[Service]\nEnvironment=\nEnvironment=ONLY=this\n")},
+            "tended.socket": unit_file("[Socket]\nListenStream=/run/tended.sock\nSocketMode=0660\nSocketGroup=tenders\nListenDatagram=127.0.0.1:99\n"),
+            "each@.service": unit_file("[Unit]\nRequires=tended.service\n[Service]\nExecStart=@out@/bin/tended %i %I %n %p\n"),
+            "once.service": unit_file("[Service]\nType=oneshot\nExecStart=@out@/bin/tended a\nExecStart=@out@/bin/tended b\nRemainAfterExit=yes\n"),
+            "talks.service": unit_file("[Service]\nBusName=org.mondas.talks\nExecStart=@out@/bin/tended\nSockets=tended.socket\n"),
+            "rooted.service": unit_file("[Service]\nRootDirectory=/srv\nExecStart=@out@/bin/tended\n"),
+            "gone.service": unit_file("[Service]\nExecStart=@out@/bin/gone\n"),
+            "odd.service": unit_file("[Service]\nType=odd\nExecStart=@out@/bin/tended\n"),
+        }}},
+    "share": {"dbus-1": {"system.d": {"talks.conf": ("file", b"<busconfig/>", False)}}},
+})
+
 publish(store_name("nss-cacert-1"), {"etc": {"ssl": {"certs": {"ca-bundle.crt": ("file", b"a certificate\n", False)}}}})
 
 # Units that must be refused.

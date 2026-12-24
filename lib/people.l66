@@ -1,0 +1,11 @@
+-- The people and groups that every Mondas has. init writes them down, and cybrpk has to
+-- know which are there already.
+
+-- There is one person, if the system names one. The groups are those that decide
+-- who may use a device: whatever looks after devices gives them out by name.
+'LET' USER_NUMBER := 1000;
+'LET' GROUPS := ["root" : 0, "tty" : 5, "disk" : 6, "lp" : 7, "kmem" : 9, "wheel" : 10, "dialout" : 18, "cdrom" : 19,
+               "tape" : 33, "video" : 44, "audio" : 63, "users" : 100, "input" : 104, "render" : 105, "kvm" : 106,
+               "sgx" : 107, "seat" : 108, "nogroup" : 65534];
+-- The person's own. The first is the main one.
+'LET' USER_GROUPS := ["users", "wheel", "video", "audio", "input", "render", "seat"];

@@ -1,0 +1,56 @@
+-- Groups of programs: the kernel keeps everything that a service starts in one, whatever
+-- it starts and however it tries to get away. So a service can be ended completely, and
+-- held to a share of the machine.
+--
+-- They are folders in /sys/fs/cgroup, one for each service. enclose writes what it may use.
+
+'USE' "../lib/text.l66";
+
+'LET' GROUPS_PLACE := "/sys/fs/cgroup";
+
+'FUNCTION' GROUPED : 'TRUTH';
+'BEGIN' 'ANSWER' EXISTS(GROUPS_PLACE + "/cgroup.procs"); 'END'
+'FUNCTION' GROUP_OF(NAME : 'TEXT') : 'TEXT';
+'BEGIN' 'ANSWER' GROUPS_PLACE + "/" + NAME; 'END'
+
+-- Have whatever is started from now on be in this group: "" for none.
+'PROCEDURE' WORK_IN(NAME : 'TEXT');
+'BEGIN'
+  'IF' 'NOT' GROUPED() 'THEN' 'LEAVE';
+  'IF' NAME = "" 'THEN' 'BEGIN' WRITE_FILE(GROUPS_PLACE + "/cgroup.procs", "0"); 'LEAVE'; 'END'
+  'IF' 'NOT' EXISTS(GROUP_OF(NAME)) 'THEN' MAKE_FOLDER(GROUP_OF(NAME));
+  WRITE_FILE(GROUP_OF(NAME) + "/cgroup.procs", "0");
+'END'
+
+-- The numbers of all that is running in it, and in any group that it made itself.
+'FUNCTION' RUNNING_IN(NAME : 'TEXT') : 'LIST' 'OF' 'NUMBER';
+'BEGIN' 'ANSWER' 'IF' EXISTS(GROUP_OF(NAME)) 'THEN' RUNNING_UNDER(GROUP_OF(NAME)) 'ELSE' 'LIST' 'OF' 'NUMBER'; 'END'
+'FUNCTION' RUNNING_UNDER(FOLDER : 'TEXT') : 'LIST' 'OF' 'NUMBER';
+'BEGIN'
+  'LET' FOUND := 'LIST' 'OF' 'NUMBER';
+  'ATTEMPT' 'BEGIN'
+    'FOR' 'EACH' LINE 'IN' SPLIT(READ_FILE(FOLDER + "/cgroup.procs"), "\n") 'DO' 'IF' LINE <> "" 'THEN' 'ADD' NUMBER_OF(LINE) 'TO' FOUND;
+    'FOR' 'EACH' N 'IN' NAMES_IN(FOLDER) 'DO' 'IF' ABOUT(FOLDER + "/" + TEXT_OF(N))[1] = 2 'THEN' FOUND := FOUND + RUNNING_UNDER(FOLDER + "/" + TEXT_OF(N));
+  'END'
+  'REFUSED' WHY 'DO' SAY("");                   -- one can go while it is looked at
+  'ANSWER' FOUND;
+'END'
+
+-- End it all at once. The kernel does that in one step, so nothing can slip out.
+'PROCEDURE' END_GROUP(NAME : 'TEXT');
+'BEGIN'
+  'IF' EXISTS(GROUP_OF(NAME) + "/cgroup.kill") 'THEN' WRITE_FILE(GROUP_OF(NAME) + "/cgroup.kill", "1")
+  'ELSE' 'FOR' 'EACH' N 'IN' RUNNING_IN(NAME) 'DO' SEND(N, 9);
+'END'
+
+-- Make a place for them, and have the kernel keep count of what each uses. One that can't
+-- is passed over: then the services run as they would without.
+'PROCEDURE' MAKE_GROUPS;
+'BEGIN'
+  'ATTEMPT' 'BEGIN'
+    MOUNT("cgroup", GROUPS_PLACE, "cgroup2", "");
+    'FOR' 'EACH' C 'IN' SPLIT(TRIM(READ_FILE(GROUPS_PLACE + "/cgroup.controllers")), " ") 'DO'
+      'IF' C 'IN' ["cpu", "memory", "pids", "io"] 'THEN' 'ATTEMPT' WRITE_FILE(GROUPS_PLACE + "/cgroup.subtree_control", "+" + C) 'REFUSED' WHY 'DO' SAY("");
+  'END'
+  'REFUSED' WHY 'DO' SAY("");
+'END'

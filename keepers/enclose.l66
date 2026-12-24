@@ -1,0 +1,712 @@
+-- ENCLOSE: starts a service with only what it needs around it, and nothing else in reach.
+--
+-- Usage: enclose NAME PROGRAM   for init to run; PROGRAM only says what it is about to be
+--        enclose NAME stop      does what the service wants done in order to stop
+--
+-- What a service may see and do is in /system/enclosed/NAME, which cybrpk writes from what
+-- the service's unit says and what the description of the system adds to it. A line for
+-- each, with tabs between what is said. enclose makes it so, and then becomes the service, so
+-- that nothing of enclose is left. Only when init has to know whether it is ready does a
+-- second one stay to one side until it is.
+
+'USE' "../lib/bus.l66";
+
+'EXTERNAL';
+  'HEADER' "enclose.h";
+  'FUNCTION' APART(WHAT : 'NUMBER') : 'TEXT';
+  'PROCEDURE' GO_OUTSIDE;
+  'FUNCTION' STAND_ALONE(PATH : 'TEXT') : 'TEXT';
+  'FUNCTION' READ_ONLY(PATH : 'TEXT', YES : 'TRUTH') : 'TEXT';
+  'FUNCTION' PUT_IN(FROM_HERE : 'TEXT', TO_HERE : 'TEXT', ALL : 'TRUTH') : 'TEXT';
+  'FUNCTION' EMPTY_OVER(PATH : 'TEXT', OPTIONS : 'TEXT') : 'TEXT';
+  'FUNCTION' HIDE(PATH : 'TEXT') : 'TEXT';
+  'FUNCTION' FEW_DEVICES : 'TEXT';
+  'PROCEDURE' BE_USER(U : 'NUMBER', G : 'NUMBER');
+  'PROCEDURE' BE_IN_GROUP(G : 'NUMBER');
+  'PROCEDURE' BE_INSIDE(PATH : 'TEXT');
+  'PROCEDURE' RIGHTS_ARE(ALL : 'NUMBER', GIVEN : 'NUMBER', NO_NEW : 'TRUTH');
+  'FUNCTION' RIGHT_NUMBER(NAME : 'TEXT') : 'NUMBER';
+  'FUNCTION' CALL_REFUSED(NAME : 'TEXT', YES : 'TRUTH') : 'TRUTH';
+  'PROCEDURE' REFUSE_CALLS;
+  'PROCEDURE' ONLY_SOCKETS(BITS : 'NUMBER');
+  'FUNCTION' SOCKET_SORT(NAME : 'TEXT') : 'NUMBER';
+  'PROCEDURE' NO_NEW_PLACES;
+  'PROCEDURE' NO_REALTIME;
+  'PROCEDURE' NO_OTHER_PERSONALITY;
+  'PROCEDURE' NO_SETUID_FILES;
+  'FUNCTION' NO_MADE_CODE : 'TEXT';
+  'FUNCTION' LIMIT_TO(WHICH : 'NUMBER', SOFT : 'NUMBER', HARD : 'NUMBER') : 'TEXT';
+  'FUNCTION' BE_NICE(N : 'NUMBER') : 'TEXT';
+  'FUNCTION' TAKE_TURNS(POLICY : 'NUMBER', PRIORITY : 'NUMBER') : 'TEXT';
+  'PROCEDURE' MAKE_FILES(MASK : 'NUMBER');
+  'FUNCTION' OPEN_SOCKET(SORT : 'NUMBER', AT : 'TEXT', MODE : 'NUMBER', OWNER : 'NUMBER', GROUP : 'NUMBER') : 'TEXT';
+  'FUNCTION' MY_NUMBER : 'NUMBER';
+  'PROCEDURE' BE_NAMED(NAME : 'TEXT');
+  'FUNCTION' BECOME(WORDS : 'BYTES', AROUND : 'BYTES', IN_FULL : 'TRUTH') : 'TEXT';
+  'FUNCTION' RUN_BESIDE(WORDS : 'BYTES', AROUND : 'BYTES', IN_FULL : 'TRUTH') : 'NUMBER';
+  'PROCEDURE' ADOPT;
+  'FUNCTION' ADOPTED : 'NUMBER';
+  'FUNCTION' END_OF(PID : 'NUMBER') : 'NUMBER';
+  'FUNCTION' AROUND_US : 'BYTES';
+  'PROCEDURE' WAIT_FOR_DEVICE(MS : 'NUMBER');
+  'PROCEDURE' REST(MS : 'NUMBER');
+  'FUNCTION' LISTEN_FOR_NEWS(PATH : 'TEXT') : 'TEXT';
+  'FUNCTION' WATCH_FROM_ASIDE : 'TRUTH';
+  'FUNCTION' NEXT_NEWS(MS : 'NUMBER') : 'NUMBER';
+  'FUNCTION' NEWS_TOLD : 'BYTES';
+  'PROCEDURE' GIVE_UP_ON(PID : 'NUMBER');
+'END'
+
+'LET' OUR_PLACE := "/run/enclose";
+'FACT' NAME := "";
+'FACT' SAID := 'LIST' 'OF' 'LIST' 'OF' 'TEXT';  -- the lines, taken apart
+'FACT' AROUND := 'TABLE' 'OF' 'TEXT';
+'FACT' WHO := 0;
+'FACT' ITS_GROUP := 0;
+
+-- What this service has to have, it has to have: anything that can't be done ends it.
+'PROCEDURE' HAS_TO(WHY : 'TEXT', WHAT : 'TEXT');
+'BEGIN' 'IF' WHY <> "" 'THEN' 'REFUSE' WHAT + ". " + WHY; 'END'
+
+-- ---- What is said of it ----
+
+'FUNCTION' PLAIN(MARKED : 'TEXT') : 'TEXT';
+'BEGIN'
+  'IF' FIND(MARKED, "\\", 1) = 0 'THEN' 'ANSWER' MARKED;
+  'LET' OUT := "";
+  'LET' I := 1;
+  'WHILE' I <= LENGTH(MARKED) 'DO' 'BEGIN'
+    'LET' N := FIND(MARKED, "\\", I);
+    'IF' N = 0 'THEN' N := LENGTH(MARKED) + 1;
+    OUT := OUT + SLICE(MARKED, I, N - I);
+    'IF' N < LENGTH(MARKED) 'THEN' OUT := OUT + 'CASE' SLICE(MARKED, N + 1, 1) 'OF' "n" 'THEN' "\n" 'OF' "t" 'THEN' "\t" 'OTHERWISE' "\\" 'END';
+    I := N + 2;
+  'END'
+  'ANSWER' OUT;
+'END'
+
+'PROCEDURE' READ_IT;
+'BEGIN'
+  'LET' FILE := SETTING_HERE("ENCLOSE_FROM", "/system/enclosed") + "/" + NAME;
+  'FOR' 'EACH' LINE 'IN' SPLIT(READ_FILE(FILE), "\n") 'DO' 'IF' LINE <> "" 'THEN' 'BEGIN'
+    'LET' WORDS := SPLIT(LINE, "\t");
+    'FOR' I := 1 'TO' COUNT(WORDS) 'DO' WORDS[I] := PLAIN(WORDS[I]);
+    'ADD' WORDS 'TO' SAID;
+  'END'
+'END'
+'FUNCTION' SETTING_HERE(WHICH : 'TEXT', OTHERWISE_IT_IS : 'TEXT') : 'TEXT';
+'BEGIN' 'ATTEMPT' 'ANSWER' SETTING(WHICH) 'REFUSED' WHY 'DO' 'ANSWER' OTHERWISE_IT_IS; 'END'
+
+-- Every line that begins with this word, without it.
+'FUNCTION' ALL_SAID(WORD : 'TEXT') : 'LIST' 'OF' 'LIST' 'OF' 'TEXT';
+'BEGIN'
+  'LET' OUT := 'LIST' 'OF' 'LIST' 'OF' 'TEXT';
+  'FOR' 'EACH' L 'IN' SAID 'DO' 'IF' L[1] = WORD 'THEN' 'ADD' SLICE(L, 2, COUNT(L) - 1) 'TO' OUT;
+  'ANSWER' OUT;
+'END'
+-- What follows this word in the last such line, or "".
+'FUNCTION' SAID_LAST(WORD : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' OUT := "";
+  'FOR' 'EACH' L 'IN' ALL_SAID(WORD) 'DO' OUT := L[1];
+  'ANSWER' OUT;
+'END'
+'FUNCTION' IS_SAID(WORD : 'TEXT') : 'TRUTH';
+'BEGIN' 'ANSWER' COUNT(ALL_SAID(WORD)) > 0; 'END'
+
+-- ---- Who it runs as ----
+
+-- The parts of the line about this one in /etc/passwd or /etc/group, by name or number.
+'FUNCTION' KNOWN_AS(FILE : 'TEXT', WHOM : 'TEXT') : 'LIST' 'OF' 'TEXT';
+'BEGIN'
+  'FOR' 'EACH' LINE 'IN' SPLIT(READ_FILE(FILE), "\n") 'DO' 'IF' LINE <> "" 'THEN' 'BEGIN'
+    'LET' P := SPLIT(LINE, ":");
+    'IF' P[1] = WHOM 'OR' P[3] = WHOM 'THEN' 'ANSWER' P;
+  'END'
+  'REFUSE' WHOM + ". Not in " + FILE;
+'END'
+'FUNCTION' USER_IS(WHOM : 'TEXT') : 'NUMBER';
+'BEGIN' 'ANSWER' 'IF' WHOM = "" 'THEN' WHO 'ELSE' NUMBER_OF(KNOWN_AS("/etc/passwd", WHOM)[3]); 'END'
+'FUNCTION' GROUP_IS(WHOM : 'TEXT') : 'NUMBER';
+'BEGIN' 'ANSWER' 'IF' WHOM = "" 'THEN' ITS_GROUP 'ELSE' NUMBER_OF(KNOWN_AS("/etc/group", WHOM)[3]); 'END'
+
+'PROCEDURE' SETTLE_WHO;
+'BEGIN'
+  'LET' USER := SAID_LAST("user");
+  'IF' USER = "root" 'THEN' USER := "";
+  'LET' GROUP := SAID_LAST("group");
+  'LET' USER_NAME := "root";
+  'IF' USER <> "" 'THEN' 'BEGIN'
+    'LET' P := KNOWN_AS("/etc/passwd", USER);
+    USER_NAME := P[1];
+    WHO := NUMBER_OF(P[3]);
+    ITS_GROUP := NUMBER_OF(P[4]);
+    AROUND["HOME"] := P[6];
+    AROUND["USER"] := USER_NAME;
+    AROUND["LOGNAME"] := USER_NAME;
+    AROUND["SHELL"] := P[7];
+  'END'
+  'IF' GROUP <> "" 'THEN' ITS_GROUP := GROUP_IS(GROUP);
+  BE_USER(WHO, ITS_GROUP);
+  -- The groups that it is always in, and those that this service adds.
+  'IF' USER <> "" 'THEN' 'FOR' 'EACH' LINE 'IN' SPLIT(READ_FILE("/etc/group"), "\n") 'DO' 'BEGIN'
+    'LET' G := SPLIT(LINE, ":");
+    'IF' COUNT(G) = 4 'THEN' 'IF' USER_NAME 'IN' SPLIT(G[4], ",") 'THEN' BE_IN_GROUP(NUMBER_OF(G[3]));
+  'END'
+  'FOR' 'EACH' L 'IN' ALL_SAID("groups") 'DO' 'FOR' 'EACH' G 'IN' L 'DO' BE_IN_GROUP(GROUP_IS(G));
+'END'
+
+-- ---- What is around it ----
+
+-- A file of NAME=value lines, as many services have for their settings.
+'PROCEDURE' READ_AROUND(FILE : 'TEXT');
+'BEGIN'
+  'LET' MAY_BE_MISSING := STARTS(FILE, "-");
+  'IF' MAY_BE_MISSING 'THEN' FILE := SLICE(FILE, 2, LENGTH(FILE) - 1);
+  'IF' MAY_BE_MISSING 'AND' 'NOT' EXISTS(FILE) 'THEN' 'LEAVE';
+  'FOR' 'EACH' L 'IN' SPLIT(READ_FILE(FILE), "\n") 'DO' 'BEGIN'
+    'LET' LINE := TRIM(L);
+    'LET' EQUALS := FIND(LINE, "=", 1);
+    'IF' EQUALS > 1 'AND' 'NOT' STARTS(LINE, "#") 'AND' 'NOT' STARTS(LINE, ";") 'THEN' 'BEGIN'
+      'LET' VALUE := TRIM(SLICE(LINE, EQUALS + 1, LENGTH(LINE) - EQUALS));
+      'FOR' 'EACH' Q 'IN' ["\"", "'"] 'DO' 'IF' LENGTH(VALUE) >= 2 'AND' STARTS(VALUE, Q) 'AND' ENDS(VALUE, Q) 'THEN' VALUE := SLICE(VALUE, 2, LENGTH(VALUE) - 2);
+      AROUND[TRIM(SLICE(LINE, 1, EQUALS - 1))] := VALUE;
+    'END'
+  'END'
+'END'
+
+'PROCEDURE' SETTLE_AROUND;
+'BEGIN'
+  'FOR' 'EACH' E 'IN' SPLIT(TEXT_OF(AROUND_US()), CHARACTER(0)) 'DO' 'IF' FIND(E, "=", 1) > 1 'THEN' ADD_AROUND(E);
+'END'
+'PROCEDURE' ADD_AROUND(E : 'TEXT');
+'BEGIN' 'LET' N := FIND(E, "=", 1); AROUND[SLICE(E, 1, N - 1)] := SLICE(E, N + 1, LENGTH(E) - N); 'END'
+'PROCEDURE' SETTLE_MORE_AROUND;
+'BEGIN'
+  'FOR' 'EACH' L 'IN' SAID 'DO' 'CASE' L[1]
+    'OF' "env"     'THEN' ADD_AROUND(L[2]);
+    'OF' "envfile" 'THEN' READ_AROUND(L[2]);
+    'OF' "unset"   'THEN' 'IF' L[2] 'IN' AROUND 'THEN' 'TAKE' L[2] 'FROM' AROUND;
+  'END'
+'END'
+
+'FUNCTION' PACKED(WORDS : 'LIST' 'OF' 'TEXT') : 'BYTES';
+'BEGIN' 'LET' B := NONE_YET(); 'FOR' 'EACH' W 'IN' WORDS 'DO' B := B + BYTES_OF(W) + BYTE(0); 'ANSWER' B; 'END'
+'FUNCTION' AROUND_PACKED : 'BYTES';
+'BEGIN' 'LET' ALL := 'LIST' 'OF' 'TEXT'; 'FOR' 'EACH' A 'IN' AROUND 'DO' 'ADD' A + "=" + AROUND[A] 'TO' ALL; 'ANSWER' PACKED(ALL); 'END'
+
+'FUNCTION' IN_A_NAME(B : 'NUMBER') : 'TRUTH';
+'BEGIN' 'ANSWER' (B >= 65 'AND' B <= 90) 'OR' (B >= 97 'AND' B <= 122) 'OR' (B >= 48 'AND' B <= 57) 'OR' B = 95; 'END'
+'FUNCTION' IT_IS(A : 'TEXT') : 'TEXT';
+'BEGIN' 'ANSWER' 'IF' A 'IN' AROUND 'THEN' AROUND[A] 'ELSE' ""; 'END'
+
+-- Put in what is around for ${NAME}, wherever that is, and for $NAME if it is a whole word,
+-- which then becomes as many words as there are in it.
+'FUNCTION' FILLED_IN(WORDS : 'LIST' 'OF' 'TEXT') : 'LIST' 'OF' 'TEXT';
+'BEGIN'
+  'LET' OUT := 'LIST' 'OF' 'TEXT';
+  'FOR' 'EACH' W 'IN' WORDS 'DO' 'BEGIN'
+    'LET' WHOLE := COUNT(OUT) > 0 'AND' LENGTH(W) > 1 'AND' STARTS(W, "$") 'AND' 'NOT' STARTS(W, "$$");
+    'FOR' I := 2 'TO' LENGTH(W) 'DO' 'IF' 'NOT' IN_A_NAME(BYTE_AT(W, I)) 'THEN' WHOLE := 'FALSE';
+    'IF' WHOLE 'THEN' 'BEGIN'
+      'FOR' 'EACH' PART 'IN' SPLIT(JOINED(SPLIT(IT_IS(SLICE(W, 2, LENGTH(W) - 1)), "\t"), " "), " ") 'DO' 'IF' PART <> "" 'THEN' 'ADD' PART 'TO' OUT;
+    'END'
+    'ELSE' 'BEGIN'
+      'LET' NEW := "";
+      'LET' I := 1;
+      'WHILE' I <= LENGTH(W) 'DO' 'BEGIN'
+        'LET' N := FIND(W, "$", I);
+        'IF' N = 0 'THEN' N := LENGTH(W) + 1;
+        NEW := NEW + SLICE(W, I, N - I);
+        I := N + 1;
+        'IF' N < LENGTH(W) 'THEN' 'BEGIN'
+          'LET' LAST := 'IF' BYTE_AT(W, N + 1) = 123 'THEN' FIND(W, "}", N) 'ELSE' 0;
+          'IF' BYTE_AT(W, N + 1) = 36 'THEN' 'BEGIN' NEW := NEW + "$"; I := N + 2; 'END'
+          'ELSE' 'IF' LAST > 0 'THEN' 'BEGIN' NEW := NEW + IT_IS(SLICE(W, N + 2, LAST - N - 2)); I := LAST + 1; 'END'
+          'ELSE' NEW := NEW + "$";
+        'END'
+        'ELSE' 'IF' N = LENGTH(W) 'THEN' NEW := NEW + "$";
+      'END'
+      'ADD' NEW 'TO' OUT;
+    'END'
+  'END'
+  'ANSWER' OUT;
+'END'
+
+-- ---- What it finds, and what it doesn't ----
+
+'FUNCTION' ABOVE_IT(PATH : 'TEXT') : 'TEXT';
+'BEGIN' 'LET' P := SPLIT(PATH, "/"); 'ANSWER' JOINED(SLICE(P, 1, COUNT(P) - 1), "/"); 'END'
+'PROCEDURE' MAKE_ALL_FOLDERS(PATH : 'TEXT');
+'BEGIN'
+  'IF' PATH = "" 'OR' EXISTS(PATH) 'THEN' 'LEAVE';
+  MAKE_ALL_FOLDERS(ABOVE_IT(PATH));
+  MAKE_FOLDER(PATH);
+  ALLOW(PATH, 493);                     -- 755
+'END'
+
+-- Give a folder and all in it to someone, as when what a service kept is from before it had
+-- a number of its own. Links are left alone, since what they lead to isn't in it.
+'PROCEDURE' GIVE_ALL(PATH : 'TEXT', USER : 'NUMBER', GROUP : 'NUMBER');
+'BEGIN'
+  GIVE(PATH, USER, GROUP);
+  'IF' ABOUT(PATH)[1] = 2 'THEN' 'FOR' 'EACH' N 'IN' NAMES_IN(PATH) 'DO' 'ATTEMPT' 'BEGIN'
+    'LET' INSIDE := PATH + "/" + TEXT_OF(N);
+    'IF' ABOUT(INSIDE)[5] = 0 'THEN' GIVE_ALL(INSIDE, USER, GROUP);
+  'END'
+  'REFUSED' WHY 'DO' SAY("");
+'END'
+
+-- Its own folders: for what it keeps, what it can make again, and what it says.
+'PROCEDURE' MAKE_ITS_FOLDERS;
+'BEGIN'
+  'LET' OWNED := 'TABLE' 'OF' 'TEXT';           -- which of them have been its own before
+  'FOR' 'EACH' L 'IN' ALL_SAID("folder") 'DO' 'BEGIN'   -- what it is told of it in, where, for whom
+    'LET' NEW := 'NOT' EXISTS(L[2]);
+    MAKE_ALL_FOLDERS(L[2]);
+    'LET' MARK := L[2] + ".owner";
+    'IF' L[1] <> "CONFIGURATION_DIRECTORY" 'THEN' 'BEGIN'
+      'IF' NEW 'OR' STARTS(L[2], "/run/") 'THEN' GIVE(L[2], WHO, ITS_GROUP)
+      'ELSE' 'IF' 'NOT' OWNER_IS(L[2]) 'THEN' GIVE_ALL(L[2], WHO, ITS_GROUP);
+      'IF' STARTS(L[2], "/var/") 'THEN' MAKE_ALL_FOLDERS(OWNERS);
+      'IF' STARTS(L[2], "/var/") 'THEN' WRITE_FILE(OWNERS + "/" + JOINED(SPLIT(L[2], "/"), "-"), TEXT_OF(WHO) + " " + TEXT_OF(ITS_GROUP));
+    'END'
+    -- Settings that the system gives are there already, and can't be changed.
+    'IF' NEW 'OR' L[1] <> "CONFIGURATION_DIRECTORY" 'THEN' ALLOW(L[2], NUMBER_OF(L[3]));
+    AROUND[L[1]] := 'IF' L[1] 'IN' OWNED 'THEN' OWNED[L[1]] + ":" + L[2] 'ELSE' L[2];
+    OWNED[L[1]] := AROUND[L[1]];
+  'END'
+'END'
+-- Who each of those was given to is written down, so as not to go through all of it each time.
+'LET' OWNERS := "/var/lib/.owners";
+'FUNCTION' OWNER_IS(PATH : 'TEXT') : 'TRUTH';
+'BEGIN'
+  'LET' FILE := OWNERS + "/" + JOINED(SPLIT(PATH, "/"), "-");
+  'ANSWER' 'IF' EXISTS(FILE) 'THEN' READ_FILE(FILE) = TEXT_OF(WHO) + " " + TEXT_OF(ITS_GROUP) 'ELSE' 'FALSE';
+'END'
+
+-- What its unit says has to be there before it starts, whoever makes it.
+'PROCEDURE' MAKE_WHAT_IT_NEEDS;
+'BEGIN'
+  'FOR' 'EACH' L 'IN' ALL_SAID("make") 'DO' 'BEGIN'     -- sort, path, who may use it, user, group, what
+    'LET' SORT := SLICE(L[1], 1, 1);
+    'LET' AGAIN := ENDS(L[1], "+");
+    'LET' THERE := EXISTS(L[2]) 'OR' IS_LINK(L[2]);
+    MAKE_ALL_FOLDERS(ABOVE_IT(L[2]));
+    'CASE' SORT
+      'OF' "d", "D", "v", "q", "Q" 'THEN' 'IF' 'NOT' THERE 'THEN' MAKE_FOLDER(L[2]);
+      'OF' "f", "F" 'THEN' 'IF' 'NOT' THERE 'OR' SORT = "F" 'OR' AGAIN 'THEN' WRITE_FILE(L[2], L[6]);
+      'OF' "C" 'THEN' 'IF' 'NOT' THERE 'THEN' COPY_ALL(L[6], L[2]);
+      'OF' "L" 'THEN' 'BEGIN'
+        'IF' THERE 'AND' AGAIN 'THEN' 'BEGIN' REMOVE(L[2]); THERE := 'FALSE'; 'END'
+        'IF' 'NOT' THERE 'THEN' MAKE_LINK(L[2], L[6]);
+      'END'
+    'END'
+    'IF' SORT <> "L" 'THEN' 'IF' EXISTS(L[2]) 'THEN' 'BEGIN'
+      'IF' L[4] <> "" 'OR' L[5] <> "" 'THEN' GIVE(L[2], 'IF' L[4] = "" 'THEN' 0 'ELSE' USER_IS(L[4]), 'IF' L[5] = "" 'THEN' 0 'ELSE' GROUP_IS(L[5]));
+      'IF' L[3] <> "" 'THEN' ALLOW(L[2], NUMBER_OF(L[3]));
+    'END'
+  'END'
+'END'
+'FUNCTION' IS_LINK(PATH : 'TEXT') : 'TRUTH';
+'BEGIN' 'ATTEMPT' 'ANSWER' ABOUT(PATH)[5] = 1 'REFUSED' WHY 'DO' 'ANSWER' 'FALSE'; 'END'
+'PROCEDURE' COPY_ALL(FROM_HERE : 'TEXT', TO_HERE : 'TEXT');
+'BEGIN'
+  'IF' ABOUT(FROM_HERE)[1] <> 2 'THEN' 'BEGIN' WRITE_FILE(TO_HERE, READ_BYTES(FROM_HERE)); 'LEAVE'; 'END'
+  MAKE_FOLDER(TO_HERE);
+  'FOR' 'EACH' N 'IN' NAMES_IN(FROM_HERE) 'DO' COPY_ALL(FROM_HERE + "/" + TEXT_OF(N), TO_HERE + "/" + TEXT_OF(N));
+'END'
+
+-- A path as it was written: with a - before it, it may be missing, and is then "".
+'FUNCTION' PATH_IF_THERE(PATH : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' P := PATH;
+  'WHILE' STARTS(P, "-") 'OR' STARTS(P, "+") 'DO' P := SLICE(P, 2, LENGTH(P) - 1);
+  'IF' EXISTS(P) 'THEN' 'ANSWER' P;
+  'IF' 'NOT' STARTS(PATH, "-") 'THEN' 'REFUSE' P + ". Isn't there";
+  'ANSWER' "";
+'END'
+
+'PROCEDURE' ONLY_LOOK(PATH : 'TEXT');
+'BEGIN'
+  'IF' PATH = "" 'THEN' 'LEAVE';
+  'IF' EXISTS(PATH) 'THEN' 'BEGIN' HAS_TO(STAND_ALONE(PATH), PATH); HAS_TO(READ_ONLY(PATH, 'TRUE'), PATH); 'END'
+'END'
+'PROCEDURE' MAY_CHANGE(PATH : 'TEXT');
+'BEGIN'
+  'IF' PATH = "" 'THEN' 'LEAVE';
+  HAS_TO(STAND_ALONE(PATH), PATH);
+  HAS_TO(READ_ONLY(PATH, 'FALSE'), PATH);
+'END'
+'PROCEDURE' COVER(PATH : 'TEXT');
+'BEGIN' 'IF' PATH <> "" 'THEN' 'IF' EXISTS(PATH) 'THEN' HAS_TO(HIDE(PATH), PATH); 'END'
+
+'PROCEDURE' CLOSE_IN;
+'BEGIN'
+  'LET' SYSTEM_IS := SAID_LAST("system");
+  'LET' HOME_IS := SAID_LAST("home");
+  'LET' SHUT := 'TABLE' 'OF' 'TRUTH';
+  'FOR' 'EACH' L 'IN' ALL_SAID("shut") 'DO' SHUT[L[1]] := 'TRUE';
+  'LET' OWN_PLACE := SYSTEM_IS <> "" 'OR' HOME_IS <> "" 'OR' COUNT(ALL_SAID("place")) > 0;
+  'FOR' 'EACH' S 'IN' SHUT 'DO' 'IF' S 'IN' ["tmp", "devices", "proc", "tunables", "logs", "groups"] 'THEN' OWN_PLACE := 'TRUE';
+  'LET' WHAT := ('IF' OWN_PLACE 'THEN' 1 'ELSE' 0) + ('IF' "network" 'IN' SHUT 'THEN' 2 'ELSE' 0) + ('IF' "ipc" 'IN' SHUT 'THEN' 4 'ELSE' 0) + ('IF' "hostname" 'IN' SHUT 'THEN' 8 'ELSE' 0);
+  'IF' WHAT > 0 'THEN' HAS_TO(APART(WHAT), "A place of its own");
+  'IF' 'NOT' OWN_PLACE 'THEN' 'LEAVE';
+
+  'IF' "devices" 'IN' SHUT 'THEN' HAS_TO(FEW_DEVICES(), "/dev");
+  'IF' "tmp" 'IN' SHUT 'THEN' HAS_TO(EMPTY_OVER("/tmp", "mode=1777"), "/tmp");
+  'IF' "proc" 'IN' SHUT 'THEN' MOUNT("proc", "/proc", "proc", "hidepid=invisible");
+  'IF' "logs" 'IN' SHUT 'THEN' 'FOR' 'EACH' P 'IN' ["/proc/kmsg", "/dev/kmsg"] 'DO' COVER(P);
+
+  -- Everything is only to be looked at, but for what is made as it goes.
+  'IF' SYSTEM_IS = "strict" 'THEN' 'BEGIN'
+    HAS_TO(READ_ONLY("/", 'TRUE'), "/");
+    'FOR' 'EACH' P 'IN' ["/dev", "/proc", "/sys"] 'DO' MAY_CHANGE(P);
+    'IF' "tmp" 'IN' SHUT 'THEN' HAS_TO(READ_ONLY("/tmp", 'FALSE'), "/tmp");
+  'END'
+  'IF' SYSTEM_IS = "full" 'THEN' ONLY_LOOK("/etc");
+  'IF' HOME_IS <> "" 'THEN' 'FOR' 'EACH' P 'IN' ["/home", "/root", "/run/user"] 'DO' 'IF' EXISTS(P) 'THEN'
+    'CASE' HOME_IS 'OF' "read-only" 'THEN' ONLY_LOOK(P); 'OF' "tmpfs" 'THEN' HAS_TO(EMPTY_OVER(P, "mode=755,size=4k"), P); 'OTHERWISE' COVER(P); 'END'
+
+  'FOR' 'EACH' L 'IN' ALL_SAID("place") 'DO' 'CASE' L[1]
+    'OF' "temp" 'THEN' HAS_TO(EMPTY_OVER(PATH_IF_THERE(L[2]), 'IF' L[3] = "" 'THEN' "mode=755" 'ELSE' L[3]), L[2]);
+    'OF' "bind", "show" 'THEN' 'IF' PATH_IF_THERE(L[2]) <> "" 'THEN' 'BEGIN'
+      'IF' 'NOT' EXISTS(L[3]) 'THEN' 'REFUSE' L[3] + ". Isn't there to put " + L[2] + " in";
+      HAS_TO(PUT_IN(PATH_IF_THERE(L[2]), L[3], 'TRUE'), L[3]);
+      HAS_TO(READ_ONLY(L[3], L[1] = "show"), L[3]);
+    'END'
+    'OF' "read" 'THEN' ONLY_LOOK(PATH_IF_THERE(L[2]));
+    'OF' "write" 'THEN' MAY_CHANGE(PATH_IF_THERE(L[2]));
+    'OF' "hide" 'THEN' COVER(PATH_IF_THERE(L[2]));
+  'END'
+  'IF' SYSTEM_IS = "strict" 'THEN' 'FOR' 'EACH' L 'IN' ALL_SAID("folder") 'DO' 'IF' L[1] <> "CONFIGURATION_DIRECTORY" 'THEN' MAY_CHANGE(L[2]);
+  'IF' "tunables" 'IN' SHUT 'THEN'
+    'FOR' 'EACH' P 'IN' ["/proc/sys", "/proc/sysrq-trigger", "/proc/irq", "/proc/bus", "/proc/acpi", "/proc/fs", "/sys"] 'DO' ONLY_LOOK(P);
+  'IF' "groups" 'IN' SHUT 'THEN' ONLY_LOOK("/sys/fs/cgroup");
+'END'
+
+-- ---- What it may do ----
+
+'FUNCTION' BIT(N : 'NUMBER') : 'NUMBER';
+'BEGIN' 'LET' B := 1; 'FOR' I := 1 'TO' N 'DO' B := B * 2; 'ANSWER' B; 'END'
+'FUNCTION' BITS(SET : 'TABLE' 'OF' 'NUMBER') : 'NUMBER';
+'BEGIN' 'LET' ALL := 0; 'FOR' 'EACH' S 'IN' SET 'DO' ALL := ALL + BIT(SET[S]); 'ANSWER' ALL; 'END'
+
+-- Go through lines that each say "only" these, or "not" these. The first settles whether it
+-- is about what there is or what there isn't.
+'PROCEDURE' SETTLE_RIGHTS;
+'BEGIN'
+  'LET' MAY := 'TABLE' 'OF' 'NUMBER';
+  'FOR' I := 0 'TO' 40 'DO' MAY["right " + TEXT_OF(I)] := I;
+  'LET' FIRST := 'TRUE';
+  'FOR' 'EACH' L 'IN' ALL_SAID("rights") 'DO' 'BEGIN'
+    'IF' FIRST 'AND' L[1] = "only" 'THEN' MAY := 'TABLE' 'OF' 'NUMBER';
+    FIRST := 'FALSE';
+    'FOR' 'EACH' R 'IN' SLICE(L, 2, COUNT(L) - 1) 'DO' 'BEGIN'
+      'LET' N := RIGHT_NUMBER(R);
+      'IF' N < 0 'THEN' 'REFUSE' R + ". Not a right that there is";
+      'IF' L[1] = "only" 'THEN' MAY["right " + TEXT_OF(N)] := N
+      'ELSE' 'IF' ("right " + TEXT_OF(N)) 'IN' MAY 'THEN' 'TAKE' "right " + TEXT_OF(N) 'FROM' MAY;
+    'END'
+  'END'
+  -- What it is shut off from, it can't have the right to either.
+  'FOR' 'EACH' L 'IN' ALL_SAID("shut") 'DO' 'FOR' 'EACH' R 'IN' 'CASE' L[1]
+      'OF' "devices" 'THEN' ["cap_mknod", "cap_sys_rawio"]
+      'OF' "modules" 'THEN' ["cap_sys_module"]
+      'OF' "logs"    'THEN' ["cap_syslog"]
+      'OF' "clock"   'THEN' ["cap_sys_time", "cap_wake_alarm"]
+      'OTHERWISE' 'LIST' 'OF' 'TEXT' 'END' 'DO'
+    'IF' ("right " + TEXT_OF(RIGHT_NUMBER(R))) 'IN' MAY 'THEN' 'TAKE' "right " + TEXT_OF(RIGHT_NUMBER(R)) 'FROM' MAY;
+  'LET' GIVEN := 'TABLE' 'OF' 'NUMBER';
+  'FOR' 'EACH' L 'IN' ALL_SAID("give") 'DO' 'FOR' 'EACH' R 'IN' L 'DO' 'BEGIN'
+    'LET' N := RIGHT_NUMBER(R);
+    'IF' N < 0 'THEN' 'REFUSE' R + ". Not a right that there is";
+    'IF' ("right " + TEXT_OF(N)) 'IN' MAY 'THEN' GIVEN["right " + TEXT_OF(N)] := N;
+  'END'
+  RIGHTS_ARE(BITS(MAY), BITS(GIVEN), IS_SAID("no-new"));
+'END'
+
+-- The groups of calls that hold others, as systemd has them. Only those are here that hold
+-- something enclose can refuse.
+'FUNCTION' CALLS_IN(GROUP : 'TEXT') : 'LIST' 'OF' 'TEXT';
+'BEGIN'
+  'ANSWER' 'CASE' GROUP
+    'OF' "@system-service" 'THEN' ["@chown", "@keyring", "@resources", "@setuid", "@sandbox", "@io-uring", "unshare", "setns", "userfaultfd", "memfd_create", "personality", "execveat", "kcmp"]
+    'OF' "@privileged" 'THEN' ["@privileged", "@chown", "@clock", "@module", "@raw-io", "@reboot", "@swap", "@setuid", "chroot", "pivot_root"]
+    'OF' "@process"    'THEN' ["unshare", "setns", "execveat"]
+    'OF' "@ipc"        'THEN' ["memfd_create"]
+    'OF' "@aio"        'THEN' ["@io-uring"]
+    'OF' "@default"    'THEN' 'LIST' 'OF' 'TEXT'
+    'OF' "@known"      'THEN' ALL_CALLS
+    'OTHERWISE' [GROUP]
+  'END';
+'END'
+'LET' ALL_CALLS := ["@clock", "@module", "@mount", "@raw-io", "@reboot", "@swap", "@debug", "@cpu-emulation", "@obsolete", "@privileged", "@keyring",
+                    "@resources", "@setuid", "@chown", "@sandbox", "@io-uring", "@others"];
+
+'PROCEDURE' SETTLE_CALLS;
+'BEGIN'
+  'LET' FIRST := 'TRUE';
+  'LET' KNOWN := 'TRUE';
+  'FOR' 'EACH' L 'IN' ALL_SAID("calls") 'DO' 'BEGIN'
+    -- A list of what it may do refuses the rest, so far as that is known here to do harm.
+    'IF' FIRST 'AND' L[1] = "only" 'THEN' 'FOR' 'EACH' C 'IN' ALL_CALLS 'DO' KNOWN := CALL_REFUSED(C, 'TRUE') 'AND' KNOWN;
+    FIRST := 'FALSE';
+    'FOR' 'EACH' G 'IN' SLICE(L, 2, COUNT(L) - 1) 'DO'
+      'FOR' 'EACH' C 'IN' CALLS_IN(SPLIT(G, ":")[1]) 'DO' KNOWN := CALL_REFUSED(C, L[1] = "not") 'AND' KNOWN;
+  'END'
+  'FOR' 'EACH' L 'IN' ALL_SAID("shut") 'DO' 'FOR' 'EACH' C 'IN' 'CASE' L[1]
+      'OF' "devices"  'THEN' ["@raw-io"]
+      'OF' "modules"  'THEN' ["@module"]
+      'OF' "logs"     'THEN' ["syslog"]
+      'OF' "clock"    'THEN' ["@clock"]
+      'OF' "hostname" 'THEN' ["sethostname", "setdomainname"]
+      'OTHERWISE' 'LIST' 'OF' 'TEXT' 'END' 'DO' KNOWN := CALL_REFUSED(C, 'TRUE') 'AND' KNOWN;
+  REFUSE_CALLS();
+  -- Which sorts of socket it may open.
+  'LET' SORTS := 'TABLE' 'OF' 'NUMBER';
+  FIRST := 'TRUE';
+  'FOR' 'EACH' L 'IN' ALL_SAID("sockets") 'DO' 'BEGIN'
+    'IF' FIRST 'AND' L[1] = "not" 'THEN' 'FOR' I := 0 'TO' 61 'DO' SORTS[TEXT_OF(I)] := I;
+    FIRST := 'FALSE';
+    'FOR' 'EACH' S 'IN' SLICE(L, 2, COUNT(L) - 1) 'DO' 'IF' S <> "none" 'THEN' 'BEGIN'
+      'LET' N := SOCKET_SORT(S);
+      'IF' N < 0 'THEN' 'REFUSE' S + ". Not a sort of socket that enclose knows";
+      'IF' L[1] = "only" 'THEN' SORTS[TEXT_OF(N)] := N 'ELSE' 'IF' TEXT_OF(N) 'IN' SORTS 'THEN' 'TAKE' TEXT_OF(N) 'FROM' SORTS;
+    'END'
+  'END'
+  'IF' 'NOT' FIRST 'THEN' ONLY_SOCKETS(BITS(SORTS));
+  'FOR' 'EACH' L 'IN' ALL_SAID("never") 'DO' 'CASE' L[1]
+    'OF' "places"      'THEN' NO_NEW_PLACES();
+    'OF' "realtime"    'THEN' NO_REALTIME();
+    'OF' "personality" 'THEN' NO_OTHER_PERSONALITY();
+    'OF' "setuid"      'THEN' NO_SETUID_FILES();
+  'END'
+'END'
+
+-- How much of the machine it may have.
+'PROCEDURE' SETTLE_LIMITS;
+'BEGIN'
+  'FOR' 'EACH' L 'IN' ALL_SAID("most") 'DO' 'BEGIN'
+    'LET' FILE := "/sys/fs/cgroup/" + NAME + "/" + L[1];
+    'IF' EXISTS(FILE) 'THEN' 'ATTEMPT' WRITE_FILE(FILE, 'IF' ENDS(L[2], "%") 'THEN' SHARE_OF(L[1], L[2]) 'ELSE' L[2]) 'REFUSED' WHY 'DO' PRINT("Passed over. " + L[1] + " " + L[2] + ". " + WHY)
+    -- It would be wrong to carry on as if it were held to something when it isn't.
+    'ELSE' PRINT("Passed over. The kernel can't hold it to " + L[1] + " " + L[2]);
+  'END'
+  'FOR' 'EACH' L 'IN' ALL_SAID("limit") 'DO' HAS_TO(LIMIT_TO(NUMBER_OF(L[1]), LIMIT_IS(L[2]), LIMIT_IS(L[3])), "Limit " + L[1]);
+  'IF' IS_SAID("nice") 'THEN' HAS_TO(BE_NICE(LIMIT_IS(SAID_LAST("nice"))), "Nice");
+  'FOR' 'EACH' L 'IN' ALL_SAID("turns") 'DO' HAS_TO(TAKE_TURNS(NUMBER_OF(L[1]), NUMBER_OF(L[2])), "Turns");
+  'IF' IS_SAID("oom") 'THEN' WRITE_FILE("/proc/self/oom_score_adj", SAID_LAST("oom"));
+  MAKE_FILES('IF' IS_SAID("umask") 'THEN' NUMBER_OF(SAID_LAST("umask")) 'ELSE' 18);     -- 022
+'END'
+-- So many hundredths of what the machine has of it.
+'FUNCTION' SHARE_OF(WHAT : 'TEXT', SHARE : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' N := NUMBER_OF(SPLIT(SHARE, "%")[1]);
+  'IF' STARTS(WHAT, "pids") 'THEN' 'ANSWER' TEXT_OF(NUMBER_OF(TRIM(READ_FILE("/proc/sys/kernel/threads-max"))) * N / 100);
+  -- "MemTotal:       16314368 kB"
+  'LET' LINE := SPLIT(READ_FILE("/proc/meminfo"), "\n")[1];
+  'ANSWER' TEXT_OF(NUMBER_OF(TRIM(SPLIT(SPLIT(LINE, ":")[2], "kB")[1])) * 1024 * N / 100);
+'END'
+-- A number that can be below zero, which NUMBER_OF doesn't take. No limit at all is -1.
+'FUNCTION' LIMIT_IS(T : 'TEXT') : 'NUMBER';
+'BEGIN' 'ANSWER' 'IF' STARTS(T, "-") 'THEN' -NUMBER_OF(SLICE(T, 2, LENGTH(T) - 1)) 'ELSE' NUMBER_OF(T); 'END'
+
+-- ---- Running ----
+
+-- One command. Its marks say how: - for one that may fail, + for one with every right, and
+-- : for one whose words are to be left as they are.
+'FUNCTION' DONE_BESIDE(L : 'LIST' 'OF' 'TEXT') : 'NUMBER';
+'BEGIN'
+  'LET' WORDS := SLICE(L, 2, COUNT(L) - 1);
+  'IF' FIND(L[1], ":", 1) = 0 'THEN' WORDS := FILLED_IN(WORDS);
+  'LET' HOW := RUN_BESIDE(PACKED(WORDS), AROUND_PACKED(), FIND(L[1], "+", 1) = 0);
+  'IF' HOW <> 0 'THEN' PRINT(WORDS[1] + ". Ended with " + TEXT_OF(HOW));
+  'ANSWER' 'IF' FIND(L[1], "-", 1) > 0 'THEN' 0 'ELSE' HOW;
+'END'
+'PROCEDURE' DO_ALL(WHICH : 'TEXT');
+'BEGIN'
+  'FOR' 'EACH' L 'IN' ALL_SAID(WHICH) 'DO' 'BEGIN'
+    'LET' HOW := DONE_BESIDE(L);
+    'IF' HOW <> 0 'THEN' STOP(HOW);
+  'END'
+'END'
+
+-- Is what it is waiting for so? Each line is one thing that has to be.
+'FUNCTION' MAY_START : 'TRUTH';
+'BEGIN'
+  'FOR' 'EACH' L 'IN' ALL_SAID("when") 'DO' 'BEGIN'
+    'LET' IS := 'CASE' L[1]
+      'OF' "folder"  'THEN' EXISTS(L[3]) 'AND' SORT_AT(L[3]) = 2
+      'OF' "holds"   'THEN' 'IF' SORT_AT(L[3]) = 2 'THEN' COUNT(NAMES_IN(L[3])) > 0 'ELSE' 'FALSE'
+      'OF' "written" 'THEN' 'IF' EXISTS(L[3]) 'THEN' ABOUT(L[3])[2] > 0 'ELSE' 'FALSE'
+      'OF' "online"  'THEN' IS_ONLINE()
+      'OTHERWISE' EXISTS(L[3]) 'END';
+    'IF' IS = (L[2] = "not") 'THEN' 'ANSWER' 'FALSE';
+  'END'
+  'ANSWER' 'TRUE';
+'END'
+-- Is there a way out to other networks? One leads to 00000000, which stands for anywhere.
+'FUNCTION' IS_ONLINE : 'TRUTH';
+'BEGIN'
+  'FOR' 'EACH' LINE 'IN' SPLIT(READ_FILE("/proc/net/route"), "\n") 'DO' 'BEGIN'
+    'LET' P := SPLIT(LINE, "\t");
+    'IF' COUNT(P) > 2 'THEN' 'IF' P[2] = "00000000" 'THEN' 'ANSWER' 'TRUE';
+  'END'
+  'ANSWER' 'FALSE';
+'END'
+'FUNCTION' SORT_AT(PATH : 'TEXT') : 'NUMBER';
+'BEGIN' 'ANSWER' 'IF' EXISTS(PATH) 'THEN' ABOUT(PATH)[1] 'ELSE' 0; 'END'
+
+'PROCEDURE' NOW_READY;
+'BEGIN'
+  GO_OUTSIDE();
+  MAKE_ALL_FOLDERS("/run/ready");
+  WRITE_FILE("/run/ready/" + NAME, "");
+'END'
+
+-- Stay to one side until the service is ready, do what is to be done then, and say so.
+'PROCEDURE' WAIT_UNTIL_READY(MAIN : 'NUMBER');
+'BEGIN'
+  BE_NAMED("enclose-waits");
+  'LET' SORT := SAID_LAST("ready");
+  'LET' WHAT := "";
+  'FOR' 'EACH' L 'IN' ALL_SAID("ready") 'DO' 'IF' COUNT(L) > 1 'THEN' WHAT := L[2];
+  'LET' READY := SORT = "" 'OR' SORT = "exec";
+  'LET' DOG := 'IF' IS_SAID("watchdog") 'THEN' NUMBER_OF(SAID_LAST("watchdog")) 'ELSE' 0;
+  'LET' TOLD_READY := 'FALSE';
+  'LET' ON_BUS := 'FALSE';
+  'WHILE' 'TRUE' 'DO' 'BEGIN'
+    'IF' READY 'AND' 'NOT' TOLD_READY 'THEN' 'BEGIN'
+      TOLD_READY := 'TRUE';
+      AROUND["MAINPID"] := TEXT_OF(MAIN);
+      'FOR' 'EACH' L 'IN' ALL_SAID("after") 'DO' 'IF' DONE_BESIDE(L) <> 0 'THEN' 'BEGIN' SEND(MAIN, 15); STOP(1); 'END'
+      NOW_READY();
+      'IF' DOG = 0 'THEN' STOP(0);
+    'END'
+    'LET' N := NEXT_NEWS('IF' READY 'THEN' DOG 'ELSE' 'IF' SORT = "notify" 'THEN' -1 'ELSE' 100);
+    'IF' N = 1 'THEN' STOP(0);                          -- it has ended, which init knows as well
+    'IF' N = 0 'AND' READY 'THEN' 'BEGIN' PRINT("Nothing was heard of it for " + TEXT_OF(DOG / 1000) + " s, so it is ended"); GIVE_UP_ON(MAIN); STOP(1); 'END'
+    'IF' N = 2 'THEN' 'BEGIN'
+      'FOR' 'EACH' LINE 'IN' SPLIT(TEXT_OF(NEWS_TOLD()), "\n") 'DO' 'BEGIN'
+        'IF' LINE = "READY=1" 'THEN' READY := 'TRUE';
+        'IF' STARTS(LINE, "STATUS=") 'THEN' PRINT(SLICE(LINE, 8, LENGTH(LINE) - 7));
+        'IF' LINE = "WATCHDOG=trigger" 'THEN' 'BEGIN' GIVE_UP_ON(MAIN); STOP(1); 'END'
+      'END'
+    'END'
+    'IF' N = 0 'AND' SORT = "file" 'THEN' READY := EXISTS(WHAT);
+    'IF' N = 0 'AND' SORT = "bus" 'THEN' 'ATTEMPT' 'BEGIN'
+      'IF' 'NOT' ON_BUS 'THEN' BUS_JOIN(SYSTEM_BUS_PLACE);
+      ON_BUS := 'TRUE';
+      READY := BUS_HAS(WHAT);
+    'END'
+    'REFUSED' WHY 'DO' ON_BUS := 'FALSE';
+  'END'
+'END'
+
+-- A service whose first program starts the real one and ends. Somebody has to stay to see how
+-- that one ends, and so this does.
+'PROCEDURE' LOOK_AFTER_FORKED(L : 'LIST' 'OF' 'TEXT', PID_FILE : 'TEXT');
+'BEGIN'
+  ADOPT();
+  'LET' HOW := DONE_BESIDE(L);
+  'IF' HOW <> 0 'THEN' STOP(HOW);
+  'LET' MAIN := 0;
+  'FOR' I := 1 'TO' 50 'DO' 'IF' MAIN = 0 'THEN' 'BEGIN'
+    'IF' PID_FILE = "" 'THEN' MAIN := ADOPTED()
+    'ELSE' 'IF' EXISTS(PID_FILE) 'THEN' 'ATTEMPT' MAIN := NUMBER_OF(TRIM(READ_FILE(PID_FILE))) 'REFUSED' WHY 'DO' MAIN := 0;
+    'IF' MAIN = 0 'THEN' REST(100);
+  'END'
+  'IF' MAIN = 0 'THEN' 'REFUSE' L[2] + ". Left nothing running";
+  WRITE_FILE(OUR_PLACE + "/" + NAME + ".main", TEXT_OF(MAIN));
+  AROUND["MAINPID"] := TEXT_OF(MAIN);
+  DO_ALL("after");
+  NOW_READY();
+  BE_NAMED("enclose-stays");
+  STOP(END_OF(MAIN));
+'END'
+
+'PROCEDURE' STOP_IT;
+'BEGIN'
+  'LET' FILE := OUR_PLACE + "/" + NAME + ".main";
+  'IF' EXISTS(FILE) 'THEN' AROUND["MAINPID"] := READ_FILE(FILE);
+  CLOSE_IN();
+  SETTLE_CALLS();
+  'FOR' 'EACH' L 'IN' ALL_SAID("stop") 'DO' 'IF' DONE_BESIDE(L) <> 0 'THEN' PRINT("Carrying on with stopping it");
+'END'
+
+'PROGRAM' ENCLOSE;
+'BEGIN'
+  'LET' WORDS := ARGUMENTS();
+  'IF' COUNT(WORDS) <> 2 'THEN' 'REFUSE' "Needs a service's name, and what it is or stop";
+  NAME := WORDS[1];
+  READ_IT();
+  SETTLE_AROUND();
+  MAKE_ALL_FOLDERS(OUR_PLACE);
+  'LET' STOPPING := WORDS[2] = "stop";
+
+  'IF' 'NOT' STOPPING 'THEN' 'BEGIN'
+    'LET' SAID_SO := 'FALSE';
+    'WHILE' 'NOT' MAY_START() 'DO' 'BEGIN'
+      'IF' IS_SAID("once") 'THEN' 'BEGIN' PRINT("There is nothing for it to do"); STOP(0); 'END'
+      'IF' 'NOT' SAID_SO 'THEN' 'FOR' 'EACH' L 'IN' ALL_SAID("when") 'DO' PRINT("Waits. " + ('IF' L[1] = "online" 'THEN' "There has to be a network" 'ELSE' L[3] + " has to be " + ('IF' L[2] = "not" 'THEN' "gone" 'ELSE' "there")));
+      SAID_SO := 'TRUE';
+      'LET' FOR_NETWORK := 'FALSE';
+      'FOR' 'EACH' L 'IN' ALL_SAID("when") 'DO' FOR_NETWORK := FOR_NETWORK 'OR' L[1] = "online";
+      WAIT_FOR_DEVICE('IF' FOR_NETWORK 'THEN' 2000 'ELSE' 30000);
+    'END'
+    'IF' EXISTS(OUR_PLACE + "/" + NAME + ".main") 'THEN' REMOVE(OUR_PLACE + "/" + NAME + ".main");
+  'END'
+
+  SETTLE_LIMITS();
+  SETTLE_WHO();
+  MAKE_WHAT_IT_NEEDS();
+  MAKE_ITS_FOLDERS();
+  SETTLE_MORE_AROUND();
+  SETTLE_RIGHTS();
+  'LET' WITHIN := SAID_LAST("within");
+  'IF' WITHIN <> "" 'THEN' 'BEGIN'
+    'IF' WITHIN = "~" 'THEN' WITHIN := IT_IS("HOME");
+    'IF' STARTS(WITHIN, "-") 'THEN' 'BEGIN' WITHIN := SLICE(WITHIN, 2, LENGTH(WITHIN) - 1); 'IF' 'NOT' EXISTS(WITHIN) 'THEN' WITHIN := "/"; 'END'
+    BE_INSIDE(WITHIN);
+  'END'
+  'IF' STOPPING 'THEN' 'BEGIN' STOP_IT(); STOP(0); 'END'
+
+  -- Sockets that it expects to be given, already open.
+  'LET' SOCKET_NAMES := 'LIST' 'OF' 'TEXT';
+  'FOR' 'EACH' L 'IN' ALL_SAID("socket") 'DO' 'BEGIN'   -- sort, where, who may use it, user, group, name
+    'IF' STARTS(L[2], "/") 'THEN' MAKE_ALL_FOLDERS(ABOVE_IT(L[2]));
+    HAS_TO(OPEN_SOCKET(NUMBER_OF(L[1]), L[2], NUMBER_OF(L[3]), 'IF' L[4] = "" 'THEN' 0 'ELSE' USER_IS(L[4]), 'IF' L[5] = "" 'THEN' 0 'ELSE' GROUP_IS(L[5])), L[2]);
+    'ADD' L[6] 'TO' SOCKET_NAMES;
+  'END'
+  'IF' COUNT(SOCKET_NAMES) > 0 'THEN' 'BEGIN'
+    AROUND["LISTEN_FDS"] := TEXT_OF(COUNT(SOCKET_NAMES));
+    AROUND["LISTEN_PID"] := TEXT_OF(MY_NUMBER());
+    AROUND["LISTEN_FDNAMES"] := JOINED(SOCKET_NAMES, ":");
+  'END'
+  'LET' SORT := SAID_LAST("ready");
+  'IF' SORT = "notify" 'OR' IS_SAID("watchdog") 'THEN' 'BEGIN'
+    HAS_TO(LISTEN_FOR_NEWS(OUR_PLACE + "/" + NAME + ".news"), "Its news");
+    AROUND["NOTIFY_SOCKET"] := OUR_PLACE + "/" + NAME + ".news";
+  'END'
+  'IF' IS_SAID("watchdog") 'THEN' AROUND["WATCHDOG_USEC"] := SAID_LAST("watchdog") + "000";
+
+  CLOSE_IN();
+  SETTLE_CALLS();
+  DO_ALL("before");
+  'LET' STARTS_ALL := ALL_SAID("start");
+  'IF' SORT = "forked" 'THEN' 'BEGIN'
+    'LET' PID_FILE := "";
+    'FOR' 'EACH' L 'IN' ALL_SAID("ready") 'DO' 'IF' COUNT(L) > 1 'THEN' PID_FILE := L[2];
+    LOOK_AFTER_FORKED(STARTS_ALL[1], PID_FILE);
+  'END'
+  -- Something with a few things to do, and an end.
+  'IF' IS_SAID("once") 'THEN' 'BEGIN' DO_ALL("start"); DO_ALL("after"); STOP(0); 'END'
+  'LET' ME := MY_NUMBER();
+  'IF' SORT <> "" 'OR' IS_SAID("after") 'OR' IS_SAID("watchdog") 'THEN' 'IF' WATCH_FROM_ASIDE() 'THEN' WAIT_UNTIL_READY(ME);
+  'FOR' 'EACH' L 'IN' ALL_SAID("never") 'DO' 'IF' L[1] = "code" 'THEN' HAS_TO(NO_MADE_CODE(), "Memory");
+  'LET' L := STARTS_ALL[1];
+  'LET' RUNS := SLICE(L, 2, COUNT(L) - 1);
+  'IF' FIND(L[1], ":", 1) = 0 'THEN' RUNS := FILLED_IN(RUNS);
+  'REFUSE' RUNS[1] + ". " + BECOME(PACKED(RUNS), AROUND_PACKED(), FIND(L[1], "+", 1) = 0);
+'END'

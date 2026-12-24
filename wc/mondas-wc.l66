@@ -1255,7 +1255,7 @@
         NOTICE_AGE := NOTICE_AGE + 1;
         'IF' NOTICE_AGE > 2 'THEN' NOTICE := "";
         'IF' MINUTES_TO_BLANK > 0 'AND' OWN_SCREEN 'THEN'
-          'IF' IDLE_SECONDS() >= MINUTES_TO_BLANK * 60 'THEN' 'BEGIN'
+          'IF' IDLE_SECONDS() >= MINUTES_TO_BLANK * 60 'AND' 'NOT' EXISTS("/run/envoy/busy") 'THEN' 'BEGIN'
             'IF' KEPT_CODE() <> "" 'AND' PAGE_NOW <> PAGE.LOCKED 'THEN' LOCK();
             TURN_SCREENS('FALSE');
           'END'

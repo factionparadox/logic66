@@ -1,0 +1,25 @@
+-- Services that a unit describes itself, and what can be said of any.
+'LET' MEMORY := 5;                      -- these words are ordinary names elsewhere
+'SYSTEM' TEST;
+  'ASSIMILATE' "bluetooth.service" 'FROM' BLUEZ;
+  'ASSIMILATE' "getty@tty1.service" 'FROM' "util-linux";
+  'SERVICE' BROKER;
+    'FROM' MOSQUITTO;
+    'ASSIMILATE' "mosquitto.service";
+    'WHILE' 'READY' BLUETOOTH;
+    'MEMORY' MEMORY * 10;
+  'END'
+  'SERVICE' OTHER;
+    'FROM' MOSQUITTO;
+    'ASSIMILATE' "mosquitto.service";
+    'RUN' "mosquitto", "-v";
+    'SETTING' "Person" := "mosquitto";
+  'END'
+  'SERVICE' TIGHT;
+    'RUN' "hello";
+    'PROCESSOR' 25;
+    'HIDES' "/home", "/root";
+    'OFFLINE';
+    'SETTING' "Nice" := TEXT_OF(MEMORY);
+  'END'
+'END'

@@ -1,0 +1,6 @@
+-- 4|needs a 'FROM' before it
+'SYSTEM' T;
+  'SERVICE' A;
+    'ASSIMILATE' "a.service";
+  'END'
+'END'

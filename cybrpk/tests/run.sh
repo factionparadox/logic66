@@ -223,6 +223,54 @@ describe "'PROGRAM' A; 'FILE' \"run\" := \"#!/bin/sh\"; 'FILE' \"no\" := \"x\"; 
 "$cybrpk" switch yes > /dev/null
 if [ -x "$root/current/config/a/run" ] && [ ! -x "$root/current/config/a/no" ]; then pass; else echo > "$work/out"; fail "a script can be run"; fi
 
+# Services that their own units describe, which enclose then starts.
+describe "'ASSIMILATE' \"tended.service\" 'FROM' TENDED;"
+says "assimilated"      0 "Add.       service tended"   "$cybrpk" switch yes
+cp "$work/out" "$work/said"
+says "what isn't done"  0 "Passed over. tended: RestrictNamespaces=user net, PrivateUsers=yes" cat "$work/said"
+sed 's|/nix/store/[a-z0-9]*-|STORE-|g' "$root/current/enclosed/tended" > "$work/tended"
+if diff tests/tended.txt "$work/tended" > "$work/out"; then pass; else fail "what enclose is told"; fi
+says "how it is run"    0 "how tended	MAKES	/run/ready/tended	STOPS		AGAIN	on-failure	PAUSE	6050	PATIENCE	2000	SIGNAL	2	SPARES	" cat "$root/current/facts"
+says "through enclose"  0 "-mondas-keepers-1/bin/enclose	tended	/nix/store/" cat "$root/current/services"
+says "somewhere to speak" 0 "/bin/scribe"               cat "$root/current/services"
+says "and waits for it" 0 "while tended	READY:scribe"   cat "$root/current/facts"
+says "someone it runs as" 0 "person	tended	200	200	/var/lib/tended" cat "$root/current/people"
+says "and their groups" 0 "group	tenders	201	tended"  cat "$root/current/people"
+says "numbers are kept" 0 "person:tended 200"           cat "$lock"
+says "the bus's rules"  0 "<busconfig/>"                cat "$root$(readlink "$root/current/dbus/system.d/talks.conf")"
+says "nothing to assimilate" 0 "already matches"        "$cybrpk" switch
+echo 0 > "$root/current/asked/as"
+says "or it is done anew" 0 "how service files are assimilated" "$cybrpk" switch yes
+describe "'SERVICE' MINE; 'FROM' TENDED; 'ASSIMILATE' \"tended.service\"; 'MEMORY' 64; 'SETTING' \"User\" := \"zed\"; 'SETTING' \"Environment\" := \"X='y z'\"; 'WITH' \"W=50% \\\"so\\\"\"; 'WHILE' 'READY' TICK; 'END'" \
+    "'SERVICE' TICK; 'RUN' \"/bin/x\", \"\$A b\"; 'AS' \"kit\"; 'PROCESSOR' 5; 'OFFLINE'; 'EVERY' 2 'HOURS'; 'END' 'ASSIMILATE' \"each@one-two.service\" 'FROM' TENDED; 'ASSIMILATE' \"once.service\" 'FROM' TENDED;"
+says "added to"         0 "Remove.    service tended"   "$cybrpk" switch yes
+holds "the last counts" "$root/current/enclosed/mine"   "most	memory.max	67108864"
+holds "someone else"    "$root/current/enclosed/mine"   "user	zed"
+holds "more around it"  "$root/current/enclosed/mine"   "env	X=y z"
+holds "just as written" "$root/current/enclosed/mine"   'env	W=50% "so"'
+says "a new number"     0 "person:zed 202"              cat "$lock"
+says "and the old ones" 0 "person:tended 200"           cat "$lock"
+holds "any service can be held in" "$root/current/enclosed/tick" "most	cpu.max	5000 100000"
+holds "its words aren't touched" "$root/current/enclosed/tick" "start	:	/bin/x	\$A b"
+holds "as a person"     "$root/current/enclosed/tick"   "user	kit"
+holds "it is done with" "$root/current/facts"           "how tick	AS	kit	EVERY	7200	AGAIN	always"
+says "both conditions"  0 "while mine	READY:tick READY:scribe AND" cat "$root/current/facts"
+holds "one of many"     "$root/current/enclosed/each-one-two" "/bin/tended	one-two	one-two	each@one-two.service	each"
+says "waits for the other" 0 "while each-one-two	READY:mine READY:scribe AND" cat "$root/current/facts"
+holds "all it does"     "$root/current/enclosed/once"   "/bin/tended	b"
+says "and then is done" 0 "how once	ONCE		AGAIN	no	STAYS	" cat "$root/current/facts"
+says "back to what was asked" 0 "Add.       service tended" "$cybrpk" back
+refuses() { name=$1 why=$2; shift 2; describe "$@"; says "$name" 1 "$why" "$cybrpk" switch yes; }
+refuses "no such file"   "has no other.service; it has each@.service, gone.service, odd.service, once.service" "'ASSIMILATE' \"other.service\" 'FROM' TENDED;"
+refuses "the bus is missing" "talks needs the system's bus" "'ASSIMILATE' \"talks.service\" 'FROM' TENDED;"
+refuses "too much asked" "rooted.service needs RootDirectory, which Mondas can't do" "'ASSIMILATE' \"rooted.service\" 'FROM' TENDED;"
+refuses "its program is gone" "which isn't there"       "'ASSIMILATE' \"gone.service\" 'FROM' TENDED;"
+refuses "an odd one"    "Not a type of service: odd"    "'ASSIMILATE' \"odd.service\" 'FROM' TENDED;"
+refuses "which one"     "needs a name after the @"      "'ASSIMILATE' \"each@.service\" 'FROM' TENDED;"
+refuses "asked for and not done" "Mondas can't do PrivateUsers" "'SERVICE' A; 'RUN' \"/bin/x\"; 'SETTING' \"PrivateUsers\" := \"yes\"; 'END'"
+refuses "not a setting at all" "Mondas can't do Memorymax" "'SERVICE' A; 'RUN' \"/bin/x\"; 'SETTING' \"Memorymax\" := \"5\"; 'END'"
+refuses "a bad amount"  "Not an amount: lots"           "'SERVICE' A; 'RUN' \"/bin/x\"; 'SETTING' \"MemoryMax\" := \"lots\"; 'END'"
+
 # Facts go to init as they are; the places of units are settled here.
 { echo "'USE' \"mondas/facts.l66\"; 'RULE' LOW := BATTERY_LEVEL < 5 * 4;"
   echo "'SYSTEM' TEST; 'SERVICE' A; 'RUN' \"/bin/x\", PLACE_OF(\"nss-cacert\") + \"/y\"; 'WHILE' LOW; 'END'"
@@ -353,6 +401,15 @@ if [ -n "$CYBRPK_TEST_KERNEL" ] && command -v qemu-system-x86_64 > /dev/null; th
         'id\r@uid=1000' 'touch /home/kit/x /run/user/1000/y; ls -ld /home/kit\r@drwx------' 'ls /run/requests\r@denied' \
         'grep volun /proc/1/status; mondas log events\r@all is well' 'mondas stop often\r@> ' 'mondas sleep\r@> ' '\x01c@.qemu. ' 'system_wakeup\r@.qemu. ' \
         '\x01c@' '@' '@' '@' '\r@> ' 'echo a$((1+1))wake\r@a2wake' 'mondas off\r@Turning off'
+    # One that is shut in, starts something that tries to get away, and has its own way to stop.
+    machine "MACHINE.SHELL_PROGRAM := \"sh\"; 'END' 'PROCEDURE' MORE; 'BEGIN'" \
+        "'SERVICE' SHUT; 'RUN' \"sh\", \"-c\", \"id -u; touch /etc/x || echo kept out; set -m; sleep 4001 & exec sleep 4002\"; 'MEMORY' 30;" \
+        "'SETTING' \"User\" := \"zed\"; 'SETTING' \"ProtectSystem\" := \"strict\"; 'SETTING' \"ExecStop\" := \"/bin/sh -c 'echo last words'\"; 'SETTING' \"StateDirectory\" := \"shut\"; 'END'"
+    sed -i "s/'SYSTEM' TEST;/'SYSTEM' TEST; MORE();/" "$CYBRPK_SYSTEM"; "$cybrpk" switch yes > /dev/null
+    says "a service shut in" 0 "last words"             python3 tests/machine.py "$cybrpk" '@> ' \
+        'sleep 3; mondas log shut\r@20\d[^>]*kept out' 'ps\r@sleep 4002[^>]*sleep 4001' 'mondas why shut\r@User. *zed[^>]*of 30.0 MB' \
+        'ls -ld /var/lib/shut\r@zed' 'cat /sys/fs/cgroup/shut/memory.max\r@31457280' 'mondas stop shut; sleep 2\r@> ' 'ps | grep -c "sleep 400[12]"\r@\D0\D' \
+        'mondas log shut\r@last words' 'mondas start shut; sleep 2\r@> ' 'mondas why shut\r@State. *running' 'mondas off\r@Turning off'
     machine "'END' 'PROCEDURE' MORE; 'BEGIN' 'SERVICE' A; 'RUN' \"sh\"; 'WHILE' 'READY' GHOST; 'END'"
     sed -i "s/'SYSTEM' TEST;/'SYSTEM' TEST; MORE();/" "$CYBRPK_SYSTEM"
     says "waits for nothing" 1 "no service called ghost" "$cybrpk" switch yes

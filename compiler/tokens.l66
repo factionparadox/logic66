@@ -72,9 +72,10 @@
   "FOR" : 1, "EACH" : 1, "IN" : 1, "TO" : 1, "ADD" : 1, "ANSWER" : 1, "LEAVE" : 1, "REFUSE" : 1, "ATTEMPT" : 1, "REFUSED" : 1, "NOT" : 1, "AND" : 1,
   "OR" : 1, "MOD" : 1, "TRUE" : 1, "FALSE" : 1, "TRUTH" : 1, "NUMBER" : 1, "TEXT" : 1, "LIST" : 1, "OF" : 1, "RECORD" : 1, "USE" : 1, "BYTES" : 1,
   "TABLE" : 1, "SWITCH" : 1, "CASE" : 1, "OTHERWISE" : 1, "TAKE" : 1, "EXTERNAL" : 1, "AS" : 1, "HEADER" : 11, "HANDLE" : 11, "FACT" : 1, "RULE" : 1,
-  "WHEN" : 1, "CHANGED" : 1, "SYSTEM" : 1, "MODULE" : 1, "OPTION" : 1, "OVERRIDE" : 1, "CONTAINS" : 11, "FILE" : 11, "PACKAGE" : 3, "ASSIMILATE" : 3,
+  "WHEN" : 1, "CHANGED" : 1, "SYSTEM" : 1, "MODULE" : 1, "OPTION" : 1, "OVERRIDE" : 1, "CONTAINS" : 11, "FILE" : 11, "PACKAGE" : 3, "ASSIMILATE" : 1,
   "VERSION" : 13, "SOURCE" : 13, "CHECKSUM" : 13, "NEEDS" : 13, "BUILD" : 13, "FROM" : 11, "SERVICE" : 11, "RUN" : 11, "READY" : 11, "ONCE" : 11,
-  "EVERY" : 11, "MAKES" : 11, "WITH" : 11, "SECONDS" : 11, "MINUTES" : 11, "HOURS" : 11, "DAYS" : 11];
+  "EVERY" : 11, "MAKES" : 11, "WITH" : 11, "SECONDS" : 11, "MINUTES" : 11, "HOURS" : 11, "DAYS" : 11,
+  "MEMORY" : 11, "PROCESSOR" : 11, "HIDES" : 11, "OFFLINE" : 11, "SETTING" : 11];
 
 -- ---- Reading ----
 

@@ -1,0 +1,4 @@
+-- 3|This has to be a service file
+'SYSTEM' T;
+  'ASSIMILATE' "a" 'FROM' A;
+'END'

@@ -10,9 +10,15 @@
 --   systems/3/config     those files
 --   systems/3/services   what init is to keep running
 --   systems/3/facts      the facts and rules it follows
+--   systems/3/asked      those last two as the description has them, if a service in them
+--                        is one that a unit describes
+--   systems/3/enclosed   what each of those may see and do, for enclose
+--   systems/3/people     the names and numbers that services run as
+--   systems/3/dbus       what its units say of who may talk to them over the system's bus
 --   current              a link to the system in use
 
 'USE' "own.l66";
+'USE' "assimilate.l66";
 
 -- One thing a description asks for, and where it asks.
 'RECORD' WISH;
@@ -210,6 +216,8 @@
       'END'
       'ELSE' 'REFUSE' FILE + ". Is a 'PROGRAM', not a 'SYSTEM'";
     'END'
+  'FOR' 'EACH' F 'IN' FACTS 'DO' 'IF' IS_FOR_ENCLOSE(F) 'THEN'
+    WISHES := WITH_WISH(WISHES, WISH(NAME := "mondas-keepers", WHERE := F.WHERE, SHOWN := 'FALSE'));
   'ANSWER' DESCRIPTION(WISHES := WISHES, FILES := FILES, SERVICES := SERVICES, FACTS := FACTS);
 'END'
 
@@ -219,12 +227,39 @@
 -- With the description, it says everything about a system. A unit whose programs
 -- are only for a service has "service" after it.
 
+--
+-- The people that services run as are in it too, as "person:NAME NUMBER", since what a
+-- service keeps on a disk belongs to a number and not to a name.
+
+'PROCEDURE' READ_PEOPLE(FILE : 'TEXT');
+'BEGIN'
+  PEOPLE := 'TABLE' 'OF' 'NUMBER';
+  HOMES := 'TABLE' 'OF' 'TEXT';
+  MEMBERS := 'TABLE' 'OF' 'TEXT';
+  'IF' EXISTS(FILE) 'THEN' 'FOR' 'EACH' LINE 'IN' SPLIT(READ_FILE(FILE), "\n") 'DO' 'IF' IS_ABOUT_SOMEONE(LINE) 'THEN' 'BEGIN'
+    'LET' W := SPLIT(JOINED(SPLIT(LINE, ":"), " "), " ");
+    'IF' COUNT(W) <> 3 'THEN' 'REFUSE' FILE + ". Damaged";
+    PEOPLE[W[1] + " " + W[2]] := NUMBER_OF(W[3]);
+  'END'
+'END'
+'FUNCTION' IS_ABOUT_SOMEONE(LINE : 'TEXT') : 'TRUTH';
+'BEGIN' 'ANSWER' STARTS(LINE, "person:") 'OR' STARTS(LINE, "group:"); 'END'
+'PROCEDURE' WRITE_LOCK(CHOICES : 'LIST' 'OF' CHOICE);
+'BEGIN'
+  'LET' FILE := LOCK_FILE();
+  WRITE_CHOICES(FILE + ".part", CHOICES);
+  'LET' WHOLE := READ_FILE(FILE + ".part");
+  'FOR' 'EACH' W 'IN' PEOPLE 'DO' WHOLE := WHOLE + JOINED(SPLIT(W, " "), ":") + " " + TEXT_OF(PEOPLE[W]) + "\n";
+  WRITE_FILE(FILE + ".part", WHOLE);
+  MOVE(FILE + ".part", FILE);
+'END'
+
 'FUNCTION' READ_CHOICES(FILE : 'TEXT') : 'LIST' 'OF' CHOICE;
 'BEGIN'
   'LET' CHOICES := 'LIST' 'OF' CHOICE;
   'IF' 'NOT' EXISTS(FILE) 'THEN' 'ANSWER' CHOICES;
   'FOR' 'EACH' LINE 'IN' SPLIT(READ_FILE(FILE), "\n") 'DO'
-    'IF' LINE <> "" 'THEN' 'BEGIN'
+    'IF' LINE <> "" 'AND' 'NOT' IS_ABOUT_SOMEONE(LINE) 'THEN' 'BEGIN'
       'LET' PARTS := SPLIT(LINE, " ");
       'LET' SHOWN := COUNT(PARTS) = 2;
       'IF' 'NOT' SHOWN 'THEN'
@@ -365,6 +400,146 @@
   WRITE_FILE(FOLDER + "/services", WHOLE);
 'END'
 
+-- ---- Services that a unit describes ----
+
+-- Does this say something of a service that is for enclose?
+'FUNCTION' IS_FOR_ENCLOSE(F : GIVEN) : 'TRUTH';
+'BEGIN'
+  'IF' 'NOT' STARTS(F.NAME, "how ") 'THEN' 'ANSWER' 'FALSE';
+  'LET' W := SPLIT(F.WHOLE, "\t");
+  'FOR' I := 1 'TO' COUNT(W) / 2 'DO' 'IF' W[2 * I - 1] 'IN' ["SET", "ASSIMILATE"] 'THEN' 'ANSWER' 'TRUE';
+  'ANSWER' 'FALSE';
+'END'
+
+-- The services and the facts of the system in FOLDER, as its description had them.
+'FUNCTION' ASKED_IN(FOLDER : 'TEXT') : 'TEXT';
+'BEGIN' 'ANSWER' 'IF' EXISTS(FOLDER + "/asked") 'THEN' FOLDER + "/asked" 'ELSE' FOLDER; 'END'
+-- Was it made by a cybrpk that turned service files into something else than this one does?
+'FUNCTION' MADE_OTHERWISE(FOLDER : 'TEXT') : 'TRUTH';
+'BEGIN'
+  'IF' 'NOT' EXISTS(FOLDER + "/asked/as") 'THEN' 'ANSWER' 'FALSE';
+  'ANSWER' TRIM(READ_FILE(FOLDER + "/asked/as")) <> ASSIMILATED_AS;
+'END'
+
+'RECORD' SETTLED;
+  SERVICES : 'LIST' 'OF' GIVEN;
+  FACTS    : 'LIST' 'OF' GIVEN;
+  FILES    : 'LIST' 'OF' GIVEN;         -- what enclose reads, one for each service it starts
+'END'
+
+-- Turn what units say of their services, and what the description adds, into words for init
+-- and files for enclose. The units have to be here by now.
+'FUNCTION' ASSIMILATED(P : PLACES, SERVICES : 'LIST' 'OF' GIVEN, FACTS : 'LIST' 'OF' GIVEN, CHOICES : 'LIST' 'OF' CHOICE) : SETTLED;
+'BEGIN'
+  'LET' OUT := SETTLED(SERVICES := SERVICES, FACTS := FACTS, FILES := 'LIST' 'OF' GIVEN);
+  STORE_ROOT := P.ROOT;
+  -- Which service each file is about, so that one can wait for another.
+  'LET' BY_FILE := 'TABLE' 'OF' 'TEXT';
+  'LET' HERE := 'LIST' 'OF' 'TEXT';
+  'FOR' 'EACH' S 'IN' SERVICES 'DO' 'ADD' S.NAME 'TO' HERE;
+  'LET' ANY_FILE := 'FALSE';
+  'IF' "system-bus" 'IN' HERE 'THEN' 'FOR' 'EACH' N 'IN' ["dbus.service", "dbus-broker.service"] 'DO' BY_FILE[N] := "system-bus";
+  'IF' "envoy" 'IN' HERE 'THEN' BY_FILE["systemd-logind.service"] := "envoy";
+  'FOR' 'EACH' F 'IN' FACTS 'DO' 'IF' IS_FOR_ENCLOSE(F) 'THEN' 'BEGIN'
+    'LET' W := SPLIT(F.WHOLE, "\t");
+    'FOR' I := 1 'TO' COUNT(W) / 2 'DO' 'IF' W[2 * I - 1] = "ASSIMILATE" 'THEN' 'BEGIN' BY_FILE[UNMARKED(W[2 * I])] := SLICE(F.NAME, 5, LENGTH(F.NAME) - 4); ANY_FILE := 'TRUE'; 'END'
+  'END'
+  -- What they say to a system's log has to go somewhere.
+  'LET' SCRIBED := ANY_FILE 'AND' 'NOT' ("scribe" 'IN' HERE);
+  'FOR' I := 1 'TO' COUNT(FACTS) 'DO' 'IF' IS_FOR_ENCLOSE(FACTS[I]) 'THEN' 'BEGIN'
+    'LET' NAME := SLICE(FACTS[I].NAME, 5, LENGTH(FACTS[I].NAME) - 4);
+    -- The words are in pairs, and the last that was written comes first.
+    'LET' W := SPLIT(FACTS[I].WHOLE, "\t");
+    'LET' FILE := "";
+    'LET' WHOM := "";
+    'LET' ADDED := 'LIST' 'OF' 'TEXT';
+    'LET' KEPT := 'LIST' 'OF' 'TEXT';
+    'LET' MADE_BY_IT := 'FALSE';
+    'LET' ON_TIME := 'FALSE';
+    'FOR' K := 0 'TO' COUNT(W) / 2 - 1 'DO' 'BEGIN'
+      'LET' WHAT := W[COUNT(W) - 2 * K - 1];
+      'LET' WORTH := W[COUNT(W) - 2 * K];
+      'CASE' WHAT
+        'OF' "ASSIMILATE" 'THEN' FILE := UNMARKED(WORTH);
+        'OF' "SET" 'THEN' 'ADD' UNMARKED(WORTH) 'TO' ADDED;
+        'OF' "WITH" 'THEN' 'IF' WORTH <> "" 'THEN' 'ADD' "Environment=" + IN_QUOTES(UNMARKED(WORTH)) 'TO' ADDED;
+        'OTHERWISE' 'BEGIN'
+          'IF' WHAT = "AS" 'THEN' WHOM := WORTH;
+          MADE_BY_IT := MADE_BY_IT 'OR' WHAT = "MAKES";
+          ON_TIME := ON_TIME 'OR' WHAT 'IN' ["ONCE", "EVERY"];
+          'ADD' WHAT 'TO' KEPT;
+          'ADD' WORTH 'TO' KEPT;
+        'END'
+      'END'
+    'END'
+    'FOR' K := 1 'TO' COUNT(SERVICES) 'DO' 'IF' SERVICES[K].NAME = NAME 'THEN' 'BEGIN'
+      'LET' RUNS := SPLIT(SERVICES[K].WHOLE, "\t");
+      'LET' PARTS := SPLIT(RUNS[1], "/");                       -- "", "nix", "store", the unit and so on
+      'LET' UNIT := 'IF' STARTS(RUNS[1], "/nix/store/") 'THEN' JOINED(SLICE(PARTS, 1, 4), "/") 'ELSE' "";
+      -- With nothing said of what to run, that is where the file's own name is.
+      'IF' FILE <> "" 'AND' ENDS(RUNS[1], "/bin/" + FILE) 'THEN' RUNS := [];
+      'FOR' R := 1 'TO' COUNT(RUNS) 'DO' RUNS[R] := UNMARKED(RUNS[R]);
+      'IF' FILE = "" 'AND' ON_TIME 'THEN' ADDED := ["Type=oneshot"] + ADDED;
+      ASSIMILATE_ONE(NAME, FILE, UNIT, RUNS, ADDED, WHOM, SERVICES[K].WHERE);
+      'LET' PROGRAM_NAME := "";
+      'FOR' 'EACH' L 'IN' ENCLOSED 'DO' 'IF' STARTS(L, "start\t") 'THEN' PROGRAM_NAME := SPLIT(L, "\t")[3];
+      'IF' STARTS(PROGRAM_NAME, "/nix/") 'AND' 'NOT' IS_THERE(PROGRAM_NAME) 'THEN' 'REFUSE' SERVICES[K].WHERE + ". " + NAME + " has no program: " + PROGRAM_NAME + " isn't there";
+      OUT.SERVICES[K].WHOLE := "/nix/store/" + CHOSEN(CHOICES, "mondas-keepers") + "/bin/enclose\t" + NAME + "\t" + PROGRAM_NAME;
+      -- What the description says itself goes before what the file does.
+      'FOR' R := 1 'TO' COUNT(FOR_INIT) / 2 'DO'
+        'IF' 'NOT' (FOR_INIT[2 * R - 1] = "MAKES" 'AND' MADE_BY_IT) 'AND' 'NOT' (FOR_INIT[2 * R - 1] = "ONCE" 'AND' ON_TIME) 'THEN' KEPT := KEPT + SLICE(FOR_INIT, 2 * R - 1, 2);
+      OUT.FACTS[I].WHOLE := JOINED(KEPT, "\t");
+      'ADD' GIVEN(NAME := NAME, WHOLE := JOINED(ENCLOSED, "\n") + "\n", WHERE := SERVICES[K].WHERE) 'TO' OUT.FILES;
+      'IF' COUNT(PASSED) > 0 'THEN' READING("Passed over", NAME + ": " + JOINED(PASSED, ", "));
+
+      -- What it has to wait for, of what the system has.
+      'LET' WAITS := 'LIST' 'OF' 'TEXT';
+      'FOR' 'EACH' N 'IN' NEEDS_FIRST 'DO' 'BEGIN'
+        'IF' N 'IN' BY_FILE 'THEN' 'BEGIN' 'IF' BY_FILE[N] <> NAME 'AND' 'NOT' (BY_FILE[N] 'IN' WAITS) 'THEN' 'ADD' BY_FILE[N] 'TO' WAITS; 'END'
+        'ELSE' 'IF' N = "dbus.service" 'AND' NEEDS_BUS() 'THEN' 'REFUSE' SERVICES[K].WHERE + ". " + NAME + " needs the system's bus: 'USE' \"mondas/bus.l66\"; and SYSTEM_BUS.ENABLE := 'TRUE';";
+      'END'
+      'IF' FILE <> "" 'AND' "devices-found" 'IN' HERE 'THEN' 'ADD' "devices-found" 'TO' WAITS;
+      'IF' SCRIBED 'THEN' 'ADD' "scribe" 'TO' WAITS;
+      'LET' AT := 0;
+      'FOR' R := 1 'TO' COUNT(OUT.FACTS) 'DO' 'IF' OUT.FACTS[R].NAME = "while " + NAME 'THEN' AT := R;
+      'IF' AT = 0 'AND' COUNT(WAITS) > 0 'THEN' 'BEGIN'
+        'ADD' GIVEN(NAME := "while " + NAME, WHOLE := "", WHERE := SERVICES[K].WHERE) 'TO' OUT.FACTS;
+        AT := COUNT(OUT.FACTS);
+      'END'
+      'FOR' 'EACH' N 'IN' WAITS 'DO'
+        OUT.FACTS[AT].WHOLE := 'IF' OUT.FACTS[AT].WHOLE = "" 'THEN' "READY:" + N 'ELSE' OUT.FACTS[AT].WHOLE + " READY:" + N + " AND";
+    'END'
+  'END'
+  'IF' SCRIBED 'THEN' 'BEGIN'
+    'ADD' GIVEN(NAME := "scribe", WHOLE := "/nix/store/" + CHOSEN(CHOICES, "mondas-keepers") + "/bin/scribe", WHERE := "") 'TO' OUT.SERVICES;
+    'ADD' GIVEN(NAME := "how scribe", WHOLE := "MAKES\t/run/ready/scribe", WHERE := "") 'TO' OUT.FACTS;
+  'END'
+  'ANSWER' OUT;
+'END'
+-- Can it do nothing without the bus? One that only starts after it can.
+'FUNCTION' NEEDS_BUS : 'TRUTH';
+'BEGIN' 'FOR' 'EACH' L 'IN' ENCLOSED 'DO' 'IF' STARTS(L, "ready\tbus\t") 'THEN' 'ANSWER' 'TRUE'; 'ANSWER' 'FALSE'; 'END'
+'FUNCTION' IN_QUOTES(T : 'TEXT') : 'TEXT';
+'BEGIN' 'ANSWER' "\"" + JOINED(SPLIT(JOINED(SPLIT(JOINED(SPLIT(T, "\\"), "\\\\"), "\""), "\\\""), "%"), "%%") + "\""; 'END'
+
+-- What units say of the system's bus, where it looks: who may be called what, and who may ask.
+'PROCEDURE' LINK_BUS(P : PLACES, CHOICES : 'LIST' 'OF' CHOICE, FOLDER : 'TEXT');
+'BEGIN'
+  'LET' SORTS := ["/share/dbus-1/system.d" : "system.d", "/etc/dbus-1/system.d" : "system.d", "/share/dbus-1/system-services" : "system-services"];
+  'FOR' 'EACH' C 'IN' CHOICES 'DO' 'FOR' 'EACH' S 'IN' SORTS 'DO' 'BEGIN'
+    'LET' FROM_IT := "/nix/store/" + C.STORE_NAME + S;
+    'IF' EXISTS(P.ROOT + FROM_IT) 'THEN' 'BEGIN'
+      'FOR' 'EACH' F 'IN' [FOLDER + "/dbus", FOLDER + "/dbus/" + SORTS[S]] 'DO' 'IF' 'NOT' EXISTS(F) 'THEN' MAKE_FOLDER(F);
+      'FOR' 'EACH' N 'IN' NAMES_IN(P.ROOT + FROM_IT) 'DO' 'BEGIN'
+        'LET' LINK := BYTES_OF(FOLDER + "/dbus/" + SORTS[S] + "/") + N;
+        'IF' 'NOT' IS_LINK_THERE(LINK) 'THEN' MAKE_LINK(LINK, BYTES_OF(FROM_IT + "/") + N);
+      'END'
+    'END'
+  'END'
+'END'
+'FUNCTION' IS_LINK_THERE(NAME : 'BYTES') : 'TRUTH';
+'BEGIN' 'ATTEMPT' 'ANSWER' ABOUT(NAME)[1] > 0 'REFUSED' WHY 'DO' 'ANSWER' 'FALSE'; 'END'
+
 -- The store name chosen for NAME, or nothing: "".
 'FUNCTION' CHOSEN(CHOICES : 'LIST' 'OF' CHOICE, NAME : 'TEXT') : 'TEXT';
 'BEGIN'
@@ -434,6 +609,9 @@
   'END'
 'END'
 
+'PROCEDURE' WRITE_LINES(FILE : 'TEXT', ALL : 'LIST' 'OF' GIVEN);
+'BEGIN' 'LET' WHOLE := ""; 'FOR' 'EACH' G 'IN' ALL 'DO' WHOLE := WHOLE + G.NAME + "\t" + G.WHOLE + "\n"; WRITE_FILE(FILE, WHOLE); 'END'
+
 -- Put a system together and give its number. It is made to one side, so a
 -- number always means a finished system.
 'FUNCTION' BUILD_SYSTEM(P : PLACES, CHOICES : 'LIST' 'OF' CHOICE, FILES : 'LIST' 'OF' GIVEN,
@@ -448,6 +626,22 @@
   WRITE_CHOICES(ASIDE + "/units", CHOICES);
   WRITE_FILES(ASIDE, FILES);
   LINK_PROGRAMS(P, CHOICES, ASIDE);
+  LINK_BUS(P, CHOICES, ASIDE);
+  'LET' ANY := 'FALSE';
+  'FOR' 'EACH' F 'IN' FACTS 'DO' ANY := ANY 'OR' IS_FOR_ENCLOSE(F);
+  'IF' ANY 'THEN' 'BEGIN'
+    MAKE_FOLDER(ASIDE + "/asked");
+    WRITE_FILE(ASIDE + "/asked/as", ASSIMILATED_AS + "\n");
+    WRITE_LINES(ASIDE + "/asked/services", SERVICES);
+    WRITE_LINES(ASIDE + "/asked/facts", FACTS);
+    SYSTEM_BIN := ASIDE + "/bin";
+    'LET' NEW := ASSIMILATED(P, SERVICES, FACTS, CHOICES);
+    SERVICES := NEW.SERVICES;
+    FACTS := NEW.FACTS;
+    MAKE_FOLDER(ASIDE + "/enclosed");
+    'FOR' 'EACH' F 'IN' NEW.FILES 'DO' WRITE_FILE(ASIDE + "/enclosed/" + F.NAME, F.WHOLE);
+    WRITE_FILE(ASIDE + "/people", PEOPLE_LINES());
+  'END'
   WRITE_SERVICES(P, ASIDE, SERVICES);
   'LET' NAMES := 'LIST' 'OF' 'TEXT';
   'FOR' 'EACH' S 'IN' SERVICES 'DO' 'ADD' S.NAME 'TO' NAMES;
@@ -532,6 +726,7 @@
   'LET' SAID := READ_SYSTEM(P);
   'LET' LOCKED := 'LIST' 'OF' CHOICE;
   'IF' 'NOT' FRESH 'THEN' LOCKED := READ_CHOICES(LOCK_FILE());
+  READ_PEOPLE(LOCK_FILE());
   'IF' FRESH 'THEN' GET_NAMES(P);
 
   -- Settle what each name stands for.
@@ -564,10 +759,11 @@
   'FOR' I := 1 'TO' COUNT(FACTS) 'DO' FACTS[I].WHOLE := PLACED(FACTS[I].WHOLE, CHOICES);
   'FOR' I := 1 'TO' COUNT(SAID.FILES) 'DO' SAID.FILES[I].WHOLE := PLACED(SAID.FILES[I].WHOLE, CHOICES);
   CHANGES := CHANGES + SHOW_FILE_CHANGES("file", READ_FILES(P.ROOT + "/current"), SAID.FILES)
-           + SHOW_FILE_CHANGES("service", READ_SERVICES(P.ROOT + "/current"), SERVICES)
-           + SHOW_FILE_CHANGES("", READ_LOGIC(P.ROOT + "/current"), FACTS);
+           + SHOW_FILE_CHANGES("service", READ_SERVICES(ASKED_IN(P.ROOT + "/current")), SERVICES)
+           + SHOW_FILE_CHANGES("", READ_LOGIC(ASKED_IN(P.ROOT + "/current")), FACTS);
+  'IF' MADE_OTHERWISE(P.ROOT + "/current") 'THEN' 'BEGIN' READING("Change", "how service files are assimilated"); CHANGES := CHANGES + 1; 'END'
   'IF' CHANGES = 0 'AND' NOW > 0 'THEN' 'BEGIN'
-    WRITE_CHOICES(LOCK_FILE(), CHOICES);
+    WRITE_LOCK(CHOICES);
     ANALYSIS("Nothing to change; system " + TEXT_OF(NOW) + " already matches");
   'END'
   'ELSE' 'BEGIN'
@@ -584,7 +780,7 @@
       'LET' N := BUILD_SYSTEM(P, CHOICES, SAID.FILES, SERVICES, FACTS);
       -- The lock comes before the switch: if this stops between the two,
       -- running it again carries on to the same system.
-      WRITE_CHOICES(LOCK_FILE(), CHOICES);
+      WRITE_LOCK(CHOICES);
       USE_SYSTEM(P, N);
       SAY_IN_USE(P, N);
     'END'
@@ -611,8 +807,8 @@
                               READ_CHOICES(SYSTEM_FOLDER(P, TARGET) + "/units"));
   CHANGES := CHANGES
     + SHOW_FILE_CHANGES("file", READ_FILES(SYSTEM_FOLDER(P, NOW)), READ_FILES(SYSTEM_FOLDER(P, TARGET)))
-    + SHOW_FILE_CHANGES("service", READ_SERVICES(SYSTEM_FOLDER(P, NOW)), READ_SERVICES(SYSTEM_FOLDER(P, TARGET)))
-    + SHOW_FILE_CHANGES("", READ_LOGIC(SYSTEM_FOLDER(P, NOW)), READ_LOGIC(SYSTEM_FOLDER(P, TARGET)));
+    + SHOW_FILE_CHANGES("service", READ_SERVICES(ASKED_IN(SYSTEM_FOLDER(P, NOW))), READ_SERVICES(ASKED_IN(SYSTEM_FOLDER(P, TARGET))))
+    + SHOW_FILE_CHANGES("", READ_LOGIC(ASKED_IN(SYSTEM_FOLDER(P, NOW))), READ_LOGIC(ASKED_IN(SYSTEM_FOLDER(P, TARGET))));
   USE_SYSTEM(P, TARGET);
   SAY_IN_USE(P, TARGET);
 'END'

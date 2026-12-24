@@ -454,7 +454,82 @@
   'ANSWER' 'FALSE';
 'END'
 
+-- Some of what is said of a service is for the program that starts it, and goes to it in
+-- the words that nixpkgs' own service files use. 'MEMORY' 64 is the same as 'SETTING'
+-- "MemoryMax" := "64M".
+'FUNCTION' TEXT_NODE(LINE : 'NUMBER', S : 'TEXT') : 'NUMBER';
+'BEGIN' 'LET' N := NEW_NODE(NK.V_TEXT, LINE); NODES[N].S := S; 'ANSWER' N; 'END'
+'FUNCTION' JOINED_NODE(LINE : 'NUMBER', A : 'NUMBER', B : 'NUMBER') : 'NUMBER';
+'BEGIN'
+  'LET' N := NEW_NODE(NK.V_BINARY, LINE);
+  NODES[N].S := "+";
+  NODES[N].A := A;
+  NODES[N].B := B;
+  'ANSWER' N;
+'END'
+'FUNCTION' NUMBER_NODE(LINE : 'NUMBER', OF_WHAT : 'NUMBER') : 'NUMBER';
+'BEGIN' 'LET' N := NEW_NODE(NK.V_CALL, LINE); NODES[N].S := "TEXT_OF"; NODES[N].LIST_OF_IT := [OF_WHAT]; 'ANSWER' N; 'END'
+
+'FUNCTION' PARSE_SETTING(HOW : 'TEXT', LINE : 'NUMBER') : 'LIST' 'OF' 'NUMBER';
+'BEGIN'
+  'LET' OUT := 'LIST' 'OF' 'NUMBER';
+  'CASE' HOW
+    'OF' "MEMORY" 'THEN' 'ADD' JOINED_NODE(LINE, JOINED_NODE(LINE, TEXT_NODE(LINE, "MemoryMax="), NUMBER_NODE(LINE, PARSE_VALUE())), TEXT_NODE(LINE, "M")) 'TO' OUT;
+    'OF' "PROCESSOR" 'THEN' 'ADD' JOINED_NODE(LINE, JOINED_NODE(LINE, TEXT_NODE(LINE, "CPUQuota="), NUMBER_NODE(LINE, PARSE_VALUE())), TEXT_NODE(LINE, "%")) 'TO' OUT;
+    'OF' "HIDES" 'THEN' 'FOR' 'EACH' V 'IN' PARSE_VALUES() 'DO' 'ADD' JOINED_NODE(LINE, TEXT_NODE(LINE, "InaccessiblePaths="), V) 'TO' OUT;
+    'OF' "OFFLINE" 'THEN' 'ADD' TEXT_NODE(LINE, "PrivateNetwork=yes") 'TO' OUT;
+    'OTHERWISE' 'BEGIN'                                         -- 'SETTING' name := text
+      'LET' NAME := PARSE_VALUE();
+      EXPECT_SIGN(":=");
+      'ADD' JOINED_NODE(LINE, JOINED_NODE(LINE, NAME, TEXT_NODE(LINE, "=")), PARSE_VALUE()) 'TO' OUT;
+    'END'
+  'END'
+  'ANSWER' OUT;
+'END'
+
+-- One more thing to say of a service, before those that are there.
+'PROCEDURE' ADD_HOW(N : 'NUMBER', HOW : 'TEXT', LINE : 'NUMBER', PARTS : 'LIST' 'OF' 'NUMBER');
+'BEGIN'
+  'LET' C := NEW_NODE(NK.S_SERVICE, LINE);
+  NODES[C].S := HOW;
+  NODES[C].LIST_OF_IT := PARTS;
+  NODES[C].C := NODES[N].C;
+  NODES[N].C := C;
+'END'
+
+-- A unit, by its bare name or worked out.
+'FUNCTION' PARSE_FROM : 'NUMBER';
+'BEGIN'
+  'IF' 'NOT' (NOW_NAME() 'AND' IS_THAT(AFTER_NOW(), ";")) 'THEN' 'ANSWER' PARSE_VALUE();
+  'LET' UNIT := NEW_NODE(NK.V_UNIT, NOW_LINE());
+  NODES[UNIT].S := PASS_WORD();
+  'ANSWER' UNIT;
+'END'
+
+-- 'ASSIMILATE' "name.service" 'FROM' unit: a service as its own unit describes it. Its name
+-- is the file's, without what follows the last dot.
+'FUNCTION' PARSE_ASSIMILATE : 'NUMBER';
+'BEGIN'
+  'LET' N := NEW_NODE(NK.S_SERVICE, PASS());
+  'LET' LINE := NODES[N].LINE;
+  'LET' FILE_IS := EXPECT_TEXT("the name of a service file");
+  'IF' 'NOT' ENDS(FILE_IS, ".service") 'THEN' 'REFUSE' WRONG(LINE, "This has to be a service file, such as \"bluetooth.service\"");
+  'LET' NAME := "";
+  'FOR' 'EACH' P 'IN' SPLIT(SMALL_LETTERS(SLICE(FILE_IS, 1, LENGTH(FILE_IS) - 8)), "@") 'DO' 'IF' P <> "" 'THEN' NAME := NAME + ('IF' NAME = "" 'THEN' "" 'ELSE' "-") + P;
+  NODES[N].S := NAME;
+  'IF' 'NOT' TAKE_WORD("FROM") 'THEN' 'REFUSE' WRONG(BLAME(), "Expected 'FROM' and the unit it is in, but found " + FOUND_IT());
+  'LET' UNIT := PARSE_FROM();
+  NODES[N].A := UNIT;
+  'LET' WHICH := TEXT_NODE(LINE, FILE_IS);
+  NODES[N].LIST_OF_IT := [WHICH];
+  ADD_HOW(N, "ASSIMILATE", LINE, [WHICH]);
+  'ANSWER' N;
+'END'
+
 -- 'SERVICE' NAME; ['FROM' unit;] 'RUN' word, word, ...; 'END'
+--
+-- In place of 'RUN' can be 'ASSIMILATE' "name.service"; or both, if it is to run something
+-- else than that says.
 'FUNCTION' PARSE_SERVICE : 'NUMBER';
 'BEGIN'
   'LET' N := NEW_NODE(NK.S_SERVICE, PASS());
@@ -464,21 +539,29 @@
   NODES[N].S := 'IF' T.KIND = TK.NAMED 'THEN' UNIT_NAME(T.S) 'ELSE' T.S;
   EXPECT_SIGN(";");
   'IF' TAKE_WORD("FROM") 'THEN' 'BEGIN'
-    'LET' UNIT := 0;
-    'IF' NOW_NAME() 'AND' IS_THAT(AFTER_NOW(), ";") 'THEN' 'BEGIN' UNIT := NEW_NODE(NK.V_UNIT, NOW_LINE()); NODES[UNIT].S := PASS_WORD(); 'END'
-    'ELSE' UNIT := PARSE_VALUE();
+    'LET' UNIT := PARSE_FROM();
     NODES[N].A := UNIT;
     EXPECT_SIGN(";");
   'END'
-  'IF' 'NOT' TAKE_WORD("RUN") 'THEN' 'REFUSE' WRONG(BLAME(), "Expected 'RUN' and what the service runs, but found " + FOUND_IT());
-  'LET' WORDS := PARSE_VALUES();
-  NODES[N].LIST_OF_IT := WORDS;
-  EXPECT_SIGN(";");
+  'IF' IS_KEY("ASSIMILATE") 'THEN' 'BEGIN'
+    'LET' LINE := PASS();
+    'LET' WHICH := [PARSE_VALUE()];
+    NODES[N].LIST_OF_IT := WHICH;
+    ADD_HOW(N, "ASSIMILATE", LINE, WHICH);
+    EXPECT_SIGN(";");
+    'IF' NODES[N].A = 0 'THEN' 'REFUSE' WRONG(LINE, "'ASSIMILATE' needs a 'FROM' before it, to say which unit the file is in");
+  'END'
+  'IF' TAKE_WORD("RUN") 'THEN' 'BEGIN'
+    'LET' WORDS := PARSE_VALUES();
+    NODES[N].LIST_OF_IT := WORDS;
+    EXPECT_SIGN(";");
+  'END'
+  'ELSE' 'IF' COUNT(NODES[N].LIST_OF_IT) = 0 'THEN' 'REFUSE' WRONG(BLAME(), "Expected 'RUN' and what the service runs, but found " + FOUND_IT());
   'WHILE' 'NOT' TAKE_KEY("END") 'DO' 'BEGIN'                    -- how it runs, in any order
     'LET' LINE := NOW_LINE();
     'LET' HOW := "";
-    'FOR' 'EACH' H 'IN' ["ONCE", "EVERY", "AS", "MAKES", "WITH", "WHILE"] 'DO' 'IF' HOW = "" 'THEN' 'IF' TAKE_WORD(H) 'THEN' HOW := H;
-    'IF' HOW = "" 'THEN' 'REFUSE' WRONG(BLAME(), "Expected 'WHILE', 'AS', 'MAKES', 'WITH', 'ONCE', 'EVERY' or 'END' after what the service runs, but found " + FOUND_IT());
+    'FOR' 'EACH' H 'IN' ["ONCE", "EVERY", "AS", "MAKES", "WITH", "WHILE", "MEMORY", "PROCESSOR", "HIDES", "OFFLINE", "SETTING"] 'DO' 'IF' HOW = "" 'THEN' 'IF' TAKE_WORD(H) 'THEN' HOW := H;
+    'IF' HOW = "" 'THEN' 'REFUSE' WRONG(BLAME(), "Expected 'WHILE', 'AS', 'MAKES', 'WITH', 'ONCE', 'EVERY', 'MEMORY', 'PROCESSOR', 'HIDES', 'OFFLINE', 'SETTING' or 'END' after what the service runs, but found " + FOUND_IT());
     'LET' C := NODES[N].C;
     'WHILE' C > 0 'DO' 'BEGIN' 'IF' NODES[C].S = HOW 'THEN' 'REFUSE' WRONG(LINE, "'" + HOW + "' is here twice"); C := NODES[C].C; 'END'
     'IF' HOW = "WHILE" 'THEN' 'BEGIN'                           -- only while this is so
@@ -486,6 +569,7 @@
       'LET' WHILE_THIS := PARSE_VALUE();
       NODES[N].B := WHILE_THIS;
     'END'
+    'ELSE' 'IF' HOW 'IN' ["MEMORY", "PROCESSOR", "HIDES", "OFFLINE", "SETTING"] 'THEN' ADD_HOW(N, "SET", LINE, PARSE_SETTING(HOW, LINE))
     'ELSE' 'BEGIN'
       C := NEW_NODE(NK.S_SERVICE, LINE);
       NODES[C].S := HOW;
@@ -616,6 +700,7 @@
   'IF' IS_KEY("BEGIN") 'THEN' 'BEGIN' N := PARSE_BLOCK(); SEMI := 'FALSE'; 'ANSWER' N; 'END'
   'IF' SOFT_CONTAINS() 'OR' IS_KEY("CONTAINS") 'THEN' 'ANSWER' PARSE_CONTAINS();
   'IF' IS_KEY("PROGRAM") 'THEN' 'BEGIN' N := PARSE_SETTINGS(); SEMI := 'FALSE'; 'ANSWER' N; 'END'
+  'IF' IS_KEY("ASSIMILATE") 'THEN' 'ANSWER' PARSE_ASSIMILATE();
   'IF' SOFT("SERVICE") 'OR' IS_KEY("SERVICE") 'THEN' 'BEGIN' N := PARSE_SERVICE(); SEMI := 'FALSE'; 'ANSWER' N; 'END'
   'IF' IS_KEY("FILE") 'THEN' 'ANSWER' PARSE_FILE_GIVEN();
   'IF' FILES_OF > 0 'THEN' 'IF' SOFT("FILE") 'THEN' 'ANSWER' PARSE_FILE_GIVEN();

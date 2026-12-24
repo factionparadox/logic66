@@ -31,3 +31,6 @@ __pycache__/
 /apps/made/
 /keepers/seats
 /keepers/devices
+/keepers/enclose
+/keepers/envoy
+/keepers/scribe

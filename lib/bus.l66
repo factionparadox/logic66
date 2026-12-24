@@ -1,0 +1,234 @@
+-- Talking over a D-Bus, which is how programs from nixpkgs ask each other for things. This
+-- is all of it that Mondas's own programs need, without a library.
+--
+--   BUS_JOIN("/run/dbus/system_bus_socket");
+--   BUS_CALL(BUS_ITSELF, "/org/freedesktop/DBus", BUS_ITSELF, "GetNameOwner", "s", PUT_TEXT(NONE_YET(), "org.bluez"));
+--   PRINT(TAKE_TEXT());
+--
+-- What goes with a message is put together from the PUT functions, in order, and what came
+-- with the last one looked at is taken with the TAKE functions, also in order.
+
+'USE' "text.l66";
+
+'EXTERNAL';
+  'HEADER' "bus.h";
+  'FUNCTION' BUS_OPEN(PATH : 'TEXT') : 'TEXT';
+  'PROCEDURE' BUS_CLOSE;
+  'FUNCTION' BUS_SAY(DATA : 'BYTES', FD : 'NUMBER') : 'TRUTH';
+  'FUNCTION' BUS_WAIT(MS : 'NUMBER') : 'NUMBER';
+  'FUNCTION' BUS_MESSAGE : 'BYTES';
+  'PROCEDURE' BUS_WATCH(FD : 'NUMBER');
+  'PROCEDURE' BUS_UNWATCH(FD : 'NUMBER');
+  'FUNCTION' BUS_WHICH : 'NUMBER';
+'END'
+
+'LET' BUS_ITSELF := "org.freedesktop.DBus";
+'LET' SYSTEM_BUS_PLACE := "/run/dbus/system_bus_socket";
+
+'SWITCH' SORT_OF_MESSAGE := NOTHING, CALL, ANSWER_TO, REFUSAL, SIGNAL;
+'RECORD' MESSAGE;
+  SORT      : SORT_OF_MESSAGE;
+  SERIAL    : 'NUMBER';
+  TO_WHICH  : 'NUMBER';         -- the serial of the call that this answers
+  QUIET     : 'TRUTH';          -- does whoever sent it want no answer?
+  OBJECT    : 'TEXT';
+  INTERFACE : 'TEXT';
+  MEMBER    : 'TEXT';
+  WRONG     : 'TEXT';           -- the name of what went wrong
+  SENDER    : 'TEXT';
+  SIGNATURE : 'TEXT';
+'END'
+
+'FACT' BUS_SERIAL := 0;
+'FACT' BUS_NAME := "";                          -- what the bus calls us, such as ":1.5"
+'FACT' TAKING := BYTES_OF("");                  -- what came with the message being looked at
+'FACT' TAKEN := 0;                              -- how much of that has been taken
+'FACT' WAITING_ONES := 'LIST' 'OF' 'BYTES';     -- those that came while an answer was waited for
+
+-- ---- Putting together ----
+
+'FUNCTION' NONE_YET : 'BYTES';
+'BEGIN' 'ANSWER' BYTES_OF(""); 'END'
+'FUNCTION' PUT_GAP(B : 'BYTES', TO_NEXT : 'NUMBER') : 'BYTES';
+'BEGIN' 'WHILE' LENGTH(B) 'MOD' TO_NEXT <> 0 'DO' B := B + BYTE(0); 'ANSWER' B; 'END'
+'FUNCTION' FOUR_BYTES(N : 'NUMBER') : 'BYTES';
+'BEGIN' 'ANSWER' BYTE(N 'MOD' 256) + BYTE(N / 256 'MOD' 256) + BYTE(N / 65536 'MOD' 256) + BYTE(N / 16777216 'MOD' 256); 'END'
+'FUNCTION' PUT_NUMBER(B : 'BYTES', N : 'NUMBER') : 'BYTES';
+'BEGIN' 'ANSWER' PUT_GAP(B, 4) + FOUR_BYTES(N); 'END'
+'FUNCTION' PUT_LARGE(B : 'BYTES', N : 'NUMBER') : 'BYTES';
+'BEGIN' 'ANSWER' PUT_GAP(B, 8) + FOUR_BYTES(N 'MOD' 4294967296) + FOUR_BYTES(N / 4294967296); 'END'
+'FUNCTION' PUT_TRUTH(B : 'BYTES', T : 'TRUTH') : 'BYTES';
+'BEGIN' 'ANSWER' PUT_NUMBER(B, 'IF' T 'THEN' 1 'ELSE' 0); 'END'
+'FUNCTION' PUT_TEXT(B : 'BYTES', T : 'TEXT') : 'BYTES';
+'BEGIN' 'ANSWER' PUT_NUMBER(B, LENGTH(T)) + BYTES_OF(T) + BYTE(0); 'END'
+-- What kind something is, in the letters that D-Bus has for that: s for text, b for a truth.
+'FUNCTION' PUT_KIND(B : 'BYTES', KIND : 'TEXT') : 'BYTES';
+'BEGIN' 'ANSWER' B + BYTE(LENGTH(KIND)) + BYTES_OF(KIND) + BYTE(0); 'END'
+-- Several of something, each put together by itself from nothing. EACH_FROM is 8 for groups
+-- of things and 4 for text and numbers.
+'FUNCTION' PUT_LIST(B : 'BYTES', ITEMS : 'BYTES', EACH_FROM : 'NUMBER') : 'BYTES';
+'BEGIN' 'ANSWER' PUT_GAP(PUT_NUMBER(B, LENGTH(ITEMS)), EACH_FROM) + ITEMS; 'END'
+
+'PROCEDURE' SEND_MESSAGE(M : MESSAGE, BODY : 'BYTES', DESTINATION : 'TEXT', FD : 'NUMBER');
+'BEGIN'
+  BUS_SERIAL := BUS_SERIAL + 1;
+  'LET' FIELDS := NONE_YET();
+  'IF' M.OBJECT <> ""      'THEN' FIELDS := PUT_TEXT(PUT_KIND(PUT_GAP(FIELDS, 8) + BYTE(1), "o"), M.OBJECT);
+  'IF' M.INTERFACE <> ""   'THEN' FIELDS := PUT_TEXT(PUT_KIND(PUT_GAP(FIELDS, 8) + BYTE(2), "s"), M.INTERFACE);
+  'IF' M.MEMBER <> ""      'THEN' FIELDS := PUT_TEXT(PUT_KIND(PUT_GAP(FIELDS, 8) + BYTE(3), "s"), M.MEMBER);
+  'IF' M.WRONG <> ""       'THEN' FIELDS := PUT_TEXT(PUT_KIND(PUT_GAP(FIELDS, 8) + BYTE(4), "s"), M.WRONG);
+  'IF' M.TO_WHICH > 0      'THEN' FIELDS := PUT_NUMBER(PUT_KIND(PUT_GAP(FIELDS, 8) + BYTE(5), "u"), M.TO_WHICH);
+  'IF' DESTINATION <> ""   'THEN' FIELDS := PUT_TEXT(PUT_KIND(PUT_GAP(FIELDS, 8) + BYTE(6), "s"), DESTINATION);
+  'IF' M.SIGNATURE <> ""   'THEN' FIELDS := PUT_KIND(PUT_KIND(PUT_GAP(FIELDS, 8) + BYTE(8), "g"), M.SIGNATURE);
+  'IF' FD >= 0             'THEN' FIELDS := PUT_NUMBER(PUT_KIND(PUT_GAP(FIELDS, 8) + BYTE(9), "u"), 1);
+  'LET' SORT := 'CASE' M.SORT 'OF' SORT_OF_MESSAGE.NOTHING 'THEN' 0 'OF' SORT_OF_MESSAGE.CALL 'THEN' 1 'OF' SORT_OF_MESSAGE.ANSWER_TO 'THEN' 2
+                          'OF' SORT_OF_MESSAGE.REFUSAL 'THEN' 3 'OF' SORT_OF_MESSAGE.SIGNAL 'THEN' 4 'END';
+  'LET' WHOLE := BYTES_OF("l") + BYTE(SORT) + BYTE('IF' M.QUIET 'THEN' 1 'ELSE' 0) + BYTE(1) + FOUR_BYTES(LENGTH(BODY)) + FOUR_BYTES(BUS_SERIAL) + FOUR_BYTES(LENGTH(FIELDS)) + FIELDS;
+  'IF' 'NOT' BUS_SAY(PUT_GAP(WHOLE, 8) + BODY, FD) 'THEN' 'REFUSE' "The bus is gone";
+'END'
+
+-- ---- Taking apart ----
+
+'PROCEDURE' TAKE_GAP(TO_NEXT : 'NUMBER');
+'BEGIN' 'WHILE' TAKEN 'MOD' TO_NEXT <> 0 'DO' TAKEN := TAKEN + 1; 'END'
+'FUNCTION' TAKE_BYTE : 'NUMBER';
+'BEGIN' TAKEN := TAKEN + 1; 'ANSWER' BYTE_AT(TAKING, TAKEN); 'END'
+'FUNCTION' TAKE_NUMBER : 'NUMBER';
+'BEGIN'
+  TAKE_GAP(4);
+  TAKEN := TAKEN + 4;
+  'ANSWER' BYTE_AT(TAKING, TAKEN - 3) + BYTE_AT(TAKING, TAKEN - 2) * 256 + BYTE_AT(TAKING, TAKEN - 1) * 65536 + BYTE_AT(TAKING, TAKEN) * 16777216;
+'END'
+'FUNCTION' TAKE_TRUTH : 'TRUTH';
+'BEGIN' 'ANSWER' TAKE_NUMBER() <> 0; 'END'
+'FUNCTION' TAKE_TEXT : 'TEXT';
+'BEGIN'
+  'LET' N := TAKE_NUMBER();
+  'LET' T := TEXT_OF(SLICE(TAKING, TAKEN + 1, N));
+  TAKEN := TAKEN + N + 1;
+  'ANSWER' T;
+'END'
+'FUNCTION' TAKE_KIND : 'TEXT';
+'BEGIN'
+  'LET' N := TAKE_BYTE();
+  'LET' T := TEXT_OF(SLICE(TAKING, TAKEN + 1, N));
+  TAKEN := TAKEN + N + 1;
+  'ANSWER' T;
+'END'
+
+-- Take a whole message apart, and leave what came with it for the TAKE functions.
+'FUNCTION' OPENED(WHOLE : 'BYTES') : MESSAGE;
+'BEGIN'
+  'LET' M := MESSAGE(SORT := SORT_OF_MESSAGE.NOTHING, SERIAL := 0, TO_WHICH := 0, QUIET := 'FALSE', OBJECT := "", INTERFACE := "", MEMBER := "", WRONG := "", SENDER := "", SIGNATURE := "");
+  TAKING := WHOLE;
+  M.SORT := 'CASE' BYTE_AT(WHOLE, 2) 'OF' 1 'THEN' SORT_OF_MESSAGE.CALL 'OF' 2 'THEN' SORT_OF_MESSAGE.ANSWER_TO 'OF' 3 'THEN' SORT_OF_MESSAGE.REFUSAL
+                                   'OF' 4 'THEN' SORT_OF_MESSAGE.SIGNAL 'OTHERWISE' SORT_OF_MESSAGE.NOTHING 'END';
+  M.QUIET := BYTE_AT(WHOLE, 3) 'MOD' 2 = 1;
+  TAKEN := 4;
+  'LET' BODY := TAKE_NUMBER();
+  M.SERIAL := TAKE_NUMBER();
+  'LET' LAST := TAKE_NUMBER() + 16;
+  'WHILE' TAKEN < LAST 'DO' 'BEGIN'
+    TAKE_GAP(8);
+    'LET' WHICH := TAKE_BYTE();
+    'LET' KIND := TAKE_KIND();
+    'LET' N := 0;
+    'LET' T := "";
+    'IF' KIND = "u" 'THEN' N := TAKE_NUMBER() 'ELSE' 'IF' KIND = "g" 'THEN' T := TAKE_KIND() 'ELSE' T := TAKE_TEXT();
+    'CASE' WHICH
+      'OF' 1 'THEN' M.OBJECT := T;
+      'OF' 2 'THEN' M.INTERFACE := T;
+      'OF' 3 'THEN' M.MEMBER := T;
+      'OF' 4 'THEN' M.WRONG := T;
+      'OF' 5 'THEN' M.TO_WHICH := N;
+      'OF' 7 'THEN' M.SENDER := T;
+      'OF' 8 'THEN' M.SIGNATURE := T;
+    'END'
+  'END'
+  TAKING := SLICE(WHOLE, LENGTH(WHOLE) - BODY + 1, BODY);
+  TAKEN := 0;
+  'ANSWER' M;
+'END'
+
+-- ---- Using it ----
+
+'FUNCTION' A_MESSAGE(SORT : SORT_OF_MESSAGE, OBJECT : 'TEXT', INTERFACE : 'TEXT', MEMBER : 'TEXT', SIGNATURE : 'TEXT') : MESSAGE;
+'BEGIN'
+  'ANSWER' MESSAGE(SORT := SORT, SERIAL := 0, TO_WHICH := 0, QUIET := 'FALSE', OBJECT := OBJECT, INTERFACE := INTERFACE, MEMBER := MEMBER, WRONG := "", SENDER := "", SIGNATURE := SIGNATURE);
+'END'
+
+-- Ask someone for something, and wait for the answer, which is left to be taken. Refuses if
+-- they do, or if they say nothing for 25 seconds.
+'PROCEDURE' BUS_CALL(WHO : 'TEXT', OBJECT : 'TEXT', INTERFACE : 'TEXT', MEMBER : 'TEXT', SIGNATURE : 'TEXT', BODY : 'BYTES');
+'BEGIN'
+  SEND_MESSAGE(A_MESSAGE(SORT_OF_MESSAGE.CALL, OBJECT, INTERFACE, MEMBER, SIGNATURE), BODY, WHO, -1);
+  'LET' ASKED := BUS_SERIAL;
+  'WHILE' 'TRUE' 'DO' 'BEGIN'
+    'LET' N := BUS_WAIT(25000);
+    'IF' N = 0 'THEN' 'REFUSE' WHO + ". Doesn't answer";
+    'IF' N = 2 'THEN' 'REFUSE' "The bus is gone";
+    'IF' N = 1 'THEN' 'BEGIN'
+      'LET' WHOLE := BUS_MESSAGE();
+      'LET' M := OPENED(WHOLE);
+      'IF' M.TO_WHICH = ASKED 'AND' M.SORT = SORT_OF_MESSAGE.REFUSAL 'THEN' 'REFUSE' M.WRONG + ('IF' STARTS(M.SIGNATURE, "s") 'THEN' ". " + TAKE_TEXT() 'ELSE' "");
+      'IF' M.TO_WHICH = ASKED 'THEN' 'LEAVE';
+      'ADD' WHOLE 'TO' WAITING_ONES;
+    'END'
+  'END'
+'END'
+
+-- The next message, whoever it is from: NOTHING if none came in time, or if something else
+-- that is being watched has news.
+'FUNCTION' BUS_NEXT(MS : 'NUMBER') : MESSAGE;
+'BEGIN'
+  'IF' COUNT(WAITING_ONES) > 0 'THEN' 'BEGIN' 'LET' W := WAITING_ONES[1]; 'TAKE' 1 'FROM' WAITING_ONES; 'ANSWER' OPENED(W); 'END'
+  'LET' N := BUS_WAIT(MS);
+  'IF' N = 2 'THEN' 'REFUSE' "The bus is gone";
+  'IF' N = 1 'THEN' 'ANSWER' OPENED(BUS_MESSAGE());
+  'ANSWER' A_MESSAGE(SORT_OF_MESSAGE.NOTHING, "", "", "", "");
+'END'
+
+'PROCEDURE' BUS_JOIN(PLACE : 'TEXT');
+'BEGIN'
+  'LET' WHY := BUS_OPEN(PLACE);
+  'IF' WHY <> "" 'THEN' 'REFUSE' PLACE + ". " + WHY;
+  BUS_CALL(BUS_ITSELF, "/org/freedesktop/DBus", BUS_ITSELF, "Hello", "", NONE_YET());
+  BUS_NAME := TAKE_TEXT();
+'END'
+
+-- Is anyone there who goes by this name?
+'FUNCTION' BUS_HAS(NAME : 'TEXT') : 'TRUTH';
+'BEGIN'
+  BUS_CALL(BUS_ITSELF, "/org/freedesktop/DBus", BUS_ITSELF, "NameHasOwner", "s", PUT_TEXT(NONE_YET(), NAME));
+  'ANSWER' TAKE_TRUTH();
+'END'
+-- Go by it ourselves. False if someone else does already.
+'FUNCTION' BUS_BECOME(NAME : 'TEXT') : 'TRUTH';
+'BEGIN'
+  BUS_CALL(BUS_ITSELF, "/org/freedesktop/DBus", BUS_ITSELF, "RequestName", "su", PUT_NUMBER(PUT_TEXT(NONE_YET(), NAME), 4));
+  'LET' N := TAKE_NUMBER();
+  'ANSWER' N = 1 'OR' N = 4;
+'END'
+-- Hear of signals like this, such as "type='signal',sender='org.bluez'".
+'PROCEDURE' BUS_HEAR(LIKE : 'TEXT');
+'BEGIN' BUS_CALL(BUS_ITSELF, "/org/freedesktop/DBus", BUS_ITSELF, "AddMatch", "s", PUT_TEXT(NONE_YET(), LIKE)); 'END'
+
+'PROCEDURE' ANSWER_CALL(M : MESSAGE, SIGNATURE : 'TEXT', BODY : 'BYTES');
+'BEGIN' ANSWER_WITH_FILE(M, SIGNATURE, BODY, -1); 'END'
+'PROCEDURE' ANSWER_WITH_FILE(M : MESSAGE, SIGNATURE : 'TEXT', BODY : 'BYTES', FD : 'NUMBER');
+'BEGIN'
+  'IF' M.QUIET 'THEN' 'LEAVE';
+  'LET' A := A_MESSAGE(SORT_OF_MESSAGE.ANSWER_TO, "", "", "", SIGNATURE);
+  A.TO_WHICH := M.SERIAL;
+  SEND_MESSAGE(A, BODY, M.SENDER, FD);
+'END'
+'PROCEDURE' REFUSE_CALL(M : MESSAGE, NAME : 'TEXT', WHY : 'TEXT');
+'BEGIN'
+  'IF' M.QUIET 'THEN' 'LEAVE';
+  'LET' A := A_MESSAGE(SORT_OF_MESSAGE.REFUSAL, "", "", "", "s");
+  A.TO_WHICH := M.SERIAL;
+  A.WRONG := NAME;
+  SEND_MESSAGE(A, PUT_TEXT(NONE_YET(), WHY), M.SENDER, -1);
+'END'
+'PROCEDURE' SEND_SIGNAL(OBJECT : 'TEXT', INTERFACE : 'TEXT', MEMBER : 'TEXT', SIGNATURE : 'TEXT', BODY : 'BYTES');
+'BEGIN' SEND_MESSAGE(A_MESSAGE(SORT_OF_MESSAGE.SIGNAL, OBJECT, INTERFACE, MEMBER, SIGNATURE), BODY, "", -1); 'END'

@@ -1,0 +1,95 @@
+-- SCRIBE: writes down what services say to a system's log, where "mondas log" finds it.
+--
+-- Usage: scribe                 for init to run
+--
+-- Many services don't print what happens to them, but tell syslog or systemd's journal. This
+-- listens in the place of both, and puts each line with whatever that same service printed. Who
+-- said it comes from the kernel, so nothing can speak for something else.
+
+'USE' "../lib/text.l66";
+
+'EXTERNAL';
+  'HEADER' "scribe.h";
+  'FUNCTION' HEAR_AT(WHICH : 'NUMBER', PATH : 'TEXT') : 'TEXT';
+  'FUNCTION' HEAR_ONE : 'BYTES';
+  'FUNCTION' WHO_SAID : 'NUMBER';
+  'FUNCTION' WHERE_SAID : 'NUMBER';
+  'PROCEDURE' PUT_DOWN(FILE : 'TEXT', LINE : 'BYTES');
+'END'
+
+'LET' PLACE := "/run/systemd/journal";
+'LET' LOGS := "/run/log";
+
+-- The service that this program belongs to, which is what its group is called.
+'FUNCTION' SERVICE_IT_IS(PID : 'NUMBER') : 'TEXT';
+'BEGIN'
+  'ATTEMPT' 'BEGIN'
+    -- "0::/bluetooth"
+    'FOR' 'EACH' LINE 'IN' SPLIT(READ_FILE("/proc/" + TEXT_OF(PID) + "/cgroup"), "\n") 'DO' 'IF' STARTS(LINE, "0::/") 'AND' LENGTH(LINE) > 4 'THEN'
+      'ANSWER' SPLIT(LINE, "/")[2];
+  'END'
+  'REFUSED' WHY 'DO' 'ANSWER' "others";
+  'ANSWER' "others";
+'END'
+
+-- Bytes that aren't text aren't worth losing the rest for.
+'FUNCTION' LEGIBLE(B : 'BYTES') : 'TEXT';
+'BEGIN'
+  'ATTEMPT' 'ANSWER' TEXT_OF(B)
+  'REFUSED' WHY 'DO' 'BEGIN'
+    'LET' OUT := "";
+    'FOR' I := 1 'TO' LENGTH(B) 'DO' OUT := OUT + ('IF' BYTE_AT(B, I) 'IN' [0, 127] 'OR' BYTE_AT(B, I) > 127 'THEN' "?" 'ELSE' CHARACTER(BYTE_AT(B, I)));
+    'ANSWER' OUT;
+  'END'
+'END'
+
+-- "<30>Dec 24 20:33:08 bluetoothd[12]: Endpoint registered": what follows who and when.
+'FUNCTION' FROM_SYSLOG(T : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' CLOSED := 'IF' STARTS(T, "<") 'THEN' FIND(T, ">", 1) 'ELSE' 0;
+  'IF' CLOSED > 0 'AND' CLOSED < 6 'THEN' T := SLICE(T, CLOSED + 1, LENGTH(T) - CLOSED);
+  -- The time is always as long as this.
+  'IF' LENGTH(T) > 16 'THEN' 'IF' BYTE_AT(T, 4) = 32 'AND' BYTE_AT(T, 10) = 58 'AND' BYTE_AT(T, 13) = 58 'THEN' T := SLICE(T, 17, LENGTH(T) - 16);
+  'LET' SAYS := FIND(T, ": ", 1);
+  'IF' SAYS > 0 'AND' FIND(SLICE(T, 1, SAYS), " ", 1) = 0 'THEN' T := SLICE(T, SAYS + 2, LENGTH(T) - SAYS - 1);
+  'ANSWER' T;
+'END'
+
+-- Lines of NAME=value, of which one is what was said. If that is more than a line, its length
+-- comes after the name, as 8 bytes, and then itself.
+'FUNCTION' FROM_JOURNAL(B : 'BYTES') : 'BYTES';
+'BEGIN'
+  'LET' AT := 1;
+  'WHILE' AT <= LENGTH(B) 'DO' 'BEGIN'
+    'LET' LAST := AT;
+    'WHILE' LAST < LENGTH(B) 'AND' BYTE_AT(B, LAST) <> 10 'DO' LAST := LAST + 1;
+    'LET' LINE := SLICE(B, AT, LAST - AT + ('IF' BYTE_AT(B, LAST) = 10 'THEN' 0 'ELSE' 1));
+    'IF' LENGTH(LINE) >= 8 'THEN' 'IF' SLICE(LINE, 1, 8) = BYTES_OF("MESSAGE=") 'THEN' 'ANSWER' SLICE(LINE, 9, LENGTH(LINE) - 8);
+    'LET' HAS_EQUALS := 'FALSE';
+    'FOR' I := 1 'TO' LENGTH(LINE) 'DO' HAS_EQUALS := HAS_EQUALS 'OR' BYTE_AT(LINE, I) = 61;
+    'IF' 'NOT' HAS_EQUALS 'AND' LAST + 8 <= LENGTH(B) 'AND' LENGTH(LINE) > 0 'THEN' 'BEGIN'
+      'LET' N := BYTE_AT(B, LAST + 1) + BYTE_AT(B, LAST + 2) * 256 + BYTE_AT(B, LAST + 3) * 65536;
+      'IF' LAST + 8 + N > LENGTH(B) 'THEN' 'ANSWER' BYTES_OF("");
+      'IF' LINE = BYTES_OF("MESSAGE") 'THEN' 'ANSWER' SLICE(B, LAST + 9, N);
+      LAST := LAST + 9 + N;
+    'END'
+    AT := LAST + 1;
+  'END'
+  'ANSWER' BYTES_OF("");
+'END'
+
+'PROGRAM' SCRIBE;
+'BEGIN'
+  'FOR' 'EACH' F 'IN' ["/run/systemd", PLACE, LOGS] 'DO' 'IF' 'NOT' EXISTS(F) 'THEN' MAKE_FOLDER(F);
+  'LET' WHY := HEAR_AT(0, PLACE + "/dev-log") + HEAR_AT(1, PLACE + "/socket");
+  'IF' WHY <> "" 'THEN' 'REFUSE' PLACE + ". " + WHY;
+  'ATTEMPT' REMOVE("/dev/log") 'REFUSED' W 'DO' SAY("");
+  MAKE_LINK("/dev/log", PLACE + "/dev-log");
+  WRITE_FILE("/run/ready/scribe", "");
+  'WHILE' 'TRUE' 'DO' 'BEGIN'
+    'LET' B := HEAR_ONE();
+    'WHILE' LENGTH(B) > 0 'AND' BYTE_AT(B, 'IF' LENGTH(B) > 0 'THEN' LENGTH(B) 'ELSE' 1) 'IN' [0, 10] 'DO' B := SLICE(B, 1, LENGTH(B) - 1);
+    'LET' LINE := 'IF' WHERE_SAID() = 0 'THEN' FROM_SYSLOG(LEGIBLE(B)) 'ELSE' LEGIBLE(FROM_JOURNAL(B));
+    'IF' LINE <> "" 'THEN' PUT_DOWN(LOGS + "/" + SERVICE_IT_IS(WHO_SAID()), BYTES_OF(LINE + "\n"));
+  'END'
+'END'
