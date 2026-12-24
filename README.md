@@ -25,7 +25,7 @@ An operating system in which one file says what the computer is, and everything 
 | [start](boot/start.c) | What the computer's firmware runs. It loads the kernel, and nothing else |
 | [init](init/init.l66) | The first program. It starts services when what they wait for is true, and stops them when it isn't |
 | [Mondas WC](wc/README.md) | The desktop: a Wayland compositor on wlroots, with one endless line of numbered columns |
-| [files, edit and link](apps/README.md) | Files side by side, an editor, and networks |
+| [Programs](apps/README.md) | Krail, the terminal; Talon, the shell; Shav, what the machine is doing; files, an editor and networks |
 | [modules](modules) | Ready parts of a system: the desktop, sound, networks, power |
 
 ## To try it

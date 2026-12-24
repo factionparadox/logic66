@@ -1,6 +1,17 @@
-# Krail, files, edit and link
+# Programs
 
-Programs written in LOGIC 66. In Mondas WC, tap Alt and then T, E, I or N. `make` builds the last three, which work in any terminal. `make wc` or `make desktop` builds Krail, the terminal, which works on any Wayland desktop.
+Programs written in LOGIC 66. `make` builds all but Krail, and they work in any terminal. `make wc` or `make desktop` builds Krail, which works on any Wayland desktop.
+
+| Program | What it is | In Mondas WC, Alt and then |
+|---|---|---|
+| Krail | The terminal | T |
+| Talon | The shell | It is what Krail opens |
+| Shav | What the machine is doing, and what that costs | C |
+| files | Files, side by side | E |
+| edit | An editor | I |
+| link | Networks | N |
+| tool | Small jobs, such as copying | |
+| readout | What the machine is, beside the mark of Mondas | |
 
 ## Krail
 
@@ -8,7 +19,7 @@ It has the name of the Cyberman who does the explaining in *The Tenth Planet*.
 
 `apps/krail [--name=NAME] [--title=TITLE] [--folder=FOLDER] [program [words]]`
 
-Without a program it runs your shell. If a program was given and ends with a fault, its window stays until Enter, so that what it said can be read.
+Without a program it runs Talon. `KRAIL_SHELL=bash` has it run that instead, and `KRAIL_SHELL=` your usual shell. If a program was given and ends with a fault, its window stays until Enter, so that what it said can be read.
 
 | Keys | What they do |
 |---|---|
@@ -37,6 +48,59 @@ Without a program it runs your shell. If a program was given and ends with a fau
 - What is pasted can only ever be typed. Anything in it that would do more is taken out.
 
 `cells.l66` is the page: what each thing that a program sends does to it, with nothing about windows, so it can be tested by itself. `pictures.l66` is what becomes of pictures and where they go. `krail.l66` is the keys, tabs, the pointer, looking back, finding and copying. `window.h` is the C it needs for Wayland, the keyboard and the fonts, `shapes.h` draws lines and boxes so that they meet, and `pictures.h` keeps the dots of pictures and makes them the size they are shown at. `widths.l66` says which characters take two places.
+
+## Talon
+
+`apps/talon [file [words]]`, or `apps/talon -c "line"`
+
+Each line is LOGIC 66, or an ordinary command:
+
+```
+for each f in files("*.txt") do $ mv {f} old/{f}
+= 2880 * 1920 / 1024
+let count := $ ls | wc -l
+ls -l | grep txt > found && echo Done
+```
+
+**LOGIC 66** is a line that begins with one of its words, such as `let`, `if` or `for`, or that sets or calls something. `=` before anything has it worked out. Quotes and capitals are optional, and so are kinds. It is done at once, without the compiler, and leaves out records, switches, rules and systems. A line that isn't finished goes on to the next.
+
+- `$` and a command is a statement, up to the end of the line or a semicolon. After `:=` it gives what the command wrote.
+- `FILES("*.txt")` gives the names that fit, `ASK("Name?")` a line from the keyboard, `CODE()` how the last command ended, and `SET("NAME", value)` sets something for programs to see. `LINES`, `ADD_TO_FILE` and most of what is in section 5 of [LANGUAGE.md](../LANGUAGE.md) are there too.
+- A procedure is also an order: after `procedure hello(who) print("Hello " + who)`, so is `hello Krail`.
+
+**Ordinary commands** are as in other shells: `|`, `&&`, `||`, `;`, `&`, `<`, `>`, `>>`, `2>`, `2>&1`, `~`, `*`, `**`, `?`, `[a-z]`, `{a,b}`, `$NAME`, `$(command)` and `NAME=value`. Two things differ:
+
+- `{name}` puts in a value of LOGIC 66. A list makes a word of each thing in it.
+- What a `$NAME` or a `{name}` holds is never cut up at its spaces, so a file with one in its name is no danger.
+
+What sh has for `if`, loops and functions isn't there, as LOGIC 66 does that. Scripts that begin with `#!/bin/sh` run as they always have, and `SHELL` still says your usual one, for programs that count on it.
+
+| Keys | What they do |
+|---|---|
+| Tab | Finishes a word, or shows what it could be |
+| Right, End | At the end of the line, take the hint: what was typed before and began like this |
+| Up, Down | What was typed before, if it begins like this |
+| Ctrl R | Finds anything typed before, by any part of it |
+| Ctrl W, Ctrl U, Ctrl K, Ctrl Y | Cut a word, or to the beginning or the end, and put it back |
+| Ctrl Z | Holds what runs. `fg` goes on with it, `bg` behind, and `jobs` lists them |
+
+`help` lists the rest. `~/.config/mondas/talon` is done first, so `alias`, `export` and your own procedures go there. A function there called `PROMPT` says what comes before the mark. A line that begins with a space isn't remembered.
+
+`logic.l66` reads and does LOGIC 66, `commands.l66` does ordinary commands, `talon.l66` is the prompt, and `talon.h` is the C that starts programs.
+
+## Tool
+
+`apps/tool ORDER words`. In Talon each order works by itself: `list`, `copy`, `move`, `remove`, `show`, `search`, `sizes`, `running` and `count`. `tool` alone says what each takes. They have names of their own because scripts count on `ls` and `cp` being just as they always were.
+
+`copy` and `move` never write over anything without asking, and `remove` uses the trash.
+
+## Shav
+
+`apps/shav [seconds between looks]`
+
+The keys along the bottom put the list in order, stop programs, pause them, and show only some. The watts are the battery's own figure, so there are none without a battery.
+
+**Drain** is a guess at who is using the power, as a share of what all programs do. Nothing can measure one program's watts from outside, so it counts the time each had the processor, and how often each woke it, which costs even if nothing is done.
 
 ## Files
 
@@ -87,4 +151,4 @@ Finds networks without a cable, strongest first, and joins them. It asks `wpa_su
 
 It can't join the sort that wants a name as well as a password, as a university's does.
 
-`tests/run.py` works the last three as somebody at the keys would.
+`tests/run.py` works all but Krail as somebody at the keys would.

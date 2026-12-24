@@ -1,6 +1,6 @@
 # Builds LOGIC 66 and cybrpk.
 #
-#   make          build l66, then cybrpk, init, files, edit and link with it
+#   make          build l66, then cybrpk, init and the programs in apps with it
 #   make needs    install what the compositor is built with, on Debian and MX
 #   make wc       build the compositor, which needs wlroots 0.18, and Krail, the terminal
 #   make desktop  build all of that, ready for cybrpk to put in a system
@@ -10,7 +10,10 @@
 CC     ?= cc
 CFLAGS ?= -O2 -Wall -Wextra
 
-all: l66 cybrpk/cybrpk init/init apps/files apps/edit apps/link
+# Programs that fill a terminal, and those that only print.
+APPS = files edit link shav readout talon tool
+
+all: l66 cybrpk/cybrpk init/init $(APPS:%=apps/%)
 
 # runtime.s is held inside l66, so a change to either needs a new build.
 l66: stage1/l66.c stage1/runtime.s
@@ -24,6 +27,12 @@ init/init: l66 $(wildcard init/*.l66) $(wildcard lib/*.l66)
 
 apps/%: apps/%.l66 l66 $(wildcard lib/*.l66)
 	./l66 build $<
+
+# These two use C as well, and take all they need of it with them.
+apps/talon: apps/talon.l66 apps/logic.l66 apps/commands.l66 apps/processes.l66 apps/widths.l66 apps/talon.h l66 $(wildcard lib/*.l66)
+	./l66 build $< $@ -static
+apps/tool: apps/tool.l66 apps/tool.h l66 $(wildcard lib/*.l66)
+	./l66 build $< $@ -static
 
 # Everything that Mondas WC is built with and uses, on Debian 13, MX 25 and the like.
 NEEDS = build-essential pkg-config libwlroots-0.18-dev libxcb1-dev libxcb-ewmh-dev libxcb-icccm4-dev \
@@ -90,6 +99,6 @@ test: all
 	cybrpk/tests/run.sh
 
 clean:
-	rm -f l66 cybrpk/cybrpk init/init apps/files apps/edit apps/link apps/krail apps/made/*.[ch] wc/mondas-wc wc/*-protocol.h wc/share/qt?/styles/mondas.so boot/*.o boot/start.efi
+	rm -f l66 cybrpk/cybrpk init/init $(APPS:%=apps/%) apps/krail apps/made/*.[ch] wc/mondas-wc wc/*-protocol.h wc/share/qt?/styles/mondas.so boot/*.o boot/start.efi
 
 .PHONY: all needs wc desktop qt test clean have-needs

@@ -1,0 +1,637 @@
+-- Ordinary commands: words, what stands for file names in them, and programs joined
+-- together. The other half of a line in Talon; logic.l66 is the first.
+--
+--   word "word" 'word'     | && || ; &     < > >> 2> 2>> 2>&1 &>
+--   ~   * ? [a-z]   {a,b}   $NAME   {NAME}, a value of LOGIC 66   $(command)
+
+'USE' "logic.l66";
+'USE' "processes.l66";
+'USE' "../lib/text.l66";
+
+'FACT' SHORT_FOR := 'TABLE' 'OF' 'TEXT';        -- what alias made
+'FACT' LEAVE_SHELL := 'FALSE';
+'FACT' GIVEN_WORDS := 'LIST' 'OF' 'TEXT';       -- $1 and so on, in a file
+'FACT' FOLDER_BEFORE := "";
+
+-- ---- A line in its parts ----
+
+-- The programs of a line that are joined by && || ; or &, each with what comes before it.
+'RECORD' STEP;
+  AFTER  : 'TEXT';              -- "", "&&" or "||"
+  WORDS  : 'TEXT';
+  BEHIND : 'TRUTH';             -- it ends with &
+'END'
+
+'FUNCTION' STEPS_IN(LINE : 'TEXT') : 'LIST' 'OF' STEP;
+'BEGIN'
+  'LET' FOUND := 'LIST' 'OF' STEP;
+  'LET' AFTER := "";
+  'LET' BEGINS := 1;
+  'LET' QUOTE := 0;
+  'LET' DEEP := 0;                              -- inside $( )
+  'LET' SIZE := LENGTH(LINE);
+  'LET' I := 1;
+  'WHILE' I <= SIZE + 1 'DO' 'BEGIN'
+    'LET' B := 'IF' I > SIZE 'THEN' 10 'ELSE' BYTE_AT(LINE, I);
+    'LET' N := 'IF' I >= SIZE 'THEN' 0 'ELSE' BYTE_AT(LINE, I + 1);
+    'LET' STOPS := 0;                           -- how many bytes the mark between two takes
+    'LET' NEXT_AFTER := "";
+    'LET' BEHIND := 'FALSE';
+    'IF' I > SIZE 'AND' (QUOTE <> 0 'OR' DEEP > 0) 'THEN' 'REFUSE' UNFINISHED;
+    'IF' B = 92 'AND' QUOTE <> 39 'THEN' 'BEGIN' 'IF' I = SIZE 'THEN' 'REFUSE' UNFINISHED; I := I + 1; 'END'
+    'ELSE' 'IF' QUOTE <> 0 'THEN' 'BEGIN' 'IF' B = QUOTE 'THEN' QUOTE := 0; 'END'
+    'ELSE' 'IF' B = 34 'OR' B = 39 'THEN' QUOTE := B
+    'ELSE' 'IF' B = 36 'AND' N = 40 'THEN' 'BEGIN' DEEP := DEEP + 1; I := I + 1; 'END'
+    'ELSE' 'IF' DEEP > 0 'THEN' 'BEGIN' 'IF' B = 40 'THEN' DEEP := DEEP + 1; 'IF' B = 41 'THEN' DEEP := DEEP - 1; 'END'
+    -- A # at the beginning of a word begins a remark.
+    'ELSE' 'IF' B = 35 'AND' ('IF' I = 1 'THEN' 'TRUE' 'ELSE' BLANK(BYTE_AT(LINE, I - 1))) 'THEN' 'BEGIN'
+      'LET' STOP := FIND(LINE + "\n", "\n", I);
+      LINE := SLICE(LINE, 1, I - 1) + SLICE(LINE, STOP, 'IF' STOP > SIZE 'THEN' 0 'ELSE' SIZE - STOP + 1);
+      SIZE := LENGTH(LINE);
+      I := I - 1;
+    'END'
+    'ELSE' 'IF' B = 59 'OR' B = 10 'THEN' STOPS := 1
+    'ELSE' 'IF' B = 38 'AND' N = 38 'THEN' 'BEGIN' STOPS := 2; NEXT_AFTER := "&&"; 'END'
+    'ELSE' 'IF' B = 124 'AND' N = 124 'THEN' 'BEGIN' STOPS := 2; NEXT_AFTER := "||"; 'END'
+    -- & by itself, and not in >& or &>
+    'ELSE' 'IF' B = 38 'AND' N <> 62 'AND' ('IF' I = 1 'THEN' 'TRUE' 'ELSE' BYTE_AT(LINE, I - 1) <> 62) 'THEN' 'BEGIN' STOPS := 1; BEHIND := 'TRUE'; 'END'
+    'IF' STOPS > 0 'THEN' 'BEGIN'
+      'LET' WORDS := TRIM(SLICE(LINE, BEGINS, I - BEGINS));
+      'IF' WORDS <> "" 'THEN' 'ADD' STEP(AFTER := AFTER, WORDS := WORDS, BEHIND := BEHIND) 'TO' FOUND
+      'ELSE' 'IF' NEXT_AFTER <> "" 'OR' BEHIND 'THEN' 'REFUSE' "Something is missing before " + SLICE(LINE, I, STOPS);
+      'IF' WORDS <> "" 'OR' B <> 10 'THEN' AFTER := NEXT_AFTER;
+      I := I + STOPS - 1;
+      BEGINS := I + 1;
+    'END'
+    I := I + 1;
+  'END'
+  'IF' AFTER <> "" 'THEN' 'REFUSE' UNFINISHED;
+  'IF' COUNT(FOUND) > 0 'THEN' 'IF' ENDS(FOUND[COUNT(FOUND)].WORDS, "|") 'THEN' 'REFUSE' UNFINISHED;
+  'ANSWER' FOUND;
+'END'
+
+-- ---- Words ----
+
+-- Text in which * and the like are themselves. A pattern has \ before those.
+'FUNCTION' ITSELF(T : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' WHOLE := "";
+  'LET' FROM_HERE := 1;
+  'FOR' I := 1 'TO' LENGTH(T) 'DO' 'BEGIN'
+    'LET' B := BYTE_AT(T, I);
+    'IF' B = 42 'OR' B = 63 'OR' B = 91 'OR' B = 92 'THEN' 'BEGIN' WHOLE := WHOLE + SLICE(T, FROM_HERE, I - FROM_HERE) + "\\"; FROM_HERE := I; 'END'
+  'END'
+  'ANSWER' WHOLE + SLICE(T, FROM_HERE, LENGTH(T) - FROM_HERE + 1);
+'END'
+
+-- The other way: the text that a pattern without any such marks stands for.
+'FUNCTION' WITHOUT_MARKS(P : 'TEXT') : 'TEXT';
+'BEGIN'
+  'IF' FIND(P, "\\", 1) = 0 'THEN' 'ANSWER' P;
+  'LET' WHOLE := "";
+  'LET' FROM_HERE := 1;
+  'LET' I := 1;
+  'WHILE' I <= LENGTH(P) 'DO' 'BEGIN'
+    'IF' BYTE_AT(P, I) = 92 'THEN' 'BEGIN' WHOLE := WHOLE + SLICE(P, FROM_HERE, I - FROM_HERE); FROM_HERE := I + 1; I := I + 1; 'END'
+    I := I + 1;
+  'END'
+  'ANSWER' WHOLE + SLICE(P, FROM_HERE, LENGTH(P) - FROM_HERE + 1);
+'END'
+
+'FUNCTION' IS_PATTERN(P : 'TEXT') : 'TRUTH';
+'BEGIN'
+  'LET' I := 1;
+  'WHILE' I <= LENGTH(P) 'DO' 'BEGIN'
+    'LET' B := BYTE_AT(P, I);
+    'IF' B = 92 'THEN' I := I + 1 'ELSE' 'IF' B = 42 'OR' B = 63 'OR' B = 91 'THEN' 'ANSWER' 'TRUE';
+    I := I + 1;
+  'END'
+  'ANSWER' 'FALSE';
+'END'
+
+-- Does a name fit a pattern, from these places on?
+'FUNCTION' FITS(NAME : 'TEXT', P : 'TEXT', AT_NAME : 'NUMBER', AT_PATTERN : 'NUMBER') : 'TRUTH';
+'BEGIN'
+  'LET' N := AT_NAME;
+  'LET' I := AT_PATTERN;
+  'WHILE' I <= LENGTH(P) 'DO' 'BEGIN'
+    'LET' B := BYTE_AT(P, I);
+    'IF' B = 42 'THEN' 'BEGIN'
+      'IF' I = LENGTH(P) 'THEN' 'ANSWER' 'TRUE';
+      'FOR' K := N 'TO' LENGTH(NAME) + 1 'DO' 'IF' FITS(NAME, P, K, I + 1) 'THEN' 'ANSWER' 'TRUE';
+      'ANSWER' 'FALSE';
+    'END'
+    'IF' N > LENGTH(NAME) 'THEN' 'ANSWER' 'FALSE';
+    'LET' HERE := BYTE_AT(NAME, N);
+    'LET' STOP := 'IF' B = 91 'THEN' FIND(P, "]", I + 2) 'ELSE' 0;
+    'IF' B = 63 'THEN' 'BEGIN'                                  -- one character, of however many bytes
+      'WHILE' N < LENGTH(NAME) 'AND' (BYTE_AT(NAME + " ", N + 1) >= 128 'AND' BYTE_AT(NAME + " ", N + 1) < 192) 'DO' N := N + 1;
+    'END'
+    'ELSE' 'IF' STOP > 0 'THEN' 'BEGIN'
+      'LET' K := I + 1;
+      'LET' NOT_THESE := BYTE_AT(P, K) = 33 'OR' BYTE_AT(P, K) = 94;
+      'IF' NOT_THESE 'THEN' K := K + 1;
+      'LET' IS_ONE := 'FALSE';
+      'WHILE' K < STOP 'DO' 'BEGIN'
+        'IF' K + 2 < STOP 'AND' BYTE_AT(P, K + 1) = 45 'THEN' 'BEGIN' 'IF' HERE >= BYTE_AT(P, K) 'AND' HERE <= BYTE_AT(P, K + 2) 'THEN' IS_ONE := 'TRUE'; K := K + 2; 'END'
+        'ELSE' 'IF' HERE = BYTE_AT(P, K) 'THEN' IS_ONE := 'TRUE';
+        K := K + 1;
+      'END'
+      'IF' IS_ONE = NOT_THESE 'THEN' 'ANSWER' 'FALSE';
+      I := STOP;
+    'END'
+    'ELSE' 'BEGIN'
+      'IF' B = 92 'AND' I < LENGTH(P) 'THEN' I := I + 1;
+      'IF' BYTE_AT(P, I) <> HERE 'THEN' 'ANSWER' 'FALSE';
+    'END'
+    N := N + 1;
+    I := I + 1;
+  'END'
+  'ANSWER' N > LENGTH(NAME);
+'END'
+
+-- Every file that a pattern stands for, in order. Hidden ones only if it begins with a
+-- dot, and ** for any number of folders.
+'FUNCTION' FILES_LIKE(P : 'TEXT') : 'LIST' 'OF' 'TEXT';
+'BEGIN'
+  'LET' SO_FAR := ['IF' STARTS(P, "/") 'THEN' "/" 'ELSE' ""];
+  'FOR' 'EACH' PART 'IN' SPLIT(P, "/") 'DO' 'IF' PART <> "" 'THEN' 'BEGIN'
+    'LET' NEXT_ONES := 'LIST' 'OF' 'TEXT';
+    'FOR' 'EACH' HERE 'IN' SO_FAR 'DO' 'BEGIN'
+      'LET' WHERE := 'IF' HERE = "" 'OR' ENDS(HERE, "/") 'THEN' HERE 'ELSE' HERE + "/";
+      'IF' PART = "**" 'THEN' NEXT_ONES := NEXT_ONES + FOLDERS_BELOW(WHERE)
+      'ELSE' 'IF' 'NOT' IS_PATTERN(PART) 'THEN' 'BEGIN' 'IF' EXISTS(WHERE + WITHOUT_MARKS(PART)) 'THEN' 'ADD' WHERE + WITHOUT_MARKS(PART) 'TO' NEXT_ONES; 'END'
+      'ELSE' 'FOR' 'EACH' NAME 'IN' NAMES_OF(WHERE) 'DO'
+        'IF' (STARTS(PART, ".") 'OR' 'NOT' STARTS(NAME, ".")) 'AND' FITS(NAME, PART, 1, 1) 'THEN' 'ADD' WHERE + NAME 'TO' NEXT_ONES;
+    'END'
+    SO_FAR := NEXT_ONES;
+  'END'
+  'LET' FOUND := 'LIST' 'OF' 'TEXT';
+  'FOR' 'EACH' F 'IN' SO_FAR 'DO' 'IF' F <> "" 'THEN' 'IF' 'NOT' ENDS(P, "/") 'OR' IS_FOLDER(F) 'THEN' 'ADD' F + ('IF' ENDS(P, "/") 'AND' 'NOT' ENDS(F, "/") 'THEN' "/" 'ELSE' "") 'TO' FOUND;
+  'ANSWER' SORTED(FOUND);
+'END'
+
+'FUNCTION' NAMES_OF(FOLDER : 'TEXT') : 'LIST' 'OF' 'TEXT';
+'BEGIN'
+  'LET' L := 'LIST' 'OF' 'TEXT';
+  'ATTEMPT' 'FOR' 'EACH' N 'IN' NAMES_IN('IF' FOLDER = "" 'THEN' "." 'ELSE' FOLDER) 'DO' 'ATTEMPT' 'ADD' TEXT_OF(N) 'TO' L 'REFUSED' WHY 'DO' 'BEGIN' 'END'
+  'REFUSED' WHY 'DO' 'BEGIN' 'END'
+  'ANSWER' L;
+'END'
+
+'FUNCTION' IS_FOLDER(NAME : 'TEXT') : 'TRUTH';
+'BEGIN' 'ATTEMPT' 'ANSWER' ABOUT(NAME)[1] = 2 'REFUSED' WHY 'DO' 'ANSWER' 'FALSE'; 'END'
+
+'FUNCTION' FOLDERS_BELOW(WHERE : 'TEXT') : 'LIST' 'OF' 'TEXT';
+'BEGIN'
+  'LET' ALL_OF := [WHERE];
+  'FOR' 'EACH' NAME 'IN' NAMES_OF(WHERE) 'DO' 'IF' 'NOT' STARTS(NAME, ".") 'THEN' 'IF' IS_FOLDER(WHERE + NAME) 'THEN'
+    -- A link could lead round in a circle.
+    'IF' ABOUT(WHERE + NAME)[5] = 0 'THEN' ALL_OF := ALL_OF + FOLDERS_BELOW(WHERE + NAME + "/");
+  'ANSWER' ALL_OF;
+'END'
+
+-- A step as it is given to the kernel: see start_all in talon.h.
+'RECORD' STAGE_OF_IT;
+  WORDS : 'LIST' 'OF' 'TEXT';
+  WAYS  : 'BYTES';                              -- where it reads and writes
+  FIRST_ARE_NAMES : 'LIST' 'OF' 'TEXT';         -- each NAME=value before it
+'END'
+
+'FUNCTION' EMPTY_STAGE : STAGE_OF_IT;
+'BEGIN' 'ANSWER' STAGE_OF_IT(WORDS := 'LIST' 'OF' 'TEXT', WAYS := BYTES_OF(""), FIRST_ARE_NAMES := 'LIST' 'OF' 'TEXT'); 'END'
+
+'FUNCTION' PIECE(HOW : 'TEXT', WORDS : 'TEXT') : 'BYTES';
+'BEGIN' 'ANSWER' BYTES_OF(HOW + WORDS) + BYTE(0); 'END'
+
+'FUNCTION' AS_PIECES(WORDS : 'LIST' 'OF' 'TEXT') : 'BYTES';
+'BEGIN'
+  'LET' OUT := BYTES_OF("");
+  'FOR' 'EACH' W 'IN' WORDS 'DO' OUT := OUT + PIECE("w", W);
+  'ANSWER' OUT;
+'END'
+
+-- Where a name that begins here ends.
+'FUNCTION' NAME_ENDS(T : 'TEXT', AT : 'NUMBER') : 'NUMBER';
+'BEGIN'
+  'WHILE' AT <= LENGTH(T) 'DO' 'BEGIN' 'IF' 'NOT' (IS_LETTER(BYTE_AT(T, AT)) 'OR' IS_DIGIT(BYTE_AT(T, AT))) 'THEN' 'ANSWER' AT; AT := AT + 1; 'END'
+  'ANSWER' AT;
+'END'
+
+-- What $ stands for, beginning after it, and where that ends: two texts, the value and
+-- the place.
+'FUNCTION' SETTING_THERE(T : 'TEXT', AT : 'NUMBER') : 'LIST' 'OF' 'TEXT';
+'BEGIN'
+  'IF' AT > LENGTH(T) 'THEN' 'ANSWER' ["$", TEXT_OF(AT)];
+  'LET' B := BYTE_AT(T, AT);
+  'IF' B = 63 'THEN' 'ANSWER' [TEXT_OF(LAST_CODE()), TEXT_OF(AT + 1)];
+  'IF' B = 42 'OR' B = 64 'THEN' 'ANSWER' [JOINED(GIVEN_WORDS, " "), TEXT_OF(AT + 1)];
+  'IF' B = 35 'THEN' 'ANSWER' [TEXT_OF(COUNT(GIVEN_WORDS)), TEXT_OF(AT + 1)];
+  'IF' IS_DIGIT(B) 'THEN' 'ANSWER' ['IF' B > 48 'AND' B - 48 <= COUNT(GIVEN_WORDS) 'THEN' GIVEN_WORDS[B - 48] 'ELSE' "", TEXT_OF(AT + 1)];
+  'IF' B = 123 'THEN' 'BEGIN'
+    'LET' STOP := FIND(T, "}", AT);
+    'IF' STOP = 0 'THEN' 'REFUSE' UNFINISHED;
+    'LET' INSIDE := SLICE(T, AT + 1, STOP - AT - 1);
+    'IF' INSIDE = "" 'OR' NAME_ENDS(INSIDE, 1) <= LENGTH(INSIDE) 'THEN' 'REFUSE' "${" + INSIDE + "}. That is for sh. Talon has LOGIC 66 for it";
+    'ANSWER' [SET_TO(INSIDE), TEXT_OF(STOP + 1)];
+  'END'
+  'LET' STOP := NAME_ENDS(T, AT);
+  'IF' STOP = AT 'THEN' 'ANSWER' ["$", TEXT_OF(AT)];
+  'ANSWER' [SET_TO(SLICE(T, AT, STOP - AT)), TEXT_OF(STOP)];
+'END'
+
+-- Where the bracket or brace that begins at AT is shut.
+'FUNCTION' SHUTS_AT(T : 'TEXT', AT : 'NUMBER', OPENS : 'NUMBER', SHUTS : 'NUMBER') : 'NUMBER';
+'BEGIN'
+  'LET' DEEP := 0;
+  'LET' QUOTE := 0;
+  'FOR' I := AT 'TO' LENGTH(T) 'DO' 'BEGIN'
+    'LET' B := BYTE_AT(T, I);
+    'IF' QUOTE <> 0 'THEN' 'BEGIN' 'IF' B = QUOTE 'THEN' QUOTE := 0; 'END'
+    'ELSE' 'IF' B = 34 'OR' B = 39 'THEN' QUOTE := B
+    'ELSE' 'IF' B = OPENS 'THEN' DEEP := DEEP + 1
+    'ELSE' 'IF' B = SHUTS 'THEN' 'BEGIN' DEEP := DEEP - 1; 'IF' DEEP = 0 'THEN' 'ANSWER' I; 'END'
+  'END'
+  'ANSWER' 0;
+'END'
+
+-- Is what is in { } something to work out? Only if it begins with a name that is known
+-- here, as programs such as find have uses of their own for braces.
+'FUNCTION' IS_VALUE(INSIDE : 'TEXT') : 'TRUTH';
+'BEGIN'
+  'LET' STOP := NAME_ENDS(INSIDE, 1);
+  'IF' STOP = 1 'THEN' 'ANSWER' 'FALSE';
+  'LET' NAME := CAPITALS(SLICE(INSIDE, 1, STOP - 1));
+  'LET' AFTER := 'IF' STOP > LENGTH(INSIDE) 'THEN' 0 'ELSE' BYTE_AT(INSIDE, STOP);
+  'IF' AFTER = 44 'THEN' 'ANSWER' 'FALSE';      -- {a,b} is one or the other
+  'ANSWER' IS_NAMED(NAME) 'OR' (AFTER = 40 'AND' (NAME 'IN' FUNCTIONS_THERE 'OR' NAME 'IN' DEFINED));
+'END'
+
+'FUNCTION' VALUES_IN(INSIDE : 'TEXT') : 'LIST' 'OF' 'TEXT';
+'BEGIN'
+  'LET' E := READ_LOGIC(INSIDE);
+  'IF' COUNT(E.PARTS) <> 1 'OR' E.PARTS[1].DOES <> "do" 'THEN' 'REFUSE' "{" + INSIDE + "}. Not one value";
+  'LET' V := WORKED_OUT(E.PARTS[1].PARTS[1]);
+  'IF' V.SORT <> SORT_OF.LIST_IS 'THEN' 'ANSWER' [SAID_AS(V)];
+  'LET' L := 'LIST' 'OF' 'TEXT';
+  'FOR' 'EACH' I 'IN' V.ITEMS 'DO' 'ADD' SAID_AS(I) 'TO' L;
+  'ANSWER' L;
+'END'
+
+-- Every one of these with every one of those after it.
+'FUNCTION' EACH_WITH(A : 'LIST' 'OF' 'TEXT', B : 'LIST' 'OF' 'TEXT') : 'LIST' 'OF' 'TEXT';
+'BEGIN'
+  'LET' L := 'LIST' 'OF' 'TEXT';
+  'FOR' 'EACH' X 'IN' A 'DO' 'FOR' 'EACH' Y 'IN' B 'DO' 'ADD' X + Y 'TO' L;
+  'ANSWER' L;
+'END'
+
+'FUNCTION' ALL_THEMSELVES(L : 'LIST' 'OF' 'TEXT') : 'LIST' 'OF' 'TEXT';
+'BEGIN' 'LET' M := 'LIST' 'OF' 'TEXT'; 'FOR' 'EACH' T 'IN' L 'DO' 'ADD' ITSELF(T) 'TO' M; 'ANSWER' M; 'END'
+
+-- What comes of the words of one step.
+'FUNCTION' STAGES_IN(T : 'TEXT') : 'LIST' 'OF' STAGE_OF_IT;
+'BEGIN'
+  'LET' STAGES := 'LIST' 'OF' STAGE_OF_IT;
+  'LET' NOW := EMPTY_STAGE();
+  'LET' WAY_OF := "";                           -- what the next word is for, or "" for a word
+  'LET' SIZE := LENGTH(T);
+  'LET' I := 1;
+  'WHILE' I <= SIZE 'DO' 'BEGIN'
+    'LET' B := BYTE_AT(T, I);
+    'IF' BLANK(B) 'THEN' I := I + 1
+    'ELSE' 'IF' B = 124 'THEN' 'BEGIN'
+      'IF' COUNT(NOW.WORDS) = 0 'OR' WAY_OF <> "" 'THEN' 'REFUSE' "Something is missing before |";
+      'ADD' NOW 'TO' STAGES;
+      NOW := EMPTY_STAGE();
+      I := I + 1;
+      'IF' TRIM(SLICE(T, I, SIZE - I + 1)) = "" 'THEN' 'REFUSE' UNFINISHED;
+    'END'
+    'ELSE' 'BEGIN'
+      -- > and the like
+      'LET' MARK := "";
+      'FOR' 'EACH' M 'IN' ["2>&1", "2>>", "&>", "2>", ">>", ">", "<"] 'DO' 'IF' MARK = "" 'AND' STARTS(SLICE(T, I, SIZE - I + 1), M) 'THEN' MARK := M;
+      'IF' MARK <> "" 'THEN' 'BEGIN'
+        'IF' WAY_OF <> "" 'THEN' 'REFUSE' "A file is missing before " + MARK;
+        'IF' MARK = "2>&1" 'THEN' NOW.WAYS := NOW.WAYS + PIECE("m", "") 'ELSE' WAY_OF := MARK;
+        I := I + LENGTH(MARK);
+      'END'
+      'ELSE' 'BEGIN'
+        'LET' WORD := [""];                     -- as patterns, one or more
+        'LET' BEGAN := I;
+        'LET' QUOTE := 0;
+        'LET' MORE := 'TRUE';
+        'IF' B = 126 'THEN' 'BEGIN'             -- ~ or ~/...
+          'LET' N := 'IF' I = SIZE 'THEN' 32 'ELSE' BYTE_AT(T, I + 1);
+          'IF' N = 47 'OR' N = 124 'OR' BLANK(N) 'THEN' 'BEGIN' WORD := [ITSELF(SET_TO("HOME"))]; I := I + 1; 'END'
+        'END'
+        'WHILE' MORE 'AND' I <= SIZE 'DO' 'BEGIN'
+          'LET' C := BYTE_AT(T, I);
+          'IF' QUOTE = 39 'AND' C <> 39 'THEN' 'BEGIN'
+            'LET' STOP := FIND(T, "'", I);
+            'IF' STOP = 0 'THEN' 'REFUSE' UNFINISHED;
+            WORD := EACH_WITH(WORD, [ITSELF(SLICE(T, I, STOP - I))]);
+            I := STOP;
+          'END'
+          'ELSE' 'IF' C = QUOTE 'THEN' 'BEGIN' QUOTE := 0; I := I + 1; 'END'
+          'ELSE' 'IF' QUOTE = 0 'AND' (C = 34 'OR' C = 39) 'THEN' 'BEGIN' QUOTE := C; I := I + 1; 'END'
+          'ELSE' 'IF' QUOTE = 0 'AND' (BLANK(C) 'OR' C = 124 'OR' C = 60 'OR' C = 62) 'THEN' MORE := 'FALSE'
+          'ELSE' 'IF' C = 92 'THEN' 'BEGIN'
+            'IF' I = SIZE 'THEN' 'REFUSE' UNFINISHED;
+            'LET' N := BYTE_AT(T, I + 1);
+            -- In "..." it only matters before these. At the end of a line it joins two.
+            'IF' N = 10 'THEN' 'BEGIN' 'END'
+            'ELSE' 'IF' QUOTE = 34 'AND' N <> 34 'AND' N <> 36 'AND' N <> 92 'AND' N <> 123 'THEN' WORD := EACH_WITH(WORD, [ITSELF("\\" + LETTER_AT(T, I + 1))])
+            'ELSE' WORD := EACH_WITH(WORD, [ITSELF(LETTER_AT(T, I + 1))]);
+            I := I + 1 + LENGTH(LETTER_AT(T, I + 1));
+          'END'
+          'ELSE' 'IF' C = 36 'AND' ('IF' I < SIZE 'THEN' BYTE_AT(T, I + 1) = 40 'ELSE' 'FALSE') 'THEN' 'BEGIN'
+            'LET' STOP := SHUTS_AT(T, I + 1, 40, 41);
+            'IF' STOP = 0 'THEN' 'REFUSE' UNFINISHED;
+            'LET' SAID := PLAIN_OUTPUT(SLICE(T, I + 2, STOP - I - 2));
+            -- In quotes it is one word, and otherwise one for each line.
+            WORD := EACH_WITH(WORD, 'IF' QUOTE = 34 'THEN' [ITSELF(SAID)] 'ELSE' ALL_THEMSELVES('IF' SAID = "" 'THEN' [""] 'ELSE' LINES_OF(SAID)));
+            I := STOP + 1;
+          'END'
+          'ELSE' 'IF' C = 36 'THEN' 'BEGIN'
+            'LET' S := SETTING_THERE(T, I + 1);
+            WORD := EACH_WITH(WORD, [ITSELF(S[1])]);
+            I := NUMBER_OF(S[2]);
+          'END'
+          'ELSE' 'IF' C = 123 'THEN' 'BEGIN'
+            'LET' STOP := SHUTS_AT(T, I, 123, 125);
+            'LET' INSIDE := 'IF' STOP = 0 'THEN' "" 'ELSE' SLICE(T, I + 1, STOP - I - 1);
+            'IF' INSIDE <> "" 'THEN' 'BEGIN'
+              'IF' IS_VALUE(INSIDE) 'THEN' 'BEGIN' WORD := EACH_WITH(WORD, 'IF' QUOTE = 34 'THEN' [ITSELF(JOINED(VALUES_IN(INSIDE), " "))] 'ELSE' ALL_THEMSELVES(VALUES_IN(INSIDE))); I := STOP + 1; 'END'
+              'ELSE' 'IF' QUOTE = 0 'AND' FIND(INSIDE, ",", 1) > 0 'AND' FIND(INSIDE, " ", 1) = 0 'THEN' 'BEGIN' WORD := EACH_WITH(WORD, SPLIT(INSIDE, ",")); I := STOP + 1; 'END'
+              'ELSE' 'BEGIN' WORD := EACH_WITH(WORD, ["{"]); I := I + 1; 'END'
+            'END'
+            'ELSE' 'BEGIN' WORD := EACH_WITH(WORD, ["{"]); I := I + 1; 'END'
+          'END'
+          'ELSE' 'IF' QUOTE = 34 'AND' (C = 42 'OR' C = 63 'OR' C = 91) 'THEN' 'BEGIN' WORD := EACH_WITH(WORD, ["\\" + SLICE(T, I, 1)]); I := I + 1; 'END'
+          'ELSE' 'BEGIN'
+            -- As many plain ones together as there are.
+            'LET' STOP := I + 1;
+            'WHILE' STOP <= SIZE 'AND' IS_PLAIN(BYTE_AT(T + " ", STOP)) 'DO' STOP := STOP + 1;
+            WORD := EACH_WITH(WORD, [SLICE(T, I, STOP - I)]);
+            I := STOP;
+          'END'
+        'END'
+        'IF' QUOTE <> 0 'THEN' 'REFUSE' UNFINISHED;
+        'LET' DONE := 'LIST' 'OF' 'TEXT';
+        'FOR' 'EACH' W 'IN' WORD 'DO' 'BEGIN'
+          'LET' FOUND := 'IF' IS_PATTERN(W) 'THEN' FILES_LIKE(W) 'ELSE' [];
+          -- One that fits nothing is left as it was, for programs that use such marks too.
+          'IF' COUNT(FOUND) = 0 'THEN' 'ADD' WITHOUT_MARKS(W) 'TO' DONE 'ELSE' DONE := DONE + FOUND;
+        'END'
+        'IF' WAY_OF <> "" 'THEN' 'BEGIN'
+          'IF' COUNT(DONE) <> 1 'THEN' 'REFUSE' WAY_OF + ". It can only be one file";
+          NOW.WAYS := NOW.WAYS + PIECE('CASE' WAY_OF 'OF' "<" 'THEN' "<" 'OF' ">", "&>" 'THEN' ">" 'OF' ">>" 'THEN' "a" 'OF' "2>" 'THEN' "e" 'OTHERWISE' "E" 'END', DONE[1])
+            + ('IF' WAY_OF = "&>" 'THEN' PIECE("m", "") 'ELSE' BYTES_OF(""));
+          WAY_OF := "";
+        'END'
+        'ELSE' 'BEGIN'
+          'LET' EQUALS := NAME_ENDS(T, BEGAN);
+          'IF' COUNT(NOW.WORDS) = 0 'AND' EQUALS > BEGAN 'AND' EQUALS <= SIZE 'AND' ('IF' EQUALS <= SIZE 'THEN' BYTE_AT(T, EQUALS) = 61 'ELSE' 'FALSE') 'AND' 'NOT' IS_DIGIT(B)
+            'THEN' 'ADD' JOINED(DONE, " ") 'TO' NOW.FIRST_ARE_NAMES
+            'ELSE' NOW.WORDS := NOW.WORDS + DONE;
+        'END'
+      'END'
+    'END'
+  'END'
+  'IF' WAY_OF <> "" 'THEN' 'REFUSE' "A file is missing after " + WAY_OF;
+  'ADD' NOW 'TO' STAGES;
+  'FOR' K := 1 'TO' COUNT(STAGES) 'DO' 'IF' COUNT(STAGES[K].WORDS) > 0 'THEN' 'IF' IS_TOOL(STAGES[K].WORDS[1]) 'THEN' STAGES[K].WORDS := [TOOL_PLACE()] + STAGES[K].WORDS;
+  'ANSWER' STAGES;
+'END'
+
+-- Orders that tool.l66 does. A program with the same name comes before it.
+'LET' TOOL_ORDERS := ["list", "copy", "move", "remove", "show", "search", "sizes", "running", "count"];
+
+'FUNCTION' TOOL_PLACE : 'TEXT';
+'BEGIN'
+  'LET' PARTS := SPLIT(PROGRAM_PLACE(), "/");
+  PARTS[COUNT(PARTS)] := "tool";
+  'ANSWER' JOINED(PARTS, "/");
+'END'
+'FUNCTION' IS_TOOL(NAME : 'TEXT') : 'TRUTH';
+'BEGIN' 'ANSWER' NAME 'IN' TOOL_ORDERS 'AND' PROGRAM_CALLED(NAME) = "" 'AND' CAN_RUN(TOOL_PLACE()); 'END'
+
+-- The whole character that begins here.
+'FUNCTION' LETTER_AT(T : 'TEXT', I : 'NUMBER') : 'TEXT';
+'BEGIN'
+  'LET' B := BYTE_AT(T, I);
+  'ANSWER' SLICE(T, I, 'IF' B < 192 'THEN' 1 'ELSE' 'IF' B < 224 'THEN' 2 'ELSE' 'IF' B < 240 'THEN' 3 'ELSE' 4);
+'END'
+
+-- Does it mean nothing special anywhere in a word?
+'FUNCTION' IS_PLAIN(B : 'NUMBER') : 'TRUTH';
+'BEGIN' 'ANSWER' B > 32 'AND' B <> 34 'AND' B <> 36 'AND' B <> 39 'AND' B <> 42 'AND' B <> 60 'AND' B <> 62 'AND' B <> 63 'AND' B <> 91 'AND' B <> 92 'AND' B <> 123 'AND' B <> 124; 'END'
+
+-- ---- Doing ----
+
+'FUNCTION' ALL_PIECES(STAGES : 'LIST' 'OF' STAGE_OF_IT) : 'BYTES';
+'BEGIN'
+  'LET' OUT := BYTES_OF("");
+  'FOR' I := 1 'TO' COUNT(STAGES) 'DO' 'BEGIN'
+    'IF' I > 1 'THEN' OUT := OUT + PIECE("|", "");
+    'FOR' 'EACH' N 'IN' STAGES[I].FIRST_ARE_NAMES 'DO' OUT := OUT + PIECE("v", N);
+    OUT := OUT + STAGES[I].WAYS + AS_PIECES(STAGES[I].WORDS);
+  'END'
+  'ANSWER' OUT;
+'END'
+
+-- The first word may be short for some others. It isn't looked at twice, so that ls can be
+-- short for ls --color.
+'FUNCTION' MADE_LONG(WORDS : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' STOP := FIND(WORDS + " ", " ", 1);
+  'LET' FIRST := SLICE(WORDS, 1, STOP - 1);
+  'ANSWER' 'IF' FIRST 'IN' SHORT_FOR 'THEN' SHORT_FOR[FIRST] + SLICE(WORDS, STOP, LENGTH(WORDS) - STOP + 1) 'ELSE' WORDS;
+'END'
+
+'PROCEDURE' PLAIN_COMMAND(LINE : 'TEXT');
+'BEGIN'
+  'FOR' 'EACH' S 'IN' STEPS_IN(LINE) 'DO' 'BEGIN'
+    'LET' WANTED := 'CASE' S.AFTER 'OF' "&&" 'THEN' LAST_CODE() = 0 'OF' "||" 'THEN' LAST_CODE() <> 0 'OTHERWISE' 'TRUE' 'END';
+    'IF' WANTED 'AND' 'NOT' LEAVE_SHELL 'THEN' 'BEGIN'
+      'LET' STAGES := STAGES_IN(MADE_LONG(S.WORDS));
+      'LET' W := STAGES[1].WORDS;
+      -- What Talon does itself is only looked for where it is alone.
+      'IF' COUNT(W) = 0 'AND' COUNT(STAGES) = 1 'AND' LENGTH(STAGES[1].WAYS) = 0 'THEN' 'BEGIN'
+        'FOR' 'EACH' N 'IN' STAGES[1].FIRST_ARE_NAMES 'DO' SET_WRITTEN(N);
+        ENDED_WITH(0);
+      'END'
+      'ELSE' 'IF' COUNT(STAGES) = 1 'AND' LENGTH(STAGES[1].WAYS) = 0 'AND' 'NOT' S.BEHIND 'AND' ('IF' COUNT(W) = 0 'THEN' 'FALSE' 'ELSE' IS_OWN(W[1], COUNT(W))) 'THEN' 'BEGIN'
+        ENDED_WITH(0);
+        'ATTEMPT' DO_OWN(W) 'REFUSED' WHY 'DO' 'BEGIN' ENDED_WITH(1); 'REFUSE' WHY; 'END'
+      'END'
+      'ELSE' 'BEGIN'
+        'LET' CODE := LAUNCH(ALL_PIECES(STAGES), S.WORDS, S.BEHIND);
+        'IF' S.BEHIND 'THEN' PRINT("Behind. " + TEXT_OF(-CODE) + ". " + S.WORDS)
+        'ELSE' 'IF' CODE = 148 'THEN' PRINT("\nHeld. " + S.WORDS + "   fg goes on with it");
+      'END'
+    'END'
+  'END'
+'END'
+
+'FUNCTION' PLAIN_OUTPUT(LINE : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' STEPS := STEPS_IN(LINE);
+  'LET' OUT := BYTES_OF("");
+  'FOR' 'EACH' S 'IN' STEPS 'DO' 'BEGIN'
+    'LET' WANTED := 'CASE' S.AFTER 'OF' "&&" 'THEN' LAST_CODE() = 0 'OF' "||" 'THEN' LAST_CODE() <> 0 'OTHERWISE' 'TRUE' 'END';
+    'IF' WANTED 'THEN' OUT := OUT + LAUNCH_AND_HEAR(ALL_PIECES(STAGES_IN(MADE_LONG(S.WORDS))), S.WORDS);
+  'END'
+  'LET' LAST := LENGTH(OUT);
+  'WHILE' LAST > 0 'AND' ('IF' LAST > 0 'THEN' BYTE_AT(OUT, LAST) = 10 'ELSE' 'FALSE') 'DO' LAST := LAST - 1;
+  'ANSWER' TEXT_OF(SLICE(OUT, 1, LAST));
+'END'
+
+-- NAME=value
+'PROCEDURE' SET_WRITTEN(W : 'TEXT');
+'BEGIN'
+  'LET' AT := FIND(W, "=", 1);
+  'IF' AT < 2 'THEN' 'REFUSE' W + ". It has to be NAME=value";
+  SET_AS(SLICE(W, 1, AT - 1), SLICE(W, AT + 1, LENGTH(W) - AT));
+'END'
+
+-- What Talon does itself, and what each is for.
+'LET' OWN_ORDERS := ["cd" : "Goes to a folder; - for the last one", "exit" : "Leaves", "export" : "NAME=value, for every program from here on", "unset" : "Forgets NAME",
+  "alias" : "NAME=words, to type less", "jobs" : "What runs behind, or is held", "fg" : "Goes on with one in front", "bg" : "And behind",
+  "history" : "What was typed", "source" : "Does what is in a file", "which" : "Says what a word would run", "help" : "This"];
+
+'FUNCTION' IS_OWN(NAME : 'TEXT', MANY : 'NUMBER') : 'TRUTH';
+'BEGIN'
+  'IF' NAME 'IN' OWN_ORDERS 'OR' NAME = "." 'OR' CAPITALS(NAME) 'IN' DEFINED 'THEN' 'ANSWER' 'TRUE';
+  -- A folder by itself is one to go to.
+  'ANSWER' MANY = 1 'AND' PROGRAM_CALLED(NAME) = "" 'AND' IS_FOLDER(NAME);
+'END'
+
+-- The file that a name would run, or "".
+'FUNCTION' PROGRAM_CALLED(NAME : 'TEXT') : 'TEXT';
+'BEGIN'
+  'IF' FIND(NAME, "/", 1) > 0 'THEN' 'ANSWER' 'IF' CAN_RUN(NAME) 'AND' 'NOT' IS_FOLDER(NAME) 'THEN' NAME 'ELSE' "";
+  'IF' NAME = "" 'THEN' 'ANSWER' "";
+  'FOR' 'EACH' WHERE 'IN' SPLIT(SET_TO("PATH"), ":") 'DO' 'IF' CAN_RUN(WHERE + "/" + NAME) 'THEN' 'IF' 'NOT' IS_FOLDER(WHERE + "/" + NAME) 'THEN' 'ANSWER' WHERE + "/" + NAME;
+  'ANSWER' "";
+'END'
+
+'FUNCTION' JOB_MEANT(W : 'LIST' 'OF' 'TEXT') : 'NUMBER';
+'BEGIN'
+  LOOK_AT_JOBS();
+  'IF' COUNT(W) > 1 'THEN' 'BEGIN'
+    'LET' N := NUMBER_OF('IF' STARTS(W[2], "%") 'THEN' SLICE(W[2], 2, LENGTH(W[2]) - 1) 'ELSE' W[2]);
+    'IF' JOB_STATE(N) = 0 'THEN' 'REFUSE' "No job with that number";
+    'ANSWER' N;
+  'END'
+  'LET' FOUND := 0;
+  'FOR' I := 1 'TO' JOBS_THERE() 'DO' 'IF' JOB_STATE(I) = 1 'OR' JOB_STATE(I) = 2 'THEN' FOUND := I;
+  'IF' FOUND = 0 'THEN' 'REFUSE' "Nothing is held or behind";
+  'ANSWER' FOUND;
+'END'
+
+'PROCEDURE' DO_OWN(W : 'LIST' 'OF' 'TEXT');
+'BEGIN'
+  'LET' MANY := COUNT(W);
+  'IF' CAPITALS(W[1]) 'IN' DEFINED 'THEN' 'BEGIN'
+    'LET' GIVEN := 'LIST' 'OF' VALUE;
+    'FOR' I := 2 'TO' MANY 'DO' 'ADD' A_TEXT(W[I]) 'TO' GIVEN;
+    'IF' WAS_ANSWERED(CAPITALS(W[1]), GIVEN) 'THEN' PRINT(SAID_AS(ANSWERED));
+    'LEAVE';
+  'END'
+  'CASE' W[1]
+    'OF' "exit" 'THEN' 'BEGIN' 'IF' MANY > 1 'THEN' ENDED_WITH(NUMBER_OF(W[2])); LEAVE_SHELL := 'TRUE'; 'END'
+    'OF' "export" 'THEN' 'FOR' I := 2 'TO' MANY 'DO' 'IF' FIND(W[I], "=", 1) > 0 'THEN' SET_WRITTEN(W[I]) 'ELSE' 'IF' IS_NAMED(CAPITALS(W[I])) 'THEN' SET_AS(W[I], SAID_AS(VALUE_OF(CAPITALS(W[I]))));
+    'OF' "unset" 'THEN' 'FOR' I := 2 'TO' MANY 'DO' SET_NO_MORE(W[I]);
+    'OF' "alias" 'THEN' 'BEGIN'
+      'IF' MANY = 1 'THEN' 'FOR' 'EACH' N 'IN' SHORT_FOR 'DO' PRINT(N + " = " + SHORT_FOR[N]);
+      'FOR' I := 2 'TO' MANY 'DO' 'BEGIN'
+        'LET' AT := FIND(W[I], "=", 1);
+        'IF' AT < 2 'THEN' 'REFUSE' "alias. It has to be NAME=words, with quotes round it if there are spaces";
+        SHORT_FOR[SLICE(W[I], 1, AT - 1)] := SLICE(W[I], AT + 1, LENGTH(W[I]) - AT);
+      'END'
+    'END'
+    'OF' "jobs" 'THEN' 'BEGIN'
+      LOOK_AT_JOBS();
+      'FOR' I := 1 'TO' JOBS_THERE() 'DO' 'IF' JOB_STATE(I) > 0 'THEN' PRINT("    " + TEXT_OF(I) + ". " + ('CASE' JOB_STATE(I) 'OF' 1 'THEN' "Behind.  " 'OF' 2 'THEN' "Held.    " 'OTHERWISE' "Over.    " 'END') + JOB_WORDS(I));
+    'END'
+    'OF' "fg", "bg" 'THEN' 'BEGIN'
+      'LET' N := JOB_MEANT(W);
+      PRINT(JOB_WORDS(N));
+      'LET' CODE := JOB_GOES_ON(N, W[1] = "fg");
+      'IF' W[1] = "fg" 'AND' CODE = 148 'THEN' PRINT("\nHeld. " + JOB_WORDS(N));
+    'END'
+    'OF' "history" 'THEN' 'FOR' 'EACH' L 'IN' TYPED_BEFORE 'DO' PRINT(JOINED(SPLIT(L, "\n"), "\n    "));
+    'OF' "source", "." 'THEN' 'BEGIN' 'IF' MANY < 2 'THEN' 'REFUSE' "source needs a file"; DO_FILE(W[2]); 'END'
+    'OF' "which" 'THEN' 'FOR' I := 2 'TO' MANY 'DO' 'BEGIN'
+      'LET' N := W[I];
+      'LET' WHERE := PROGRAM_CALLED(N);
+      'IF' N 'IN' SHORT_FOR 'THEN' PRINT(N + ". Short for " + SHORT_FOR[N])
+      'ELSE' 'IF' CAPITALS(N) 'IN' DEFINED 'THEN' PRINT(N + ". A procedure that was made here")
+      'ELSE' 'IF' N 'IN' OWN_ORDERS 'THEN' PRINT(N + ". Part of Talon")
+      'ELSE' 'IF' IS_TOOL(N) 'THEN' PRINT(N + ". An order of " + TOOL_PLACE())
+      'ELSE' 'IF' WHERE <> "" 'THEN' PRINT(WHERE) 'ELSE' 'REFUSE' N + ". No such program";
+    'END'
+    'OF' "help" 'THEN' HELP_ON_IT();
+    'OTHERWISE' 'BEGIN'                         -- cd, or a folder by itself
+      'LET' WHERE := 'IF' W[1] <> "cd" 'THEN' W[1] 'ELSE' 'IF' MANY = 1 'THEN' SET_TO("HOME") 'ELSE' 'IF' W[2] = "-" 'THEN' FOLDER_BEFORE 'ELSE' W[2];
+      'IF' MANY > 2 'THEN' 'REFUSE' "cd. Only one folder";
+      'IF' WHERE = "" 'THEN' 'REFUSE' "cd. There was none before this";
+      'LET' WAS := FOLDER_NOW();
+      'IF' 'NOT' GO_TO(WHERE) 'THEN' 'REFUSE' WHERE + ('IF' EXISTS(WHERE) 'THEN' ". Can't be gone into" 'ELSE' ". No such folder");
+      FOLDER_BEFORE := WAS;
+      SET_AS("OLDPWD", WAS);
+      SET_AS("PWD", FOLDER_NOW());
+    'END'
+  'END'
+'END'
+
+-- ---- A line, whichever sort it is ----
+
+-- Is it LOGIC 66? It is if it begins with one of its words, sets something, or calls
+-- something that is known; = before anything has it worked out.
+'FUNCTION' IS_LOGIC(LINE : 'TEXT') : 'TRUTH';
+'BEGIN'
+  'LET' T := TRIM(LINE);
+  'IF' T = "" 'THEN' 'ANSWER' 'FALSE';
+  'LET' B := BYTE_AT(T, 1);
+  'IF' B = 61 'OR' STARTS(T, "$ ") 'THEN' 'ANSWER' 'TRUE';
+  'IF' B = 39 'THEN' 'BEGIN' 'LET' STOP := FIND(T, "'", 2); 'ANSWER' STOP > 2 'AND' CAPITALS(SLICE(T, 2, STOP - 2)) 'IN' KEYWORDS_THERE; 'END'
+  'LET' STOP := NAME_ENDS(T, 1);
+  'IF' STOP = 1 'OR' IS_DIGIT(B) 'THEN' 'ANSWER' STARTS(T, "--");
+  'LET' NAME := CAPITALS(SLICE(T, 1, STOP - 1));
+  'LET' REST := SLICE(T, STOP, LENGTH(T) - STOP + 1);
+  'IF' NAME 'IN' BEGINNERS 'THEN' 'ANSWER' REST = "" 'OR' STARTS(REST, " ") 'OR' STARTS(REST, ";") 'OR' STARTS(REST, "\n") 'OR' STARTS(REST, "(");
+  'IF' STARTS(REST, "(") 'OR' STARTS(TRIM(REST), ":=") 'THEN' 'ANSWER' 'TRUE';
+  'IF' STARTS(REST, "[") 'THEN' 'ANSWER' IS_NAMED(NAME);
+  'ANSWER' REST = "" 'AND' IS_NAMED(NAME) 'AND' PROGRAM_CALLED(T) = "";
+'END'
+
+-- Do a line. If it refuses with UNFINISHED, there has to be more of it, and nothing has
+-- been done yet.
+'PROCEDURE' DO_LINE(LINE : 'TEXT');
+'BEGIN'
+  'IF' 'NOT' IS_LOGIC(LINE) 'THEN' 'BEGIN' 'IF' TRIM(LINE) <> "" 'THEN' PLAIN_COMMAND(LINE); 'LEAVE'; 'END'
+  'LET' T := TRIM(LINE);
+  DO_LOGIC(READ_LOGIC('IF' STARTS(T, "=") 'THEN' SLICE(T, 2, LENGTH(T) - 1) 'ELSE' T));
+'END'
+
+-- Do every line of a file, each going on for as long as it has to.
+'PROCEDURE' DO_LINES(WHOLE : 'TEXT');
+'BEGIN'
+  'LET' SO_FAR := "";
+  'FOR' 'EACH' LINE 'IN' SPLIT(WHOLE, "\n") 'DO' 'IF' 'NOT' LEAVE_SHELL 'THEN' 'BEGIN'
+    SO_FAR := 'IF' SO_FAR = "" 'THEN' LINE 'ELSE' SO_FAR + "\n" + LINE;
+    'ATTEMPT' 'BEGIN' DO_LINE(SO_FAR); SO_FAR := ""; 'END'
+    'REFUSED' WHY 'DO' 'IF' WHY <> UNFINISHED 'THEN' 'REFUSE' WHY;
+  'END'
+  'IF' SO_FAR <> "" 'AND' 'NOT' LEAVE_SHELL 'THEN' 'REFUSE' UNFINISHED + ". " + SPLIT(SO_FAR, "\n")[1];
+'END'
+
+'PROCEDURE' DO_FILE(NAME : 'TEXT');
+'BEGIN'
+  'LET' WHOLE := READ_FILE(NAME);
+  'IF' STARTS(WHOLE, "#!") 'THEN' WHOLE := "--" + WHOLE;
+  DO_LINES(WHOLE);
+'END'

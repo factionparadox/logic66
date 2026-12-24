@@ -1,0 +1,339 @@
+-- SHAV: what the machine is doing, how much power that takes, and which programs are why.
+--
+-- Usage: shav [seconds between looks]
+--
+-- It reads what the kernel says in /proc and /sys, and nothing else. It sleeps between
+-- looks, and is in the list itself, so that what it costs can be seen.
+
+'USE' "../lib/machine.l66";
+'USE' "../lib/screen.l66";
+
+-- One line of the list: a program, and what it did since the last look.
+'RECORD' ENTRY;
+  IS      : RUNNING_ONE;
+  TENTHS_OF_IT : 'NUMBER';      -- of one core, in tenths of a hundredth: 1000 is all of it
+  A_SECOND : 'NUMBER';          -- how often it woke
+  DRAIN   : 'NUMBER';           -- see DRAIN_OF
+'END'
+
+'SWITCH' ORDERED := BY_DRAIN, BY_PROCESSOR, BY_WAKES, BY_MEMORY, BY_NAME;
+
+'FACT' ENTRIES := 'LIST' 'OF' ENTRY;
+'FACT' ALL_DRAIN := 0;                  -- of all programs together
+'FACT' SEEN_BEFORE := 'TABLE' 'OF' RUNNING_ONE;
+'FACT' SEEN_AT := 0;
+'FACT' CORES_BEFORE := 'LIST' 'OF' 'LIST' 'OF' 'NUMBER';
+'FACT' BUSY := 'LIST' 'OF' 'NUMBER';    -- of the whole processor and then each core, in hundredths
+'FACT' POWER := POWER_THERE();
+'FACT' MEMORY := MEMORY_THERE();
+'FACT' WATTS_BEFORE := 'LIST' 'OF' 'NUMBER';    -- the last few, for drawing
+'FACT' BUSY_BEFORE := 'LIST' 'OF' 'NUMBER';
+'FACT' USERS := USER_NAMES();
+'FACT' HEAT_FROM := HEAT_FILE();
+
+'FACT' LIST_BY := ORDERED.BY_DRAIN;
+'FACT' ONLY := "";                      -- only programs with this in their name
+'FACT' FILTERING := 'FALSE';            -- it is being typed
+'FACT' AT := 1;
+'FACT' CHOSEN := 0;                     -- the number of the program that is marked, so that it stays marked
+'FACT' TOP := 1;
+'FACT' MESSAGE := "";
+'FACT' HELD_STILL := 'FALSE';
+'FACT' OPEN := 'TRUE';
+'LET' KEPT_BACK := 200;
+
+-- How much a program does to the battery, as far as that can be told from outside: the
+-- time it had a core, and for each time it woke one, what waking costs. That is about a
+-- tenth of a thousandth of a second of work. Nothing here can measure one program's
+-- watts, so this is only good for comparing them.
+'FUNCTION' DRAIN_OF(TENTHS_OF_IT : 'NUMBER', A_SECOND : 'NUMBER') : 'NUMBER';
+'BEGIN' 'ANSWER' TENTHS_OF_IT * 10 + A_SECOND; 'END'
+
+-- ---- Looking ----
+
+'PROCEDURE' LOOK;
+'BEGIN'
+  'LET' MOMENT := MOMENT_NOW();
+  'LET' PASSED := MOMENT - SEEN_AT;
+  'IF' PASSED < 1 'THEN' PASSED := 1;
+  'LET' FOUND := 'LIST' 'OF' ENTRY;
+  'LET' SEEN := 'TABLE' 'OF' RUNNING_ONE;
+  'LET' DRAINS := 0;
+  'FOR' 'EACH' R 'IN' ALL_RUNNING() 'DO' 'BEGIN'
+    'LET' KEY := TEXT_OF(R.NUMBERED);
+    'LET' TICKS := 0;
+    'LET' WAKES := 0;
+    'IF' KEY 'IN' SEEN_BEFORE 'THEN' 'BEGIN'
+      -- The same number can be another program by now.
+      'LET' WAS := SEEN_BEFORE[KEY];
+      'IF' WAS.BEGAN = R.BEGAN 'THEN' 'BEGIN' TICKS := R.TICKS - WAS.TICKS; WAKES := R.WAKES - WAS.WAKES; 'END'
+    'END'
+    'LET' E := ENTRY(IS := R, TENTHS_OF_IT := TICKS * 1000 / PASSED, A_SECOND := (WAKES * 100 + PASSED / 2) / PASSED, DRAIN := 0);
+    E.DRAIN := DRAIN_OF(E.TENTHS_OF_IT, E.A_SECOND);
+    DRAINS := DRAINS + E.DRAIN;
+    SEEN[KEY] := R;
+    'ADD' E 'TO' FOUND;
+  'END'
+  SEEN_BEFORE := SEEN;
+  SEEN_AT := MOMENT;
+  ALL_DRAIN := DRAINS;
+  ENTRIES := FOUND;
+
+  'LET' CORES := CORES_THERE();
+  'LET' BUSY_NOW := 'LIST' 'OF' 'NUMBER';
+  'FOR' I := 1 'TO' COUNT(CORES) 'DO' 'BEGIN'
+    'LET' SHARE := 0;
+    'IF' I <= COUNT(CORES_BEFORE) 'THEN' 'IF' CORES[I][2] > CORES_BEFORE[I][2] 'THEN'
+      SHARE := (CORES[I][1] - CORES_BEFORE[I][1]) * 100 / (CORES[I][2] - CORES_BEFORE[I][2]);
+    'ADD' SHARE 'TO' BUSY_NOW;
+  'END'
+  CORES_BEFORE := CORES;
+  BUSY := BUSY_NOW;
+  POWER := POWER_THERE();
+  MEMORY := MEMORY_THERE();
+  'IF' POWER.MILLIWATTS >= 0 'THEN' WATTS_BEFORE := WITH_ONE_MORE(WATTS_BEFORE, POWER.MILLIWATTS);
+  'IF' COUNT(BUSY) > 0 'THEN' BUSY_BEFORE := WITH_ONE_MORE(BUSY_BEFORE, BUSY[1]);
+'END'
+
+'FUNCTION' WITH_ONE_MORE(L : 'LIST' 'OF' 'NUMBER', N : 'NUMBER') : 'LIST' 'OF' 'NUMBER';
+'BEGIN'
+  'ADD' N 'TO' L;
+  'IF' COUNT(L) > KEPT_BACK 'THEN' 'TAKE' 1 'FROM' L;
+  'ANSWER' L;
+'END'
+
+-- Those that are shown, in the order they are shown in.
+'FUNCTION' SHOWN : 'LIST' 'OF' ENTRY;
+'BEGIN'
+  'LET' SOME := 'LIST' 'OF' ENTRY;
+  'LET' SMALL := SMALL_LETTERS(ONLY);
+  'FOR' 'EACH' E 'IN' ENTRIES 'DO' 'IF' SMALL = "" 'THEN' 'ADD' E 'TO' SOME 'ELSE' 'IF' FIND(SMALL_LETTERS(E.IS.NAME), SMALL, 1) > 0 'THEN' 'ADD' E 'TO' SOME;
+  'ANSWER' SORTED(SOME, COMES_FIRST);
+'END'
+
+'FUNCTION' COMES_FIRST(A : ENTRY, B : ENTRY) : 'TRUTH';
+'BEGIN'
+  'LET' X := AMOUNT_OF(A);
+  'LET' Y := AMOUNT_OF(B);
+  'IF' X <> Y 'THEN' 'ANSWER' X > Y;
+  'IF' LIST_BY = ORDERED.BY_NAME 'THEN' 'IF' SMALL_LETTERS(A.IS.NAME) <> SMALL_LETTERS(B.IS.NAME) 'THEN' 'ANSWER' SMALL_LETTERS(A.IS.NAME) < SMALL_LETTERS(B.IS.NAME);
+  -- With nothing between them, the one that takes more memory.
+  'IF' A.IS.MEMORY <> B.IS.MEMORY 'THEN' 'ANSWER' A.IS.MEMORY > B.IS.MEMORY;
+  'ANSWER' A.IS.NUMBERED < B.IS.NUMBERED;
+'END'
+
+'FUNCTION' AMOUNT_OF(E : ENTRY) : 'NUMBER';
+'BEGIN'
+  'ANSWER' 'CASE' LIST_BY
+    'OF' ORDERED.BY_DRAIN 'THEN' E.DRAIN
+    'OF' ORDERED.BY_PROCESSOR 'THEN' E.TENTHS_OF_IT
+    'OF' ORDERED.BY_WAKES 'THEN' E.A_SECOND
+    'OF' ORDERED.BY_MEMORY 'THEN' E.IS.MEMORY
+    'OF' ORDERED.BY_NAME 'THEN' 0
+  'END';
+'END'
+
+-- ---- Drawing ----
+
+'FUNCTION' BAR(SHARE : 'NUMBER', WIDE : 'NUMBER') : 'TEXT';
+'BEGIN'
+  'LET' FULL := (SHARE * WIDE + 50) / 100;
+  'IF' FULL > WIDE 'THEN' FULL := WIDE;
+  'ANSWER' REPEATED("|", FULL) + FAINT + REPEATED(".", WIDE - FULL) + PLAIN;
+'END'
+
+-- The last few of something, one character for each, against the most there was.
+'FUNCTION' TRACE(L : 'LIST' 'OF' 'NUMBER', WIDE : 'NUMBER', LEAST_TOP : 'NUMBER') : 'TEXT';
+'BEGIN'
+  'LET' MOST_OF_IT := LEAST_TOP;
+  'LET' FIRST := 'IF' COUNT(L) > WIDE 'THEN' COUNT(L) - WIDE + 1 'ELSE' 1;
+  'FOR' I := FIRST 'TO' COUNT(L) 'DO' 'IF' L[I] > MOST_OF_IT 'THEN' MOST_OF_IT := L[I];
+  'LET' WHOLE := REPEATED(" ", WIDE - (COUNT(L) - FIRST + 1));
+  'LET' STEPS := ["▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"];
+  'FOR' I := FIRST 'TO' COUNT(L) 'DO' WHOLE := WHOLE + STEPS[L[I] * 7 / MOST_OF_IT + 1];
+  'ANSWER' WHOLE;
+'END'
+
+'FUNCTION' WATTS_SAID(P : POWER_NOW) : 'TEXT';
+'BEGIN'
+  'IF' P.MILLIWATTS < 0 'THEN' 'ANSWER' 'IF' P.HAS_BATTERY 'THEN' "Not said" 'ELSE' "Not known without a battery";
+  'ANSWER' TENTHS(P.MILLIWATTS / 100) + " W" + 'CASE' P.STATE 'OF' "Charging" 'THEN' " going in" 'OF' "Discharging" 'THEN' "" 'OTHERWISE' ", as the battery is full" 'END';
+'END'
+
+-- How a column is headed: with a mark, if the list is in the order of it.
+'FUNCTION' HEADED(NAME : 'TEXT', WHICH : ORDERED, WIDE : 'NUMBER') : 'TEXT';
+'BEGIN'
+  'LET' T := 'IF' LIST_BY = WHICH 'THEN' "> " + NAME 'ELSE' NAME;
+  'ANSWER' FITTED_RIGHT(T, WIDE);
+'END'
+
+'PROCEDURE' DRAW(ASKING : 'TEXT');
+'BEGIN'
+  'LET' HIGH := TERMINAL_SIZE()[1];
+  'LET' WIDE := TERMINAL_SIZE()[2];
+  'LET' ALL_OF := SHOWN();
+  'LET' LINES := 'LIST' 'OF' 'TEXT';
+  'LET' HALF := 'IF' WIDE >= 76 'THEN' WIDE / 2 'ELSE' WIDE;
+  'LET' ROOM := HALF - 40;
+  'IF' ROOM < 4 'THEN' ROOM := 4;
+  'LET' HEAT := HEAT_IN(HEAT_FROM);
+  'LET' SPEED := SPEED_NOW(COUNT(BUSY) - 1);
+
+  'ADD' STRONG + FITTED(" SHAV   Power. " + WATTS_SAID(POWER) + "   Battery. " + BATTERY_SAID(POWER) + ('IF' POWER.HEALTH >= 0 'THEN' "   Health. " + TEXT_OF(POWER.HEALTH) + "%" 'ELSE' ""), WIDE) 'TO' LINES;
+  'ADD' FAINT + REPEATED("─", WIDE) 'TO' LINES;
+  'LET' SHARE := 'IF' COUNT(BUSY) > 0 'THEN' BUSY[1] 'ELSE' 0;
+  'ADD' " Processor. " + BAR(SHARE, 10) + FITTED_RIGHT(TEXT_OF(SHARE), 4) + "%   " + ('IF' SPEED > 0 'THEN' TENTHS(SPEED / 100) + " GHz   " 'ELSE' "")
+    + ('IF' HEAT > 0 'THEN' TEXT_OF(HEAT) + " C   " 'ELSE' "") + "On. " + MINUTES_SAID(SECONDS_ON() / 60) 'TO' LINES;
+  'LET' CORES := " Cores.    ";
+  'FOR' I := 2 'TO' COUNT(BUSY) 'DO' 'IF' LETTERS(CORES) + 4 < WIDE 'THEN' CORES := CORES + FITTED_RIGHT(TEXT_OF(BUSY[I]), 4);
+  'ADD' CORES 'TO' LINES;
+  'LET' HELD_SHARE := 'IF' MEMORY[1] > 0 'THEN' MEMORY[2] * 100 / MEMORY[1] 'ELSE' 0;
+  'ADD' " Memory.    " + BAR(HELD_SHARE, 10) + FITTED_RIGHT(TEXT_OF(HELD_SHARE), 4) + "%   " + SIZE_SAID(MEMORY[2]) + " of " + SIZE_SAID(MEMORY[1])
+    + ('IF' MEMORY[3] > 0 'THEN' "   On disk. " + SIZE_SAID(MEMORY[4]) 'ELSE' "") 'TO' LINES;
+  -- What it has been like, the newest at the right.
+  'IF' COUNT(WATTS_BEFORE) > 0 'THEN' 'ADD' FITTED(" Watts.     " + TRACE(WATTS_BEFORE, WIDE - 13, 5000), WIDE) 'TO' LINES
+  'ELSE' 'ADD' FITTED(" Before.    " + TRACE(BUSY_BEFORE, WIDE - 13, 100), WIDE) 'TO' LINES;
+  'ADD' FAINT + REPEATED("─", WIDE) 'TO' LINES;
+
+  'LET' MANY := HIGH - COUNT(LINES) - 4;
+  'IF' MANY < 1 'THEN' MANY := 1;
+  -- The mark stays on the same program while the others move about.
+  'IF' CHOSEN > 0 'THEN' 'BEGIN'
+    'LET' FOUND := 'FALSE';
+    'FOR' I := 1 'TO' COUNT(ALL_OF) 'DO' 'IF' ALL_OF[I].IS.NUMBERED = CHOSEN 'THEN' 'BEGIN' AT := I; FOUND := 'TRUE'; 'END'
+    'IF' 'NOT' FOUND 'THEN' CHOSEN := 0;
+  'END'
+  'IF' AT > COUNT(ALL_OF) 'THEN' AT := COUNT(ALL_OF);
+  'IF' AT < 1 'THEN' AT := 1;
+  'IF' AT < TOP 'THEN' TOP := AT;
+  'IF' AT >= TOP + MANY 'THEN' TOP := AT - MANY + 1;
+  'IF' TOP > 1 'AND' TOP + MANY - 1 > COUNT(ALL_OF) 'THEN' TOP := 'IF' COUNT(ALL_OF) > MANY 'THEN' COUNT(ALL_OF) - MANY + 1 'ELSE' 1;
+
+  'LET' HAS_USER := WIDE >= 80;
+  'LET' FOR_NAME := WIDE - 49 - ('IF' HAS_USER 'THEN' 11 'ELSE' 0);
+  'IF' FOR_NAME < 6 'THEN' FOR_NAME := 6;
+  'ADD' FAINT + FITTED('IF' LIST_BY = ORDERED.BY_NAME 'THEN' " > Name" 'ELSE' " Name", FOR_NAME) + FITTED_RIGHT("Number", 8) + ('IF' HAS_USER 'THEN' "   " + FITTED("Whose", 8) 'ELSE' "")
+    + HEADED("Drain", ORDERED.BY_DRAIN, 9) + HEADED("Processor", ORDERED.BY_PROCESSOR, 12) + HEADED("Wakes", ORDERED.BY_WAKES, 9) + HEADED("Memory", ORDERED.BY_MEMORY, 10) 'TO' LINES;
+  'FOR' I := TOP 'TO' TOP + MANY - 1 'DO'
+    'IF' I > COUNT(ALL_OF) 'THEN' 'ADD' "" 'TO' LINES
+    'ELSE' 'BEGIN'
+      'LET' E := ALL_OF[I];
+      'LET' KEY := TEXT_OF(E.IS.USER);
+      'LET' WORDS := FITTED(" " + SHOWABLE(E.IS.NAME) + 'CASE' E.IS.STATE 'OF' "T" 'THEN' " (held)" 'OF' "Z" 'THEN' " (over)" 'OTHERWISE' "" 'END', FOR_NAME)
+        + FITTED_RIGHT(TEXT_OF(E.IS.NUMBERED), 8) + ('IF' HAS_USER 'THEN' "   " + FITTED('IF' KEY 'IN' USERS 'THEN' USERS[KEY] 'ELSE' KEY, 8) 'ELSE' "")
+        + FITTED_RIGHT('IF' ALL_DRAIN = 0 'OR' E.DRAIN = 0 'THEN' "" 'ELSE' TEXT_OF(E.DRAIN * 100 / ALL_DRAIN) + "%", 9)
+        + FITTED_RIGHT('IF' E.TENTHS_OF_IT = 0 'THEN' "" 'ELSE' TENTHS(E.TENTHS_OF_IT) + "%", 12)
+        + FITTED_RIGHT('IF' E.A_SECOND = 0 'THEN' "" 'ELSE' TEXT_OF(E.A_SECOND), 9) + FITTED_RIGHT(SIZE_SAID(E.IS.MEMORY), 10);
+      'ADD' ('IF' I = AT 'THEN' FILLED 'ELSE' 'IF' E.TENTHS_OF_IT >= 10 'THEN' STRONG 'ELSE' PLAIN) + FITTED(WORDS, WIDE) 'TO' LINES;
+    'END'
+  'ADD' FAINT + REPEATED("─", WIDE) 'TO' LINES;
+  'LET' SAID := " " + ('IF' ASKING <> "" 'THEN' ASKING 'ELSE' 'IF' FILTERING 'THEN' "Only. " + ONLY 'ELSE' 'IF' MESSAGE <> "" 'THEN' MESSAGE
+    'ELSE' TEXT_OF(COUNT(ALL_OF)) + " programs" + ('IF' ONLY <> "" 'THEN' " with " + ONLY 'ELSE' "") + ('IF' HELD_STILL 'THEN' ". Held still" 'ELSE' ""));
+  'ADD' STRONG + FITTED(SAID, WIDE) 'TO' LINES;
+  'ADD' " " + KEY_STRIP(["D P W M N", "Order", "/", "Only", "Space", 'IF' HELD_STILL 'THEN' "Go on" 'ELSE' "Hold", "F7", "Pause", "F8", "Stop", "F9", "Force", "F10", "Off"], WIDE - 1) 'TO' LINES;
+  DRAW_LINES(LINES, 'IF' FILTERING 'THEN' COUNT(LINES) - 1 'ELSE' 0, LETTERS(SAID) + 1);
+'END'
+
+-- ---- Doing ----
+
+-- Whether, with one key. Anything else but Y is no.
+'FUNCTION' ASKED_YES(QUESTION : 'TEXT') : 'TRUTH';
+'BEGIN'
+  DRAW(QUESTION + "   Y. Yes   N. No");
+  'WHILE' 'TRUE' 'DO' 'FOR' 'EACH' P 'IN' NEXT_PRESS(-1) 'DO' 'IF' P.NAME <> "Wheel Up" 'AND' P.NAME <> "Wheel Down" 'THEN' 'ANSWER' P.NAME = "Text" 'AND' SMALL_LETTERS(P.WRITES) = "y";
+  'ANSWER' 'FALSE';
+'END'
+
+'PROCEDURE' TELL_IT(SIGNAL : 'NUMBER', DONE : 'TEXT');
+'BEGIN'
+  'LET' ALL_OF := SHOWN();
+  'IF' AT > COUNT(ALL_OF) 'THEN' 'LEAVE';
+  'LET' R := ALL_OF[AT].IS;
+  CHOSEN := R.NUMBERED;
+  'IF' SIGNAL = 15 'OR' SIGNAL = 9 'THEN'
+    'IF' 'NOT' ASKED_YES(('IF' SIGNAL = 9 'THEN' "Force " + SHOWABLE(R.NAME) + " to stop, and lose what it hasn't saved" 'ELSE' "Stop " + SHOWABLE(R.NAME)) + ". " + TEXT_OF(R.NUMBERED)) 'THEN' 'LEAVE';
+  -- Its number could have gone to another while the question was there.
+  'LET' STILL := ABOUT_ONE(R.NUMBERED);
+  'IF' COUNT(STILL) = 0 'THEN' 'REFUSE' R.NAME + " is over already";
+  'IF' STILL[1].BEGAN <> R.BEGAN 'THEN' 'REFUSE' R.NAME + " is over already";
+  SEND(R.NUMBERED, SIGNAL);
+  MESSAGE := DONE + ". " + SHOWABLE(R.NAME);
+'END'
+
+'PROCEDURE' MOVE_BY(MANY : 'NUMBER');
+'BEGIN'
+  'LET' ALL_OF := SHOWN();
+  AT := AT + MANY;
+  'IF' AT > COUNT(ALL_OF) 'THEN' AT := COUNT(ALL_OF);
+  'IF' AT < 1 'THEN' AT := 1;
+  CHOSEN := 'IF' COUNT(ALL_OF) > 0 'THEN' ALL_OF[AT].IS.NUMBERED 'ELSE' 0;
+'END'
+
+'PROCEDURE' LIST_IN(WHICH : ORDERED);
+'BEGIN' LIST_BY := WHICH; CHOSEN := 0; AT := 1; TOP := 1; 'END'
+
+'PROCEDURE' ACT_ON(P : PRESS);
+'BEGIN'
+  'IF' P.NAME <> "" 'THEN' MESSAGE := "";
+  'IF' FILTERING 'THEN' 'BEGIN'
+    'CASE' P.NAME
+      'OF' "Enter" 'THEN' FILTERING := 'FALSE';
+      'OF' "Escape", "Ctrl C" 'THEN' 'BEGIN' FILTERING := 'FALSE'; ONLY := ""; 'END'
+      'OTHERWISE' 'BEGIN' ONLY := TYPED_INTO(ONLY, P); AT := 1; CHOSEN := 0; 'END'
+    'END'
+    'LEAVE';
+  'END'
+  'LET' PAGE_OF_IT := TERMINAL_SIZE()[1] - 12;
+  'CASE' 'IF' P.NAME = "Text" 'THEN' SMALL_LETTERS(P.WRITES) 'ELSE' P.NAME
+    'OF' "Up", "Wheel Up"     'THEN' MOVE_BY(-1);
+    'OF' "Down", "Wheel Down" 'THEN' MOVE_BY(1);
+    'OF' "Page Up"   'THEN' MOVE_BY(-PAGE_OF_IT);
+    'OF' "Page Down" 'THEN' MOVE_BY(PAGE_OF_IT);
+    'OF' "Home"      'THEN' MOVE_BY(-COUNT(ENTRIES));
+    'OF' "End"       'THEN' MOVE_BY(COUNT(ENTRIES));
+    'OF' "Click"     'THEN' 'IF' P.LINE >= 9 'THEN' MOVE_BY(TOP + P.LINE - 9 - AT);
+    'OF' "d" 'THEN' LIST_IN(ORDERED.BY_DRAIN);
+    'OF' "p" 'THEN' LIST_IN(ORDERED.BY_PROCESSOR);
+    'OF' "w" 'THEN' LIST_IN(ORDERED.BY_WAKES);
+    'OF' "m" 'THEN' LIST_IN(ORDERED.BY_MEMORY);
+    'OF' "n" 'THEN' LIST_IN(ORDERED.BY_NAME);
+    'OF' "/" 'THEN' 'BEGIN' FILTERING := 'TRUE'; ONLY := ""; 'END'
+    'OF' " " 'THEN' HELD_STILL := 'NOT' HELD_STILL;
+    'OF' "F7" 'THEN' 'BEGIN'
+      -- Held where it is, or let go on.
+      'LET' ALL_OF := SHOWN();
+      'IF' AT <= COUNT(ALL_OF) 'THEN' 'IF' ALL_OF[AT].IS.STATE = "T" 'THEN' TELL_IT(18, "Goes on") 'ELSE' TELL_IT(19, "Paused");
+    'END'
+    'OF' "F8", "Delete" 'THEN' TELL_IT(15, "Asked to stop");
+    'OF' "F9"  'THEN' TELL_IT(9, "Forced to stop");
+    'OF' "F5"  'THEN' LOOK();
+    'OF' "F10", "Escape", "Ctrl C", "Ctrl Q", "q" 'THEN' OPEN := 'FALSE';
+    'OTHERWISE' 'BEGIN' 'END'
+  'END'
+'END'
+
+'PROGRAM' SHAV;
+'BEGIN'
+  'LET' EVERY := 200;                   -- hundredths of a second
+  'LET' WORDS := ARGUMENTS();
+  'IF' COUNT(WORDS) > 0 'THEN' 'BEGIN'
+    'LET' N := NUMBER_IN(WORDS[1], 0);
+    'IF' COUNT(WORDS) > 1 'OR' N < 1 'OR' N > 3600 'THEN' 'REFUSE' "Usage. shav [seconds between looks]";
+    EVERY := N * 100;
+  'END'
+  LOOK();
+  TAKE_TERMINAL();
+  TITLED("Shav");
+  -- There is nothing to compare the first with, so the second comes soon.
+  'LET' NEXT_LOOK := MOMENT_NOW() + 30;
+  'WHILE' OPEN 'DO' 'BEGIN'
+    'IF' 'NOT' MORE_PRESSED() 'THEN' DRAW("");
+    'LET' LEFT := NEXT_LOOK - MOMENT_NOW();
+    'IF' LEFT <= 0 'THEN' 'BEGIN'
+      'IF' 'NOT' HELD_STILL 'THEN' LOOK();
+      NEXT_LOOK := MOMENT_NOW() + EVERY;
+    'END'
+    'ELSE' 'FOR' 'EACH' P 'IN' NEXT_PRESS(LEFT * 10) 'DO' 'ATTEMPT' ACT_ON(P) 'REFUSED' WHY 'DO' MESSAGE := "Refused. " + WHY;
+  'END'
+  GIVE_TERMINAL_BACK();
+'END'

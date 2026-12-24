@@ -30,6 +30,7 @@ The board is a register: a line of columns, numbered from 1, that has no end. Th
 | E | `FILES` | Opens the files, in `apps/files.l66` |
 | I | `EDIT` | Opens the editor, in `apps/edit.l66` |
 | N | `LINK` | Opens the networks, in `apps/link.l66` |
+| C | `STATUS` | Opens Shav: what the machine is doing, and what that costs |
 | W, D, V, A, P | `RUN firefox` and so on | Firefox, Discord in Firefox, VLC, `ani-cli` and Proton VPN, for those that are installed |
 | Q | `CLOSE` | Closes the active window |
 | F | `WHOLE` | Gives it the whole screen, and takes it back |

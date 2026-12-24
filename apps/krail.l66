@@ -173,7 +173,7 @@
 'BEGIN'
   'IF' COUNT(OPEN_TABS) >= MOST_TABS 'THEN' 'LEAVE';
   'LET' ONE := 'IF' COUNT(OPEN_TABS) = 0 'OR' LINES_THERE() < 3 'THEN' 0 'ELSE' 1;
-  'LET' INSIDE := START_INSIDE(WORDS_GIVEN, FOLDER, COLUMNS_NOW(), LINES_THERE() - ONE);
+  'LET' INSIDE := START_INSIDE('IF' WORDS_GIVEN = "" 'THEN' USUAL_SHELL() 'ELSE' WORDS_GIVEN, FOLDER, COLUMNS_NOW(), LINES_THERE() - ONE);
   'IF' INSIDE < 0 'THEN' 'BEGIN'
     'IF' COUNT(OPEN_TABS) = 0 'THEN' 'REFUSE' "Terminal. None left";
     'LEAVE';
@@ -194,6 +194,14 @@
   TAKE_OUT(AT);
   BEGIN_PAGE(COLUMNS_NOW(), LINES_THERE() - LINES_OVER());
   ALL_SIZED();
+'END'
+
+-- What runs when nothing is asked for: Talon, if it is beside this, or what KRAIL_SHELL
+-- says. "" is the person's own shell.
+'FUNCTION' USUAL_SHELL : 'TEXT';
+'BEGIN'
+  'ATTEMPT' 'ANSWER' SETTING("KRAIL_SHELL") 'REFUSED' WHY 'DO' 'BEGIN' 'END'
+  'ANSWER' 'IF' EXISTS(OWN_FOLDER() + "/talon") 'THEN' OWN_FOLDER() + "/talon" 'ELSE' "";
 'END'
 
 -- Close the one that is seen. The last to be closed takes the window with it.

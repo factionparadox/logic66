@@ -1,0 +1,43 @@
+-- READOUT: what this machine is, beside the mark of Mondas.
+--
+-- Usage: readout
+
+'USE' "../lib/machine.l66";
+'USE' "../lib/mark.l66";
+
+'FUNCTION' SYSTEM_NAME : 'TEXT';
+'BEGIN'
+  'FOR' 'EACH' LINE 'IN' SPLIT(SAID_BY("/etc/os-release"), "\n") 'DO'
+    'IF' STARTS(LINE, "PRETTY_NAME=") 'THEN' 'ANSWER' JOINED(SPLIT(SLICE(LINE, 13, LENGTH(LINE) - 12), "\""), "");
+  'ANSWER' "Not known";
+'END'
+
+'FUNCTION' MODEL_NAME : 'TEXT';
+'BEGIN'
+  'LET' ITS := "/sys/class/dmi/id/";
+  'ANSWER' TRIM(TRIM(SAID_BY(ITS + "sys_vendor")) + " " + TRIM(SAID_BY(ITS + "product_name")));
+'END'
+
+'PROGRAM' READOUT;
+'BEGIN'
+  'LET' MEMORY := MEMORY_THERE();
+  'LET' POWER := POWER_THERE();
+  'LET' PAIRS := ["Name", TRIM(SAID_BY("/proc/sys/kernel/hostname")), "System", SYSTEM_NAME(), "Kernel", TRIM(SAID_BY("/proc/sys/kernel/osrelease")),
+    "Machine", MODEL_NAME(), "Processor", PROCESSOR_NAME(), "Memory", SIZE_SAID(MEMORY[2]) + " of " + SIZE_SAID(MEMORY[1]),
+    "Battery", BATTERY_SAID(POWER), "Power", 'IF' POWER.MILLIWATTS > 0 'THEN' TENTHS(POWER.MILLIWATTS / 100) + " W" 'ELSE' "",
+    "On", MINUTES_SAID(SECONDS_ON() / 60)];
+  'LET' SAID := 'LIST' 'OF' 'TEXT';
+  'FOR' I := 1 'TO' COUNT(PAIRS) / 2 'DO' 'IF' PAIRS[2 * I] <> "" 'THEN' 'BEGIN'
+    'LET' NAME := PAIRS[2 * I - 1] + ".";
+    'WHILE' LENGTH(NAME) < 12 'DO' NAME := NAME + " ";
+    'ADD' NAME + PAIRS[2 * I] 'TO' SAID;
+  'END'
+  'ADD' "" 'TO' SAID;
+  'ADD' "Analysis.   Operational" 'TO' SAID;
+  -- A line that is too long would go on over the mark, so the terminal cuts it instead.
+  'LET' ESC := CHARACTER(27);
+  'LET' CHIP := CHIP_LINES(CHIP_BITS(8, 0), "", ESC + "[34m", ESC + "[39m");
+  SAY(ESC + "[?7l");
+  'FOR' I := 1 'TO' COUNT(CHIP) 'DO' PRINT(CHIP[I] + "  " + ('IF' I <= COUNT(SAID) 'THEN' SAID[I] 'ELSE' ""));
+  SAY(ESC + "[?7h");
+'END'

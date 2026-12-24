@@ -217,8 +217,65 @@ t.press(F10)
 t.wait(b"nothing", 0.3)
 check("link off", t.ended)
 
-# Pictures in Krail are a program of their own to test, as they need no window for that.
+# ---- shav ----
 import subprocess
+victim = subprocess.Popen(["sleep", "300"])
+t = Terminal("shav")
+t.press("/", "sleep\r")
+check("only those with a name", b"sleep" in t.seen and b"shav  " not in t.seen)
+t.press("m", F8, "n")
+time.sleep(0.1)
+check("N leaves it alone", victim.poll() is None)
+t.press("/", "sleep\r")
+if subprocess.run(["pgrep", "-c", "-x", "sleep"], capture_output=True, text=True).stdout.strip() == "1":
+    t.press(F8, "y")
+    check("Y stops it", victim.wait(3) == -15)
+victim.poll() is None and victim.kill()
+t.press(F10)
+t.wait(b"nothing", 0.3)
+check("shav off", t.ended)
+
+# ---- talon and tool ----
+TALON = os.path.join(APPS, "talon")
+os.mkdir(path("shell"))
+
+
+def talon(lines, words=(), at="shell"):
+    return subprocess.run([TALON, "-c", lines, *words], cwd=path(at), capture_output=True, text=True, env=dict(os.environ, HOME=HOME), stdin=subprocess.DEVNULL)
+
+
+for line in open(os.path.join(APPS, "tests/talon.txt")).read().split("\n----\n"):
+    lines, wanted = line.split("\n>>>>\n")
+    got = talon(lines, ["one", "two words"])
+    said = (got.stdout + got.stderr).rstrip("\n")
+    if said != wanted.rstrip("\n"):
+        print("  wanted:", repr(wanted), "\n  got:   ", repr(said))
+    check("talon. " + lines.split("\n")[0], said == wanted.rstrip("\n"))
+check("its code", talon("sh -c 'exit 7'").returncode == 7 and talon("nosuch").returncode == 127 and talon("= 1 / 0").returncode == 1)
+t = Terminal("talon")
+t.press("echo a\\ b", "\r")
+check("a line", b"\x07a b\r\n" in t.seen)
+t.press("for i := 1 to 2 do\r", "print(text_of(i * 11))\r")
+check("one that goes on", b"\x0711\r\n22\r\n" in t.seen)
+t.press("sleep 20\r")
+os.write(t.fd, b"\x1a")
+t.wait(b"Held", 2)
+t.press("jobs\r")
+check("held", b"Held.    sleep 20" in t.seen)
+t.press("\x1b[A", "\x1b[A")
+check("what was typed before", b"sleep" in t.seen)
+t.press("\x03", "ech\t")
+check("a word finished", b"echo" in t.seen)
+t.press("\x03", "while true do let x := 1\r")
+os.write(t.fd, b"\x03")
+t.wait(b"130", 3)
+check("Ctrl C stops a loop", b"130" in t.seen)
+t.press("exit\r", "exit\r")
+t.wait(b"nothing", 0.3)
+check("talon off", t.ended)
+check("history is private", os.stat(HOME + "/.local/state/mondas/talon").st_mode & 0o777 == 0o600)
+
+# Pictures in Krail are a program of their own to test, as they need no window for that.
 if os.path.exists(os.path.join(APPS, "krail")):
     built = path("pictures")
     subprocess.run([os.path.join(APPS, "../l66"), "build", os.path.join(APPS, "tests/pictures.l66"), built], check=True)
@@ -226,5 +283,5 @@ if os.path.exists(os.path.join(APPS, "krail")):
     check("pictures. " + said.strip(), said == "Pictures. As they should be\n")
 
 shutil.rmtree(ROOT)
-print(f"files, edit, link and pictures. Passed. {passed}   Failed. {failed}")
+print(f"apps. Passed. {passed}   Failed. {failed}")
 raise SystemExit(failed > 0)

@@ -1,0 +1,271 @@
+-- What the machine is doing, as the kernel has it in /proc and /sys.
+
+'USE' "text.l66";
+
+'RECORD' POWER_NOW;
+  HAS_BATTERY : 'TRUTH';
+  PLUGGED     : 'TRUTH';
+  STATE       : 'TEXT';         -- "Discharging", "Charging", "Full" and so on
+  LEVEL       : 'NUMBER';       -- from 0 to 100
+  MILLIWATTS  : 'NUMBER';       -- into or out of the battery, or -1 if it doesn't say
+  MINUTES     : 'NUMBER';       -- until it is empty, or full, or -1
+  HEALTH      : 'NUMBER';       -- how much it holds, in hundredths of when it was new, or -1
+'END'
+
+-- A program that is running. The counts are from when it began, so what it does in a
+-- while is the difference between two of them.
+'RECORD' RUNNING_ONE;
+  NUMBERED : 'NUMBER';
+  NAME     : 'TEXT';
+  PARENT   : 'NUMBER';
+  USER     : 'NUMBER';
+  STATE    : 'TEXT';            -- one letter: R is running, S asleep, D waits for a disk, T stopped, Z over
+  TICKS    : 'NUMBER';          -- of the processor, in hundredths of a second
+  WAKES    : 'NUMBER';          -- how often it has gone to sleep, and so woken up
+  MEMORY   : 'NUMBER';          -- in kB
+  BEGAN    : 'NUMBER';          -- in hundredths of a second after the machine did
+  THREADS  : 'NUMBER';
+'END'
+
+-- What a file of the kernel's says, or "" if it can't be read. What isn't UTF-8, as a
+-- program may call itself anything, is made of dots.
+'FUNCTION' SAID_BY(NAME : 'TEXT') : 'TEXT';
+'BEGIN'
+  'ATTEMPT' 'ANSWER' READ_FILE(NAME) 'REFUSED' WHY 'DO' 'BEGIN' 'END'
+  'ATTEMPT' 'BEGIN'
+    'LET' GOT := READ_BYTES(NAME);
+    'LET' WHOLE := BYTES_OF("");
+    'FOR' I := 1 'TO' LENGTH(GOT) 'DO' WHOLE := WHOLE + ('IF' BYTE_AT(GOT, I) > 126 'THEN' BYTE(46) 'ELSE' BYTE(BYTE_AT(GOT, I)));
+    'ANSWER' TEXT_OF(WHOLE);
+  'END'
+  'REFUSED' WHY 'DO' 'ANSWER' "";
+'END'
+
+-- The number at the beginning of some text, or OTHERWISE_IT if it has none.
+'FUNCTION' NUMBER_IN(T : 'TEXT', OTHERWISE_IT : 'NUMBER') : 'NUMBER';
+'BEGIN'
+  'LET' N := 0;
+  'LET' ANY := 'FALSE';
+  'FOR' I := 1 'TO' LENGTH(T) 'DO' 'BEGIN'
+    'LET' B := BYTE_AT(T, I);
+    'IF' B >= 48 'AND' B <= 57 'AND' N < 900000000000000000 'THEN' 'BEGIN' N := N * 10 + B - 48; ANY := 'TRUE'; 'END'
+    'ELSE' 'IF' ANY 'THEN' 'ANSWER' N
+    'ELSE' 'IF' B = 45 'THEN' 'ANSWER' -NUMBER_IN(SLICE(T, I + 1, LENGTH(T) - I), -OTHERWISE_IT)
+    'ELSE' 'IF' B <> 32 'AND' B <> 9 'THEN' 'ANSWER' OTHERWISE_IT;
+  'END'
+  'ANSWER' 'IF' ANY 'THEN' N 'ELSE' OTHERWISE_IT;
+'END'
+
+-- What comes after a name at the start of a line, up to the end of that line, or "".
+'FUNCTION' AFTER_NAME(WORDS : 'TEXT', NAME : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' AT := 'IF' STARTS(WORDS, NAME) 'THEN' 1 'ELSE' FIND(WORDS, "\n" + NAME, 1) + 1;
+  'IF' AT = 1 'AND' 'NOT' STARTS(WORDS, NAME) 'THEN' 'ANSWER' "";
+  'LET' BEGINS := AT + LENGTH(NAME);
+  'LET' STOP := FIND(WORDS, "\n", BEGINS);
+  'ANSWER' TRIM(SLICE(WORDS, BEGINS, ('IF' STOP = 0 'THEN' LENGTH(WORDS) + 1 'ELSE' STOP) - BEGINS));
+'END'
+
+'FUNCTION' FOLDER_NAMES(FOLDER : 'TEXT') : 'LIST' 'OF' 'TEXT';
+'BEGIN'
+  'LET' FOUND := 'LIST' 'OF' 'TEXT';
+  'ATTEMPT' 'FOR' 'EACH' N 'IN' NAMES_IN(FOLDER) 'DO' 'ADD' TEXT_OF(N) 'TO' FOUND 'REFUSED' WHY 'DO' 'ANSWER' FOUND;
+  'ANSWER' SORTED(FOUND);
+'END'
+
+-- ---- Power ----
+
+'FUNCTION' POWER_THERE : POWER_NOW;
+'BEGIN' 'ANSWER' POWER_IN("/sys/class/power_supply/"); 'END'
+
+-- The same from any folder laid out like that one.
+'FUNCTION' POWER_IN(ALL_OF : 'TEXT') : POWER_NOW;
+'BEGIN'
+  'LET' P := POWER_NOW(HAS_BATTERY := 'FALSE', PLUGGED := 'FALSE', STATE := "", LEVEL := 100, MILLIWATTS := -1, MINUTES := -1, HEALTH := -1);
+  'FOR' 'EACH' N 'IN' FOLDER_NAMES(ALL_OF) 'DO' 'BEGIN'
+    'LET' ITS := ALL_OF + N + "/";
+    'LET' SORT := TRIM(SAID_BY(ITS + "type"));
+    'IF' SORT <> "Battery" 'THEN' 'BEGIN' 'IF' TRIM(SAID_BY(ITS + "online")) = "1" 'THEN' P.PLUGGED := 'TRUE'; 'END'
+    -- A mouse can have a battery too, and says that it is a device.
+    'ELSE' 'IF' TRIM(SAID_BY(ITS + "scope")) <> "Device" 'AND' 'NOT' P.HAS_BATTERY 'THEN' 'BEGIN'
+      P.HAS_BATTERY := 'TRUE';
+      P.STATE := TRIM(SAID_BY(ITS + "status"));
+      P.LEVEL := NUMBER_IN(SAID_BY(ITS + "capacity"), 0);
+      -- In millionths of a watt, or of an amp and a volt.
+      'LET' VOLTS := NUMBER_IN(SAID_BY(ITS + "voltage_now"), 0) / 1000;
+      'LET' WATTS := NUMBER_IN(SAID_BY(ITS + "power_now"), -1);
+      'IF' WATTS >= 0 'THEN' P.MILLIWATTS := WATTS / 1000
+      'ELSE' 'BEGIN'
+        'LET' AMPS := NUMBER_IN(SAID_BY(ITS + "current_now"), -1);
+        'IF' AMPS <> -1 'AND' VOLTS > 0 'THEN' P.MILLIWATTS := ('IF' AMPS < 0 'THEN' -AMPS 'ELSE' AMPS) / 1000 * VOLTS / 1000;
+      'END'
+      'LET' KIND := 'IF' SAID_BY(ITS + "energy_full") <> "" 'THEN' "energy" 'ELSE' "charge";
+      'LET' FULL := NUMBER_IN(SAID_BY(ITS + KIND + "_full"), 0);
+      'LET' NEW := NUMBER_IN(SAID_BY(ITS + KIND + "_full_design"), 0);
+      'LET' HAS := NUMBER_IN(SAID_BY(ITS + KIND + "_now"), 0);
+      'IF' NEW > 0 'THEN' P.HEALTH := FULL * 100 / NEW;
+      'IF' P.MILLIWATTS > 0 'THEN' 'BEGIN'
+        'LET' LEFT := 'CASE' P.STATE 'OF' "Discharging" 'THEN' HAS 'OF' "Charging" 'THEN' FULL - HAS 'OTHERWISE' -1 'END';
+        'IF' LEFT >= 0 'AND' KIND = "charge" 'THEN' LEFT := LEFT / 1000 * VOLTS;
+        'IF' LEFT >= 0 'THEN' P.MINUTES := LEFT / 1000 * 60 / P.MILLIWATTS;
+      'END'
+    'END'
+  'END'
+  'ANSWER' P;
+'END'
+
+-- ---- The processor and memory ----
+
+-- For the whole processor and then for each core: how long it has worked, and how long
+-- it has been there, in hundredths of a second.
+'FUNCTION' CORES_THERE : 'LIST' 'OF' 'LIST' 'OF' 'NUMBER';
+'BEGIN'
+  'LET' FOUND := 'LIST' 'OF' 'LIST' 'OF' 'NUMBER';
+  'FOR' 'EACH' LINE 'IN' SPLIT(SAID_BY("/proc/stat"), "\n") 'DO' 'BEGIN'
+    'IF' 'NOT' STARTS(LINE, "cpu") 'THEN' 'ANSWER' FOUND;
+    'LET' WHOLE := 0;
+    'LET' IDLE := 0;
+    'LET' PLACE := 0;
+    'FOR' 'EACH' W 'IN' SPLIT(LINE, " ") 'DO' 'IF' W <> "" 'THEN' 'BEGIN'
+      -- user, nice, system, idle, waiting for disks, interrupts of two sorts, stolen
+      'IF' PLACE >= 1 'AND' PLACE <= 8 'THEN' 'BEGIN'
+        'LET' N := NUMBER_IN(W, 0);
+        WHOLE := WHOLE + N;
+        'IF' PLACE = 4 'OR' PLACE = 5 'THEN' IDLE := IDLE + N;
+      'END'
+      PLACE := PLACE + 1;
+    'END'
+    'ADD' [WHOLE - IDLE, WHOLE] 'TO' FOUND;
+  'END'
+  'ANSWER' FOUND;
+'END'
+
+-- How much memory there is, how much is in use, and the same for what is on a disk, in kB.
+'FUNCTION' MEMORY_THERE : 'LIST' 'OF' 'NUMBER';
+'BEGIN'
+  'LET' SAID := SAID_BY("/proc/meminfo");
+  'LET' ALL_OF := NUMBER_IN(AFTER_NAME(SAID, "MemTotal:"), 0);
+  'LET' SWAP := NUMBER_IN(AFTER_NAME(SAID, "SwapTotal:"), 0);
+  'ANSWER' [ALL_OF, ALL_OF - NUMBER_IN(AFTER_NAME(SAID, "MemAvailable:"), 0), SWAP, SWAP - NUMBER_IN(AFTER_NAME(SAID, "SwapFree:"), 0)];
+'END'
+
+'FUNCTION' PROCESSOR_NAME : 'TEXT';
+'BEGIN'
+  'LET' SAID := AFTER_NAME(SAID_BY("/proc/cpuinfo"), "model name");
+  'LET' N := 'IF' STARTS(SAID, ":") 'THEN' TRIM(SLICE(SAID, 2, LENGTH(SAID) - 1)) 'ELSE' "Not known";
+  'FOR' 'EACH' EXTRA 'IN' ["(R)", "(TM)", " Processor", " CPU"] 'DO' N := JOINED(SPLIT(N, EXTRA), "");
+  'ANSWER' N;
+'END'
+
+-- How fast the fastest core goes, in MHz, or 0.
+'FUNCTION' SPEED_NOW(CORES : 'NUMBER') : 'NUMBER';
+'BEGIN'
+  'LET' FASTEST := 0;
+  'FOR' I := 0 'TO' CORES - 1 'DO' 'BEGIN'
+    'LET' N := NUMBER_IN(SAID_BY("/sys/devices/system/cpu/cpu" + TEXT_OF(I) + "/cpufreq/scaling_cur_freq"), 0) / 1000;
+    'IF' N > FASTEST 'THEN' FASTEST := N;
+  'END'
+  'ANSWER' FASTEST;
+'END'
+
+-- How hot the processor is, in degrees, or -1. Each sort of machine has it elsewhere, so
+-- this gives the file to read, which stays the same while the machine is on.
+'FUNCTION' HEAT_FILE : 'TEXT';
+'BEGIN'
+  'FOR' 'EACH' WANTED 'IN' ["coretemp", "k10temp", "zenpower", "cros_ec", "acpitz"] 'DO'
+    'FOR' 'EACH' N 'IN' FOLDER_NAMES("/sys/class/hwmon") 'DO' 'BEGIN'
+      'LET' ITS := "/sys/class/hwmon/" + N;
+      'IF' TRIM(SAID_BY(ITS + "/name")) = WANTED 'AND' SAID_BY(ITS + "/temp1_input") <> "" 'THEN' 'ANSWER' ITS + "/temp1_input";
+    'END'
+  'ANSWER' 'IF' SAID_BY("/sys/class/thermal/thermal_zone0/temp") = "" 'THEN' "" 'ELSE' "/sys/class/thermal/thermal_zone0/temp";
+'END'
+
+'FUNCTION' HEAT_IN(FILE_OF_IT : 'TEXT') : 'NUMBER';
+'BEGIN' 'ANSWER' 'IF' FILE_OF_IT = "" 'THEN' -1 'ELSE' NUMBER_IN(SAID_BY(FILE_OF_IT), -1000) / 1000; 'END'
+
+-- The same in hundredths, for measuring how long something took.
+'FUNCTION' MOMENT_NOW : 'NUMBER';
+'BEGIN'
+  'LET' SAID := SAID_BY("/proc/uptime");
+  'LET' POINT := FIND(SAID, ".", 1);
+  'ANSWER' NUMBER_IN(SAID, 0) * 100 + NUMBER_IN(SLICE(SAID, POINT + 1, 2), 0);
+'END'
+
+'FUNCTION' SECONDS_ON : 'NUMBER';
+'BEGIN' 'ANSWER' NUMBER_IN(SAID_BY("/proc/uptime"), 0); 'END'
+
+-- ---- Programs ----
+
+-- Every program that is running, except those that are parts of the kernel.
+'FUNCTION' ALL_RUNNING : 'LIST' 'OF' RUNNING_ONE;
+'BEGIN'
+  'LET' FOUND := 'LIST' 'OF' RUNNING_ONE;
+  'FOR' 'EACH' RAW 'IN' NAMES_IN("/proc") 'DO' 'IF' BYTE_AT(RAW, 1) >= 48 'AND' BYTE_AT(RAW, 1) <= 57 'THEN' 'BEGIN'
+    'LET' N := NUMBER_IN(TEXT_OF(RAW), 0);
+    'LET' ONE := ABOUT_ONE(N);
+    -- It may have ended since.
+    'IF' COUNT(ONE) > 0 'THEN' 'IF' ONE[1].PARENT <> 2 'AND' N <> 2 'THEN' 'ADD' ONE[1] 'TO' FOUND;
+  'END'
+  'ANSWER' FOUND;
+'END'
+
+'FUNCTION' ABOUT_ONE(N : 'NUMBER') : 'LIST' 'OF' RUNNING_ONE;
+'BEGIN'
+  'LET' NONE := 'LIST' 'OF' RUNNING_ONE;
+  'LET' ITS := "/proc/" + TEXT_OF(N);
+  'LET' STAT := SAID_BY(ITS + "/stat");
+  'IF' STAT = "" 'THEN' 'ANSWER' NONE;
+  -- "12 (name) S 1 ...". The name may have brackets and spaces in it, so look from the end.
+  'LET' SHUT := LENGTH(STAT);
+  'WHILE' SHUT > 1 'AND' BYTE_AT(STAT, SHUT) <> 41 'DO' SHUT := SHUT - 1;
+  'LET' OPENED := FIND(STAT, "(", 1);
+  'IF' SHUT <= OPENED 'OR' SHUT + 2 > LENGTH(STAT) 'THEN' 'ANSWER' NONE;
+  'LET' PARTS := SPLIT(SLICE(STAT, SHUT + 2, LENGTH(STAT) - SHUT - 1), " ");
+  'IF' COUNT(PARTS) < 22 'THEN' 'ANSWER' NONE;
+  'LET' MORE := SAID_BY(ITS + "/status");
+  'ANSWER' [RUNNING_ONE(NUMBERED := N, NAME := SLICE(STAT, OPENED + 1, SHUT - OPENED - 1), PARENT := NUMBER_IN(PARTS[2], 0),
+    USER := NUMBER_IN(AFTER_NAME(MORE, "Uid:"), 0), STATE := PARTS[1], TICKS := NUMBER_IN(PARTS[12], 0) + NUMBER_IN(PARTS[13], 0),
+    WAKES := NUMBER_IN(AFTER_NAME(MORE, "voluntary_ctxt_switches:"), 0), MEMORY := NUMBER_IN(PARTS[22], 0) * 4,
+    BEGAN := NUMBER_IN(PARTS[20], 0), THREADS := NUMBER_IN(PARTS[18], 1))];
+'END'
+
+-- What each user is called.
+'FUNCTION' USER_NAMES : 'TABLE' 'OF' 'TEXT';
+'BEGIN'
+  'LET' NAMES := 'TABLE' 'OF' 'TEXT';
+  'FOR' 'EACH' LINE 'IN' SPLIT(SAID_BY("/etc/passwd"), "\n") 'DO' 'BEGIN'
+    'LET' PARTS := SPLIT(LINE, ":");
+    'IF' COUNT(PARTS) > 3 'THEN' NAMES[PARTS[3]] := PARTS[1];
+  'END'
+  'ANSWER' NAMES;
+'END'
+
+-- ---- Said for people ----
+
+-- "3.2 GB" from kB.
+'FUNCTION' SIZE_SAID(KB : 'NUMBER') : 'TEXT';
+'BEGIN'
+  'ANSWER' 'IF' KB >= 1048576 'THEN' TENTHS(KB * 10 / 1048576) + " GB" 'ELSE' 'IF' KB >= 10240 'THEN' TEXT_OF(KB / 1024) + " MB"
+    'ELSE' 'IF' KB >= 1024 'THEN' TENTHS(KB * 10 / 1024) + " MB" 'ELSE' TEXT_OF(KB) + " kB";
+'END'
+
+-- A number of tenths, with its point.
+'FUNCTION' TENTHS(N : 'NUMBER') : 'TEXT';
+'BEGIN' 'ANSWER' TEXT_OF(N / 10) + "." + TEXT_OF(N 'MOD' 10); 'END'
+
+-- "2 h 5 min"
+'FUNCTION' MINUTES_SAID(N : 'NUMBER') : 'TEXT';
+'BEGIN'
+  'ANSWER' 'IF' N >= 1440 'THEN' TEXT_OF(N / 1440) + " d " + TEXT_OF(N 'MOD' 1440 / 60) + " h"
+    'ELSE' 'IF' N >= 60 'THEN' TEXT_OF(N / 60) + " h " + TEXT_OF(N 'MOD' 60) + " min" 'ELSE' TEXT_OF(N) + " min";
+'END'
+
+-- "Battery. 82%, 6 h 10 min left" without its name.
+'FUNCTION' BATTERY_SAID(P : POWER_NOW) : 'TEXT';
+'BEGIN'
+  'IF' 'NOT' P.HAS_BATTERY 'THEN' 'ANSWER' "None";
+  'ANSWER' TEXT_OF(P.LEVEL) + "%" + 'CASE' P.STATE
+    'OF' "Discharging" 'THEN' ('IF' P.MINUTES >= 0 'THEN' ", " + MINUTES_SAID(P.MINUTES) + " left" 'ELSE' "")
+    'OF' "Charging" 'THEN' ", charging" + ('IF' P.MINUTES >= 0 'THEN' ", " + MINUTES_SAID(P.MINUTES) + " to go" 'ELSE' "")
+    'OTHERWISE' ", plugged in" 'END';
+'END'

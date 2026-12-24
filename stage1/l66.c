@@ -4681,7 +4681,7 @@ int main(int argc, char **argv)
         return usage();
     if (argc > 4 && !strcmp(argv[1], "build"))
         for (int i = 4; i < argc; i++) {
-            if (strncmp(argv[i], "-Wl,", 4))
+            if (strncmp(argv[i], "-Wl,", 4) && strcmp(argv[i], "-static"))
                 return usage();
             add_word(&linker_words, &nlinker_words, argv[i]);
         }

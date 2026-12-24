@@ -1,0 +1,212 @@
+echo plain "two words" 'it $HOME' | cat
+>>>>
+plain two words it $HOME
+----
+= 6 * 11
+>>>>
+66
+----
+= 2 + 3 * (4 - 1) mod 2
+>>>>
+3
+----
+let n := 5
+for i := 1 to 3 do print("line " + text_of(i * n))
+>>>>
+line 5
+line 10
+line 15
+----
+touch "b 1.txt" a.txt c.md
+for each f in files("*.txt") do $ echo {f} | cat
+echo *.txt [ab]?1* [!a]*.md
+>>>>
+a.txt
+b 1.txt
+a.txt b 1.txt b 1.txt c.md
+----
+let l := ["x", "y z"]
+printf "<%s>" p{l}q
+echo
+echo "{l}" '{l}' {}
+>>>>
+<pxq><py zq>
+x y z {l} {}
+----
+false || echo or; true && echo and
+false && echo never
+echo $?
+>>>>
+or
+and
+1
+----
+echo a{b,c}d nothing*here a\ b find -exec {} \;
+>>>>
+abd acd nothing*here a b find -exec {} ;
+----
+procedure hello(who) print("Hello " + who)
+hello Krail
+>>>>
+Hello Krail
+----
+'FUNCTION' DOUBLE(X : 'NUMBER') : 'NUMBER'; 'BEGIN' 'ANSWER' X * 2; 'END'
+= double(double(4))
+>>>>
+16
+----
+function f(n) if n < 2 then answer 1 else answer n * f(n - 1)
+= f(10)
+>>>>
+3628800
+----
+let t := ["b" : 2, "a" : 1]
+t["c"] := 3
+= t
+take "a" from t
+= count(t)
+>>>>
+a : 1
+b : 2
+c : 3
+2
+----
+let l := [[1, 2], [3]]
+l[1][2] := 9
+add 4 to l[2]
+= l
+>>>>
+[1, 9]
+[3, 4]
+----
+= case 3 of 1 then "one" of 2, 3 then "more" otherwise "none" end
+>>>>
+more
+----
+echo $(printf "1 1\n2") "$(printf "1\n2")"
+>>>>
+1 1 2 1
+2
+----
+A=5 sh -c 'echo $A'
+echo "[$A]"
+B=7
+sh -c 'echo $B'
+>>>>
+5
+[]
+7
+----
+attempt refuse "bad" refused why do print("Caught " + why)
+>>>>
+Caught bad
+----
+begin
+  let k := 0;
+  while k < 3 do k := k + 1;
+  print(k);
+end
+>>>>
+3
+----
+echo hi > out; echo again >> out; cat < out; ls /nowhere 2>&1 | wc -l; ls /nowhere 2>/dev/null; rm out
+>>>>
+hi
+again
+1
+----
+= sorted(["c", "a", "b"])
+= 5 in [1, 5]
+= "a" < "b"
+>>>>
+a
+b
+c
+True
+True
+----
+echo $1 $2 $#
+printf "<%s>" {words}
+>>>>
+one two words 2
+<one><two words>
+----
+mkdir -p d/e
+cd d
+e
+basename $PWD
+cd -
+basename $PWD
+>>>>
+e
+d
+----
+let who := $ echo Krail
+print(who + "!")
+>>>>
+Krail!
+----
+nosuchthing
+>>>>
+Refused. nosuchthing. No such program
+----
+= nothing
+>>>>
+Refused. Nothing is called NOTHING
+----
+= 1 + "a"
+>>>>
+Refused. One is a number and the other some text
+----
+= true and false or true
+>>>>
+Refused. 'AND' and 'OR' together need brackets, as it could mean two things
+----
+echo "open
+>>>>
+Refused. Unfinished. echo "open
+----
+function f() f()
+= f()
+>>>>
+Refused. F. It never comes to an end
+----
+alias ll="echo long"
+ll x
+>>>>
+long x
+----
+# nothing
+echo x # y
+-- nor this
+echo a#b
+>>>>
+x
+a#b
+----
+sleep 0.2 &
+fg
+echo $?
+>>>>
+Behind. 1. sleep 0.2
+sleep 0.2
+0
+----
+printf "Hello World\nsecond\n" > h; count h; search WORLD h; copy h i; copy h i; move i j; show j h; remove j; search nothere h; echo $?; rm h
+>>>>
+     Lines     Words     Bytes
+         2         3        19  h
+Hello World
+Refused. i. There already, and left alone
+Hello World
+second
+Hello World
+second
+In the trash. j
+1
+----
+mkdir -p k/l; echo x > k/l/m; ln -s m k/l/n; copy k o; copy k k/l; readlink o/l/n; cat o/l/m; rm -r k o
+>>>>
+Refused. k. Can't go inside itself
+m
+x

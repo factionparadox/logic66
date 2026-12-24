@@ -3,6 +3,7 @@ Space. RUN
 E. FILES
 I. EDIT
 N. LINK
+C. STATUS
 W. RUN firefox
 D. RUN firefox --new-window https://discord.com/app
 V. RUN vlc
@@ -40,10 +41,10 @@ Shift =. SEE MORE
 Shift S. PICTURE PART
 Space. RUN
 Shift Left. MOVE LEFT
-b run mpv --fs. 36, B, run mpv --fs
-SHIFT-B GO 66. 36, Shift B, GO 66
-? . 34, :, ORDER
-shift-- see 3. 35, ?, KEYS
+b run mpv --fs. 37, B, run mpv --fs
+SHIFT-B GO 66. 37, Shift B, GO 66
+? . 35, :, ORDER
+shift-- see 3. 36, ?, KEYS
 Refused. No such order. EXTERMINATE
 Refused. Not a key to give an order. 4
 Refused. Not a key to give an order. 

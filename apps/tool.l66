@@ -1,0 +1,347 @@
+-- TOOL: the small jobs of every day, one to an order.
+--
+-- Usage: tool ORDER words
+--
+-- In Talon the orders work by themselves, as list and copy do. They have names of their
+-- own because programs count on ls and cp being exactly what they have always been.
+
+'USE' "../lib/machine.l66";
+'USE' "../lib/folders.l66";
+
+'EXTERNAL';
+  'HEADER' "tool.h";
+  'FUNCTION' COPY_ONE(FROM_HERE : 'TEXT', TO_HERE : 'TEXT') : 'TEXT';
+  'FUNCTION' MOVE_ONE(FROM_HERE : 'TEXT', TO_HERE : 'TEXT') : 'TEXT';
+  'PROCEDURE' FINISH_FOLDER(FROM_HERE : 'TEXT', TO_HERE : 'TEXT');
+  'FUNCTION' SPEAKS_TO_PERSON : 'TRUTH' 'AS' "(isatty(1))";
+  'FUNCTION' IS_HANDED : 'TRUTH';
+  'FUNCTION' HEARS_PERSON : 'TRUTH' 'AS' "(isatty(0))";
+'END'
+
+'LET' ORDERS := ["list" : "[-a] [names]   What is in a folder. -a for the hidden too",
+  "copy" : "names target   Copies files and folders",
+  "move" : "names target   Moves or renames them",
+  "remove" : "names   Puts them in the trash",
+  "show" : "names   What is in files",
+  "search" : "words [names]   Lines with some words in, in files and folders. Small letters match capitals too",
+  "sizes" : "[folder]   What takes the room",
+  "running" : "[name]   Programs, those that work hardest first",
+  "count" : "[names]   Lines, words and bytes"];
+
+'FACT' WENT_WRONG := 'FALSE';
+
+'PROCEDURE' WRONG(WHY : 'TEXT');
+'BEGIN' PRINT("Refused. " + WHY); WENT_WRONG := 'TRUE'; 'END'
+
+'FUNCTION' SORT_THERE(NAME : 'TEXT') : 'NUMBER';
+'BEGIN' 'ATTEMPT' 'ANSWER' ABOUT(NAME)[1] 'REFUSED' WHY 'DO' 'ANSWER' 0; 'END'
+
+'FUNCTION' ALL_IN(FOLDER : 'TEXT', HIDDEN : 'TRUTH') : 'LIST' 'OF' 'TEXT';
+'BEGIN'
+  'LET' L := 'LIST' 'OF' 'TEXT';
+  'FOR' 'EACH' N 'IN' NAMES_IN(FOLDER) 'DO' 'ATTEMPT' 'BEGIN' 'LET' T := TEXT_OF(N); 'IF' HIDDEN 'OR' 'NOT' STARTS(T, ".") 'THEN' 'ADD' T 'TO' L; 'END'
+    'REFUSED' WHY 'DO' WRONG(FOLDER + ". It has a name in it that isn't text");
+  'ANSWER' SORTED(L);
+'END'
+
+'FUNCTION' NO_SLASH(NAME : 'TEXT') : 'TEXT';
+'BEGIN'
+  'WHILE' LENGTH(NAME) > 1 'AND' ENDS(NAME, "/") 'DO' NAME := SLICE(NAME, 1, LENGTH(NAME) - 1);
+  'ANSWER' NAME;
+'END'
+
+-- ---- list ----
+
+'PROCEDURE' LIST_THEM(WORDS : 'LIST' 'OF' 'TEXT');
+'BEGIN'
+  'LET' HIDDEN := 'FALSE';
+  'LET' WHERE := 'LIST' 'OF' 'TEXT';
+  'FOR' 'EACH' W 'IN' WORDS 'DO' 'IF' W = "-a" 'THEN' HIDDEN := 'TRUE' 'ELSE' 'ADD' W 'TO' WHERE;
+  SET_CLOCK();
+  'IF' COUNT(WHERE) = 0 'THEN' WHERE := ["."];
+  -- Files that were named first, and then what is in each folder.
+  'LET' SINGLE := 'LIST' 'OF' 'TEXT';
+  'FOR' 'EACH' W 'IN' WHERE 'DO' 'IF' SORT_THERE(W) = 0 'THEN' WRONG(W + ". No such file") 'ELSE' 'IF' SORT_THERE(W) <> 2 'THEN' 'ADD' W 'TO' SINGLE;
+  'IF' COUNT(SINGLE) > 0 'THEN' SHOW_NAMES("", SINGLE);
+  'FOR' 'EACH' W 'IN' WHERE 'DO' 'IF' SORT_THERE(W) = 2 'THEN' 'BEGIN'
+    'IF' COUNT(WHERE) > 1 'THEN' PRINT((('IF' W = WHERE[1] 'THEN' "" 'ELSE' "\n")) + W);
+    SHOW_NAMES(NO_SLASH(W) + "/", ALL_IN(W, HIDDEN));
+  'END'
+'END'
+
+'PROCEDURE' SHOW_NAMES(FOLDER : 'TEXT', NAMES : 'LIST' 'OF' 'TEXT');
+'BEGIN'
+  'LET' LOOKS := SPEAKS_TO_PERSON();
+  'LET' ALL_SIZE := 0;
+  -- Folders first.
+  'FOR' TURN := 1 'TO' 2 'DO' 'FOR' 'EACH' N 'IN' NAMES 'DO' 'BEGIN'
+    'LET' A := ABOUT(FOLDER + N);
+    'IF' (A[1] = 2) = (TURN = 1) 'THEN' 'BEGIN'
+      'LET' SIZE := 'CASE' A[1] 'OF' 2 'THEN' "Folder" 'OF' 3 'THEN' "Broken" 'OF' 4 'THEN' "Device" 'OTHERWISE' SIZE_WORDS(A[2]) 'END';
+      'IF' A[1] = 1 'THEN' ALL_SIZE := ALL_SIZE + A[2];
+      'LET' RUNS := A[1] = 1 'AND' (A[4] / 64 'MOD' 2 = 1);
+      PRINT("  " + FITTED_RIGHT(SIZE, 7) + "  " + TIME_WORDS(A[3]) + "  " + ('IF' LOOKS 'AND' (A[1] = 2 'OR' RUNS) 'THEN' STRONG 'ELSE' "") + SHOWABLE(N) + ('IF' A[1] = 2 'THEN' "/" 'ELSE' "")
+        + ('IF' LOOKS 'THEN' PLAIN 'ELSE' "") + ('IF' A[5] = 1 'THEN' " (link)" 'ELSE' ""));
+    'END'
+  'END'
+  'IF' LOOKS 'AND' COUNT(NAMES) > 1 'THEN' PRINT(FAINT + "  " + FITTED_RIGHT(SIZE_WORDS(ALL_SIZE), 7) + "  in " + TEXT_OF(COUNT(NAMES)) + PLAIN);
+'END'
+
+-- ---- copy, move and remove ----
+
+-- Whether to go on, with one key. Without a person there, no.
+'FUNCTION' AGREED_TO(QUESTION : 'TEXT') : 'TRUTH';
+'BEGIN'
+  'IF' 'NOT' HEARS_PERSON() 'THEN' 'ANSWER' 'FALSE';
+  SAY(QUESTION + "   Y. Yes   N. No  ");
+  FORGET_KEYS();
+  'LET' K := KEY();
+  PRINT('IF' K = 121 'OR' K = 89 'THEN' "Yes" 'ELSE' "No");
+  'ANSWER' K = 121 'OR' K = 89;
+'END'
+
+'PROCEDURE' COPY_ALL(FROM_HERE : 'TEXT', TO_HERE : 'TEXT');
+'BEGIN'
+  'LET' IS_LINK := ABOUT(FROM_HERE)[5] = 1;
+  'IF' SORT_THERE(FROM_HERE) = 2 'AND' 'NOT' IS_LINK 'THEN' 'BEGIN'
+    MAKE_FOLDER(TO_HERE);
+    'FOR' 'EACH' N 'IN' ALL_IN(FROM_HERE, 'TRUE') 'DO' COPY_ALL(FROM_HERE + "/" + N, TO_HERE + "/" + N);
+    FINISH_FOLDER(FROM_HERE, TO_HERE);
+    'LEAVE';
+  'END'
+  'LET' WHY := COPY_ONE(FROM_HERE, TO_HERE);
+  'IF' WHY <> "" 'THEN' WRONG(FROM_HERE + ". " + WHY);
+'END'
+
+-- The whole name of something, with no links or .. on the way there.
+'FUNCTION' WHOLE_NAME(NAME : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' OUTER := OUTPUT_OF(["realpath", "--", OUTSIDE('IF' STARTS(NAME, "/") 'THEN' NAME 'ELSE' "./" + NAME)]);
+  'ANSWER' INSIDE(TRIM(OUTER), LAST_PART(NAME));
+'END'
+
+'PROCEDURE' CARRY(WORDS : 'LIST' 'OF' 'TEXT', MOVING : 'TRUTH');
+'BEGIN'
+  'IF' COUNT(WORDS) < 2 'THEN' 'REFUSE' "It needs what, and where to";
+  'LET' TARGET := WORDS[COUNT(WORDS)];
+  'LET' INTO := SORT_THERE(TARGET) = 2;
+  'IF' 'NOT' INTO 'AND' (COUNT(WORDS) > 2 'OR' ENDS(TARGET, "/")) 'THEN' 'REFUSE' TARGET + ". Not a folder";
+  'FOR' I := 1 'TO' COUNT(WORDS) - 1 'DO' 'BEGIN'
+    'LET' NAME := NO_SLASH(WORDS[I]);
+    'LET' TO_HERE := 'IF' INTO 'THEN' INSIDE(NO_SLASH(TARGET), LAST_PART(NAME)) 'ELSE' TARGET;
+    'IF' SORT_THERE(NAME) = 0 'THEN' WRONG(NAME + ". No such file")
+    'ELSE' 'IF' LAST_PART(NAME) 'IN' [".", "..", ""] 'THEN' WRONG(NAME + ". Say which folder by its name")
+    'ELSE' 'BEGIN'
+      'LET' A := WHOLE_NAME(NAME);
+      'LET' B := WHOLE_NAME(TO_HERE);
+      'LET' GO := 'TRUE';
+      'IF' A = B 'THEN' 'BEGIN' WRONG(NAME + ". Already there"); GO := 'FALSE'; 'END'
+      'ELSE' 'IF' STARTS(B + "/", A + "/") 'THEN' 'BEGIN' WRONG(NAME + ". Can't go inside itself"); GO := 'FALSE'; 'END'
+      'ELSE' 'IF' SORT_THERE(TO_HERE) <> 0 'THEN' 'BEGIN'
+        GO := AGREED_TO(TO_HERE + " is there already. Put it in the trash and go on?");
+        'IF' GO 'THEN' TO_TRASH(B) 'ELSE' WRONG(TO_HERE + ". There already, and left alone");
+      'END'
+      'IF' GO 'AND' 'NOT' MOVING 'THEN' COPY_ALL(NAME, TO_HERE);
+      'IF' GO 'AND' MOVING 'THEN' 'BEGIN'
+        'LET' WHY := MOVE_ONE(NAME, TO_HERE);
+        -- On another disk it has to be a copy, and the first is kept unless all of it went.
+        'IF' WHY = "-" 'THEN' 'BEGIN'
+          'LET' WAS := WENT_WRONG;
+          WENT_WRONG := 'FALSE';
+          COPY_ALL(NAME, TO_HERE);
+          'IF' WENT_WRONG 'THEN' WRONG(NAME + ". Not all of it could be copied, so it is still there too") 'ELSE' 'BEGIN' REMOVE_ALL(NAME); WENT_WRONG := WAS; 'END'
+        'END'
+        'ELSE' 'IF' WHY <> "" 'THEN' WRONG(NAME + ". " + WHY);
+      'END'
+    'END'
+  'END'
+'END'
+
+'PROCEDURE' REMOVE_ALL(NAME : 'TEXT');
+'BEGIN'
+  'IF' SORT_THERE(NAME) = 2 'AND' ABOUT(NAME)[5] = 0 'THEN' DO_QUIETLY(["rm", "-r", "--", NAME]) 'ELSE' REMOVE(NAME);
+'END'
+
+'PROCEDURE' TRASH_THEM(WORDS : 'LIST' 'OF' 'TEXT');
+'BEGIN'
+  'IF' COUNT(WORDS) = 0 'THEN' 'REFUSE' "It needs what to remove";
+  'FOR' 'EACH' W 'IN' WORDS 'DO' 'BEGIN'
+    'LET' NAME := NO_SLASH(W);
+    'IF' SORT_THERE(NAME) = 0 'THEN' WRONG(W + ". No such file")
+    'ELSE' 'IF' LAST_PART(NAME) 'IN' [".", "..", ""] 'THEN' WRONG(W + ". Say which folder by its name")
+    'ELSE' 'BEGIN' TO_TRASH(WHOLE_NAME(NAME)); PRINT("In the trash. " + SHOWABLE(W)); 'END'
+  'END'
+'END'
+
+-- ---- show, count and search ----
+
+'FUNCTION' TEXT_IN(NAME : 'TEXT') : 'TEXT';
+'BEGIN'
+  'IF' SORT_THERE(NAME) = 0 'THEN' 'REFUSE' NAME + ". No such file";
+  'IF' SORT_THERE(NAME) = 2 'THEN' 'REFUSE' NAME + ". A folder";
+  'ATTEMPT' 'ANSWER' READ_FILE(NAME) 'REFUSED' WHY 'DO' 'REFUSE' NAME + ". " + WHY;
+'END'
+
+'PROCEDURE' SHOW_THEM(WORDS : 'LIST' 'OF' 'TEXT');
+'BEGIN'
+  'IF' COUNT(WORDS) = 0 'THEN' WORDS := ["/dev/stdin"];
+  'FOR' 'EACH' W 'IN' WORDS 'DO' 'ATTEMPT' 'BEGIN'
+    'LET' WHOLE := TEXT_IN(W);
+    'IF' COUNT(WORDS) > 1 'AND' SPEAKS_TO_PERSON() 'THEN' PRINT(STRONG + W + PLAIN);
+    -- What would do something to the terminal is only shown to a person as dots.
+    'IF' SPEAKS_TO_PERSON() 'THEN' 'FOR' 'EACH' LINE 'IN' LINES_IN(WHOLE) 'DO' PRINT(SHOWABLE(JOINED(SPLIT(LINE, "\t"), "        "))) 'ELSE' SAY(WHOLE);
+  'END'
+  'REFUSED' WHY 'DO' WRONG(WHY);
+'END'
+
+'FUNCTION' LINES_IN(WHOLE : 'TEXT') : 'LIST' 'OF' 'TEXT';
+'BEGIN'
+  'LET' L := SPLIT(WHOLE, "\n");
+  'IF' L[COUNT(L)] = "" 'THEN' 'TAKE' COUNT(L) 'FROM' L;
+  'ANSWER' L;
+'END'
+
+'PROCEDURE' COUNT_THEM(WORDS : 'LIST' 'OF' 'TEXT');
+'BEGIN'
+  'IF' COUNT(WORDS) = 0 'THEN' WORDS := ["/dev/stdin"];
+  'LET' ALL_OF := [0, 0, 0];
+  'LET' MANY := 0;
+  PRINT("     Lines     Words     Bytes");
+  'FOR' 'EACH' W 'IN' WORDS 'DO' 'IF' SORT_THERE(W) <> 2 'THEN' 'ATTEMPT' 'BEGIN'
+    'LET' GOT := READ_BYTES(W);
+    'LET' N := [0, 0, LENGTH(GOT)];
+    'LET' WITHIN := 'FALSE';
+    'FOR' I := 1 'TO' N[3] 'DO' 'BEGIN'
+      'LET' B := BYTE_AT(GOT, I);
+      'IF' B = 10 'THEN' N[1] := N[1] + 1;
+      'IF' BLANK(B) 'THEN' WITHIN := 'FALSE' 'ELSE' 'IF' 'NOT' WITHIN 'THEN' 'BEGIN' WITHIN := 'TRUE'; N[2] := N[2] + 1; 'END'
+    'END'
+    PRINT(FITTED_RIGHT(TEXT_OF(N[1]), 10) + FITTED_RIGHT(TEXT_OF(N[2]), 10) + FITTED_RIGHT(TEXT_OF(N[3]), 10) + "  " + ('IF' W = "/dev/stdin" 'THEN' "" 'ELSE' SHOWABLE(W)));
+    'FOR' I := 1 'TO' 3 'DO' ALL_OF[I] := ALL_OF[I] + N[I];
+    MANY := MANY + 1;
+  'END'
+  'REFUSED' WHY 'DO' WRONG(W + ". " + WHY);
+  'IF' MANY > 1 'THEN' PRINT(FITTED_RIGHT(TEXT_OF(ALL_OF[1]), 10) + FITTED_RIGHT(TEXT_OF(ALL_OF[2]), 10) + FITTED_RIGHT(TEXT_OF(ALL_OF[3]), 10) + "  All");
+'END'
+
+'FACT' FOUND_ANY := 'FALSE';
+
+'PROCEDURE' SEARCH_IN(NAME : 'TEXT', SMALL : 'TEXT', SAYS_NAME : 'TRUTH');
+'BEGIN'
+  'LET' SORT := SORT_THERE(NAME);
+  'IF' SORT = 2 'THEN' 'BEGIN'
+    -- Hidden folders are left out, and links, which could go round for ever.
+    'FOR' 'EACH' N 'IN' ALL_IN(NAME, 'FALSE') 'DO' 'BEGIN'
+      'LET' IT := 'IF' NAME = "." 'THEN' N 'ELSE' INSIDE(NAME, N);
+      'IF' ABOUT(IT)[5] = 0 'THEN' SEARCH_IN(IT, SMALL, 'TRUE');
+    'END'
+    'LEAVE';
+  'END'
+  'IF' SORT <> 1 'AND' NAME <> "/dev/stdin" 'THEN' 'LEAVE';
+  'LET' WHOLE := "";
+  'ATTEMPT' WHOLE := READ_FILE(NAME) 'REFUSED' WHY 'DO' 'LEAVE';                -- not text
+  'IF' FIND(SMALL_LETTERS(WHOLE), SMALL, 1) = 0 'THEN' 'LEAVE';
+  'LET' N := 0;
+  'LET' LOOKS := SPEAKS_TO_PERSON();
+  'FOR' 'EACH' LINE 'IN' LINES_IN(WHOLE) 'DO' 'BEGIN'
+    N := N + 1;
+    'LET' AT := FIND(SMALL_LETTERS(LINE), SMALL, 1);
+    'IF' AT > 0 'THEN' 'BEGIN'
+      FOUND_ANY := 'TRUE';
+      'LET' SHOWN := 'IF' LOOKS 'THEN' SHOWABLE(SLICE(LINE, 1, AT - 1)) + STRONG + SHOWABLE(SLICE(LINE, AT, LENGTH(SMALL))) + PLAIN + SHOWABLE(SLICE(LINE, AT + LENGTH(SMALL), LENGTH(LINE) - AT - LENGTH(SMALL) + 1)) 'ELSE' LINE;
+      PRINT(('IF' SAYS_NAME 'THEN' ('IF' LOOKS 'THEN' FAINT 'ELSE' "") + NAME + ":" + TEXT_OF(N) + ('IF' LOOKS 'THEN' PLAIN 'ELSE' "") + ": " 'ELSE' "") + SHOWN);
+    'END'
+  'END'
+'END'
+
+'PROCEDURE' SEARCH_THEM(WORDS : 'LIST' 'OF' 'TEXT');
+'BEGIN'
+  'IF' COUNT(WORDS) = 0 'THEN' 'REFUSE' "It needs what to look for";
+  'IF' WORDS[1] = "" 'THEN' 'REFUSE' "It needs what to look for";
+  'LET' WHERE := SLICE(WORDS, 2, COUNT(WORDS) - 1);
+  'IF' COUNT(WHERE) = 0 'THEN' WHERE := ['IF' IS_HANDED() 'THEN' "/dev/stdin" 'ELSE' "."];
+  'FOR' 'EACH' W 'IN' WHERE 'DO' 'IF' SORT_THERE(W) = 0 'THEN' WRONG(W + ". No such file") 'ELSE' SEARCH_IN(NO_SLASH(W), SMALL_LETTERS(WORDS[1]), COUNT(WHERE) > 1);
+  'IF' 'NOT' FOUND_ANY 'THEN' WENT_WRONG := 'TRUE';
+'END'
+
+-- ---- sizes ----
+
+-- Everything in a folder together, in bytes, without what is only linked to.
+'FUNCTION' SIZE_OF_ALL(NAME : 'TEXT') : 'NUMBER';
+'BEGIN'
+  'LET' A := [0, 0, 0, 0, 0];
+  'ATTEMPT' A := ABOUT(NAME) 'REFUSED' WHY 'DO' 'ANSWER' 0;
+  'IF' A[5] = 1 'THEN' 'ANSWER' 0;
+  'IF' A[1] = 1 'THEN' 'ANSWER' A[2];
+  'IF' A[1] <> 2 'THEN' 'ANSWER' 0;
+  'LET' SUM := 0;
+  'ATTEMPT' 'FOR' 'EACH' N 'IN' NAMES_IN(NAME) 'DO' 'ATTEMPT' SUM := SUM + SIZE_OF_ALL(NAME + "/" + TEXT_OF(N)) 'REFUSED' WHY 'DO' 'BEGIN' 'END'
+  'REFUSED' WHY 'DO' 'BEGIN' 'END'              -- somebody else's
+  'ANSWER' SUM;
+'END'
+
+'RECORD' SIZED_ONE;
+  NAME : 'TEXT';
+  SIZE : 'NUMBER';
+'END'
+'FUNCTION' LARGER(A : SIZED_ONE, B : SIZED_ONE) : 'TRUTH';
+'BEGIN' 'ANSWER' A.SIZE > B.SIZE; 'END'
+
+'PROCEDURE' SHOW_SIZES(WORDS : 'LIST' 'OF' 'TEXT');
+'BEGIN'
+  'LET' WHERE := 'IF' COUNT(WORDS) = 0 'THEN' "." 'ELSE' NO_SLASH(WORDS[1]);
+  'IF' SORT_THERE(WHERE) <> 2 'THEN' 'REFUSE' WHERE + ". Not a folder";
+  'LET' ALL_OF := 'LIST' 'OF' SIZED_ONE;
+  'LET' SUM := 0;
+  'FOR' 'EACH' N 'IN' ALL_IN(WHERE, 'TRUE') 'DO' 'BEGIN'
+    'LET' S := SIZE_OF_ALL(INSIDE(WHERE, N));
+    SUM := SUM + S;
+    'ADD' SIZED_ONE(NAME := N, SIZE := S) 'TO' ALL_OF;
+  'END'
+  'FOR' 'EACH' S 'IN' SORTED(ALL_OF, LARGER) 'DO' 'BEGIN'
+    'LET' BARS := 'IF' SUM = 0 'THEN' 0 'ELSE' (S.SIZE * 20 + SUM / 2) / SUM;
+    PRINT("  " + FITTED_RIGHT(SIZE_WORDS(S.SIZE), 7) + "  " + REPEATED("|", BARS) + REPEATED(".", 20 - BARS) + "  " + SHOWABLE(S.NAME));
+  'END'
+  PRINT("  " + FITTED_RIGHT(SIZE_WORDS(SUM), 7) + "  All");
+'END'
+
+-- ---- running ----
+
+'FUNCTION' WORKED_MORE(A : RUNNING_ONE, B : RUNNING_ONE) : 'TRUTH';
+'BEGIN' 'ANSWER' 'IF' A.TICKS <> B.TICKS 'THEN' A.TICKS > B.TICKS 'ELSE' A.NUMBERED < B.NUMBERED; 'END'
+
+'PROCEDURE' SHOW_RUNNING(WORDS : 'LIST' 'OF' 'TEXT');
+'BEGIN'
+  'LET' SMALL := 'IF' COUNT(WORDS) = 0 'THEN' "" 'ELSE' SMALL_LETTERS(WORDS[1]);
+  'LET' USERS := USER_NAMES();
+  PRINT("   Number  Whose       Worked    Memory  Name");
+  'FOR' 'EACH' R 'IN' SORTED(ALL_RUNNING(), WORKED_MORE) 'DO' 'IF' 'IF' SMALL = "" 'THEN' 'TRUE' 'ELSE' FIND(SMALL_LETTERS(R.NAME), SMALL, 1) > 0 'THEN' 'BEGIN'
+    'LET' KEY := TEXT_OF(R.USER);
+    'LET' S := R.TICKS / 100;
+    PRINT(FITTED_RIGHT(TEXT_OF(R.NUMBERED), 9) + "  " + FITTED('IF' KEY 'IN' USERS 'THEN' USERS[KEY] 'ELSE' KEY, 9) + FITTED_RIGHT(TEXT_OF(S / 60) + ":" + TWO(S 'MOD' 60), 9) + FITTED_RIGHT(SIZE_SAID(R.MEMORY), 10) + "  " + SHOWABLE(R.NAME));
+  'END'
+'END'
+
+'PROGRAM' TOOL;
+'BEGIN'
+  'LET' W := ARGUMENTS();
+  'LET' ORDER := 'IF' COUNT(W) = 0 'THEN' "" 'ELSE' W[1];
+  'LET' REST := 'IF' COUNT(W) = 0 'THEN' W 'ELSE' SLICE(W, 2, COUNT(W) - 1);
+  'ATTEMPT' 'CASE' ORDER
+    'OF' "list" 'THEN' LIST_THEM(REST);
+    'OF' "copy" 'THEN' CARRY(REST, 'FALSE');
+    'OF' "move" 'THEN' CARRY(REST, 'TRUE');
+    'OF' "remove" 'THEN' TRASH_THEM(REST);
+    'OF' "show" 'THEN' SHOW_THEM(REST);
+    'OF' "search" 'THEN' SEARCH_THEM(REST);
+    'OF' "sizes" 'THEN' SHOW_SIZES(REST);
+    'OF' "running" 'THEN' SHOW_RUNNING(REST);
+    'OF' "count" 'THEN' COUNT_THEM(REST);
+    'OTHERWISE' 'BEGIN'
+      'FOR' 'EACH' N 'IN' ORDERS 'DO' PRINT("    " + FITTED(N, 9) + ORDERS[N]);
+      'IF' ORDER <> "" 'THEN' 'REFUSE' ORDER + ". No such order";
+    'END'
+  'END'
+  'REFUSED' WHY 'DO' WRONG(WHY);
+  'IF' WENT_WRONG 'THEN' STOP(1);
+'END'

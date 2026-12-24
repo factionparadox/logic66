@@ -377,6 +377,7 @@
         "Run.       " + KEY_FOR(CHORDS, "RUN"),
         "Files.     " + KEY_FOR(CHORDS, "FILES"),
         "Link.      " + KEY_FOR(CHORDS, "LINK"),
+        "Status.    " + KEY_FOR(CHORDS, "STATUS"),
         "Register.  " + KEY_FOR(CHORDS, "REGISTER"),
         "Go to.     Any number",
         "The rest.  " + KEY_FOR(CHORDS, "KEYS"),
@@ -841,6 +842,7 @@
     'OF' "FILES"    'THEN' START_PROGRAM(IN_TERMINAL("files", "Files"));
     'OF' "EDIT"     'THEN' START_PROGRAM(IN_TERMINAL("edit", "Edit"));
     'OF' "LINK"     'THEN' START_PROGRAM(IN_TERMINAL("link", "Link"));
+    'OF' "STATUS"   'THEN' START_PROGRAM(IN_TERMINAL("shav", "Shav"));
     'OF' "REGISTER" 'THEN' OPEN_REGISTER();
 
     -- The window that is active.

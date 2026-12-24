@@ -13,6 +13,10 @@ tidy-?.l66
 /apps/files
 /apps/edit
 /apps/link
+/apps/shav
+/apps/readout
+/apps/talon
+/apps/tool
 /boot/*.o
 /boot/start.efi
 __pycache__/

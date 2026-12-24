@@ -14,6 +14,8 @@
 
 'USE' "names.l66";
 
+-- The programs in apps that go with the compositor, besides Krail.
+'LET' APPS_OF_IT := ["files", "edit", "link", "shav", "readout", "talon", "tool"];
 'LET' OWN_UNITS := ["mondas-wc", "mondas-mesa", "mondas-cybrpk"];
 
 -- Where Debian and what comes from it keep libraries.
@@ -147,8 +149,10 @@
   'LET' HERE := MONDAS_FOLDER();
   'LET' BUILT := HERE + "/wc/mondas-wc";
   'LET' WINDOW := HERE + "/apps/krail";
-  'FOR' 'EACH' FILE 'IN' [BUILT, WINDOW, HERE + "/apps/files", HERE + "/apps/edit", HERE + "/apps/link", HERE + "/l66"] 'DO'
+  'FOR' 'EACH' FILE 'IN' [BUILT, WINDOW, HERE + "/l66"] 'DO'
     'IF' 'NOT' EXISTS(FILE) 'THEN' 'REFUSE' FILE + ". Not found; make desktop builds it";
+  'FOR' 'EACH' APP 'IN' APPS_OF_IT 'DO'
+    'IF' 'NOT' EXISTS(HERE + "/apps/" + APP) 'THEN' 'REFUSE' HERE + "/apps/" + APP + ". Not found; make desktop builds it";
   'LET' KEYS_OF_IT := "/usr/share/X11/xkb";             -- what every keyboard says
   'IF' 'NOT' EXISTS(KEYS_OF_IT) 'THEN' 'REFUSE' KEYS_OF_IT + ". Not found; it is in the package xkb-data";
   'LET' LIBRARIES := LIBRARIES_OF(BUILT);
@@ -182,7 +186,7 @@
   'IF' EXISTS("/usr/share/X11/locale") 'THEN' COPY_TO("/usr/share/X11/locale", ASIDE + "/share/X11/locale");
   'FOR' 'EACH' FONT 'IN' ["MondasAnchor-Regular.ttf", "MondasAnchor-Bold.ttf"] 'DO'
     COPY_TO(HERE + "/fonts/" + FONT, ASIDE + "/fonts/" + FONT);
-  'FOR' 'EACH' APP 'IN' ["files", "edit", "link"] 'DO' 'BEGIN'
+  'FOR' 'EACH' APP 'IN' APPS_OF_IT 'DO' 'BEGIN'
     COPY_TO(HERE + "/apps/" + APP, ASIDE + "/apps/" + APP);
     MAKE_RUNNABLE(ASIDE + "/apps/" + APP);
     MAKE_LINK(ASIDE + "/bin/" + APP, "../apps/" + APP);

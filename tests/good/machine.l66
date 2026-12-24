@@ -1,0 +1,19 @@
+-- What the kernel says of a battery, and how that is said to people.
+'USE' "../../lib/machine.l66";
+
+'PROCEDURE' SAID(NAME : 'TEXT');
+'BEGIN'
+  'LET' P := POWER_IN(SETTING("PWD") + "/tests/parts/power/" + NAME + "/");
+  PRINT(BATTERY_SAID(P) + " / " + TEXT_OF(P.MILLIWATTS) + " / " + TEXT_OF(P.HEALTH) + " / " + TEXT_OF(P.PLUGGED));
+'END'
+
+'PROGRAM' TEST;
+'BEGIN'
+  SAID("draining");
+  SAID("full");
+  SAID("none");
+  PRINT(MINUTES_SAID(59) + " / " + MINUTES_SAID(125) + " / " + MINUTES_SAID(1500));
+  PRINT(SIZE_SAID(900) + " / " + SIZE_SAID(5120) + " / " + SIZE_SAID(20480) + " / " + SIZE_SAID(3355443));
+  PRINT(TEXT_OF(NUMBER_IN("  -12 x", 0)) + " " + TEXT_OF(NUMBER_IN("0", 5)) + " " + TEXT_OF(NUMBER_IN("", 5)) + " " + TEXT_OF(NUMBER_IN("x9", 5)) + " " + TEXT_OF(NUMBER_IN("7\n8", 5)));
+  PRINT("[" + AFTER_NAME("Ab: 1\nB: 2\n", "B:") + "] [" + AFTER_NAME("Ab: 1", "Ab:") + "] [" + AFTER_NAME("Ab: 1", "b:") + "]");
+'END'

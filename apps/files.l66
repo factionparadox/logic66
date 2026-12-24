@@ -6,6 +6,7 @@
 -- Nothing is ever thrown away for good: what is removed goes to the trash.
 
 'USE' "../lib/screen.l66";
+'USE' "../lib/folders.l66";
 
 -- ---- What is known ----
 
@@ -36,23 +37,6 @@
 'FACT' MESSAGE := "";           -- until the next key
 'FACT' OPEN := 'TRUE';
 'FACT' SHOWS_DOTS := 'FALSE';   -- names that begin with a dot
-'FACT' HOURS := 0;              -- how far the clock here is from universal time, in seconds
-
--- ---- Names ----
-
-'FUNCTION' INSIDE(FOLDER : 'TEXT', NAME : 'TEXT') : 'TEXT';
-'BEGIN' 'ANSWER' 'IF' STARTS(NAME, "/") 'THEN' NAME 'ELSE' 'IF' ENDS(FOLDER, "/") 'THEN' FOLDER + NAME 'ELSE' FOLDER + "/" + NAME; 'END'
-
-'FUNCTION' LAST_PART(NAME : 'TEXT') : 'TEXT';
-'BEGIN' 'LET' PARTS := SPLIT(NAME, "/"); 'ANSWER' PARTS[COUNT(PARTS)]; 'END'
-
-'FUNCTION' OUTSIDE(FOLDER : 'TEXT') : 'TEXT';
-'BEGIN'
-  'LET' LAST := LAST_PART(FOLDER);
-  'LET' SIZE := LENGTH(FOLDER) - LENGTH(LAST) - 1;
-  'ANSWER' 'IF' SIZE < 1 'THEN' "/" 'ELSE' SLICE(FOLDER, 1, SIZE);
-'END'
-
 -- ---- Reading ----
 
 'FUNCTION' DESCRIBED(FOLDER : 'TEXT', NAME : 'TEXT') : ENTRY;
@@ -120,48 +104,6 @@
       'REFUSED' WHY 'DO' PANES[I] := LOOKED_IN("/", "");
     'END'
   'END'
-'END'
-
--- ---- Words for things ----
-
-'FUNCTION' SIZE_WORDS(N : 'NUMBER') : 'TEXT';
-'BEGIN'
-  'LET' UNITS := ["", " k", " M", " G", " T"];
-  'LET' TENTHS := N * 10;
-  'LET' U := 1;
-  'WHILE' TENTHS >= 10240 'AND' U < 5 'DO' 'BEGIN' TENTHS := TENTHS / 1024; U := U + 1; 'END'
-  'ANSWER' TEXT_OF(TENTHS / 10) + ('IF' U > 1 'AND' TENTHS < 100 'THEN' "." + TEXT_OF(TENTHS 'MOD' 10) 'ELSE' "") + UNITS[U];
-'END'
-
-'FUNCTION' TWO(N : 'NUMBER') : 'TEXT';
-'BEGIN' 'ANSWER' 'IF' N < 10 'THEN' "0" + TEXT_OF(N) 'ELSE' TEXT_OF(N); 'END'
-
--- "2026-12-23 14:41", from seconds since 1970. The days are counted from a 1st of
--- March, so that the odd day of a leap year comes last.
-'FUNCTION' TIME_WORDS(SECONDS : 'NUMBER') : 'TEXT';
-'BEGIN'
-  'LET' S := SECONDS + HOURS;
-  'LET' DAYS := S / 86400 + 719468;
-  'LET' CENTURY4 := DAYS / 146097;
-  'LET' D := DAYS 'MOD' 146097;
-  'LET' Y := (D - D / 1460 + D / 36524 - D / 146096) / 365;
-  'LET' OF_YEAR := D - (365 * Y + Y / 4 - Y / 100);
-  'LET' M := (5 * OF_YEAR + 2) / 153;
-  'LET' DAY := OF_YEAR - (153 * M + 2) / 5 + 1;
-  'LET' MONTH := 'IF' M < 10 'THEN' M + 3 'ELSE' M - 9;
-  'LET' YEAR := Y + CENTURY4 * 400 + ('IF' MONTH <= 2 'THEN' 1 'ELSE' 0);
-  'ANSWER' TEXT_OF(YEAR) + "-" + TWO(MONTH) + "-" + TWO(DAY) + " " + TWO(S 'MOD' 86400 / 3600) + ":" + TWO(S 'MOD' 3600 / 60);
-'END'
-
-'FUNCTION' MODE_WORDS(MODE : 'NUMBER') : 'TEXT';
-'BEGIN'
-  'LET' WHOLE := "";
-  'LET' BIT := 256;
-  'FOR' I := 0 'TO' 8 'DO' 'BEGIN'
-    WHOLE := WHOLE + ('IF' MODE / BIT 'MOD' 2 = 1 'THEN' SLICE("rwx", I 'MOD' 3 + 1, 1) 'ELSE' "-");
-    BIT := BIT / 2;
-  'END'
-  'ANSWER' WHOLE;
 'END'
 
 -- ---- Drawing ----
@@ -367,14 +309,6 @@
 'FUNCTION' HOW_MANY(NAMES : 'LIST' 'OF' 'TEXT') : 'TEXT';
 'BEGIN' 'ANSWER' 'IF' COUNT(NAMES) = 1 'THEN' LAST_PART(NAMES[1]) 'ELSE' TEXT_OF(COUNT(NAMES)) + " things"; 'END'
 
--- Run a program quietly. Refuses with the last thing it said if it fails.
-'PROCEDURE' DO_QUIETLY(WORDS : 'LIST' 'OF' 'TEXT');
-'BEGIN'
-  'LET' SAID := OUTPUT_OF(["sh", "-c", "\"$@\" 2>&1 || echo \"-\"", "files"] + WORDS);
-  'LET' LINES := SPLIT(TRIM(SAID), "\n");
-  'IF' LINES[COUNT(LINES)] = "-" 'THEN' 'REFUSE' 'IF' COUNT(LINES) > 1 'THEN' SHOWABLE(LINES[COUNT(LINES) - 1]) 'ELSE' WORDS[1] + " failed";
-'END'
-
 -- Copy or move what is meant, to the other side unless told otherwise.
 'PROCEDURE' CARRY(MOVING : 'TRUTH');
 'BEGIN'
@@ -408,42 +342,6 @@
   'END'
   'FOR' I := 1 'TO' COUNT(PANES[SIDE].ENTRIES) 'DO' PANES[SIDE].ENTRIES[I].MARKED := 'FALSE';
   MESSAGE := ('IF' MOVING 'THEN' "Moved. " 'ELSE' "Copied. ") + TEXT_OF(DONE);
-'END'
-
--- Put something in the trash, where other programs can find it and put it back.
-'PROCEDURE' TO_TRASH(NAME : 'TEXT');
-'BEGIN'
-  'LET' HOME := SETTING("HOME");
-  'LET' TRASH := HOME + "/.local/share/Trash";
-  'ATTEMPT' TRASH := SETTING("XDG_DATA_HOME") + "/Trash" 'REFUSED' WHY 'DO' TRASH := HOME + "/.local/share/Trash";
-  DO_QUIETLY(["mkdir", "-p", "--", TRASH + "/files", TRASH + "/info"]);
-  'IF' STARTS(NAME + "/", TRASH + "/") 'THEN' 'REFUSE' "Already in the trash";
-  'LET' KEPT_AS := LAST_PART(NAME);
-  'LET' N := 1;
-  'WHILE' EXISTS(TRASH + "/files/" + KEPT_AS) 'OR' EXISTS(TRASH + "/info/" + KEPT_AS + ".trashinfo") 'DO' 'BEGIN'
-    N := N + 1;
-    KEPT_AS := LAST_PART(NAME) + "." + TEXT_OF(N);
-  'END'
-  WRITE_FILE(TRASH + "/info/" + KEPT_AS + ".trashinfo", "[Trash Info]\nPath=" + PERCENTED(NAME) + "\nDeletionDate="
-    + TRIM(OUTPUT_OF(["date", "+%Y-%m-%dT%H:%M:%S"])) + "\n");
-  'ATTEMPT' DO_QUIETLY(["mv", "-n", "--", NAME, TRASH + "/files/" + KEPT_AS])
-  'REFUSED' WHY 'DO' 'BEGIN'
-    REMOVE(TRASH + "/info/" + KEPT_AS + ".trashinfo");
-    'REFUSE' WHY;
-  'END'
-'END'
-
--- A name as the trash keeps it: anything unusual is % and its number.
-'FUNCTION' PERCENTED(NAME : 'TEXT') : 'TEXT';
-'BEGIN'
-  'LET' WHOLE := "";
-  'FOR' I := 1 'TO' LENGTH(NAME) 'DO' 'BEGIN'
-    'LET' B := BYTE_AT(NAME, I);
-    'LET' USUAL := (B >= 97 'AND' B <= 122) 'OR' (B >= 64 'AND' B <= 90) 'OR' (B >= 45 'AND' B <= 57) 'OR' B = 95;
-    WHOLE := WHOLE + ('IF' USUAL 'THEN' CHARACTER(B)
-      'ELSE' "%" + SLICE("0123456789ABCDEF", B / 16 + 1, 1) + SLICE("0123456789ABCDEF", B 'MOD' 16 + 1, 1));
-  'END'
-  'ANSWER' WHOLE;
 'END'
 
 'PROCEDURE' DISCARD;
@@ -576,10 +474,7 @@
   'LET' HERE := TRIM(OUTPUT_OF(["pwd"]));
   'LET' HOME := HERE;
   'ATTEMPT' HOME := SETTING("HOME") 'REFUSED' WHY 'DO' HOME := HERE;
-  -- "+0100" is an hour ahead.
-  'LET' ZONE := TRIM(OUTPUT_OF(["date", "+%z"]));
-  'IF' LENGTH(ZONE) = 5 'THEN'
-    HOURS := (NUMBER_OF(SLICE(ZONE, 2, 2)) * 3600 + NUMBER_OF(SLICE(ZONE, 4, 2)) * 60) * ('IF' STARTS(ZONE, "-") 'THEN' -1 'ELSE' 1);
+  SET_CLOCK();
   'FOR' I := 1 'TO' 2 'DO' 'BEGIN'
     'LET' FOLDER := 'IF' COUNT(WORDS) >= I 'THEN' INSIDE(HERE, WORDS[I]) 'ELSE' 'IF' I = 1 'THEN' HERE 'ELSE' HOME;
     'IF' COUNT(WORDS) >= I 'THEN' FOLDER := TRIM(OUTPUT_OF(["realpath", "--", FOLDER]));
