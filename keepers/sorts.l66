@@ -1,0 +1,241 @@
+-- What sort of thing a device is, from what the kernel says it can send, and from what others
+-- have written down of single ones.
+
+'USE' "../lib/text.l66";
+'USE' "../lib/machine.l66";
+
+-- The names of the kernel's keys and measures, and their numbers.
+'LET' CODES := 'FILE' "/usr/include/linux/input-event-codes.h";
+
+'LET' NO_WORDS := 'TABLE' 'OF' 'TEXT';
+'FACT' KNOWN_FOLDER := "";                      -- where the files with what is known are, or ""
+
+-- What a file in a device's folder says, or "".
+'FUNCTION' SAYS(PLACE : 'TEXT', NAME : 'TEXT') : 'TEXT';
+'BEGIN' 'LET' F := PLACE + "/" + NAME; 'ANSWER' 'IF' EXISTS(F) 'THEN' TRIM(SAID_BY(F)) 'ELSE' ""; 'END'
+
+-- NAME=value on each line, or with SEPARATOR between, as a table.
+'FUNCTION' PAIRS_IN(T : 'TEXT', SEPARATOR : 'TEXT') : 'TABLE' 'OF' 'TEXT';
+'BEGIN'
+  'LET' OUT := 'TABLE' 'OF' 'TEXT';
+  'FOR' 'EACH' L 'IN' SPLIT(T, SEPARATOR) 'DO' 'BEGIN'
+    'LET' I := FIND(L, "=", 1);
+    'IF' I > 1 'THEN' OUT[SLICE(L, 1, I - 1)] := SLICE(L, I + 1, LENGTH(L) - I);
+  'END'
+  'ANSWER' OUT;
+'END'
+'FUNCTION' OF_IT(T : 'TABLE' 'OF' 'TEXT', NAME : 'TEXT') : 'TEXT';
+'BEGIN' 'ANSWER' 'IF' NAME 'IN' T 'THEN' T[NAME] 'ELSE' ""; 'END'
+'FUNCTION' BOTH(A : 'TABLE' 'OF' 'TEXT', B : 'TABLE' 'OF' 'TEXT') : 'TABLE' 'OF' 'TEXT';
+'BEGIN' 'LET' OUT := A; 'FOR' 'EACH' N 'IN' B 'DO' OUT[N] := B[N]; 'ANSWER' OUT; 'END'
+
+-- ---- What is known of single devices ----
+
+-- Whether a name fits a pattern, in which * is anything, ? is one of anything, and [abc] or
+-- [a-z] is one of these.
+'FUNCTION' FITS(PATTERN : 'TEXT', NAME : 'TEXT') : 'TRUTH';
+'BEGIN'
+  'LET' P := 1;
+  'LET' N := 1;
+  'LET' STAR := 0;                              -- where to go back to if what follows doesn't fit
+  'LET' STAR_AT := 0;
+  'LET' PL := LENGTH(PATTERN);
+  'LET' NL := LENGTH(NAME);
+  'WHILE' N <= NL 'DO' 'BEGIN'
+    'LET' WELL := 'FALSE';
+    'IF' P <= PL 'THEN' 'BEGIN'
+      'LET' C := BYTE_AT(PATTERN, P);
+      'IF' C = 42 'THEN' 'BEGIN' STAR := P; STAR_AT := N; P := P + 1; WELL := 'TRUE'; 'END'
+      'ELSE' 'IF' C = 91 'AND' FIND(PATTERN, "]", P + 2) > 0 'THEN' 'BEGIN'
+        'LET' LAST := FIND(PATTERN, "]", P + 2);
+        'LET' B := BYTE_AT(NAME, N);
+        'LET' I := P + 1;
+        'LET' NEGATED := BYTE_AT(PATTERN, I) = 33 'OR' BYTE_AT(PATTERN, I) = 94;
+        'LET' INSIDE := 'FALSE';
+        'IF' NEGATED 'THEN' I := I + 1;
+        'WHILE' I < LAST 'DO' 'BEGIN'
+          'IF' I + 2 < LAST 'AND' BYTE_AT(PATTERN, I + 1) = 45 'THEN' 'BEGIN' 'IF' B >= BYTE_AT(PATTERN, I) 'AND' B <= BYTE_AT(PATTERN, I + 2) 'THEN' INSIDE := 'TRUE'; I := I + 3; 'END'
+          'ELSE' 'BEGIN' 'IF' B = BYTE_AT(PATTERN, I) 'THEN' INSIDE := 'TRUE'; I := I + 1; 'END'
+        'END'
+        'IF' INSIDE <> NEGATED 'THEN' 'BEGIN' P := LAST + 1; N := N + 1; WELL := 'TRUE'; 'END'
+      'END'
+      'ELSE' 'IF' C = 63 'OR' C = BYTE_AT(NAME, N) 'THEN' 'BEGIN' P := P + 1; N := N + 1; WELL := 'TRUE'; 'END'
+    'END'
+    'IF' 'NOT' WELL 'THEN' 'BEGIN'
+      'IF' STAR = 0 'THEN' 'ANSWER' 'FALSE';
+      STAR_AT := STAR_AT + 1;
+      N := STAR_AT;
+      P := STAR + 1;
+    'END'
+  'END'
+  'WHILE' P <= PL 'DO' 'BEGIN' 'IF' BYTE_AT(PATTERN, P) <> 42 'THEN' 'ANSWER' 'FALSE'; P := P + 1; 'END'
+  'ANSWER' 'TRUE';
+'END'
+
+-- What the files say of a device that is described so. In them, one or more patterns are
+-- followed by lines that begin with a space, each NAME=value. The last to say anything wins.
+'FUNCTION' KNOWN_OF(FILES : 'LIST' 'OF' 'TEXT', DESCRIBED : 'TEXT') : 'TABLE' 'OF' 'TEXT';
+'BEGIN'
+  'LET' OUT := 'TABLE' 'OF' 'TEXT';
+  'IF' KNOWN_FOLDER = "" 'THEN' 'ANSWER' OUT;
+  'FOR' 'EACH' F 'IN' FILES 'DO' 'IF' EXISTS(KNOWN_FOLDER + "/" + F + ".hwdb") 'THEN' 'BEGIN'
+    'LET' WHOLE := SAID_BY(KNOWN_FOLDER + "/" + F + ".hwdb");
+    'LET' SIZE := LENGTH(WHOLE);
+    'LET' I := 1;
+    'LET' SAME := 'FALSE';                      -- does what is being read fit?
+    'LET' IN_PATTERNS := 'FALSE';
+    'LET' OPENER := BYTE_AT(DESCRIBED, 1);
+    'WHILE' I <= SIZE 'DO' 'BEGIN'
+      'LET' LAST := FIND(WHOLE, "\n", I);
+      'IF' LAST = 0 'THEN' LAST := SIZE + 1;
+      'LET' B := BYTE_AT(WHOLE, I);
+      'IF' LAST = I 'OR' B = 35 'THEN' IN_PATTERNS := IN_PATTERNS 'AND' LAST > I
+      'ELSE' 'IF' B = 32 'THEN' 'BEGIN'
+        IN_PATTERNS := 'FALSE';
+        'IF' SAME 'THEN' 'BEGIN'
+          'LET' LINE := TRIM(SLICE(WHOLE, I, LAST - I));
+          'LET' EQUALS := FIND(LINE, "=", 1);
+          'IF' EQUALS > 1 'AND' BYTE_AT(LINE, 1) <> 35 'THEN' 'BEGIN'
+            'LET' VALUE := SLICE(LINE, EQUALS + 1, LENGTH(LINE) - EQUALS);
+            'LET' NOTED := FIND(VALUE, " #", 1);
+            OUT[SLICE(LINE, 1, EQUALS - 1)] := TRIM('IF' NOTED > 0 'THEN' SLICE(VALUE, 1, NOTED) 'ELSE' VALUE);
+          'END'
+        'END'
+      'END'
+      'ELSE' 'BEGIN'
+        'IF' 'NOT' IN_PATTERNS 'THEN' SAME := 'FALSE';          -- the first of some new patterns
+        IN_PATTERNS := 'TRUE';
+        'IF' 'NOT' SAME 'AND' B = OPENER 'THEN' SAME := FITS(TRIM(SLICE(WHOLE, I, LAST - I)), DESCRIBED);
+      'END'
+      I := LAST + 1;
+    'END'
+  'END'
+  'ANSWER' OUT;
+'END'
+
+-- ---- What an input device is ----
+
+-- The kernel says what a device can send in numbers of 64 switches each, written in
+-- hexadecimal, with the last ones first.
+'FUNCTION' CAN_SEND(WORDS : 'LIST' 'OF' 'TEXT', N : 'NUMBER') : 'TRUTH';
+'BEGIN'
+  'LET' W := COUNT(WORDS) - N / 64;
+  'IF' W < 1 'THEN' 'ANSWER' 'FALSE';
+  'LET' D := LENGTH(WORDS[W]) - N 'MOD' 64 / 4;
+  'IF' D < 1 'THEN' 'ANSWER' 'FALSE';
+  'LET' B := BYTE_AT(WORDS[W], D);
+  'LET' DIGIT := 'IF' B >= 97 'THEN' B - 87 'ELSE' B - 48;
+  'ANSWER' DIGIT / [1, 2, 4, 8][N 'MOD' 4 + 1] 'MOD' 2 = 1;
+'END'
+'FUNCTION' ANY_OF(WORDS : 'LIST' 'OF' 'TEXT', FIRST : 'NUMBER', LAST : 'NUMBER') : 'NUMBER';
+'BEGIN' 'LET' N := 0; 'FOR' I := FIRST 'TO' LAST 'DO' 'IF' CAN_SEND(WORDS, I) 'THEN' N := N + 1; 'ANSWER' N; 'END'
+
+-- What sort of thing this is, as libinput wants it said. It goes by what the device can
+-- send, in the same way as udev does, since programs were made to fit that.
+'FUNCTION' INPUT_SORTS(PLACE : 'TEXT') : 'TABLE' 'OF' 'TEXT';
+'BEGIN'
+  'LET' OUT := 'TABLE' 'OF' 'TEXT';
+  'LET' EV := SPLIT(SAYS(PLACE, "capabilities/ev"), " ");
+  'LET' KEYS_IT := SPLIT(SAYS(PLACE, "capabilities/key"), " ");
+  'LET' ABS := SPLIT(SAYS(PLACE, "capabilities/abs"), " ");
+  'LET' REL := SPLIT(SAYS(PLACE, "capabilities/rel"), " ");
+  'LET' PROPS := SPLIT(SAYS(PLACE, "properties"), " ");
+  OUT["ID_INPUT"] := "1";
+
+  'LET' HAS_KEYS := CAN_SEND(EV, 1);
+  'LET' MOVES := CAN_SEND(EV, 2);                               -- by so much, and not to a place
+  'LET' TO_PLACE := CAN_SEND(ABS, 0) 'AND' CAN_SEND(ABS, 1);
+  'LET' BY_SO_MUCH := MOVES 'AND' CAN_SEND(REL, 0) 'AND' CAN_SEND(REL, 1);
+  'LET' WHEEL := MOVES 'AND' (CAN_SEND(REL, 8) 'OR' CAN_SEND(REL, 6));
+  'LET' POINTS := 'FALSE';                                      -- is it anything but keys?
+
+  'IF' CAN_SEND(PROPS, 6) 'OR' ('NOT' HAS_KEYS 'AND' TO_PLACE 'AND' CAN_SEND(ABS, 2)) 'THEN' 'BEGIN' OUT["ID_INPUT_ACCELEROMETER"] := "1"; POINTS := 'TRUE'; 'END'
+  'ELSE' 'BEGIN'
+    'LET' STICK := CAN_SEND(PROPS, 5);
+    'LET' PEN := CAN_SEND(KEYS_IT, 0x14b) 'OR' CAN_SEND(KEYS_IT, 0x140);
+    'LET' FINGER := CAN_SEND(KEYS_IT, 0x145) 'AND' 'NOT' CAN_SEND(KEYS_IT, 0x140);
+    'LET' BUTTONS := ANY_OF(KEYS_IT, 0x110, 0x11f) > 0;
+    -- Something that claims to have everything hasn't.
+    'LET' MANY_FINGERS := CAN_SEND(ABS, 0x35) 'AND' CAN_SEND(ABS, 0x36) 'AND' 'NOT' (CAN_SEND(ABS, 0x2f) 'AND' CAN_SEND(ABS, 0x2e));
+    'LET' DIRECT := CAN_SEND(PROPS, 1);
+    'LET' TOUCHED := CAN_SEND(KEYS_IT, 0x14a);
+    'LET' PAD_BUTTONS := CAN_SEND(KEYS_IT, 0x100) 'AND' CAN_SEND(KEYS_IT, 0x101) 'AND' 'NOT' CAN_SEND(KEYS_IT, 0x140);
+    'LET' GAME_BUTTONS := 'IF' CAN_SEND(KEYS_IT, 0x11f) 'THEN' 0 'ELSE' ANY_OF(KEYS_IT, 0x120, 0x13f) + ANY_OF(KEYS_IT, 0x2c0, 0x2e7) + ANY_OF(KEYS_IT, 0x220, 0x223);
+    'LET' GAME_MEASURES := ANY_OF(ABS, 3, 0x17);
+    'LET' GAME := GAME_BUTTONS > 0 'OR' GAME_MEASURES > 0;
+    'LET' TABLET := 'FALSE';
+    'LET' TOUCHPAD := 'FALSE';
+    'LET' TOUCHSCREEN := 'FALSE';
+    'LET' MOUSE := 'FALSE';
+    'IF' TO_PLACE 'THEN' 'BEGIN'
+      'IF' PEN 'THEN' TABLET := 'TRUE'
+      'ELSE' 'IF' FINGER 'AND' 'NOT' DIRECT 'THEN' TOUCHPAD := 'TRUE'
+      'ELSE' 'IF' BUTTONS 'THEN' MOUSE := 'TRUE'                -- as virtual machines have
+      'ELSE' 'IF' TOUCHED 'OR' DIRECT 'THEN' TOUCHSCREEN := 'TRUE';
+      GAME := GAME 'AND' 'NOT' (TABLET 'OR' TOUCHPAD 'OR' MOUSE 'OR' TOUCHSCREEN);
+    'END'
+    'IF' MANY_FINGERS 'THEN' 'BEGIN'
+      'IF' PEN 'THEN' TABLET := 'TRUE'
+      'ELSE' 'IF' FINGER 'AND' 'NOT' DIRECT 'THEN' TOUCHPAD := 'TRUE'
+      'ELSE' 'IF' TOUCHED 'OR' DIRECT 'THEN' TOUCHSCREEN := 'TRUE';
+    'END'
+    'LET' TABLET_PAD := TABLET 'AND' PAD_BUTTONS;
+    'IF' PAD_BUTTONS 'AND' WHEEL 'AND' 'NOT' BY_SO_MUCH 'THEN' 'BEGIN' TABLET := 'TRUE'; TABLET_PAD := 'TRUE'; 'END'
+    'LET' REAL_MOUSE := 'NOT' TABLET 'AND' 'NOT' TOUCHPAD 'AND' 'NOT' GAME 'AND' BUTTONS 'AND' (BY_SO_MUCH 'OR' 'NOT' TO_PLACE);
+    'IF' REAL_MOUSE 'AND' SAYS(PLACE, "id/bustype") = "0018" 'THEN' STICK := 'TRUE';   -- there are no mice inside a machine
+    -- Some keyboards claim a few of a game's buttons.
+    'IF' GAME 'THEN' 'BEGIN'
+      'LET' ORDINARY := 0;
+      'IF' HAS_KEYS 'THEN' 'FOR' 'EACH' K 'IN' [29, 58, 69, 110, 113, 140, 144, 155, 164, 224] 'DO' 'IF' CAN_SEND(KEYS_IT, K) 'THEN' ORDINARY := ORDINARY + 1;
+      'IF' ORDINARY >= 4 'OR' GAME_BUTTONS + GAME_MEASURES < 2 'OR' (WHEEL 'AND' PAD_BUTTONS) 'THEN' GAME := 'FALSE';
+    'END'
+    MOUSE := MOUSE 'OR' REAL_MOUSE;
+    'IF' STICK 'THEN' OUT["ID_INPUT_POINTINGSTICK"] := "1";
+    'IF' MOUSE 'THEN' OUT["ID_INPUT_MOUSE"] := "1";
+    'IF' TOUCHPAD 'THEN' OUT["ID_INPUT_TOUCHPAD"] := "1";
+    'IF' TOUCHSCREEN 'THEN' OUT["ID_INPUT_TOUCHSCREEN"] := "1";
+    'IF' GAME 'THEN' OUT["ID_INPUT_JOYSTICK"] := "1";
+    'IF' TABLET 'THEN' OUT["ID_INPUT_TABLET"] := "1";
+    'IF' TABLET_PAD 'THEN' OUT["ID_INPUT_TABLET_PAD"] := "1";
+    POINTS := STICK 'OR' MOUSE 'OR' TOUCHPAD 'OR' TOUCHSCREEN 'OR' GAME 'OR' TABLET;
+  'END'
+
+  -- Keys, below where buttons begin, and in two places above them.
+  'LET' ANY_KEY := HAS_KEYS 'AND' (ANY_OF(KEYS_IT, 0, 0xff) > 0 'OR' ANY_OF(KEYS_IT, 0x160, 0x21f) > 0 'OR' ANY_OF(KEYS_IT, 0x230, 0x2bf) > 0);
+  'IF' ANY_KEY 'OR' ('NOT' POINTS 'AND' WHEEL) 'THEN' OUT["ID_INPUT_KEY"] := "1";
+  -- With everything from Esc to D, it is for typing.
+  'IF' HAS_KEYS 'AND' ANY_OF(KEYS_IT, 1, 31) = 31 'THEN' OUT["ID_INPUT_KEYBOARD"] := "1";
+  'IF' CAN_SEND(EV, 5) 'THEN' OUT["ID_INPUT_SWITCH"] := "1";
+  'ANSWER' OUT;
+'END'
+
+-- The number the kernel has for a name such as KEY_PROG1, or one written as a number; or -1.
+'FUNCTION' CODE_OF(NAME : 'TEXT') : 'NUMBER';
+'BEGIN'
+  'LET' WANTED := NAME;
+  'FOR' ROUND := 1 'TO' 3 'DO' 'BEGIN'                          -- some are other names for another
+    'IF' STARTS(WANTED, "0x") 'THEN' 'ANSWER' HEX_OF(SLICE(WANTED, 3, LENGTH(WANTED) - 2));
+    'IF' LENGTH(WANTED) > 0 'THEN' 'IF' BYTE_AT(WANTED, 1) >= 48 'AND' BYTE_AT(WANTED, 1) <= 57 'THEN' 'ANSWER' NUMBER_IN(WANTED, -1);
+    'LET' I := FIND(CODES, "#define " + WANTED + "\t", 1);
+    'IF' I = 0 'THEN' I := FIND(CODES, "#define " + WANTED + " ", 1);
+    'IF' I = 0 'THEN' 'ANSWER' -1;
+    I := I + 8 + LENGTH(WANTED);
+    'WHILE' BYTE_AT(CODES, I) = 9 'OR' BYTE_AT(CODES, I) = 32 'DO' I := I + 1;
+    'LET' LAST := I;
+    'WHILE' BYTE_AT(CODES, LAST) > 32 'DO' LAST := LAST + 1;
+    WANTED := SLICE(CODES, I, LAST - I);
+  'END'
+  'ANSWER' -1;
+'END'
+'FUNCTION' HEX_OF(T : 'TEXT') : 'NUMBER';
+'BEGIN'
+  'LET' N := 0;
+  'FOR' I := 1 'TO' LENGTH(T) 'DO' 'BEGIN'
+    'LET' B := BYTE_AT(SMALL_LETTERS(T), I);
+    'IF' B >= 48 'AND' B <= 57 'THEN' N := N * 16 + B - 48
+    'ELSE' 'IF' B >= 97 'AND' B <= 102 'THEN' N := N * 16 + B - 87
+    'ELSE' 'ANSWER' -1;
+    'IF' N > 0xffff_ffff 'THEN' 'ANSWER' -1;
+  'END'
+  'ANSWER' 'IF' T = "" 'THEN' -1 'ELSE' N;
+'END'

@@ -1,0 +1,343 @@
+-- SEATS: decides who has the screen, the keys and the mouse, and opens them for whoever does.
+--
+-- Usage: seats [GROUP]           for a program that init runs. Whoever is in the group may
+--                                come to it, and otherwise only the administrator
+--
+-- A compositor doesn't run as the administrator, so it can't open a keyboard itself, and
+-- shouldn't be able to: whoever can read the keys can read what everyone types. It asks here
+-- instead. When another console is put on the screen, everything is taken back from it until
+-- its own is there again.
+--
+-- It speaks as seatd does, so that anything made with libseat can use it.
+
+'USE' "../lib/text.l66";
+
+'EXTERNAL';
+  'HEADER' "seats.h";
+  'FUNCTION' SEATS_LISTEN(PATH : 'TEXT', GROUP_IS : 'NUMBER') : 'TEXT';
+  'FUNCTION' SEATS_NEXT : 'NUMBER';
+  'FUNCTION' SEATS_WHO : 'NUMBER';
+  'FUNCTION' SEATS_SAID : 'BYTES';
+  'FUNCTION' SEATS_TELL(WHOM : 'NUMBER', DATA : 'BYTES', DEVICE : 'NUMBER') : 'TRUTH';
+  'PROCEDURE' SEATS_END(WHOM : 'NUMBER');
+  'FUNCTION' REAL_PLACE(PATH : 'TEXT') : 'TEXT';
+  'FUNCTION' DEVICE_OPEN(PATH : 'TEXT') : 'NUMBER';
+  'PROCEDURE' DEVICE_CLOSE(FD : 'NUMBER');
+  'FUNCTION' DEVICE_MASTER(FD : 'NUMBER', IS_ON : 'TRUTH') : 'NUMBER';
+  'FUNCTION' DEVICE_REVOKE_INPUT(FD : 'NUMBER') : 'NUMBER';
+  'FUNCTION' DEVICE_REVOKE_RAW(FD : 'NUMBER') : 'NUMBER';
+  'FUNCTION' SCREEN_NOW : 'NUMBER';
+  'FUNCTION' SCREEN_TAKE(N : 'NUMBER', IS_ON : 'TRUTH') : 'TRUTH';
+  'FUNCTION' SCREEN_GO(FROM_ONE : 'NUMBER', TO_ONE : 'NUMBER') : 'TRUTH';
+  'PROCEDURE' SCREEN_ALLOW(N : 'NUMBER', LEAVING : 'TRUTH');
+'END'
+
+-- Where libseat looks, unless both are told of another.
+'LET' SOCKET := SOCKET_NAME();
+'FUNCTION' SOCKET_NAME : 'TEXT';
+'BEGIN' 'ATTEMPT' 'ANSWER' SETTING("SEATD_SOCK") 'REFUSED' WHY 'DO' 'ANSWER' "/run/seatd.sock"; 'END'
+'LET' MOST_DEVICES := 128;
+
+-- What the kernel calls each mistake.
+'LET' NOT_ALLOWED := 1;
+'LET' NOT_THERE := 2;
+'LET' NOT_OPEN := 9;
+'LET' MAKES_NO_SENSE := 22;
+'LET' TOO_MANY := 24;
+
+'SWITCH' SORT := INPUT, GRAPHICS, RAW;
+'RECORD' DEVICE;
+  NUMBERED : 'NUMBER';          -- what the program knows it by
+  PATH     : 'TEXT';
+  IS       : SORT;
+  FD       : 'NUMBER';
+  USES     : 'NUMBER';          -- how many times it is open
+  WORKS    : 'TRUTH';           -- not while another console is on the screen
+'END'
+
+-- Somebody who has come. NEW hasn't had the seat yet, HAS has it, LEAVES has been told that
+-- it is being taken back, and WAITS has let go of it.
+'SWITCH' STATE := NEW, HAS, LEAVES, WAITS;
+'RECORD' PERSON;
+  WHO     : 'NUMBER';
+  IS      : STATE;
+  CONSOLE : 'NUMBER';           -- the one this is for, or 0 before the seat is asked for
+  DEVICES : 'LIST' 'OF' DEVICE;
+'END'
+'FACT' PEOPLE := 'LIST' 'OF' PERSON;
+'FACT' SCREEN := 0;             -- the console on the screen, or -1 between two
+'FACT' HOLDER := 0;             -- who has the seat, or 0
+
+-- Where somebody is in PEOPLE, or 0.
+'FUNCTION' PLACE_FOR(WHO : 'NUMBER') : 'NUMBER';
+'BEGIN' 'FOR' I := 1 'TO' COUNT(PEOPLE) 'DO' 'IF' PEOPLE[I].WHO = WHO 'THEN' 'ANSWER' I; 'ANSWER' 0; 'END'
+
+-- ---- Messages ----
+
+-- What programs ask, and what they are told: the same number with 32768 added is mostly the
+-- answer to it.
+'LET' OPEN_SEAT := 1;
+'LET' CLOSE_SEAT := 2;
+'LET' OPEN_DEVICE := 3;
+'LET' CLOSE_DEVICE := 4;
+'LET' LET_GO := 5;
+'LET' SWITCH_CONSOLE := 6;
+'LET' PING := 7;
+'LET' TAKEN_BACK := 5;
+'LET' ALL_YOURS := 6;
+'LET' PONG := 7;
+'LET' SWITCHED := 8;
+'LET' LET_GO_NOTED := 9;
+'LET' MISTAKE := 32767;
+
+'FUNCTION' TWO(N : 'NUMBER') : 'BYTES';
+'BEGIN' 'ANSWER' BYTE(N 'MOD' 256) + BYTE(N / 256 'MOD' 256); 'END'
+'FUNCTION' FOUR(N : 'NUMBER') : 'BYTES';
+'BEGIN' 'ANSWER' TWO(N 'MOD' 65536) + TWO(N / 65536); 'END'
+'FUNCTION' TWO_AT(B : 'BYTES', I : 'NUMBER') : 'NUMBER';
+'BEGIN' 'ANSWER' BYTE_AT(B, I) + BYTE_AT(B, I + 1) * 256; 'END'
+'FUNCTION' FOUR_AT(B : 'BYTES', I : 'NUMBER') : 'NUMBER';
+'BEGIN'
+  'LET' N := TWO_AT(B, I) + TWO_AT(B, I + 2) * 65536;
+  'ANSWER' 'IF' N >= 2147483648 'THEN' N - 4294967296 'ELSE' N;
+'END'
+
+'LET' NOTHING := BYTES_OF("");
+
+-- Tell somebody something, with an open device if that isn't -1.
+'FUNCTION' TELL(WHO : 'NUMBER', WHAT : 'NUMBER', MORE : 'BYTES', FD : 'NUMBER') : 'TRUTH';
+'BEGIN' 'ANSWER' SEATS_TELL(WHO, TWO(32768 + WHAT) + TWO(LENGTH(MORE)) + MORE, FD); 'END'
+'FUNCTION' TELL_MISTAKE(WHO : 'NUMBER', WHICH : 'NUMBER') : 'TRUTH';
+'BEGIN' 'ANSWER' TELL(WHO, MISTAKE, FOUR(WHICH), -1); 'END'
+
+-- ---- Devices ----
+
+-- Take a device back: whoever has it open can't use it any more. Graphics can be given back
+-- later, since pictures would be lost with it; the others have to be opened again.
+'PROCEDURE' STOP_DEVICE(I : 'NUMBER', J : 'NUMBER');
+'BEGIN'
+  'LET' D := PEOPLE[I].DEVICES[J];
+  'IF' 'NOT' D.WORKS 'OR' STARTS(D.PATH, "/dev/dri/render") 'THEN' 'LEAVE';     -- drawing where nobody sees it is no harm
+  'LET' WENT := 'CASE' D.IS
+    'OF' SORT.INPUT 'THEN' DEVICE_REVOKE_INPUT(D.FD)
+    'OF' SORT.GRAPHICS 'THEN' DEVICE_MASTER(D.FD, 'FALSE')
+    'OF' SORT.RAW 'THEN' DEVICE_REVOKE_RAW(D.FD)
+  'END';
+  'IF' WENT < 0 'THEN' PRINT(D.PATH + ". Can't be taken back")
+  'ELSE' PEOPLE[I].DEVICES[J].WORKS := 'FALSE';
+'END'
+
+'PROCEDURE' SHUT_DEVICE(I : 'NUMBER', J : 'NUMBER');
+'BEGIN'
+  STOP_DEVICE(I, J);
+  DEVICE_CLOSE(PEOPLE[I].DEVICES[J].FD);
+  'TAKE' J 'FROM' PEOPLE[I].DEVICES;
+'END'
+
+-- What to do for each thing that is asked: these give whether whoever asked may stay.
+
+-- Only what a compositor needs is ever opened: keyboards and the like, and graphics. The
+-- name is made plain first, so that nothing can be reached by going round.
+'FUNCTION' OPENED_DEVICE(I : 'NUMBER', ASKED : 'TEXT') : 'TRUTH';
+'BEGIN'
+  'LET' WHO := PEOPLE[I].WHO;
+  'IF' PEOPLE[I].IS <> STATE.HAS 'THEN' 'ANSWER' TELL_MISTAKE(WHO, NOT_ALLOWED);
+  'LET' PATH := REAL_PLACE(ASKED);
+  'LET' KNOWN := STARTS(PATH, "/dev/input/event") 'OR' STARTS(PATH, "/dev/dri/") 'OR' STARTS(PATH, "/dev/hidraw");
+  'IF' 'NOT' KNOWN 'THEN' 'ANSWER' TELL_MISTAKE(WHO, NOT_THERE);
+  'LET' IS := 'IF' STARTS(PATH, "/dev/dri/") 'THEN' SORT.GRAPHICS 'ELSE' 'IF' STARTS(PATH, "/dev/hidraw") 'THEN' SORT.RAW 'ELSE' SORT.INPUT;
+  'LET' NUMBERED := 1;
+  'FOR' J := 1 'TO' COUNT(PEOPLE[I].DEVICES) 'DO' 'BEGIN'
+    'LET' D := PEOPLE[I].DEVICES[J];
+    'IF' D.PATH = PATH 'THEN' 'BEGIN'                           -- once more
+      PEOPLE[I].DEVICES[J].USES := D.USES + 1;
+      'ANSWER' TELL(WHO, OPEN_DEVICE, FOUR(D.NUMBERED), D.FD);
+    'END'
+    'IF' D.NUMBERED >= NUMBERED 'THEN' NUMBERED := D.NUMBERED + 1;
+  'END'
+  'IF' COUNT(PEOPLE[I].DEVICES) >= MOST_DEVICES 'THEN' 'ANSWER' TELL_MISTAKE(WHO, TOO_MANY);
+  'LET' FD := DEVICE_OPEN(PATH);
+  'IF' FD < 0 'THEN' 'ANSWER' TELL_MISTAKE(WHO, -FD);
+  -- Only one may say what is on a screen at a time.
+  'IF' STARTS(PATH, "/dev/dri/card") 'THEN' 'IF' DEVICE_MASTER(FD, 'TRUE') < 0 'THEN' PRINT(PATH + ". Somebody else says what it shows");
+  'ADD' DEVICE(NUMBERED := NUMBERED, PATH := PATH, IS := IS, FD := FD, USES := 1, WORKS := 'TRUE') 'TO' PEOPLE[I].DEVICES;
+  'ANSWER' TELL(WHO, OPEN_DEVICE, FOUR(NUMBERED), FD);
+'END'
+
+'FUNCTION' CLOSED_DEVICE(I : 'NUMBER', NUMBERED : 'NUMBER') : 'TRUTH';
+'BEGIN'
+  'LET' WHO := PEOPLE[I].WHO;
+  'FOR' J := 1 'TO' COUNT(PEOPLE[I].DEVICES) 'DO' 'IF' PEOPLE[I].DEVICES[J].NUMBERED = NUMBERED 'THEN' 'BEGIN'
+    PEOPLE[I].DEVICES[J].USES := PEOPLE[I].DEVICES[J].USES - 1;
+    'IF' PEOPLE[I].DEVICES[J].USES = 0 'THEN' SHUT_DEVICE(I, J);
+    'ANSWER' TELL(WHO, CLOSE_DEVICE, NOTHING, -1);
+  'END'
+  'ANSWER' TELL_MISTAKE(WHO, NOT_OPEN);
+'END'
+
+-- ---- The seat ----
+
+-- Give the seat to somebody whose console is on the screen. False if that can't be.
+'FUNCTION' GIVEN_SEAT(I : 'NUMBER') : 'TRUTH';
+'BEGIN'
+  'LET' P := PEOPLE[I];
+  'IF' HOLDER <> 0 'OR' (P.IS <> STATE.NEW 'AND' P.IS <> STATE.WAITS) 'THEN' 'ANSWER' 'FALSE';
+  'IF' 'NOT' SCREEN_TAKE(P.CONSOLE, 'TRUE') 'THEN' 'BEGIN' PRINT("Console " + TEXT_OF(P.CONSOLE) + ". Can't be opened"); 'ANSWER' 'FALSE'; 'END'
+  'FOR' J := 1 'TO' COUNT(P.DEVICES) 'DO' 'IF' P.DEVICES[J].IS = SORT.GRAPHICS 'AND' 'NOT' P.DEVICES[J].WORKS 'THEN' 'BEGIN'
+    'IF' DEVICE_MASTER(P.DEVICES[J].FD, 'TRUE') < 0 'THEN' PRINT(P.DEVICES[J].PATH + ". Can't be given back");
+    PEOPLE[I].DEVICES[J].WORKS := 'TRUE';
+  'END'
+  PEOPLE[I].IS := STATE.HAS;
+  HOLDER := P.WHO;
+  'IF' TELL(P.WHO, ALL_YOURS, NOTHING, -1) 'THEN' 'ANSWER' 'TRUE';
+  -- It isn't listening. When it goes, the console is put back.
+  'ANSWER' 'FALSE';
+'END'
+
+-- Give it to whoever is waiting at the console on the screen, if anyone is.
+'PROCEDURE' SEAT_NEXT;
+'BEGIN'
+  'IF' HOLDER <> 0 'OR' SCREEN <= 0 'THEN' 'LEAVE';
+  'FOR' I := 1 'TO' COUNT(PEOPLE) 'DO' 'IF' PEOPLE[I].CONSOLE = SCREEN 'AND' GIVEN_SEAT(I) 'THEN' 'LEAVE';
+'END'
+
+-- Take it back. Whoever has it is told, and says when they have let go.
+'PROCEDURE' TAKE_SEAT_BACK;
+'BEGIN'
+  'LET' I := PLACE_FOR(HOLDER);
+  'IF' I = 0 'THEN' 'LEAVE';
+  'IF' PEOPLE[I].IS <> STATE.HAS 'THEN' 'LEAVE';
+  'FOR' J := 1 'TO' COUNT(PEOPLE[I].DEVICES) 'DO' STOP_DEVICE(I, J);
+  PEOPLE[I].IS := STATE.LEAVES;
+  'IF' 'NOT' TELL(HOLDER, TAKEN_BACK, NOTHING, -1) 'THEN' PRINT("Whoever has the seat doesn't listen");
+'END'
+
+-- Everything about somebody's seat is over. The person stays, but can't ask for it again.
+'PROCEDURE' LEAVE_SEAT(I : 'NUMBER');
+'BEGIN'
+  'LET' P := PEOPLE[I];
+  'WHILE' COUNT(PEOPLE[I].DEVICES) > 0 'DO' SHUT_DEVICE(I, COUNT(PEOPLE[I].DEVICES));
+  PEOPLE[I].CONSOLE := -1;
+  PEOPLE[I].IS := STATE.WAITS;
+  'IF' P.CONSOLE <= 0 'THEN' 'LEAVE';
+  'IF' HOLDER = P.WHO 'THEN' 'BEGIN'
+    HOLDER := 0;
+    SEAT_NEXT();
+    'IF' HOLDER = 0 'THEN' 'IF' SCREEN_TAKE(P.CONSOLE, 'FALSE') 'THEN' 'LEAVE';
+  'END'
+  'ELSE' 'IF' SCREEN_TAKE(P.CONSOLE, 'FALSE') 'THEN' 'LEAVE';
+'END'
+
+'FUNCTION' ASKED_FOR_SEAT(I : 'NUMBER') : 'TRUTH';
+'BEGIN'
+  'LET' WHO := PEOPLE[I].WHO;
+  'IF' PEOPLE[I].CONSOLE <> 0 'THEN' 'ANSWER' 'FALSE';          -- only once
+  'LET' H := PLACE_FOR(HOLDER);
+  'IF' H > 0 'THEN' 'IF' PEOPLE[H].IS <> STATE.LEAVES 'THEN' 'BEGIN' PRINT("Somebody has the seat already"); 'ANSWER' 'FALSE'; 'END'
+  SCREEN := SCREEN_NOW();
+  'IF' SCREEN <= 0 'THEN' 'BEGIN' PRINT("Can't tell which console is on the screen"); 'ANSWER' 'FALSE'; 'END'
+  'IF' H > 0 'THEN' 'FOR' 'EACH' P 'IN' PEOPLE 'DO' 'IF' P.CONSOLE = SCREEN 'THEN' 'ANSWER' 'FALSE';
+  PEOPLE[I].CONSOLE := SCREEN;
+  'LET' NAME := BYTES_OF("seat0") + BYTE(0);
+  'IF' 'NOT' TELL(WHO, OPEN_SEAT, TWO(LENGTH(NAME)) + NAME, -1) 'THEN' 'ANSWER' 'FALSE';
+  SEAT_NEXT();
+  'ANSWER' 'TRUE';
+'END'
+
+-- They have let go, so that somebody else can have it.
+'FUNCTION' LET_GO_OF_SEAT(I : 'NUMBER') : 'TRUTH';
+'BEGIN'
+  'LET' WHO := PEOPLE[I].WHO;
+  'IF' PEOPLE[I].IS <> STATE.LEAVES 'THEN' 'ANSWER' TELL_MISTAKE(WHO, 16);
+  PEOPLE[I].IS := STATE.WAITS;
+  'IF' HOLDER = WHO 'THEN' HOLDER := 0;
+  'LET' WELL := TELL(WHO, LET_GO_NOTED, NOTHING, -1);
+  SEAT_NEXT();
+  'ANSWER' WELL;
+'END'
+
+'FUNCTION' SWITCHED_CONSOLE(I : 'NUMBER', N : 'NUMBER') : 'TRUTH';
+'BEGIN'
+  'LET' WHO := PEOPLE[I].WHO;
+  'IF' PEOPLE[I].IS <> STATE.HAS 'THEN' 'ANSWER' TELL_MISTAKE(WHO, NOT_ALLOWED);
+  'IF' N <= 0 'THEN' 'ANSWER' TELL_MISTAKE(WHO, MAKES_NO_SENSE);
+  -- The kernel asks for the screen back before it shows another: see RUN.
+  'IF' N <> PEOPLE[I].CONSOLE 'THEN' 'IF' 'NOT' SCREEN_GO(SCREEN, N) 'THEN' 'ANSWER' TELL_MISTAKE(WHO, MAKES_NO_SENSE);
+  'ANSWER' TELL(WHO, SWITCHED, NOTHING, -1);
+'END'
+
+-- ---- Listening ----
+
+-- Do what was asked. False if it made no sense, or they can't be told: then they are sent off.
+'FUNCTION' DONE_FOR(I : 'NUMBER', M : 'BYTES') : 'TRUTH';
+'BEGIN'
+  'LET' WHAT := TWO_AT(M, 1);
+  'LET' SIZE := LENGTH(M) - 4;
+  'LET' WHO := PEOPLE[I].WHO;
+  'IF' SIZE = 0 'THEN' 'BEGIN'
+    'IF' WHAT = OPEN_SEAT 'THEN' 'ANSWER' ASKED_FOR_SEAT(I);
+    'IF' WHAT = PING 'THEN' 'ANSWER' TELL(WHO, PONG, NOTHING, -1);
+  'END'
+  'IF' PEOPLE[I].CONSOLE <= 0 'THEN' 'ANSWER' 'FALSE';          -- the rest is for those with a seat
+  'IF' WHAT = CLOSE_SEAT 'AND' SIZE = 0 'THEN' 'BEGIN' LEAVE_SEAT(I); 'ANSWER' TELL(WHO, CLOSE_SEAT, NOTHING, -1); 'END'
+  'IF' WHAT = LET_GO 'AND' SIZE = 0 'THEN' 'ANSWER' LET_GO_OF_SEAT(I);
+  'IF' WHAT = CLOSE_DEVICE 'AND' SIZE = 4 'THEN' 'ANSWER' CLOSED_DEVICE(I, FOUR_AT(M, 5));
+  'IF' WHAT = SWITCH_CONSOLE 'AND' SIZE = 4 'THEN' 'ANSWER' SWITCHED_CONSOLE(I, FOUR_AT(M, 5));
+  'IF' WHAT = OPEN_DEVICE 'AND' SIZE > 3 'AND' SIZE <= 258 'THEN' 'BEGIN'
+    -- Two bytes that say how long the name is, and the name, with a zero at its end.
+    'IF' TWO_AT(M, 5) <> SIZE - 2 'OR' BYTE_AT(M, LENGTH(M)) <> 0 'THEN' 'ANSWER' 'FALSE';
+    'FOR' K := 7 'TO' LENGTH(M) - 1 'DO' 'IF' BYTE_AT(M, K) = 0 'THEN' 'ANSWER' 'FALSE';
+    'LET' PATH := "";
+    'ATTEMPT' PATH := TEXT_OF(SLICE(M, 7, SIZE - 3)) 'REFUSED' WHY 'DO' 'ANSWER' TELL_MISTAKE(WHO, NOT_THERE);
+    'ANSWER' OPENED_DEVICE(I, PATH);
+  'END'
+  'ANSWER' 'FALSE';
+'END'
+
+'PROCEDURE' SEND_OFF(WHO : 'NUMBER');
+'BEGIN'
+  'LET' I := PLACE_FOR(WHO);
+  'IF' I = 0 'THEN' 'LEAVE';
+  LEAVE_SEAT(I);
+  SEATS_END(WHO);
+  'TAKE' PLACE_FOR(WHO) 'FROM' PEOPLE;
+'END'
+
+-- The number of a group, by its name.
+'FUNCTION' GROUP_NUMBER(NAME : 'TEXT') : 'NUMBER';
+'BEGIN'
+  'FOR' 'EACH' L 'IN' SPLIT(READ_FILE("/etc/group"), "\n") 'DO' 'BEGIN'
+    'LET' P := SPLIT(L, ":");
+    'IF' P[1] = NAME 'AND' COUNT(P) > 2 'THEN' 'ANSWER' NUMBER_OF(P[3]);
+  'END'
+  'REFUSE' NAME + ". No such group";
+'END'
+
+'PROGRAM' SEATS;
+'BEGIN'
+  'LET' W := ARGUMENTS();
+  'IF' COUNT(W) > 1 'THEN' 'REFUSE' "Usage. seats [GROUP]";
+  'LET' WHY := SEATS_LISTEN(SOCKET, 'IF' COUNT(W) = 1 'THEN' GROUP_NUMBER(W[1]) 'ELSE' 0);
+  'IF' WHY <> "" 'THEN' 'REFUSE' SOCKET + ". " + WHY;
+  PRINT("Seats. Kept");
+  'LET' GOES_ON := 'TRUE';
+  'WHILE' GOES_ON 'DO' 'CASE' SEATS_NEXT()
+    'OF' 1 'THEN' GOES_ON := 'FALSE';
+    'OF' 2 'THEN' 'ADD' PERSON(WHO := SEATS_WHO(), IS := STATE.NEW, CONSOLE := 0, DEVICES := 'LIST' 'OF' DEVICE) 'TO' PEOPLE;
+    'OF' 3 'THEN' 'IF' 'NOT' DONE_FOR(PLACE_FOR(SEATS_WHO()), SEATS_SAID()) 'THEN' SEND_OFF(SEATS_WHO());
+    'OF' 5 'THEN' 'BEGIN'                                       -- one of ours is on the screen again
+      SCREEN := SCREEN_NOW();
+      SCREEN_ALLOW(SCREEN, 'FALSE');
+      SEAT_NEXT();
+    'END'
+    'OF' 6 'THEN' 'BEGIN'                                       -- another is about to be
+      SCREEN := SCREEN_NOW();
+      TAKE_SEAT_BACK();
+      SCREEN_ALLOW(SCREEN, 'TRUE');
+      SCREEN := -1;
+    'END'
+    'OTHERWISE' SEND_OFF(SEATS_WHO());
+  'END'
+  'WHILE' COUNT(PEOPLE) > 0 'DO' SEND_OFF(PEOPLE[1].WHO);       -- and every console is as it was
+  REMOVE(SOCKET);
+'END'

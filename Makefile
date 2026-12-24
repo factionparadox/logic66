@@ -12,10 +12,12 @@ CFLAGS ?= -O2 -Wall -Wextra
 
 # Programs that fill a terminal, and those that only print.
 APPS = files edit link shav readout talon tool sound guide
+# What looks after devices and seats.
+KEEPERS = keepers/seats keepers/devices
 # These use libraries, so they are made with the desktop.
 LINKED = krail music view
 
-all: l66 cybrpk/cybrpk init/init $(APPS:%=apps/%)
+all: l66 cybrpk/cybrpk init/init $(APPS:%=apps/%) $(KEEPERS)
 
 # l66 is written in LOGIC 66. The one in C is only here to make the first copy of it, so that
 # everything can be started from nothing but a C compiler. runtime.s is held inside both, so a
@@ -45,6 +47,10 @@ apps/view: apps/view.h
 apps/talon: apps/talon.l66 apps/logic.l66 apps/commands.l66 apps/processes.l66 apps/widths.l66 apps/talon.h l66 $(wildcard lib/*.l66)
 	./l66 build $< $@ -static
 apps/tool: apps/tool.l66 apps/tool.h l66 $(wildcard lib/*.l66)
+	./l66 build $< $@ -static
+
+keepers/devices: keepers/sorts.l66
+keepers/%: keepers/%.l66 keepers/%.h l66 $(wildcard lib/*.l66)
 	./l66 build $< $@ -static
 
 # Everything that Mondas WC is built with and uses, on Debian 13, MX 25 and the like.
@@ -111,9 +117,10 @@ test: all
 	tests/run.sh
 	tests/stages.sh
 	apps/tests/run.py
+	keepers/tests/run.py
 	cybrpk/tests/run.sh
 
 clean:
-	rm -f l66 l66-1 cybrpk/cybrpk init/init $(APPS:%=apps/%) $(LINKED:%=apps/%) net/tunnel apps/made/*.[ch] wc/mondas-wc wc/*-protocol.h wc/share/qt?/styles/mondas.so boot/*.o boot/start.efi
+	rm -f l66 l66-1 cybrpk/cybrpk init/init $(APPS:%=apps/%) $(LINKED:%=apps/%) net/tunnel $(KEEPERS) apps/made/*.[ch] wc/mondas-wc wc/*-protocol.h wc/share/qt?/styles/mondas.so boot/*.o boot/start.efi
 
 .PHONY: all needs wc desktop qt test clean have-needs

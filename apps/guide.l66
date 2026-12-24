@@ -17,6 +17,7 @@
 -- What there is about Mondas: a name, the file, and what it is about.
 'LET' OWN_BOOKS := ["language" , "LANGUAGE.md", "LOGIC 66, the language", "programs", "apps/README.md", "Krail, Talon, Shav and the rest",
   "desktop", "wc/README.md", "Mondas WC: columns, orders and settings", "cybrpk", "cybrpk/README.md", "The package manager, and describing a system",
+  "keepers", "keepers/README.md", "What finds devices, and who may have the screen",
   "mondas", "README.md", "What all of it is"];
 
 'FACT' TOPICS := 'LIST' 'OF' TOPIC;             -- those that are listed

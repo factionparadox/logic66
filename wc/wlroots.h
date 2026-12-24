@@ -306,12 +306,6 @@ static bool in_a_window(struct wlr_backend *b)
     return x11;
 }
 
-/* Show another console, as Ctrl-Alt-F1 and so on do. */
-static bool switch_console(long n)
-{
-    return session && n > 0 && n < 64 && wlr_session_change_vt(session, (unsigned)n);
-}
-
 static xcb_atom_t atom(xcb_connection_t *x, const char *name)
 {
     xcb_intern_atom_reply_t *r = xcb_intern_atom_reply(x, xcb_intern_atom(x, 0, (uint16_t)strlen(name), name), NULL);
@@ -439,16 +433,22 @@ static bool screen_begin(struct wlr_output *o, struct wlr_allocator *a, struct w
     return ok;
 }
 
+/* What is written on the keys, kept for the next keyboard, as it is the same on all. */
+static struct xkb_keymap *usual_keys;
+static char usual_layout[200];
+
 static bool keyboard_begin(struct wlr_keyboard *k, const char *layout)
 {
-    struct xkb_context *x = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
-    struct xkb_rule_names names = {.layout = layout};
-    struct xkb_keymap *map = x ? xkb_keymap_new_from_names(x, &names, XKB_KEYMAP_COMPILE_NO_FLAGS) : NULL;
-    bool ok = map && wlr_keyboard_set_keymap(k, map);
+    if (!usual_keys || strcmp(layout, usual_layout)) {
+        struct xkb_context *x = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+        struct xkb_rule_names names = {.layout = layout};
+        xkb_keymap_unref(usual_keys);
+        usual_keys = x ? xkb_keymap_new_from_names(x, &names, XKB_KEYMAP_COMPILE_NO_FLAGS) : NULL;
+        snprintf(usual_layout, sizeof usual_layout, "%s", layout);
+        xkb_context_unref(x);
+    }
     wlr_keyboard_set_repeat_info(k, 25, 600);
-    xkb_keymap_unref(map);
-    xkb_context_unref(x);
-    return ok;
+    return usual_keys && wlr_keyboard_set_keymap(k, usual_keys);
 }
 
 /* A virtual machine can have a card that only shows pictures. Its driver would then
@@ -1094,6 +1094,26 @@ static bool was_tapped(void)
     return was;
 }
 
+/* Nothing is held any more, as far as programs are concerned, but Caps Lock stays. */
+static void keys_let_go(void)
+{
+    struct wlr_keyboard *k = seat ? wlr_seat_get_keyboard(seat) : NULL;
+    if (!k)
+        return;
+    tap.waits = false;
+    wlr_seat_keyboard_notify_modifiers(seat, &(struct wlr_keyboard_modifiers){
+        .locked = k->modifiers.locked, .group = k->modifiers.group});
+}
+
+/* Show another console, as Ctrl-Alt-F1 and so on do. Those will be let go where we can't
+   see it. */
+static bool switch_console(long n)
+{
+    if (session)
+        keys_let_go();
+    return session && n > 0 && n < 64 && wlr_session_change_vt(session, (unsigned)n);
+}
+
 /* It wasn't: tell the program after all. */
 static void pass_held(void)
 {
@@ -1332,9 +1352,15 @@ static void new_device(struct wl_listener *l, void *data)
 {
     struct wlr_input_device *d = data;
     (void)l;
-    if (d->type == WLR_INPUT_DEVICE_KEYBOARD)
-        note(l66_HAPPENING_NEW_KEYBOARD, wlr_keyboard_from_input_device(d));
-    else if (d->type == WLR_INPUT_DEVICE_POINTER) {
+    if (d->type == WLR_INPUT_DEVICE_KEYBOARD) {
+        struct wlr_keyboard *k = wlr_keyboard_from_input_device(d);
+        /* All but the first are listened to at once. After another console was shown, a
+           keyboard only turns up together with the first key pressed on it. */
+        if (usual_keys && keyboard_begin(k, usual_layout))
+            listen_to_keyboard(k);
+        else
+            note(l66_HAPPENING_NEW_KEYBOARD, k);
+    } else if (d->type == WLR_INPUT_DEVICE_POINTER) {
         if (wlr_input_device_is_libinput(d)) {          /* a touchpad's tap is a click */
             struct libinput_device *l = wlr_libinput_get_device_handle(d);
             if (libinput_device_config_tap_get_finger_count(l) > 0)

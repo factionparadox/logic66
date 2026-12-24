@@ -29,3 +29,5 @@ __pycache__/
 /apps/krail
 /apps/terminal
 /apps/made/
+/keepers/seats
+/keepers/devices

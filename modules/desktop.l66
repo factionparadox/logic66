@@ -58,6 +58,11 @@
   'OPTION' ASKER := "udevadm";
   -- The unit that lets the compositor use the screen and the keys.
   'OPTION' SEATS := "seatd";
+  -- Mondas's own in place of each of those: see keepers/README.md. They are new, and a
+  -- machine whose keys don't work is hard to put right, so it is for you to ask. The unit
+  -- in DEVICES is still where what is known of single keyboards and mice comes from.
+  'OPTION' OWN_DEVICES := 'FALSE';
+  'OPTION' OWN_SEATS := 'FALSE';
 
   'IF' ENABLE 'THEN' 'BEGIN'
     'CONTAINS' SOURCE, TERMINAL, HELPERS;
@@ -96,27 +101,42 @@
       'END'
     'END'
     'IF' MACHINE.USER = "" 'THEN' 'REFUSE' "DESKTOP. Needs someone to belong to; see MACHINE.USER";
-    'SERVICE' DEVICES;
-      'FROM'  DEVICES;
-      'RUN'   KEEPER;
-      'MAKES' "/run/udev/control";
+    'IF' OWN_DEVICES 'THEN' 'BEGIN'
+      'SERVICE' DEVICES;
+        'FROM'  SOURCE;
+        'RUN'   "devices", "keep", PLACE_OF(DEVICES) + "/var/lib/udev/hwdb.d";
+        'MAKES' "/run/udev/control";
+      'END'
+      'SERVICE' DEVICES_FOUND;
+        'FROM'  SOURCE;
+        'RUN'   "devices", "wait";
+        'WHILE' 'READY' DEVICES;
+        'ONCE';
+      'END'
     'END'
-    -- Go through the devices that were there before it was.
-    'SERVICE' DEVICES_ASKED;
-      'FROM'  DEVICES;
-      'RUN'   ASKER, "trigger", "--action=add";
-      'WHILE' 'READY' DEVICES;
-      'ONCE';
-    'END'
-    'SERVICE' DEVICES_FOUND;
-      'FROM'  DEVICES;
-      'RUN'   ASKER, "settle";
-      'WHILE' 'READY' DEVICES_ASKED;
-      'ONCE';
+    'ELSE' 'BEGIN'
+      'SERVICE' DEVICES;
+        'FROM'  DEVICES;
+        'RUN'   KEEPER;
+        'MAKES' "/run/udev/control";
+      'END'
+      -- Go through the devices that were there before it was.
+      'SERVICE' DEVICES_ASKED;
+        'FROM'  DEVICES;
+        'RUN'   ASKER, "trigger", "--action=add";
+        'WHILE' 'READY' DEVICES;
+        'ONCE';
+      'END'
+      'SERVICE' DEVICES_FOUND;
+        'FROM'  DEVICES;
+        'RUN'   ASKER, "settle";
+        'WHILE' 'READY' DEVICES_ASKED;
+        'ONCE';
+      'END'
     'END'
     'SERVICE' SEATS;
-      'FROM'  SEATS;
-      'RUN'   "seatd", "-g", "seat";
+      'FROM'  'IF' OWN_SEATS 'THEN' SOURCE 'ELSE' SEATS;
+      'RUN'   'IF' OWN_SEATS 'THEN' ["seats", "seat"] 'ELSE' ["seatd", "-g", "seat"];
       'WHILE' 'READY' DEVICES_FOUND;
       'MAKES' "/run/seatd.sock";
     'END'
@@ -142,6 +162,7 @@
               "GBM_BACKENDS_PATH=" + PLACE_OF(SOURCE_GRAPHICS) + "/lib/gbm",
               "XKB_CONFIG_ROOT=" + PLACE_OF(SOURCE) + "/share/X11/xkb",
               "XLOCALEDIR=" + PLACE_OF(SOURCE) + "/share/X11/locale",
+              "LIBINPUT_QUIRKS_DIR=" + PLACE_OF(SOURCE) + "/share/libinput",
               "TERMINFO_DIRS=" + PLACE_OF(SOURCE) + "/share/terminfo:",
               "LANG=C.UTF-8", "LOCPATH=" + PLACE_OF(SOURCE) + "/lib/locale",
               "DBUS_SESSION_BUS_ADDRESS=unix:path=" + SESSION + "/bus", SETTINGS;

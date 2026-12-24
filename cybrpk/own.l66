@@ -18,8 +18,10 @@
 'LET' APPS_OF_IT := ["files", "edit", "link", "shav", "readout", "talon", "tool", "sound", "guide"];
 -- And those that use libraries, so they are linked again, as Krail is.
 'LET' LINKED_APPS := ["apps/krail", "apps/music", "apps/view", "net/tunnel"];
+-- What looks after devices and seats, if a system asks for Mondas's own.
+'LET' KEEPERS_OF_IT := ["seats", "devices"];
 -- What the guide shows.
-'LET' BOOKS_OF_IT := ["README.md", "LANGUAGE.md", "apps/README.md", "wc/README.md", "cybrpk/README.md"];
+'LET' BOOKS_OF_IT := ["README.md", "LANGUAGE.md", "apps/README.md", "wc/README.md", "cybrpk/README.md", "keepers/README.md"];
 'LET' OWN_UNITS := ["mondas-wc", "mondas-mesa", "mondas-cybrpk"];
 
 -- Where Debian and what comes from it keep libraries.
@@ -155,6 +157,8 @@
     'IF' 'NOT' EXISTS(FILE) 'THEN' 'REFUSE' FILE + ". Not found; make desktop builds it";
   'FOR' 'EACH' APP 'IN' APPS_OF_IT 'DO'
     'IF' 'NOT' EXISTS(HERE + "/apps/" + APP) 'THEN' 'REFUSE' HERE + "/apps/" + APP + ". Not found; make desktop builds it";
+  'FOR' 'EACH' K 'IN' KEEPERS_OF_IT 'DO'
+    'IF' 'NOT' EXISTS(HERE + "/keepers/" + K) 'THEN' 'REFUSE' HERE + "/keepers/" + K + ". Not found; make desktop builds it";
   'FOR' 'EACH' APP 'IN' LINKED_APPS 'DO'
     'IF' 'NOT' EXISTS(HERE + "/" + APP) 'THEN' 'REFUSE' HERE + "/" + APP + ". Not found; make desktop builds it";
   'LET' KEYS_OF_IT := "/usr/share/X11/xkb";             -- what every keyboard says
@@ -164,17 +168,17 @@
     'LET' MORE := LIBRARIES_OF(HERE + "/" + APP);
     'FOR' 'EACH' L 'IN' MORE 'DO' LIBRARIES[L] := MORE[L];
   'END'
-  'LET' MADE_FROM := [BUILT, HERE + "/wc/share", HERE + "/apps", HERE + "/net", HERE + "/fonts", KEYS_OF_IT, HERE + "/logo", PROGRAM_PLACE(),
+  'LET' MADE_FROM := [BUILT, HERE + "/wc/share", HERE + "/apps", HERE + "/net", HERE + "/keepers", HERE + "/fonts", KEYS_OF_IT, HERE + "/logo", PROGRAM_PLACE(),
                     P.ROOT + "/nix/store/" + MESA + "/share/egl.json"];
   'FOR' 'EACH' L 'IN' LIBRARIES 'DO' 'ADD' LIBRARIES[L] 'TO' MADE_FROM;
   'FOR' 'EACH' B 'IN' BOOKS_OF_IT 'DO' 'ADD' HERE + "/" + B 'TO' MADE_FROM;
-  'LET' STORE_NAME := MARK_OF(MADE_FROM) + "-" + NAME + "-1";
+  'LET' STORE_NAME := MARK_OF(MADE_FROM) + "-" + NAME + "-2";
   'IF' STORED(P, STORE_NAME) 'THEN' 'ANSWER' STORE_NAME;
 
   READING("Making", NAME);
   'LET' ASIDE := P.ROOT + "/work/made";
   CLEAR(ASIDE);
-  'FOR' 'EACH' FOLDER 'IN' ["", "/bin", "/lib", "/wc", "/apps", "/fonts", "/share", "/share/X11", "/share/terminfo", "/cybrpk", "/net"] 'DO'
+  'FOR' 'EACH' FOLDER 'IN' ["", "/bin", "/lib", "/wc", "/apps", "/fonts", "/share", "/share/X11", "/share/terminfo", "/cybrpk", "/net", "/keepers"] 'DO'
     MAKE_FOLDER(ASIDE + FOLDER);
   'FOR' 'EACH' L 'IN' LIBRARIES 'DO' COPY_TO(LIBRARIES[L], ASIDE + "/lib/" + L);
   MAKE_RUNNABLE(ASIDE + "/lib/ld.so");
@@ -192,6 +196,8 @@
   COPY_TO(HERE + "/wc/share", ASIDE + "/wc/share");
   COPY_TO(HERE + "/logo", ASIDE + "/share/mondas");
   COPY_TO(KEYS_OF_IT, ASIDE + "/share/X11/xkb");
+  -- What libinput knows of single touchpads and keyboards.
+  'IF' EXISTS("/usr/share/libinput") 'THEN' COPY_TO("/usr/share/libinput", ASIDE + "/share/libinput");
   -- And what keys pressed one after another make, such as ' and then e.
   'IF' EXISTS("/usr/share/X11/locale") 'THEN' COPY_TO("/usr/share/X11/locale", ASIDE + "/share/X11/locale");
   'FOR' 'EACH' FONT 'IN' ["MondasAnchor-Regular.ttf", "MondasAnchor-Bold.ttf"] 'DO'
@@ -200,6 +206,11 @@
     COPY_TO(HERE + "/apps/" + APP, ASIDE + "/apps/" + APP);
     MAKE_RUNNABLE(ASIDE + "/apps/" + APP);
     MAKE_LINK(ASIDE + "/bin/" + APP, "../apps/" + APP);
+  'END'
+  'FOR' 'EACH' K 'IN' KEEPERS_OF_IT 'DO' 'BEGIN'
+    COPY_TO(HERE + "/keepers/" + K, ASIDE + "/keepers/" + K);
+    MAKE_RUNNABLE(ASIDE + "/keepers/" + K);
+    MAKE_LINK(ASIDE + "/bin/" + K, "../keepers/" + K);
   'END'
   MAKE_LINK(ASIDE + "/bin/mondas-wc", "../wc/mondas-wc");
   -- How programs read letters beyond the English ones: as UTF-8.

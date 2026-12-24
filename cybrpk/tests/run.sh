@@ -417,7 +417,7 @@ if [ -x ../wc/mondas-wc ]; then
     describe "'CONTAINS' \"mondas-wc\";"
     says "made here"        0 "Making.    mondas-wc"        "$cybrpk" switch yes
     says "only once"        0 "already matches"             "$cybrpk" switch yes
-    unit=$(echo "$root"/nix/store/*-mondas-wc-1)
+    unit=$(echo "$root"/nix/store/*-mondas-wc-*)
     says "linked to itself" 0 "/nix/store/${unit##*/}/lib/ld.so" readelf -l "$unit/wc/mondas-wc"
     says "finds it all"     1 "mondas-wc.l66"               "$cybrpk" try mondas-wc x
 fi

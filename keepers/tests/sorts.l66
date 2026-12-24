@@ -1,0 +1,17 @@
+-- Says what sort of thing each folder it is given is, and tries what is known of devices.
+-- For run.py.
+
+'USE' "../sorts.l66";
+
+'PROGRAM' TRY;
+'BEGIN'
+  'LET' W := ARGUMENTS();
+  'IF' W[1] = "sorts" 'THEN' 'FOR' 'EACH' N 'IN' INPUT_SORTS(W[2]) 'DO' PRINT(N)
+  'ELSE' 'IF' W[1] = "fits" 'THEN' PRINT(TEXT_OF(FITS(W[2], W[3])))
+  'ELSE' 'IF' W[1] = "code" 'THEN' PRINT(TEXT_OF(CODE_OF(W[2])))
+  'ELSE' 'BEGIN'
+    KNOWN_FOLDER := W[2];
+    'LET' T := KNOWN_OF(SLICE(W, 4, COUNT(W) - 3), W[3]);
+    'FOR' 'EACH' N 'IN' T 'DO' PRINT(N + "=" + T[N]);
+  'END'
+'END'

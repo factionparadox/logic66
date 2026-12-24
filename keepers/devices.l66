@@ -1,0 +1,558 @@
+-- DEVICES: finds out what is in the machine, and what is plugged into it later.
+--
+-- Usage: devices keep [FOLDER]   for init to run. The folder holds what is known of single
+--                                devices, in the files that systemd and eudev share
+--        devices wait            waits until everything that was there at the start is ready
+--        devices about NAME      what it makes of one, by its place in /sys or /dev
+--
+-- For each device, the kernel only says that it is there. This has the part of the kernel
+-- loaded that drives it, says who may use it, finds out what it is (is this a keyboard, or a
+-- pad?), writes that down where libudev looks, and tells every program that listens. Those
+-- see no difference from udev, whose ways of saying things these are.
+--
+-- What udev does besides and this doesn't: other names for disks, such as those by label,
+-- new names for networks, and rules that others have written.
+
+'USE' "sorts.l66";
+
+'EXTERNAL';
+  'HEADER' "devices.h";
+  'FUNCTION' NEWS_LISTEN : 'TEXT';
+  'FUNCTION' NEWS_NEXT(MS : 'NUMBER') : 'NUMBER';
+  'FUNCTION' NEWS_SAID : 'BYTES';
+  'PROCEDURE' NEWS_TELL(SUBSYSTEM : 'TEXT', DEVTYPE : 'TEXT', TAG : 'TEXT', DATA : 'BYTES');
+  'FUNCTION' LINK_IN(NAME : 'TEXT') : 'TEXT';
+  'FUNCTION' REAL_PLACE(NAME : 'TEXT') : 'TEXT';
+  'FUNCTION' TELL_KERNEL(NAME : 'TEXT', WHAT : 'TEXT') : 'TRUTH';
+  'FUNCTION' MAKE_DEVICE(NAME : 'TEXT', BLOCKS : 'TRUTH', MAJOR_ONE : 'NUMBER', MINOR_ONE : 'NUMBER') : 'TRUTH';
+  'FUNCTION' MICROSECONDS : 'NUMBER';
+  'FUNCTION' TOUCH_SIZE(NAME : 'TEXT') : 'TEXT';
+  'FUNCTION' KEY_MEANS(NAME : 'TEXT', SENDS : 'NUMBER', KEY_IS : 'NUMBER') : 'TRUTH';
+  'FUNCTION' MEASURE_IS(NAME : 'TEXT', WHICH : 'NUMBER', WHAT : 'TEXT') : 'TRUTH';
+  'PROCEDURE' PARTS_LOAD(LOADER : 'TEXT', NAMES : 'TEXT');
+  'FUNCTION' PARTS_LOADING : 'NUMBER';
+  'FUNCTION' CAMERA_SAYS(NAME : 'TEXT') : 'TEXT';
+'END'
+
+'LET' RUN_FOLDER := "/run/udev";                -- where libudev looks
+'LET' SETTLED := "/run/udev/settled";           -- ours, for `devices wait`
+'FACT' LOADER := "";                            -- the program that fetches parts of the kernel
+'FACT' GROUP_NUMBERS := 'TABLE' 'OF' 'NUMBER';
+
+-- ---- Looking in /sys ----
+
+-- What follows the last / of a name, and what comes before it.
+'FUNCTION' LAST_PART(NAME : 'TEXT') : 'TEXT';
+'BEGIN' 'LET' P := SPLIT(NAME, "/"); 'ANSWER' P[COUNT(P)]; 'END'
+'FUNCTION' ABOVE(NAME : 'TEXT') : 'TEXT';
+'BEGIN' 'LET' N := LENGTH(LAST_PART(NAME)); 'ANSWER' SLICE(NAME, 1, LENGTH(NAME) - N - 1); 'END'
+
+'FUNCTION' SUBSYSTEM_AT(PLACE : 'TEXT') : 'TEXT';
+'BEGIN' 'ANSWER' LAST_PART(LINK_IN(PLACE + "/subsystem")); 'END'
+'FUNCTION' DRIVER_AT(PLACE : 'TEXT') : 'TEXT';
+'BEGIN' 'ANSWER' LAST_PART(LINK_IN(PLACE + "/driver")); 'END'
+
+-- A device, and everything it is part of, the nearest first.
+'RECORD' STEP;
+  PLACE     : 'TEXT';
+  NAME      : 'TEXT';
+  SUBSYSTEM : 'TEXT';
+'END'
+'FUNCTION' STEPS_FROM(PLACE : 'TEXT') : 'LIST' 'OF' STEP;
+'BEGIN'
+  'LET' OUT := 'LIST' 'OF' STEP;
+  'LET' P := PLACE;
+  'WHILE' STARTS(P, "/sys/devices/") 'DO' 'BEGIN'
+    'LET' S := SUBSYSTEM_AT(P);
+    'IF' S <> "" 'OR' P = PLACE 'THEN' 'ADD' STEP(PLACE := P, NAME := LAST_PART(P), SUBSYSTEM := S) 'TO' OUT;
+    P := ABOVE(P);
+  'END'
+  'ANSWER' OUT;
+'END'
+-- The nearest that is of this subsystem, or "".
+'FUNCTION' NEAREST(STEPS : 'LIST' 'OF' STEP, SUBSYSTEM : 'TEXT') : 'TEXT';
+'BEGIN' 'FOR' 'EACH' S 'IN' STEPS 'DO' 'IF' S.SUBSYSTEM = SUBSYSTEM 'THEN' 'ANSWER' S.PLACE; 'ANSWER' ""; 'END'
+
+-- ---- Keyboards, pads and the like ----
+
+-- Correct a keyboard or a pad as what is known of it says.
+'PROCEDURE' CORRECT_INPUT(NODE : 'TEXT', STEPS : 'LIST' 'OF' STEP, KNOWN : 'TABLE' 'OF' 'TEXT');
+'BEGIN'
+  'LET' LET_GO := 'LIST' 'OF' 'TEXT';
+  'LET' SERIO := NEAREST(STEPS, "serio");
+  'FOR' 'EACH' N 'IN' KNOWN 'DO' 'BEGIN'
+    'LET' V := KNOWN[N];
+    'IF' STARTS(N, "KEYBOARD_KEY_") 'THEN' 'BEGIN'
+      'LET' SENDS := HEX_OF(SLICE(N, 14, LENGTH(N) - 13));
+      -- With a !, the keyboard never says that the key is up again.
+      'IF' STARTS(V, "!") 'THEN' 'BEGIN' 'ADD' TEXT_OF(SENDS) 'TO' LET_GO; V := SLICE(V, 2, LENGTH(V) - 1); 'END'
+      'LET' MEANS := 'IF' V = "" 'THEN' -1 'ELSE' CODE_OF(CAPITALS(V));
+      'IF' MEANS < 0 'AND' V <> "" 'THEN' MEANS := CODE_OF("KEY_" + CAPITALS(V));
+      'IF' SENDS >= 0 'AND' MEANS >= 0 'THEN' 'IF' 'NOT' KEY_MEANS(NODE, SENDS, MEANS) 'THEN' PRINT(NODE + ". Has no key " + N);
+    'END'
+    'ELSE' 'IF' STARTS(N, "EVDEV_ABS_") 'THEN' 'BEGIN'
+      'LET' WHICH := HEX_OF(SLICE(N, 11, LENGTH(N) - 10));
+      'IF' WHICH >= 0 'THEN' 'IF' 'NOT' MEASURE_IS(NODE, WHICH, V) 'THEN' PRINT(NODE + ". Has no measure " + N);
+    'END'
+    'ELSE' 'IF' N = "POINTINGSTICK_SENSITIVITY" 'AND' SERIO <> "" 'THEN' 'IF' 'NOT' TELL_KERNEL(SERIO + "/sensitivity", V) 'THEN' PRINT(SERIO + ". Has no sensitivity");
+  'END'
+  'IF' COUNT(LET_GO) > 0 'AND' SERIO <> "" 'THEN' 'BEGIN'
+    'LET' BEFORE := SAYS(SERIO, "force_release");
+    'IF' 'NOT' TELL_KERNEL(SERIO + "/force_release", ('IF' BEFORE = "" 'THEN' "" 'ELSE' BEFORE + ",") + JOINED(LET_GO, ",")) 'THEN' PRINT(SERIO + ". Can't be told of keys that stay down");
+  'END'
+'END'
+
+-- What it is plugged into, by the nearest of these.
+'FUNCTION' BUS_OF(STEPS : 'LIST' 'OF' STEP, PLACE : 'TEXT') : 'TEXT';
+'BEGIN'
+  'IF' NEAREST(STEPS, "bluetooth") <> "" 'OR' SAYS(PLACE, "id/bustype") = "0005" 'THEN' 'ANSWER' "bluetooth";
+  'LET' FOUND := "";
+  'LET' LEAVES := ["i2c" : "i2c", "rmi4" : "rmi", "serio" : "i8042", "spi" : "spi"];
+  'FOR' 'EACH' L 'IN' LEAVES 'DO' 'IF' NEAREST(STEPS, L) <> "" 'THEN' FOUND := LEAVES[L];
+  'FOR' 'EACH' B 'IN' ["usb", "pci", "acpi", "platform"] 'DO' 'IF' FOUND = "" 'AND' NEAREST(STEPS, B) <> "" 'THEN' FOUND := B;
+  'ANSWER' FOUND;
+'END'
+
+'FUNCTION' ABOUT_INPUT(PLACE : 'TEXT', NAME : 'TEXT', NODE : 'TEXT', STEPS : 'LIST' 'OF' STEP) : 'TABLE' 'OF' 'TEXT';
+'BEGIN'
+  -- eventN is a part of inputN, which is what says anything.
+  'LET' IT := PLACE;
+  'FOR' 'EACH' S 'IN' STEPS 'DO' 'IF' 'NOT' EXISTS(IT + "/capabilities/ev") 'AND' S.SUBSYSTEM = "input" 'THEN' IT := S.PLACE;
+  'IF' 'NOT' EXISTS(IT + "/capabilities/ev") 'THEN' 'ANSWER' NO_WORDS;
+  'LET' OUT := INPUT_SORTS(IT);
+  'LET' CALLED := SAYS(IT, "name");
+  'LET' NUMBERS := "v" + SAYS(IT, "id/vendor") + "p" + SAYS(IT, "id/product") + ":name:" + CALLED + ":";
+  'LET' BUS := BUS_OF(STEPS, IT);
+  'LET' WIRE := OF_IT(["0003" : "usb", "0005" : "bluetooth", "0018" : "i2c"], SAYS(IT, "id/bustype"));
+  'IF' WIRE <> "" 'THEN' OUT := BOTH(OUT, KNOWN_OF(["60-input-id"], "id-input:" + WIRE + ":" + NUMBERS));
+  'IF' BUS <> "" 'THEN' OUT["ID_BUS"] := BUS;
+  OUT := BOTH(OUT, PATH_OF_IT(STEPS));
+  'IF' BUS = "usb" 'THEN' OUT := BOTH(OUT, ABOUT_USB(STEPS));
+  'IF' 'NOT' STARTS(NAME, "event") 'THEN' 'ANSWER' OUT;
+
+  'LET' SIZE := SPLIT(TOUCH_SIZE(NODE), " ");
+  'IF' COUNT(SIZE) = 2 'THEN' 'BEGIN' OUT["ID_INPUT_WIDTH_MM"] := SIZE[1]; OUT["ID_INPUT_HEIGHT_MM"] := SIZE[2]; 'END'
+  -- What belongs together, such as the pen and the buttons of a tablet: so that libinput
+  -- can tell, by where they are plugged in.
+  'LET' PHYS := SAYS(IT, "phys");
+  'LET' ITS := PAIRS_IN(SAID_BY(IT + "/uevent"), "\n");
+  'LET' GROUP_IS := ('IF' "PRODUCT" 'IN' ITS 'THEN' ITS["PRODUCT"] 'ELSE' "00/00/00/00") + ":" + PHYS;
+  'IF' PHYS <> "" 'THEN' OUT["LIBINPUT_DEVICE_GROUP"] := 'IF' FIND(PHYS, "/", 1) > 0 'THEN' ABOVE(GROUP_IS) 'ELSE' GROUP_IS;
+
+  -- What is known of this one, from what fits many to what fits only this in this machine.
+  'LET' MACHINE_IS := SAYS("/sys/class/dmi/id", "modalias");
+  'LET' KEYS_AND := ["60-evdev", "60-keyboard", "70-pointingstick"];
+  'LET' KNOWN := KNOWN_OF(KEYS_AND, "evdev:" + SAYS(IT, "modalias"));
+  'FOR' 'EACH' S 'IN' STEPS 'DO' 'IF' S.SUBSYSTEM = "serio" 'THEN' 'IF' DRIVER_AT(S.PLACE) = "atkbd" 'THEN' KNOWN := BOTH(KNOWN, KNOWN_OF(KEYS_AND, "evdev:atkbd:" + MACHINE_IS));
+  KNOWN := BOTH(KNOWN, KNOWN_OF(KEYS_AND, "evdev:name:" + CALLED + ":" + MACHINE_IS));
+  KNOWN := BOTH(KNOWN, KNOWN_OF(KEYS_AND, "evdev:name:" + CALLED + ":phys:" + PHYS + ":ev:" + SAYS(IT, "capabilities/ev") + ":" + MACHINE_IS));
+  OUT := BOTH(OUT, KNOWN);
+  CORRECTIONS := KNOWN;
+  'LET' MOUSE_BUS := 'IF' BUS = "i8042" 'THEN' "ps2" 'ELSE' BUS;
+  'IF' "ID_INPUT_MOUSE" 'IN' OUT 'THEN' OUT := BOTH(OUT, KNOWN_OF(["70-mouse"], "mouse:" + MOUSE_BUS + ":" + ('IF' MOUSE_BUS = "ps2" 'THEN' ":name:" + CALLED + ":" 'ELSE' NUMBERS)));
+  'IF' "ID_INPUT_TOUCHPAD" 'IN' OUT 'THEN' OUT := BOTH(OUT, KNOWN_OF(["70-touchpad"], "touchpad:" + BUS + ":" + NUMBERS));
+  'IF' "ID_INPUT_JOYSTICK" 'IN' OUT 'THEN' OUT := BOTH(OUT, KNOWN_OF(["70-joystick"], "joystick:" + BUS + ":" + NUMBERS));
+  'ANSWER' OUT;
+'END'
+-- What has to be put right in the device that was looked at last.
+'FACT' CORRECTIONS := 'TABLE' 'OF' 'TEXT';
+
+-- ---- Where it is, and who made it ----
+
+-- Its place as a name that stays the same: "pci-0000:00:14.0-usb-0:3:1.0". Settings for sound
+-- and the like are kept by this.
+'FUNCTION' PATH_OF_IT(STEPS : 'LIST' 'OF' STEP) : 'TABLE' 'OF' 'TEXT';
+'BEGIN'
+  'LET' OUT := 'TABLE' 'OF' 'TEXT';
+  'LET' WAY := "";
+  'LET' PASSING := "";                          -- of these, only the nearest counts
+  'FOR' 'EACH' S 'IN' STEPS 'DO' 'BEGIN'
+    'LET' ONE := "";
+    'IF' S.SUBSYSTEM <> PASSING 'THEN' 'BEGIN'
+      PASSING := "";
+      'CASE' S.SUBSYSTEM
+        'OF' "pci", "platform", "acpi" 'THEN' ONE := S.SUBSYSTEM + "-" + S.NAME;
+        'OF' "usb" 'THEN' 'IF' FIND(S.NAME, "-", 1) > 0 'THEN' ONE := "usb-0:" + SLICE(S.NAME, FIND(S.NAME, "-", 1) + 1, LENGTH(S.NAME) - FIND(S.NAME, "-", 1));
+        'OF' "serio" 'THEN' ONE := "serio-" + SLICE(S.NAME, 6, 'IF' LENGTH(S.NAME) > 5 'THEN' LENGTH(S.NAME) - 5 'ELSE' 0);
+        'OTHERWISE' 'BEGIN' 'END'
+      'END'
+      'IF' ONE <> "" 'THEN' 'BEGIN' PASSING := S.SUBSYSTEM; WAY := ONE + ('IF' WAY = "" 'THEN' "" 'ELSE' "-") + WAY; 'END'
+    'END'
+  'END'
+  'IF' WAY = "" 'THEN' 'ANSWER' OUT;
+  'LET' TAG := "";
+  'FOR' I := 1 'TO' LENGTH(WAY) 'DO' 'BEGIN'
+    'LET' B := BYTE_AT(WAY, I);
+    'IF' (B >= 48 'AND' B <= 57) 'OR' (B >= 65 'AND' B <= 90) 'OR' (B >= 97 'AND' B <= 122) 'OR' B = 45 'THEN' TAG := TAG + CHARACTER(B)
+    'ELSE' 'IF' TAG <> "" 'AND' 'NOT' ENDS(TAG, "_") 'THEN' TAG := TAG + "_";
+  'END'
+  OUT["ID_PATH"] := WAY;
+  OUT["ID_PATH_TAG"] := TAG;
+  'ANSWER' OUT;
+'END'
+
+-- A name with nothing in it that would need quotes somewhere.
+'FUNCTION' PLAIN(NAME : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' OUT := "";
+  'LET' T := TRIM(NAME);
+  'FOR' I := 1 'TO' LENGTH(T) 'DO' 'BEGIN'
+    'LET' B := BYTE_AT(T, I);
+    'LET' FINE := (B >= 48 'AND' B <= 57) 'OR' (B >= 65 'AND' B <= 90) 'OR' (B >= 97 'AND' B <= 122) 'OR' (B < 128 'AND' FIND("#+-.:=@_", CHARACTER('IF' B < 128 'THEN' B 'ELSE' 32), 1) > 0);
+    'IF' FINE 'THEN' OUT := OUT + CHARACTER(B)
+    'ELSE' 'IF' B <> 32 'OR' 'NOT' ENDS(OUT, "_") 'THEN' OUT := OUT + "_";
+  'END'
+  'ANSWER' OUT;
+'END'
+
+-- The same name with a space as \x20, and so on, so that programs can tell what it was.
+'FUNCTION' SPELLED(NAME : 'TEXT', IF_NONE : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' OUT := "";
+  'FOR' I := 1 'TO' LENGTH(NAME) 'DO' 'BEGIN'
+    'LET' B := BYTE_AT(NAME, I);
+    'IF' B < 128 'AND' PLAIN(CHARACTER('IF' B < 128 'THEN' B 'ELSE' 95)) = CHARACTER('IF' B < 128 'THEN' B 'ELSE' 95) 'THEN' OUT := OUT + CHARACTER(B)
+    'ELSE' OUT := OUT + "\\x" + SLICE("0123456789abcdef", B / 16 + 1, 1) + SLICE("0123456789abcdef", B 'MOD' 16 + 1, 1);
+  'END'
+  'ANSWER' 'IF' OUT = "" 'THEN' IF_NONE 'ELSE' OUT;
+'END'
+
+-- Who made what is plugged into USB, and what it is called.
+'FUNCTION' ABOUT_USB(STEPS : 'LIST' 'OF' STEP) : 'TABLE' 'OF' 'TEXT';
+'BEGIN'
+  'LET' OUT := 'TABLE' 'OF' 'TEXT';
+  'LET' IT := "";
+  'FOR' 'EACH' S 'IN' STEPS 'DO' 'IF' S.SUBSYSTEM = "usb" 'AND' IT = "" 'THEN' 'BEGIN'
+    'IF' EXISTS(S.PLACE + "/bInterfaceNumber") 'THEN' 'BEGIN' OUT["ID_USB_INTERFACE_NUM"] := SAYS(S.PLACE, "bInterfaceNumber"); OUT["ID_USB_DRIVER"] := DRIVER_AT(S.PLACE); 'END'
+    'IF' EXISTS(S.PLACE + "/idVendor") 'THEN' IT := S.PLACE;
+  'END'
+  'IF' IT = "" 'THEN' 'ANSWER' OUT;
+  'LET' VENDOR := PLAIN(SAYS(IT, "manufacturer"));
+  'LET' MODEL := PLAIN(SAYS(IT, "product"));
+  'IF' VENDOR = "" 'THEN' VENDOR := SAYS(IT, "idVendor");
+  'IF' MODEL = "" 'THEN' MODEL := SAYS(IT, "idProduct");
+  'LET' SERIAL := PLAIN(SAYS(IT, "serial"));
+  -- Its names as they are too, for showing: only what isn't plain is spelled out.
+  OUT["ID_VENDOR_ENC"] := SPELLED(SAYS(IT, "manufacturer"), VENDOR);
+  OUT["ID_MODEL_ENC"] := SPELLED(SAYS(IT, "product"), MODEL);
+  OUT["ID_BUS"] := "usb";
+  OUT["ID_VENDOR"] := VENDOR;
+  OUT["ID_VENDOR_ID"] := SAYS(IT, "idVendor");
+  OUT["ID_MODEL"] := MODEL;
+  OUT["ID_MODEL_ID"] := SAYS(IT, "idProduct");
+  OUT["ID_REVISION"] := SAYS(IT, "bcdDevice");
+  OUT["ID_SERIAL"] := VENDOR + "_" + MODEL + ('IF' SERIAL = "" 'THEN' "" 'ELSE' "_" + SERIAL);
+  'IF' SERIAL <> "" 'THEN' OUT["ID_SERIAL_SHORT"] := SERIAL;
+  -- What each part of it is for, as :0e0100:0e0200:
+  'LET' PARTS := ":";
+  'FOR' 'EACH' B 'IN' NAMES_IN(IT) 'DO' 'BEGIN'
+    'LET' N := IT + "/" + TEXT_OF(B);
+    'IF' EXISTS(N + "/bInterfaceClass") 'THEN' 'BEGIN'
+      'LET' P := SAYS(N, "bInterfaceClass") + SAYS(N, "bInterfaceSubClass") + SAYS(N, "bInterfaceProtocol") + ":";
+      'IF' FIND(PARTS, ":" + P, 1) = 0 'THEN' PARTS := PARTS + P;
+    'END'
+  'END'
+  'IF' PARTS <> ":" 'THEN' OUT["ID_USB_INTERFACES"] := PARTS;
+  'ANSWER' OUT;
+'END'
+
+'FUNCTION' ABOUT_SOUND(PLACE : 'TEXT', NAME : 'TEXT', STEPS : 'LIST' 'OF' STEP, READY_NOW : 'TRUTH') : 'TABLE' 'OF' 'TEXT';
+'BEGIN'
+  'LET' OUT := PATH_OF_IT(STEPS);
+  'IF' 'NOT' STARTS(NAME, "card") 'THEN' 'ANSWER' 'IF' NEAREST(STEPS, "usb") <> "" 'THEN' BOTH(OUT, ABOUT_USB(STEPS)) 'ELSE' OUT;
+  -- Programs wait for this. It means that every part of the card is there.
+  'IF' READY_NOW 'THEN' OUT["SOUND_INITIALIZED"] := "1";
+  'LET' ON_PCI := NEAREST(STEPS, "pci");
+  'IF' NEAREST(STEPS, "usb") <> "" 'THEN' 'BEGIN'
+    OUT := BOTH(OUT, ABOUT_USB(STEPS));
+    OUT["ID_ID"] := "usb-" + OF_IT(OUT, "ID_SERIAL") + ('IF' "ID_USB_INTERFACE_NUM" 'IN' OUT 'THEN' "-" + OUT["ID_USB_INTERFACE_NUM"] 'ELSE' "");
+    'LET' MODEL := SMALL_LETTERS(OF_IT(OUT, "ID_MODEL"));
+    'IF' FIND(OF_IT(OUT, "ID_USB_INTERFACES"), ":0e", 1) > 0 'THEN' OUT["SOUND_FORM_FACTOR"] := "webcam"
+    'ELSE' 'FOR' 'EACH' F 'IN' ["microphone", "handset", "headset", "headphone", "speaker"] 'DO' 'IF' FIND(MODEL, F, 1) > 0 'THEN' OUT["SOUND_FORM_FACTOR"] := F;
+  'END'
+  'ELSE' 'IF' ON_PCI <> "" 'THEN' 'BEGIN'
+    OUT["ID_BUS"] := "pci";
+    OUT["ID_VENDOR_ID"] := SAYS(ON_PCI, "vendor");
+    OUT["ID_MODEL_ID"] := SAYS(ON_PCI, "device");
+    'IF' STARTS(LAST_PART(ON_PCI), "0000:00:") 'THEN' OUT["SOUND_FORM_FACTOR"] := "internal";
+  'END'
+  'ELSE' 'IF' NEAREST(STEPS, "platform") <> "" 'THEN' OUT["SOUND_FORM_FACTOR"] := "internal";
+  'ANSWER' OUT;
+'END'
+
+-- ---- Who may use it ----
+
+-- A group and who may do what, as chmod has it, for a device's file, or "" to leave it to
+-- the administrator alone, as the kernel makes it. IS_FOR is what the parts of a USB device
+-- are for, or "cdrom" for a drive that plays discs.
+'FUNCTION' RIGHTS_TO(SUBSYSTEM : 'TEXT', NAME : 'TEXT', DEVTYPE : 'TEXT', IS_FOR : 'TEXT') : 'TEXT';
+'BEGIN'
+  'CASE' NAME
+    'OF' "ptmx", "tty" 'THEN' 'ANSWER' "tty 438";                                        -- 666
+    'OF' "fuse", "tun", "vfio", "vsock" 'THEN' 'ANSWER' "root 438";
+    'OF' "kvm", "vhost-net", "vhost-vsock" 'THEN' 'ANSWER' "kvm 438";
+    'OF' "udmabuf" 'THEN' 'ANSWER' "kvm 432";                                            -- 660
+    'OF' "loop-control", "btrfs-control" 'THEN' 'ANSWER' "disk 432";
+    'OF' "rfkill" 'THEN' 'ANSWER' "root 436";                                            -- 664
+    'OTHERWISE' 'BEGIN' 'END'
+  'END'
+  'CASE' SUBSYSTEM
+    'OF' "input" 'THEN' 'ANSWER' 'IF' STARTS(NAME, "js") 'THEN' "input 436" 'ELSE' "input 432";
+    'OF' "drm" 'THEN' 'ANSWER' 'IF' STARTS(NAME, "renderD") 'THEN' "render 438" 'ELSE' "video 432";
+    'OF' "kfd", "accel" 'THEN' 'ANSWER' "render 438";
+    'OF' "video4linux", "graphics", "dvb", "media", "cec" 'THEN' 'ANSWER' "video 432";
+    'OF' "sound" 'THEN' 'ANSWER' "audio 432";
+    'OF' "block" 'THEN' 'ANSWER' 'IF' STARTS(NAME, "sr") 'THEN' "cdrom 432" 'ELSE' "disk 432";
+    'OF' "scsi_generic" 'THEN' 'ANSWER' 'IF' IS_FOR = "cdrom" 'THEN' "cdrom 432" 'ELSE' "disk 432";
+    'OF' "mem" 'THEN' 'IF' NAME = "mem" 'OR' NAME = "kmem" 'OR' NAME = "port" 'THEN' 'ANSWER' "kmem 416";      -- 640
+    'OF' "printer", "ppdev", "parport" 'THEN' 'ANSWER' "lp 432";
+    'OF' "vc" 'THEN' 'ANSWER' "tty 432";
+    'OF' "usb" 'THEN' 'ANSWER' 'IF' DEVTYPE <> "usb_device" 'THEN' "" 'ELSE' 'IF' FIND(IS_FOR, ":0701", 1) > 0 'THEN' "lp 436" 'ELSE' "root 436";
+    'OF' "tty" 'THEN' 'BEGIN'
+      'IF' LENGTH(NAME) < 4 'THEN' 'ANSWER' "";
+      'LET' B := BYTE_AT(NAME, 4);
+      'IF' STARTS(NAME, "hvc") 'OR' (STARTS(NAME, "tty") 'AND' B >= 48 'AND' B <= 57) 'THEN' 'ANSWER' "tty 400";         -- 620
+      'IF' STARTS(NAME, "rfcomm") 'OR' (STARTS(NAME, "tty") 'AND' B >= 65 'AND' B <= 90) 'THEN' 'ANSWER' "dialout 432";
+    'END'
+    'OTHERWISE' 'BEGIN' 'END'
+  'END'
+  'ANSWER' "";
+'END'
+
+'PROCEDURE' GIVE_RIGHTS(NODE : 'TEXT', RIGHTS : 'TEXT');
+'BEGIN'
+  'IF' RIGHTS = "" 'OR' 'NOT' EXISTS(NODE) 'THEN' 'LEAVE';
+  'LET' R := SPLIT(RIGHTS, " ");
+  'ATTEMPT' 'BEGIN'
+    GIVE(NODE, 0, 'IF' R[1] 'IN' GROUP_NUMBERS 'THEN' GROUP_NUMBERS[R[1]] 'ELSE' 0);
+    ALLOW(NODE, NUMBER_OF(R[2]));
+  'END'
+  'REFUSED' WHY 'DO' PRINT(WHY);
+'END'
+
+-- ---- One device ----
+
+-- What a device is, by its place in /sys: all that is said of it besides what the kernel
+-- says itself.
+'FUNCTION' ABOUT_IT(PLACE : 'TEXT', SUBSYSTEM : 'TEXT', NAME : 'TEXT', NODE : 'TEXT', READY_NOW : 'TRUTH') : 'TABLE' 'OF' 'TEXT';
+'BEGIN'
+  CORRECTIONS := NO_WORDS;
+  'CASE' SUBSYSTEM
+    'OF' "input" 'THEN' 'ANSWER' ABOUT_INPUT(PLACE, NAME, NODE, STEPS_FROM(PLACE));
+    'OF' "sound" 'THEN' 'ANSWER' ABOUT_SOUND(PLACE, NAME, STEPS_FROM(PLACE), READY_NOW);
+    'OF' "drm" 'THEN' 'ANSWER' PATH_OF_IT(STEPS_FROM(PLACE));
+    'OF' "usb" 'THEN' 'ANSWER' 'IF' EXISTS(PLACE + "/idVendor") 'THEN' ABOUT_USB(STEPS_FROM(PLACE)) 'ELSE' NO_WORDS;
+    'OF' "net" 'THEN' 'BEGIN'
+      'LET' STEPS := STEPS_FROM(PLACE);
+      'LET' OUT := PATH_OF_IT(STEPS);
+      'LET' DRIVER := DRIVER_AT(PLACE + "/device");
+      'IF' DRIVER <> "" 'THEN' OUT["ID_NET_DRIVER"] := DRIVER;
+      'IF' NEAREST(STEPS, "usb") <> "" 'THEN' OUT := BOTH(OUT, ABOUT_USB(STEPS))
+      'ELSE' 'IF' NEAREST(STEPS, "pci") <> "" 'THEN' 'BEGIN'
+        OUT["ID_BUS"] := "pci";
+        OUT["ID_VENDOR_ID"] := SAYS(NEAREST(STEPS, "pci"), "vendor");
+        OUT["ID_MODEL_ID"] := SAYS(NEAREST(STEPS, "pci"), "device");
+      'END'
+      'ANSWER' OUT;
+    'END'
+    'OF' "video4linux" 'THEN' 'BEGIN'
+      'LET' STEPS := STEPS_FROM(PLACE);
+      'LET' OUT := PATH_OF_IT(STEPS);
+      'IF' NEAREST(STEPS, "usb") <> "" 'THEN' OUT := BOTH(OUT, ABOUT_USB(STEPS));
+      'LET' SAID := SPLIT(CAMERA_SAYS(NODE), "\n");
+      'IF' COUNT(SAID) = 2 'THEN' 'BEGIN' OUT["ID_V4L_VERSION"] := "2"; OUT["ID_V4L_CAPABILITIES"] := SAID[1]; OUT["ID_V4L_PRODUCT"] := SAID[2]; 'END'
+      'ANSWER' OUT;
+    'END'
+    'OTHERWISE' 'ANSWER' NO_WORDS;
+  'END'
+'END'
+
+-- The name of the file where libudev looks for what is known of it, or "" if it needs none.
+'FUNCTION' NOTES_FOR(SAID : 'TABLE' 'OF' 'TEXT', SUBSYSTEM : 'TEXT', NAME : 'TEXT', ANYTHING : 'TRUTH') : 'TEXT';
+'BEGIN'
+  'IF' OF_IT(SAID, "MAJOR") <> "" 'AND' OF_IT(SAID, "MAJOR") <> "0" 'THEN' 'ANSWER' ('IF' SUBSYSTEM = "block" 'THEN' "b" 'ELSE' "c") + SAID["MAJOR"] + ":" + OF_IT(SAID, "MINOR");
+  'IF' SUBSYSTEM = "net" 'AND' OF_IT(SAID, "IFINDEX") <> "" 'THEN' 'ANSWER' "n" + SAID["IFINDEX"];
+  'ANSWER' 'IF' ANYTHING 'THEN' "+" + SUBSYSTEM + ":" + NAME 'ELSE' "";
+'END'
+
+-- Some news: what the kernel said, as a table. AT_FIRST is for what was there before this
+-- was, which nobody is told of.
+'PROCEDURE' HEARD_OF(HEARD : 'TABLE' 'OF' 'TEXT', AT_FIRST : 'TRUTH');
+'BEGIN'
+  'LET' ACTION := OF_IT(HEARD, "ACTION");
+  'LET' SUBSYSTEM := OF_IT(HEARD, "SUBSYSTEM");
+  'LET' PLACE := "/sys" + OF_IT(HEARD, "DEVPATH");
+  'LET' NAME := LAST_PART(PLACE);
+  'LET' SAID := HEARD;
+  'LET' NODE := "";
+  'IF' SUBSYSTEM = "" 'OR' PLACE = "/sys" 'THEN' 'LEAVE';
+  'IF' "DEVNAME" 'IN' SAID 'THEN' 'BEGIN' NODE := 'IF' STARTS(SAID["DEVNAME"], "/") 'THEN' SAID["DEVNAME"] 'ELSE' "/dev/" + SAID["DEVNAME"]; SAID["DEVNAME"] := NODE; 'END'
+
+  'LET' FOUND := NO_WORDS;
+  'LET' NOTES := NOTES_FOR(SAID, SUBSYSTEM, NAME, 'TRUE');
+  'IF' ACTION = "remove" 'THEN' 'BEGIN'
+    'LET' F := RUN_FOLDER + "/data/" + NOTES;
+    'IF' EXISTS(F) 'THEN' 'BEGIN' FOUND := FOUND_BEFORE(F); REMOVE(F); 'END'
+  'END'
+  'ELSE' 'BEGIN'
+    'LET' WAS := FOUND_BEFORE(RUN_FOLDER + "/data/" + NOTES);
+    FOUND := ABOUT_IT(PLACE, SUBSYSTEM, NAME, NODE, ACTION = "change" 'OR' "SOUND_INITIALIZED" 'IN' WAS);
+    'IF' ACTION = "add" 'THEN' 'BEGIN'
+      'IF' "MODALIAS" 'IN' SAID 'AND' 'NOT' AT_FIRST 'AND' LOADER <> "" 'THEN' PARTS_LOAD(LOADER, SAID["MODALIAS"]);
+      'IF' NODE <> "" 'THEN' GIVE_RIGHTS(NODE, RIGHTS_TO(SUBSYSTEM, NAME, OF_IT(SAID, "DEVTYPE"),
+        'IF' SAYS(PLACE + "/device", "type") = "5" 'OR' SAYS(PLACE + "/device", "type") = "4" 'THEN' "cdrom" 'ELSE' OF_IT(FOUND, "ID_USB_INTERFACES")));
+      'IF' COUNT(CORRECTIONS) > 0 'THEN' CORRECT_INPUT(NODE, STEPS_FROM(PLACE), CORRECTIONS);
+      'IF' SUBSYSTEM = "rtc" 'AND' NAME = "rtc0" 'AND' 'NOT' EXISTS("/dev/rtc") 'THEN' MAKE_LINK("/dev/rtc", "rtc0");
+    'END'
+    -- When it was first ready, so that it is the same however often there is news of it.
+    FOUND["USEC_INITIALIZED"] := 'IF' "USEC_INITIALIZED" 'IN' WAS 'THEN' WAS["USEC_INITIALIZED"] 'ELSE' TEXT_OF(MICROSECONDS());
+    NOTES := NOTES_FOR(SAID, SUBSYSTEM, NAME, COUNT(FOUND) > 1);
+    'IF' NOTES <> "" 'THEN' 'BEGIN'
+      'LET' WHOLE := "I:" + FOUND["USEC_INITIALIZED"] + "\n";
+      'FOR' 'EACH' N 'IN' FOUND 'DO' 'IF' N <> "USEC_INITIALIZED" 'THEN' WHOLE := WHOLE + "E:" + N + "=" + FOUND[N] + "\n";
+      WRITE_FILE(RUN_FOLDER + "/data/.new", WHOLE + "V:1\n");
+      MOVE(RUN_FOLDER + "/data/.new", RUN_FOLDER + "/data/" + NOTES);          -- whole, or not at all
+    'END'
+    -- The kernel makes the way in to a sound card's settings after everything else of it.
+    -- So then the card is ready, which the kernel is asked to say, for all to hear.
+    'IF' ACTION = "add" 'AND' SUBSYSTEM = "sound" 'AND' STARTS(NAME, "controlC") 'THEN' 'IF' 'NOT' TELL_KERNEL(ABOVE(PLACE) + "/uevent", "change") 'THEN' PRINT(NAME + ". Its card is gone");
+  'END'
+
+  'IF' AT_FIRST 'THEN' 'LEAVE';
+  SAID := BOTH(SAID, FOUND);
+  'LET' DATA := BYTES_OF("");
+  'FOR' 'EACH' N 'IN' SAID 'DO' DATA := DATA + BYTES_OF(N + "=" + SAID[N]) + BYTE(0);
+  NEWS_TELL(SUBSYSTEM, OF_IT(SAID, "DEVTYPE"), "", DATA);
+'END'
+
+-- What was written down of it, by the name of the file.
+'FUNCTION' FOUND_BEFORE(F : 'TEXT') : 'TABLE' 'OF' 'TEXT';
+'BEGIN'
+  'LET' OUT := 'TABLE' 'OF' 'TEXT';
+  'IF' 'NOT' EXISTS(F) 'THEN' 'ANSWER' OUT;
+  'FOR' 'EACH' L 'IN' SPLIT(SAID_BY(F), "\n") 'DO' 'BEGIN'
+    'IF' STARTS(L, "I:") 'THEN' OUT["USEC_INITIALIZED"] := SLICE(L, 3, LENGTH(L) - 2);
+    'IF' STARTS(L, "E:") 'AND' FIND(L, "=", 1) > 3 'THEN' OUT[SLICE(L, 3, FIND(L, "=", 1) - 3)] := SLICE(L, FIND(L, "=", 1) + 1, LENGTH(L) - FIND(L, "=", 1));
+  'END'
+  'ANSWER' OUT;
+'END'
+
+-- ---- Everything that was there first ----
+
+-- The place in /sys of everything the kernel knows, each after what it is part of.
+'FUNCTION' ALL_THERE : 'LIST' 'OF' 'TEXT';
+'BEGIN'
+  'LET' SEEN := 'TABLE' 'OF' 'TRUTH';
+  'FOR' 'EACH' TOP 'IN' ["/sys/bus", "/sys/class"] 'DO' 'FOR' 'EACH' B 'IN' NAMES_IN(TOP) 'DO' 'BEGIN'
+    'LET' F := TOP + "/" + TEXT_OF(B) + ('IF' TOP = "/sys/bus" 'THEN' "/devices" 'ELSE' "");
+    'IF' EXISTS(F) 'THEN' 'IF' ABOUT(F)[1] = 2 'THEN' 'FOR' 'EACH' D 'IN' NAMES_IN(F) 'DO' 'ATTEMPT' 'BEGIN'
+      'LET' P := REAL_PLACE(F + "/" + TEXT_OF(D));
+      'IF' STARTS(P, "/sys/devices/") 'AND' EXISTS(P + "/uevent") 'THEN' SEEN[P] := 'TRUE';
+    'END'
+    'REFUSED' WHY 'DO' PRINT(WHY);
+  'END'
+  'LET' OUT := 'LIST' 'OF' 'TEXT';
+  'FOR' 'EACH' P 'IN' SEEN 'DO' 'ADD' P 'TO' OUT;
+  'ANSWER' OUT;
+'END'
+
+-- What the kernel would have said of something, if it said it now.
+'FUNCTION' SAID_OF(PLACE : 'TEXT') : 'TABLE' 'OF' 'TEXT';
+'BEGIN'
+  'LET' SAID := PAIRS_IN(SAID_BY(PLACE + "/uevent"), "\n");
+  SAID["ACTION"] := "add";
+  SAID["DEVPATH"] := SLICE(PLACE, 5, LENGTH(PLACE) - 4);
+  SAID["SUBSYSTEM"] := SUBSYSTEM_AT(PLACE);
+  'ANSWER' SAID;
+'END'
+
+'PROCEDURE' GO_THROUGH_ALL;
+'BEGIN'
+  'LET' ALIASES := 'TABLE' 'OF' 'TRUTH';
+  'FOR' 'EACH' P 'IN' ALL_THERE() 'DO' 'ATTEMPT' 'BEGIN'
+    'LET' SAID := SAID_OF(P);
+    'IF' "MODALIAS" 'IN' SAID 'THEN' ALIASES[SAID["MODALIAS"]] := 'TRUE';
+    HEARD_OF(SAID, 'TRUE');
+  'END'
+  'REFUSED' WHY 'DO' PRINT(P + ". " + WHY);
+  'IF' LOADER = "" 'THEN' 'LEAVE';
+  -- Several at once, since some parts take a second or two to get going.
+  'LET' HANDS := ["", "", "", "", "", ""];
+  'LET' H := 1;
+  'FOR' 'EACH' A 'IN' ALIASES 'DO' 'BEGIN' HANDS[H] := HANDS[H] + A + "\n"; H := H 'MOD' COUNT(HANDS) + 1; 'END'
+  'FOR' 'EACH' A 'IN' HANDS 'DO' 'IF' A <> "" 'THEN' PARTS_LOAD(LOADER, A);
+'END'
+
+-- Some parts are only fetched when somebody opens their device. For that it has to be there.
+'PROCEDURE' MAKE_WAYS_IN;
+'BEGIN'
+  'LET' F := "/lib/modules/" + TRIM(READ_FILE("/proc/sys/kernel/osrelease")) + "/modules.devname";
+  'IF' 'NOT' EXISTS(F) 'THEN' 'LEAVE';
+  'FOR' 'EACH' L 'IN' SPLIT(READ_FILE(F), "\n") 'DO' 'BEGIN'
+    'LET' W := SPLIT(L, " ");
+    'IF' COUNT(W) = 3 'AND' 'NOT' STARTS(L, "#") 'THEN' 'BEGIN'
+      'LET' NODE := "/dev/" + W[2];
+      'LET' N := SPLIT(SLICE(W[3], 2, LENGTH(W[3]) - 1), ":");
+      'IF' 'NOT' EXISTS(NODE) 'THEN' 'BEGIN'
+        'IF' FIND(W[2], "/", 1) > 0 'THEN' 'IF' 'NOT' EXISTS(ABOVE(NODE)) 'THEN' MAKE_FOLDER(ABOVE(NODE));
+        'IF' 'NOT' MAKE_DEVICE(NODE, STARTS(W[3], "b"), NUMBER_OF(N[1]), NUMBER_OF(N[2])) 'THEN' PRINT(NODE + ". Can't be made");
+      'END'
+      GIVE_RIGHTS(NODE, RIGHTS_TO('IF' STARTS(W[2], "snd/") 'THEN' "sound" 'ELSE' "misc", LAST_PART(NODE), "", ""));
+    'END'
+  'END'
+'END'
+
+-- Do what one thing that was heard asks for. False to stop.
+'FUNCTION' LISTENED(MS : 'NUMBER') : 'TRUTH';
+'BEGIN'
+  'CASE' NEWS_NEXT(MS)
+    'OF' 0 'THEN' QUIET := 'TRUE';
+    'OF' 1 'THEN' 'ANSWER' 'FALSE';
+    'OF' 2 'THEN' 'ATTEMPT' HEARD_OF(PAIRS_IN(TEXT_OF(NEWS_SAID()), CHARACTER(0)), 'FALSE') 'REFUSED' WHY 'DO' PRINT(WHY);
+    'OTHERWISE' 'BEGIN' 'END'
+  'END'
+  'ANSWER' 'TRUE';
+'END'
+'FACT' QUIET := 'FALSE';                        -- nothing was heard, the last time
+
+'PROCEDURE' KEEP_DEVICES;
+'BEGIN'
+  'FOR' 'EACH' L 'IN' SPLIT(READ_FILE("/etc/group"), "\n") 'DO' 'BEGIN' 'LET' P := SPLIT(L, ":"); 'IF' COUNT(P) > 2 'THEN' GROUP_NUMBERS[P[1]] := NUMBER_OF(P[3]); 'END'
+  LOADER := TRIM(SAID_BY("/proc/sys/kernel/modprobe"));
+  'IF' LOADER <> "" 'THEN' 'IF' 'NOT' EXISTS(LOADER) 'THEN' 'BEGIN' PRINT(LOADER + ". Not there, so no parts of the kernel are fetched"); LOADER := ""; 'END'
+  'FOR' 'EACH' F 'IN' [RUN_FOLDER, RUN_FOLDER + "/data"] 'DO' 'IF' 'NOT' EXISTS(F) 'THEN' MAKE_FOLDER(F);
+  'IF' EXISTS(SETTLED) 'THEN' REMOVE(SETTLED);
+  'LET' WHY := NEWS_LISTEN();                   -- before looking, so nothing is missed
+  'IF' WHY <> "" 'THEN' 'REFUSE' "The kernel can't be listened to. " + WHY;
+  -- This being there tells libudev that there is somebody to hear from.
+  WRITE_FILE(RUN_FOLDER + "/control", "");
+  GO_THROUGH_ALL();
+  MAKE_WAYS_IN();
+  'WHILE' PARTS_LOADING() > 0 'OR' 'NOT' QUIET 'DO' 'BEGIN' QUIET := 'FALSE'; 'IF' 'NOT' LISTENED(50) 'THEN' 'LEAVE'; 'END'
+  WRITE_FILE(SETTLED, "");
+  PRINT("Devices. Kept");
+  'WHILE' LISTENED(-1) 'DO' 'BEGIN' 'END'
+'END'
+
+'PROGRAM' DEVICES;
+'BEGIN'
+  'LET' W := ARGUMENTS();
+  'LET' ORDER := 'IF' COUNT(W) = 0 'THEN' "" 'ELSE' W[1];
+  'IF' ORDER = "keep" 'AND' COUNT(W) <= 2 'THEN' 'BEGIN' 'IF' COUNT(W) = 2 'THEN' KNOWN_FOLDER := W[2]; KEEP_DEVICES(); 'END'
+  'ELSE' 'IF' ORDER = "wait" 'AND' COUNT(W) = 1 'THEN' 'BEGIN'
+    -- If something never settles, it is better to go on than to stop everything.
+    'FOR' I := 1 'TO' 600 'DO' 'IF' 'NOT' EXISTS(SETTLED) 'THEN' 'IF' NEWS_NEXT(50) = 1 'THEN' 'LEAVE';
+    'IF' 'NOT' EXISTS(SETTLED) 'THEN' PRINT("Devices. Not all are ready");
+  'END'
+  'ELSE' 'IF' ORDER = "about" 'AND' (COUNT(W) = 2 'OR' COUNT(W) = 3) 'THEN' 'BEGIN'
+    'IF' COUNT(W) = 3 'THEN' KNOWN_FOLDER := W[3];
+    'LET' PLACE := REAL_PLACE(W[2]);
+    'IF' STARTS(PLACE, "/dev/") 'THEN' 'FOR' 'EACH' P 'IN' ALL_THERE() 'DO' 'IF' STARTS(PLACE, "/dev/") 'THEN' 'IF' "/dev/" + OF_IT(PAIRS_IN(SAID_BY(P + "/uevent"), "\n"), "DEVNAME") = PLACE 'THEN' PLACE := P;
+    'IF' 'NOT' STARTS(PLACE, "/sys/devices/") 'THEN' 'REFUSE' W[2] + ". Not a device";
+    'LET' SAID := SAID_OF(PLACE);
+    'LET' NODE := 'IF' "DEVNAME" 'IN' SAID 'THEN' "/dev/" + SAID["DEVNAME"] 'ELSE' "";
+    'LET' ALL := BOTH(SAID, ABOUT_IT(PLACE, SAID["SUBSYSTEM"], LAST_PART(PLACE), NODE, 'TRUE'));
+    'FOR' 'EACH' N 'IN' ALL 'DO' 'IF' N <> "ACTION" 'THEN' PRINT(N + "=" + ALL[N]);
+  'END'
+  'ELSE' 'REFUSE' "Usage. devices keep [FOLDER], devices wait or devices about NAME";
+'END'
