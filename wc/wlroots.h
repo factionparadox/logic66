@@ -1681,7 +1681,11 @@ static void dress(const char *share)
     setenv("QT_WAYLAND_DISABLE_WINDOWDECORATION", "1", 1);
     setenv("GTK_OVERLAY_SCROLLING", "0", 1);
     setenv("GDK_BACKEND", "wayland,x11", 1);
+    /* Programs made with Electron, such as Discord, draw at the screen's true size only
+       if they speak to us directly. The first is what Electron itself reads, and the
+       second what nixpkgs starts them by. */
     setenv("ELECTRON_OZONE_PLATFORM_HINT", "auto", 1);
+    setenv("NIXOS_OZONE_WL", "1", 1);
     setenv("MOZ_ENABLE_WAYLAND", "1", 1);
     /* These lead to our own drivers and libraries, which are no good to others. */
     unsetenv("__EGL_VENDOR_LIBRARY_FILENAMES");
