@@ -1,0 +1,231 @@
+-- TUNNEL: a private network by WireGuard, from the file that whoever runs it gives.
+--
+-- Usage: tunnel run FILE        begins it, looks after it, and ends it when told to stop
+--        tunnel check FILE      only says whether the file makes sense
+--        tunnel state           says how it is
+--
+-- The kernel does the secret writing. This gives it the keys, and sees that everything
+-- goes that way. If the tunnel stops working, nothing goes past it: there is no network
+-- until it works again, or is ended on purpose.
+
+'USE' "../lib/report.l66";
+'USE' "../lib/text.l66";
+
+'EXTERNAL';
+  'HEADER' "tunnel.h";
+  'FUNCTION' LINK_MAKE(NAME : 'TEXT') : 'TEXT';                 -- each gives "", or what was wrong
+  'FUNCTION' LINK_REMOVE(NAME : 'TEXT') : 'TEXT';
+  'FUNCTION' LINK_THERE(NAME : 'TEXT') : 'TRUTH';
+  'FUNCTION' LINK_UP(NAME : 'TEXT', MOST : 'NUMBER') : 'TEXT';
+  'FUNCTION' ADDRESS_ADD(NAME : 'TEXT', ADDRESS : 'TEXT') : 'TEXT';
+  'FUNCTION' ROUTE_SET(ADDRESS : 'TEXT', NAME : 'TEXT', ADDS : 'TRUTH') : 'TEXT';
+  'FUNCTION' ADDRESS_FOUND(HOST : 'TEXT') : 'TEXT';
+  'PROCEDURE' TUNNEL_KEYS(MINE : 'TEXT', THEIRS : 'TEXT', SHARED : 'TEXT');
+  'FUNCTION' TUNNEL_SET(NAME : 'TEXT', ADDRESS : 'TEXT', PORT : 'NUMBER', ALLOWED : 'TEXT', ALIVE : 'NUMBER', LISTENS : 'NUMBER') : 'TEXT';
+  'FUNCTION' TUNNEL_HEARD(NAME : 'TEXT') : 'NUMBER';
+  'FUNCTION' WAIT_FOR_CHANGE(SECONDS : 'NUMBER') : 'NUMBER';     -- 0 to stop, 1 for a change, 2 if the time ran out
+'END'
+
+'LET' LINK_NAME := "tunnel";
+'LET' NAMES_FILE := "/etc/resolv.conf";         -- where the machine looks up names
+'LET' NAMES_BEFORE := "/run/resolv.before-tunnel";
+'LET' OURS := "# The tunnel's";
+
+'RECORD' PLAN;
+  MINE      : 'TEXT';                           -- keys
+  THEIRS    : 'TEXT';
+  SHARED    : 'TEXT';
+  ADDRESSES : 'LIST' 'OF' 'TEXT';
+  NAMES     : 'LIST' 'OF' 'TEXT';               -- who to ask for names
+  ALLOWED   : 'LIST' 'OF' 'TEXT';
+  HOST      : 'TEXT';
+  PORT      : 'NUMBER';
+  ALIVE     : 'NUMBER';
+  LISTENS   : 'NUMBER';
+  MOST      : 'NUMBER';                         -- the largest piece that goes through
+'END'
+
+-- ---- The file ----
+
+'FUNCTION' LISTED(T : 'TEXT') : 'LIST' 'OF' 'TEXT';
+'BEGIN'
+  'LET' L := 'LIST' 'OF' 'TEXT';
+  'FOR' 'EACH' W 'IN' SPLIT(T, ",") 'DO' 'IF' TRIM(W) <> "" 'THEN' 'ADD' TRIM(W) 'TO' L;
+  'ANSWER' L;
+'END'
+
+'FUNCTION' COUNTED(NAME : 'TEXT', T : 'TEXT', MOST : 'NUMBER') : 'NUMBER';
+'BEGIN'
+  'LET' N := -1;
+  'ATTEMPT' N := NUMBER_OF(T) 'REFUSED' WHY 'DO' N := -1;
+  'IF' N < 0 'OR' N > MOST 'THEN' 'REFUSE' NAME + ". " + T + " isn't a number that it can be";
+  'ANSWER' N;
+'END'
+
+'FUNCTION' PLAN_IN(FILE_OF_IT : 'TEXT') : PLAN;
+'BEGIN'
+  'LET' P := PLAN(MINE := "", THEIRS := "", SHARED := "", ADDRESSES := 'LIST' 'OF' 'TEXT', NAMES := 'LIST' 'OF' 'TEXT', ALLOWED := 'LIST' 'OF' 'TEXT',
+    HOST := "", PORT := 0, ALIVE := 0, LISTENS := 0, MOST := 1420);
+  'LET' PEERS := 0;
+  'LET' N := 0;
+  'FOR' 'EACH' RAW 'IN' SPLIT(READ_FILE(FILE_OF_IT), "\n") 'DO' 'BEGIN'
+    N := N + 1;
+    'LET' LINE := TRIM(SPLIT(RAW, "#")[1]);
+    'IF' SMALL_LETTERS(LINE) = "[peer]" 'THEN' PEERS := PEERS + 1
+    'ELSE' 'IF' LINE <> "" 'AND' 'NOT' STARTS(LINE, "[") 'THEN' 'BEGIN'
+      'LET' AT := FIND(LINE, "=", 1);
+      'IF' AT < 2 'THEN' 'REFUSE' "Line " + TEXT_OF(N) + ". It has no =";
+      'LET' NAME := TRIM(SLICE(LINE, 1, AT - 1));
+      'LET' SAYS := TRIM(SLICE(LINE, AT + 1, LENGTH(LINE) - AT));
+      'CASE' SMALL_LETTERS(NAME)
+        'OF' "privatekey" 'THEN' P.MINE := SAYS;
+        'OF' "address" 'THEN' P.ADDRESSES := P.ADDRESSES + LISTED(SAYS);
+        'OF' "dns" 'THEN' P.NAMES := P.NAMES + LISTED(SAYS);
+        'OF' "mtu" 'THEN' P.MOST := COUNTED(NAME, SAYS, 65535);
+        'OF' "listenport" 'THEN' P.LISTENS := COUNTED(NAME, SAYS, 65535);
+        'OF' "publickey" 'THEN' P.THEIRS := SAYS;
+        'OF' "presharedkey" 'THEN' P.SHARED := SAYS;
+        'OF' "allowedips" 'THEN' P.ALLOWED := P.ALLOWED + LISTED(SAYS);
+        'OF' "persistentkeepalive" 'THEN' 'IF' SMALL_LETTERS(SAYS) <> "off" 'THEN' P.ALIVE := COUNTED(NAME, SAYS, 65535);
+        'OF' "endpoint" 'THEN' 'BEGIN'
+          -- After the last : is the port. An address of IPv6 is in [ ].
+          'LET' PARTS := SPLIT(SAYS, ":");
+          'IF' COUNT(PARTS) < 2 'THEN' 'REFUSE' "Endpoint. It needs a port";
+          P.PORT := COUNTED("Endpoint", PARTS[COUNT(PARTS)], 65535);
+          P.HOST := JOINED(SPLIT(JOINED(SPLIT(JOINED(SLICE(PARTS, 1, COUNT(PARTS) - 1), ":"), "["), ""), "]"), "");
+        'END'
+        -- Those that run programs aren't done, since a file from elsewhere shouldn't.
+        'OF' "preup", "postup", "predown", "postdown" 'THEN' 'REFUSE' NAME + ". It would run a program, and this won't";
+        'OTHERWISE' 'BEGIN' 'END'
+      'END'
+    'END'
+  'END'
+  'IF' PEERS <> 1 'THEN' 'REFUSE' "It needs one [Peer] and has " + TEXT_OF(PEERS);
+  'IF' P.MINE = "" 'THEN' 'REFUSE' "PrivateKey. Missing";
+  'IF' P.THEIRS = "" 'THEN' 'REFUSE' "PublicKey. Missing";
+  'IF' COUNT(P.ADDRESSES) = 0 'THEN' 'REFUSE' "Address. Missing";
+  'IF' P.HOST = "" 'THEN' 'REFUSE' "Endpoint. Missing";
+  'IF' COUNT(P.ALLOWED) = 0 'THEN' 'REFUSE' "AllowedIPs. Missing";
+  'FOR' 'EACH' S 'IN' P.NAMES 'DO' 'IF' FIND(S, "\n", 1) + FIND(S, " ", 1) > 0 'THEN' 'REFUSE' "DNS. Not an address";
+  'ANSWER' P;
+'END'
+
+-- ---- Doing it ----
+
+'PROCEDURE' MUST(NAME : 'TEXT', WHY : 'TEXT');
+'BEGIN' 'IF' WHY <> "" 'THEN' 'REFUSE' NAME + ". " + WHY; 'END'
+
+-- Everywhere, in two halves. Each is nearer than the usual way out, so that is left as it
+-- was, for the tunnel itself to go by and for when this ends.
+'FUNCTION' HALVES(ADDRESS : 'TEXT') : 'LIST' 'OF' 'TEXT';
+'BEGIN'
+  'ANSWER' 'CASE' ADDRESS 'OF' "0.0.0.0/0" 'THEN' ["0.0.0.0/1", "128.0.0.0/1"] 'OF' "::/0" 'THEN' ["::/1", "8000::/1"] 'OTHERWISE' [ADDRESS] 'END';
+'END'
+
+'FUNCTION' IS_SIX(ADDRESS : 'TEXT') : 'TRUTH';
+'BEGIN' 'ANSWER' FIND(ADDRESS, ":", 1) > 0; 'END'
+
+'PROCEDURE' USE_NAMES(P : PLAN);
+'BEGIN'
+  'IF' COUNT(P.NAMES) = 0 'THEN' 'LEAVE';
+  'LET' NOW := "";
+  'ATTEMPT' NOW := READ_FILE(NAMES_FILE) 'REFUSED' WHY 'DO' NOW := "";
+  'IF' STARTS(NOW, OURS) 'THEN' 'LEAVE';
+  WRITE_FILE(NAMES_BEFORE, NOW);
+  'LET' WHOLE := OURS + "\n";
+  'FOR' 'EACH' S 'IN' P.NAMES 'DO' WHOLE := WHOLE + "nameserver " + S + "\n";
+  WRITE_FILE(NAMES_FILE, WHOLE);
+'END'
+
+'PROCEDURE' NAMES_AS_BEFORE;
+'BEGIN'
+  'LET' NOW := "";
+  'ATTEMPT' NOW := READ_FILE(NAMES_FILE) 'REFUSED' WHY 'DO' NOW := "";
+  'IF' STARTS(NOW, OURS) 'AND' EXISTS(NAMES_BEFORE) 'THEN' WRITE_FILE(NAMES_FILE, READ_FILE(NAMES_BEFORE));
+  'IF' EXISTS(NAMES_BEFORE) 'THEN' REMOVE(NAMES_BEFORE);
+'END'
+
+'PROCEDURE' END_IT(WAY_THERE : 'TEXT');
+'BEGIN'
+  'LET' WHY := LINK_REMOVE(LINK_NAME);
+  'IF' WHY <> "" 'THEN' PRINT("Refused. " + WHY);
+  'IF' WAY_THERE <> "" 'THEN' 'IF' ROUTE_SET(WAY_THERE, "", 'FALSE') <> "" 'THEN' PRINT("Refused. The way to the other end is still there");
+  NAMES_AS_BEFORE();
+'END'
+
+'PROCEDURE' RUN_IT(FILE_OF_IT : 'TEXT');
+'BEGIN'
+  'LET' P := PLAN_IN(FILE_OF_IT);
+  -- One that was cut short may have left something.
+  END_IT("");
+  -- The other end has to be found before names are asked for through the tunnel.
+  'LET' THERE := ADDRESS_FOUND(P.HOST);
+  'WHILE' THERE = "" 'DO' 'BEGIN'
+    PRINT("Waiting. " + P.HOST + " can't be found yet");
+    'IF' WAIT_FOR_CHANGE(10) = 0 'THEN' 'LEAVE';
+    THERE := ADDRESS_FOUND(P.HOST);
+  'END'
+  'LET' WAY_THERE := THERE + ('IF' IS_SIX(THERE) 'THEN' "/128" 'ELSE' "/32");
+  -- There may be no network at all yet.
+  'WHILE' ROUTE_SET(WAY_THERE, "", 'TRUE') <> "" 'DO' 'IF' WAIT_FOR_CHANGE(10) = 0 'THEN' 'LEAVE';
+  'ATTEMPT' 'BEGIN'
+    MUST("Tunnel", LINK_MAKE(LINK_NAME));
+    TUNNEL_KEYS(P.MINE, P.THEIRS, P.SHARED);
+    MUST("Tunnel", TUNNEL_SET(LINK_NAME, THERE, P.PORT, JOINED(P.ALLOWED, " "), P.ALIVE, P.LISTENS));
+    'LET' HAS_SIX := 'FALSE';
+    'FOR' 'EACH' A 'IN' P.ADDRESSES 'DO' 'BEGIN' 'IF' IS_SIX(A) 'THEN' HAS_SIX := 'TRUE'; MUST("Address. " + A, ADDRESS_ADD(LINK_NAME, A)); 'END'
+    MUST("Tunnel", LINK_UP(LINK_NAME, P.MOST));
+    'LET' ALL_FOUR := 'FALSE';
+    MUST("The way to " + THERE, ROUTE_SET(WAY_THERE, "", 'TRUE'));
+    'FOR' 'EACH' A 'IN' P.ALLOWED 'DO' 'BEGIN'
+      'IF' A = "0.0.0.0/0" 'THEN' ALL_FOUR := 'TRUE';
+      'FOR' 'EACH' H 'IN' HALVES(A) 'DO' 'IF' HAS_SIX 'OR' 'NOT' IS_SIX(H) 'THEN' MUST("AllowedIPs. " + H, ROUTE_SET(H, LINK_NAME, 'TRUE'));
+    'END'
+    -- With everything of IPv4 in the tunnel, IPv6 mustn't go round it.
+    'IF' ALL_FOUR 'AND' 'NOT' (HAS_SIX 'AND' "::/0" 'IN' P.ALLOWED) 'THEN' 'FOR' 'EACH' H 'IN' HALVES("::/0") 'DO'
+      'IF' ROUTE_SET(H, LINK_NAME, 'TRUE') <> "" 'THEN' PRINT("There is no IPv6 here to keep in");
+    USE_NAMES(P);
+  'END'
+  'REFUSED' WHY 'DO' 'BEGIN' END_IT(WAY_THERE); 'REFUSE' WHY; 'END'
+  PRINT("Tunnel. To " + P.HOST);
+
+  'LET' GOES_ON := 'TRUE';
+  'LET' WORKED := 'FALSE';
+  'WHILE' GOES_ON 'DO' 'BEGIN'
+    'CASE' WAIT_FOR_CHANGE('IF' WORKED 'THEN' -1 'ELSE' 5)
+      'OF' 0 'THEN' GOES_ON := 'FALSE';
+      'OF' 1 'THEN' 'BEGIN'
+        -- Another network, perhaps: the way to the other end is by its way out, and who to
+        -- ask for names is still our own.
+        'IF' ROUTE_SET(WAY_THERE, "", 'TRUE') = "" 'THEN' USE_NAMES(P);
+      'END'
+      'OTHERWISE' 'IF' TUNNEL_HEARD(LINK_NAME) >= 0 'THEN' 'BEGIN' WORKED := 'TRUE'; PRINT("Tunnel. The other end answers"); 'END'
+    'END'
+  'END'
+  END_IT(WAY_THERE);
+  PRINT("Tunnel. Ended");
+'END'
+
+'PROGRAM' TUNNEL;
+'BEGIN'
+  'LET' W := ARGUMENTS();
+  'LET' ORDER := 'IF' COUNT(W) = 0 'THEN' "" 'ELSE' W[1];
+  'IF' ORDER = "run" 'AND' COUNT(W) = 2 'THEN' RUN_IT(W[2])
+  'ELSE' 'IF' ORDER = "check" 'AND' COUNT(W) = 2 'THEN' 'BEGIN'
+    'LET' P := PLAN_IN(W[2]);
+    HEADING("TUNNEL");
+    READING("To", P.HOST + ", port " + TEXT_OF(P.PORT));
+    READING("Address", JOINED(P.ADDRESSES, ", "));
+    READING("Names", 'IF' COUNT(P.NAMES) = 0 'THEN' "As they are" 'ELSE' JOINED(P.NAMES, ", "));
+    READING("Carries", JOINED(P.ALLOWED, ", "));
+    PRINT("");
+    ANALYSIS("Operational.");
+  'END'
+  'ELSE' 'IF' ORDER = "state" 'AND' COUNT(W) = 1 'THEN' 'BEGIN'
+    'IF' 'NOT' LINK_THERE(LINK_NAME) 'THEN' 'BEGIN' PRINT("Off"); 'LEAVE'; 'END'
+    'LET' N := TUNNEL_HEARD(LINK_NAME);
+    -- Only the administrator can ask when it was heard from.
+    PRINT('IF' N < 0 'THEN' "On" 'ELSE' "On. The other end answered " + TEXT_OF(N) + " seconds ago");
+  'END'
+  'ELSE' 'REFUSE' "Usage. tunnel run FILE, tunnel check FILE or tunnel state";
+'END'

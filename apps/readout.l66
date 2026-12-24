@@ -4,6 +4,7 @@
 
 'USE' "../lib/machine.l66";
 'USE' "../lib/mark.l66";
+'USE' "../lib/screen.l66";
 
 'FUNCTION' SYSTEM_NAME : 'TEXT';
 'BEGIN'
@@ -34,10 +35,9 @@
   'END'
   'ADD' "" 'TO' SAID;
   'ADD' "Analysis.   Operational" 'TO' SAID;
-  -- A line that is too long would go on over the mark, so the terminal cuts it instead.
   'LET' ESC := CHARACTER(27);
   'LET' CHIP := CHIP_LINES(CHIP_BITS(8, 0), "", ESC + "[34m", ESC + "[39m");
-  SAY(ESC + "[?7l");
-  'FOR' I := 1 'TO' COUNT(CHIP) 'DO' PRINT(CHIP[I] + "  " + ('IF' I <= COUNT(SAID) 'THEN' SAID[I] 'ELSE' ""));
-  SAY(ESC + "[?7h");
+  -- A line that is too long would go on under the mark.
+  'LET' ROOM := TERMINAL_SIZE()[2] - 35;
+  'FOR' I := 1 'TO' COUNT(CHIP) 'DO' PRINT(CHIP[I] + "  " + ('IF' I <= COUNT(SAID) 'THEN' ('IF' LETTERS(SAID[I]) > ROOM 'THEN' FITTED(SAID[I], ROOM) 'ELSE' SAID[I]) 'ELSE' ""));
 'END'

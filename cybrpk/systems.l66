@@ -663,7 +663,7 @@
     'IF' WHERE <> "" 'AND' IS_SAFE_PATH(WHERE) 'THEN' ZONE := "  MACHINE.TIME_ZONE := \"" + WHERE + "\";\n";
   'END'
   'ANSWER' "-- The whole of this machine. Change it, then run: cybrpk switch\n\n"
-    + "'USE' \"mondas/desktop.l66\";\n'USE' \"mondas/sound.l66\";\n'USE' \"mondas/wireless.l66\";\n'USE' \"mondas/power.l66\";\n'USE' \"mondas/readout.l66\";\n'USE' \"mondas/cybrpk.l66\";\n\n"
+    + "'USE' \"mondas/desktop.l66\";\n'USE' \"mondas/sound.l66\";\n'USE' \"mondas/wireless.l66\";\n'USE' \"mondas/tunnel.l66\";\n'USE' \"mondas/power.l66\";\n'USE' \"mondas/readout.l66\";\n'USE' \"mondas/cybrpk.l66\";\n\n"
     + "'SYSTEM' MONDAS;\n"
     + "  MACHINE.ENABLE   := 'TRUE';\n"
     + "  MACHINE.USER     := \"" + WHO + "\";\n"
@@ -673,6 +673,7 @@
     + "  SOUND.ENABLE     := 'TRUE';\n"
     + "  NETWORK.ENABLE   := 'TRUE';\n"
     + "  WIRELESS.ENABLE  := 'TRUE';\n"
+    + "  TUNNEL.ENABLE    := 'TRUE';\n"
     + "  POWER.ENABLE     := 'TRUE';\n"
     + "  READOUT.ENABLE   := 'TRUE';\n"
     + "  CYBRPK.ENABLE    := 'TRUE';\n\n"

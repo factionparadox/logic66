@@ -34,7 +34,8 @@ The board is a register: a line of columns, numbered from 1, that has no end. Th
 | O | `SOUND` | Opens the sound: where it comes out, and how loud each program is |
 | M | `MUSIC` | Opens the music |
 | G | `GUIDE` | Opens the guide, which has this and every other manual in it |
-| W, D, V, A, P | `RUN firefox` and so on | Firefox, Discord in Firefox, VLC, `ani-cli` and Proton VPN, for those that are installed |
+| P | `TUNNEL` | Turns the private network on and off: see [the tunnel](../modules/tunnel.l66). Outside Mondas it opens Proton VPN's own program |
+| W, D, V, A | `RUN firefox` and so on | Firefox, Discord in Firefox, VLC and `ani-cli`, for those that are installed |
 | Q | `CLOSE` | Closes the active window |
 | F | `WHOLE` | Gives it the whole screen, and takes it back |
 | R | `WIDTH NEXT` | A third of the screen, a half, two thirds, all of it, and round again. `WIDTH 4` and `WIDTH ALL` work too |

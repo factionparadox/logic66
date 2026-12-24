@@ -1,0 +1,33 @@
+-- A private network by WireGuard, such as Proton VPN's, with nothing but the kernel and
+-- net/tunnel.l66.
+--
+-- Use it with:  'USE' "mondas/tunnel.l66";
+--
+-- Whoever runs the network gives a file for it. Proton's is under Downloads, WireGuard
+-- configuration, at account.proton.me. Put it where TUNNEL.KEPT says, and then Alt and P
+-- turns it on and off.
+
+'USE' "network.l66";
+'USE' "desktop.l66";
+
+'FACT' TUNNEL_WANTED : 'TRUTH';
+
+'MODULE' TUNNEL;
+  -- Whether to have it at all.
+  'OPTION' ENABLE := 'FALSE';
+  -- The file, with the keys in it. "" is .config/mondas/tunnel.conf in the user's folder.
+  'OPTION' KEPT := "";
+  -- Whether it is always on, whatever anybody asks.
+  'OPTION' ALWAYS := 'FALSE';
+
+  'IF' ENABLE 'THEN' 'BEGIN'
+    'IF' 'NOT' NETWORK.ENABLE 'THEN' 'REFUSE' "TUNNEL. Needs the rest of the network; see NETWORK.ENABLE";
+    -- It waits for a way out, and looks after itself when that changes, so it stays while
+    -- the network comes and goes. Nothing gets out beside it meanwhile.
+    'SERVICE' TUNNEL;
+      'FROM'  DESKTOP.SOURCE;
+      'RUN'   "tunnel", "run", 'IF' KEPT = "" 'THEN' "/home/" + MACHINE.USER + "/.config/mondas/tunnel.conf" 'ELSE' KEPT;
+      'WHILE' ALWAYS 'OR' TUNNEL_WANTED;
+    'END'
+  'END'
+'END'

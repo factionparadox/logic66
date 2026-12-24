@@ -17,7 +17,7 @@
 -- The programs in apps that go with the compositor, besides Krail.
 'LET' APPS_OF_IT := ["files", "edit", "link", "shav", "readout", "talon", "tool", "sound", "guide"];
 -- And those that use libraries, so they are linked again, as Krail is.
-'LET' LINKED_APPS := ["krail", "music", "view"];
+'LET' LINKED_APPS := ["apps/krail", "apps/music", "apps/view", "net/tunnel"];
 -- What the guide shows.
 'LET' BOOKS_OF_IT := ["README.md", "LANGUAGE.md", "apps/README.md", "wc/README.md", "cybrpk/README.md"];
 'LET' OWN_UNITS := ["mondas-wc", "mondas-mesa", "mondas-cybrpk"];
@@ -154,16 +154,18 @@
   'LET' BUILT := HERE + "/wc/mondas-wc";
   'FOR' 'EACH' FILE 'IN' [BUILT, HERE + "/l66"] 'DO'
     'IF' 'NOT' EXISTS(FILE) 'THEN' 'REFUSE' FILE + ". Not found; make desktop builds it";
-  'FOR' 'EACH' APP 'IN' APPS_OF_IT + LINKED_APPS 'DO'
+  'FOR' 'EACH' APP 'IN' APPS_OF_IT 'DO'
     'IF' 'NOT' EXISTS(HERE + "/apps/" + APP) 'THEN' 'REFUSE' HERE + "/apps/" + APP + ". Not found; make desktop builds it";
+  'FOR' 'EACH' APP 'IN' LINKED_APPS 'DO'
+    'IF' 'NOT' EXISTS(HERE + "/" + APP) 'THEN' 'REFUSE' HERE + "/" + APP + ". Not found; make desktop builds it";
   'LET' KEYS_OF_IT := "/usr/share/X11/xkb";             -- what every keyboard says
   'IF' 'NOT' EXISTS(KEYS_OF_IT) 'THEN' 'REFUSE' KEYS_OF_IT + ". Not found; it is in the package xkb-data";
   'LET' LIBRARIES := LIBRARIES_OF(BUILT);
   'FOR' 'EACH' APP 'IN' LINKED_APPS 'DO' 'BEGIN'
-    'LET' MORE := LIBRARIES_OF(HERE + "/apps/" + APP);
+    'LET' MORE := LIBRARIES_OF(HERE + "/" + APP);
     'FOR' 'EACH' L 'IN' MORE 'DO' LIBRARIES[L] := MORE[L];
   'END'
-  'LET' MADE_FROM := [BUILT, HERE + "/wc/share", HERE + "/apps", HERE + "/fonts", KEYS_OF_IT, HERE + "/logo", PROGRAM_PLACE(),
+  'LET' MADE_FROM := [BUILT, HERE + "/wc/share", HERE + "/apps", HERE + "/net", HERE + "/fonts", KEYS_OF_IT, HERE + "/logo", PROGRAM_PLACE(),
                     P.ROOT + "/nix/store/" + MESA + "/share/egl.json"];
   'FOR' 'EACH' L 'IN' LIBRARIES 'DO' 'ADD' LIBRARIES[L] 'TO' MADE_FROM;
   'FOR' 'EACH' B 'IN' BOOKS_OF_IT 'DO' 'ADD' HERE + "/" + B 'TO' MADE_FROM;
@@ -173,7 +175,7 @@
   READING("Making", NAME);
   'LET' ASIDE := P.ROOT + "/work/made";
   CLEAR(ASIDE);
-  'FOR' 'EACH' FOLDER 'IN' ["", "/bin", "/lib", "/wc", "/apps", "/fonts", "/share", "/share/X11", "/share/terminfo", "/cybrpk"] 'DO'
+  'FOR' 'EACH' FOLDER 'IN' ["", "/bin", "/lib", "/wc", "/apps", "/fonts", "/share", "/share/X11", "/share/terminfo", "/cybrpk", "/net"] 'DO'
     MAKE_FOLDER(ASIDE + FOLDER);
   'FOR' 'EACH' L 'IN' LIBRARIES 'DO' COPY_TO(LIBRARIES[L], ASIDE + "/lib/" + L);
   MAKE_RUNNABLE(ASIDE + "/lib/ld.so");
@@ -182,9 +184,10 @@
   MUST([HERE + "/l66", "build", BUILT + ".l66", ASIDE + "/wc/mondas-wc", "-Wl,--dynamic-linker=" + ITS + "/ld.so",
         "-Wl,--disable-new-dtags", "-Wl,-rpath," + ITS + ":/nix/store/" + MESA + "/lib"], NAME + ". Can't be built");
   'FOR' 'EACH' APP 'IN' LINKED_APPS 'DO' 'BEGIN'
-    MUST([HERE + "/l66", "build", HERE + "/apps/" + APP + ".l66", ASIDE + "/apps/" + APP, "-Wl,--dynamic-linker=" + ITS + "/ld.so",
+    MUST([HERE + "/l66", "build", HERE + "/" + APP + ".l66", ASIDE + "/" + APP, "-Wl,--dynamic-linker=" + ITS + "/ld.so",
           "-Wl,--disable-new-dtags", "-Wl,-rpath," + ITS], APP + ". Can't be built");
-    MAKE_LINK(ASIDE + "/bin/" + APP, "../apps/" + APP);
+    'LET' PARTS := SPLIT(APP, "/");
+    MAKE_LINK(ASIDE + "/bin/" + PARTS[2], "../" + APP);
   'END'
   'FOR' 'EACH' B 'IN' BOOKS_OF_IT 'DO' COPY_TO(HERE + "/" + B, ASIDE + "/" + B);
   COPY_TO(HERE + "/wc/share", ASIDE + "/wc/share");

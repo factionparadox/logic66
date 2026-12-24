@@ -11,7 +11,7 @@ W. RUN firefox
 D. RUN firefox --new-window https://discord.com/app
 V. RUN vlc
 A. TERMINAL ani-cli
-P. RUN protonvpn-app
+P. TUNNEL
 Q. CLOSE
 F. WHOLE
 R. WIDTH NEXT

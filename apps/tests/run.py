@@ -294,6 +294,20 @@ t.press("\r")
 check("a program can't be chosen", b"Only an output" in t.seen)
 t.press(F10)
 
+# ---- tunnel, as far as reading the file ----
+if os.path.exists(os.path.join(APPS, "../net/tunnel")):
+    key = "yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk="
+    good = "[Interface]\nPrivateKey = %s # mine\nAddress = 10.2.0.2/32\nDNS = 10.2.0.1\n[Peer]\nPublicKey = %s\nAllowedIPs = 0.0.0.0/0, ::/0\nEndpoint = 1.2.3.4:51820\n" % (key, key)
+
+    def tunnel(text):
+        put("t.conf", text)
+        got = subprocess.run([os.path.join(APPS, "../net/tunnel"), "check", path("t.conf")], capture_output=True, text=True)
+        return got.returncode, got.stdout + got.stderr
+    check("tunnel file", tunnel(good)[0] == 0 and "1.2.3.4, port 51820" in tunnel(good)[1])
+    check("no keys shown", key not in tunnel(good)[1])
+    check("runs nothing", "won't" in tunnel(good + "PostUp = touch /tmp/x\n")[1])
+    check("what is missing", "Endpoint. Missing" in tunnel(good.replace("Endpoint", "Other"))[1])
+
 # ---- guide ----
 put("doc.md", "# One\n\nSome *plain* `words` here, [a link](x) and\nmore.\n\n- first\n- second\n\n| Key | Does |\n|---|---|\n| `a|b` | Something |\n\n```\ncode *stays*\n```\n")
 t = Terminal("guide", "./doc.md")

@@ -30,6 +30,9 @@ init/init: l66 $(wildcard init/*.l66) $(wildcard lib/*.l66)
 apps/%: apps/%.l66 l66 $(wildcard lib/*.l66)
 	./l66 build $<
 
+net/tunnel: net/tunnel.l66 net/tunnel.h l66 $(wildcard lib/*.l66)
+	./l66 build $<
+
 apps/music: apps/music.h
 apps/view: apps/view.h
 
@@ -49,7 +52,7 @@ needs:
 	sudo apt-get install -y $(NEEDS)
 
 # Not part of `all`, since not everyone has wlroots.
-wc: wc/mondas-wc $(LINKED:%=apps/%)
+wc: wc/mondas-wc $(LINKED:%=apps/%) net/tunnel
 
 desktop: have-needs all wc boot/start.efi
 
@@ -105,6 +108,6 @@ test: all
 	cybrpk/tests/run.sh
 
 clean:
-	rm -f l66 cybrpk/cybrpk init/init $(APPS:%=apps/%) $(LINKED:%=apps/%) apps/made/*.[ch] wc/mondas-wc wc/*-protocol.h wc/share/qt?/styles/mondas.so boot/*.o boot/start.efi
+	rm -f l66 cybrpk/cybrpk init/init $(APPS:%=apps/%) $(LINKED:%=apps/%) net/tunnel apps/made/*.[ch] wc/mondas-wc wc/*-protocol.h wc/share/qt?/styles/mondas.so boot/*.o boot/start.efi
 
 .PHONY: all needs wc desktop qt test clean have-needs

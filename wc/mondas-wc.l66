@@ -378,9 +378,7 @@
         "Files.     " + KEY_FOR(CHORDS, "FILES"),
         "Link.      " + KEY_FOR(CHORDS, "LINK"),
         "Status.    " + KEY_FOR(CHORDS, "STATUS"),
-        "Music.     " + KEY_FOR(CHORDS, "MUSIC"),
         "Guide.     " + KEY_FOR(CHORDS, "GUIDE"),
-        "Register.  " + KEY_FOR(CHORDS, "REGISTER"),
         "Go to.     Any number",
         "The rest.  " + KEY_FOR(CHORDS, "KEYS"),
         "",
@@ -583,11 +581,11 @@
   'LET' WORDS := "None";
   'ATTEMPT' 'FOR' 'EACH' RAW 'IN' NAMES_IN("/sys/class/net") 'DO' 'BEGIN'
     'LET' NAME := TEXT_OF(RAW);
-    'IF' NAME <> "lo" 'AND' FIRST_LINE("/sys/class/net/" + NAME + "/carrier") = "1" 'THEN'
+    'IF' NAME <> "lo" 'AND' NAME <> "tunnel" 'AND' FIRST_LINE("/sys/class/net/" + NAME + "/carrier") = "1" 'THEN'
       WORDS := 'IF' EXISTS("/sys/class/net/" + NAME + "/wireless") 'OR' STARTS(NAME, "wl") 'THEN' "Wireless" 'ELSE' "Cable";
   'END'
   'REFUSED' WHY 'DO' WORDS := "None";
-  'ANSWER' WORDS;
+  'ANSWER' WORDS + ('IF' EXISTS("/sys/class/net/tunnel") 'THEN' ", tunnel" 'ELSE' "");
 'END'
 
 -- ---- Running programs ----
@@ -826,6 +824,8 @@
 -- Do as an order says.
 'PROCEDURE' OBEY(ORDER : 'TEXT');
 'BEGIN'
+  -- This is looked at once a minute, and also whenever somebody is there to see it.
+  'IF' IN_MONDAS 'THEN' LINK := LINK_WORDS();
   'LET' WORDS := SPLIT(ORDER, " ");
   'LET' REST := SLICE(WORDS, 2, COUNT(WORDS) - 1);
   'LET' WHAT := 'IF' COUNT(REST) = 0 'THEN' "" 'ELSE' CAPITALS(REST[1]);
@@ -848,6 +848,13 @@
     'OF' "SOUND"    'THEN' START_PROGRAM(IN_TERMINAL("sound", "Sound"));
     'OF' "MUSIC"    'THEN' START_PROGRAM(IN_TERMINAL("music", "Music"));
     'OF' "GUIDE"    'THEN' START_PROGRAM(IN_TERMINAL("guide", "Guide"));
+    -- On another system there is Proton's own program for that, if anything.
+    'OF' "TUNNEL"   'THEN' 'IF' IS_PROGRAM("mondas") 'THEN' 'BEGIN'
+      'LET' IS_ON := EXISTS("/sys/class/net/tunnel");
+      START_PROGRAM(["mondas", "set", "tunnel_wanted", 'IF' IS_ON 'THEN' "false" 'ELSE' "true"]);
+      MESSAGE := 'IF' IS_ON 'THEN' "Tunnel. Ending" 'ELSE' "Tunnel. Beginning";
+    'END'
+    'ELSE' START_PROGRAM(["protonvpn-app"]);
     'OF' "REGISTER" 'THEN' OPEN_REGISTER();
 
     -- The window that is active.

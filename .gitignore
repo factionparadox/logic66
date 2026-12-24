@@ -21,6 +21,7 @@ tidy-?.l66
 /apps/guide
 /apps/music
 /apps/view
+/net/tunnel
 /boot/*.o
 /boot/start.efi
 __pycache__/
