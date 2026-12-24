@@ -248,5 +248,5 @@
   'END'
   SAY(ESCAPE + "_Ga=d,d=A,q=2" + ESCAPE + "\\");
   GIVE_TERMINAL_BACK();
-  'IF' OWN_FOLDER <> "" 'THEN' 'BEGIN' 'IF' EXISTS(OWN_FOLDER + "/page.png") 'THEN' REMOVE(OWN_FOLDER + "/page.png"); 'IF' COMMAND(["rmdir", "--", OWN_FOLDER]) <> 0 'THEN' 'LEAVE'; 'END'
+  'IF' OWN_FOLDER <> "" 'THEN' 'BEGIN' 'IF' EXISTS(OWN_FOLDER + "/page.png") 'THEN' REMOVE(OWN_FOLDER + "/page.png"); REMOVE(OWN_FOLDER); 'END'
 'END'

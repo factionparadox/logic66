@@ -2439,12 +2439,21 @@ rt_make_link:
 	movl $88, %edx			# symlink
 	jmp rt_on_file
 
-# REMOVE(name): remove a file or a link. A folder has to be left alone.
+# REMOVE(name): remove a file, a link, or a folder with nothing in it.
 rt_remove:
 	call rt_name
+	pushq %rax
 	leaq 8(%rax), %rdi
-	movl $87, %edx			# unlink
-	jmp rt_on_file
+	movl $87, %eax			# unlink
+	syscall
+	movq %rax, %rcx
+	popq %rax
+	movl $84, %edx			# rmdir
+	cmpq $-21, %rcx			# EISDIR
+	je rt_on_file
+	testq %rcx, %rcx
+	js rt_file_trouble
+	ret
 
 # MOVE(name, new name)
 rt_move:

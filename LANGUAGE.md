@@ -374,7 +374,7 @@ The name is taken from where the file that says it is. Each file is brought in o
 | `MAKE_LINK(name, target)` | Makes a link called `name` that leads to `target` |
 | `MAKE_RUNNABLE(name)` | Lets a file be run as a program |
 | `MOVE(name, new name)` | Moves or renames, in one step |
-| `REMOVE(name)` | Removes a file or a link |
+| `REMOVE(name)` | Removes a file, a link, or a folder with nothing in it |
 | `EXISTS(name)` | Whether anything has that name |
 | `NAMES_IN(folder)` | A list of the names in a folder, as bytes, in no particular order |
 | `ABOUT(name)` | Five numbers: 1 for a file, 2 for a folder, 3 for a link to nowhere, 4 for anything else; its size in bytes; when it last changed, in seconds since 1970; who may use it, as `chmod` counts; and 1 if it is a link |

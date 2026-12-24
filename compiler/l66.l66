@@ -134,6 +134,19 @@
 
 -- ---- The commands ----
 
+-- A folder of its own to work in, which nobody else can use. MAKE_FOLDER refuses one that is
+-- there already, so nobody can have put it there first.
+'FUNCTION' NEW_FOLDER : 'TEXT';
+'BEGIN'
+  'LET' NAME := "";
+  'ATTEMPT' NAME := SETTING("TMPDIR") 'REFUSED' WHY 'DO' NAME := "";
+  NAME := ('IF' NAME = "" 'THEN' "/tmp" 'ELSE' NAME) + "/l66-";
+  'LET' DICE := READ_PART("/dev/urandom", 1, 12);
+  'FOR' I := 1 'TO' LENGTH(DICE) 'DO' NAME := NAME + CHARACTER(97 + BYTE_AT(DICE, I) 'MOD' 26);
+  'ATTEMPT' 'BEGIN' MAKE_FOLDER(NAME); ALLOW(NAME, 448); 'END' 'REFUSED' WHY 'DO' 'REFUSE' TROUBLE(WHY);
+  'ANSWER' NAME;
+'END'
+
 'PROCEDURE' USAGE;
 'BEGIN'
   SAY_WRONG("""
@@ -184,14 +197,12 @@
     'FOR' 'EACH' S 'IN' SOURCES 'DO' 'ADD' S.NAME 'TO' SAME;
     'IF' EXISTS(OUT) 'THEN' 'IF' WORKED(SAME) 'THEN' 'REFUSE' TROUBLE(OUT + ": this is what the program is made from; call it something else");
   'END'
-  'LET' FOR_NOW := "";
-  'ATTEMPT' FOR_NOW := SETTING("TMPDIR") 'REFUSED' WHY 'DO' FOR_NOW := "";
-  'LET' ASIDE := TRIM(OUTPUT_OF(["mktemp", "-d", ('IF' FOR_NOW = "" 'THEN' "/tmp" 'ELSE' FOR_NOW) + "/l66-XXXXXX"]));
+  'LET' ASIDE := NEW_FOLDER();
   'LET' CODE_IS := 2;
   'IF' ORDER = "run" 'THEN' OUT := ASIDE + "/program";
   'ATTEMPT' 'IF' MAKE_PROGRAM(ASIDE, OUT) 'THEN' CODE_IS := 0 'REFUSED' WHY 'DO' SAY_WRONG("l66: " + WHY + "\n");
   'IF' ORDER = "run" 'AND' CODE_IS = 0 'THEN' CODE_IS := COMMAND([OUT] + SLICE(WORDS, 3, SIZE - 2));
   'FOR' 'EACH' F 'IN' ["p.s", "p.o", "c.c", "c.o", "program"] 'DO' 'IF' EXISTS(ASIDE + "/" + F) 'THEN' REMOVE(ASIDE + "/" + F);
-  'IF' 'NOT' WORKED(["rmdir", ASIDE]) 'THEN' SAY_WRONG("l66: could not remove " + ASIDE + "\n");
+  REMOVE(ASIDE);
   STOP(CODE_IS);
 'END'
