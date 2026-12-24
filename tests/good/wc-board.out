@@ -27,4 +27,13 @@ Column 1000000, shown from 999997
  9 9 9 [*10*10*10*10*10*10 ]   ten wants the whole screen
  9 9 9 [*10*10*10*10*10*10 ]   and has it when it comes back
  9 9 9 10 10 [ 10 10 10 10*11*11 ]   eleven wants two
+ [*1*1*1*1 . . ]   the next width
+ [*1*1*1*1*1*1 ]   the next width
+ [*1*1 . . . . ]   the next width
+ [*1*1*1 . . . ]   the next width
+ [*1*1*1*1 . . ]   the next width
+ [*1*1*1 . 2 2 ] 2 2 2 2   the next, with two beside it
+ [*1*1*1*1 2 2 ] 2 2 2 2   the next, with two beside it
+ [*1*1 . . 2 2 ] 2 2 2 2   the next, with two beside it
+ [*1*1*1 . 2 2 ] 2 2 2 2   the next, with two beside it
 Always sound

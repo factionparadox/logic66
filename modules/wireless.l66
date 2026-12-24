@@ -1,4 +1,4 @@
--- Networks without a cable. The app "link", on Super N, finds them and joins them,
+-- Networks without a cable. The app "link", on Alt and then N, finds them and joins them,
 -- and what it has joined is remembered.
 --
 -- Use it with:  'USE' "mondas/wireless.l66";

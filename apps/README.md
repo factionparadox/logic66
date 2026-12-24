@@ -1,6 +1,6 @@
 # Files, edit and link
 
-Three programs for the terminal, written in LOGIC 66. `make` builds them. In Mondas WC they are Super F, Super E and Super N, or Alt in a window. They also work in any other terminal.
+Three programs for the terminal, written in LOGIC 66. `make` builds them. In Mondas WC, tap Alt and then E, I or N. They also work in any other terminal.
 
 ## Files
 

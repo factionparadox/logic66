@@ -26,6 +26,10 @@
   POINTED,        -- the pointer is on THE_CONTROL, or on none if that is 0
   ALONG,          -- a wheel or three fingers moved the board along by THE_CONTROL columns
   NOTICE,         -- a program has something to say: THE_NOTICE
+  GRIPPED,        -- a button went down on the name of THE_WINDOW, or to choose a part of the
+                  -- screen: THE_CONTROL is 1 for the left button and 2 for the right
+  DRAGGED,        -- the pointer has moved since, to POINTER_X and POINTER_Y
+  DROPPED,        -- and the button has come up
   KEYS_FREE;      -- something that took the keys for a moment has gone
 
 'EXTERNAL' "wlroots-0.18", "dbus-1", "libcrypt", "xcb", "wayland-server", "xkbcommon", "freetype2", "libdrm", "libinput";
@@ -93,6 +97,18 @@
   'FUNCTION' IS_HELD(MODIFIER : 'TEXT') : 'TRUTH' 'AS' "modifier_held";
   'PROCEDURE' PASS_KEY;
   'PROCEDURE' PASS_MODIFIERS;
+  -- The order key is held back until it is known what it is for. WAS_TAPPED says, when it
+  -- comes up, that nothing else was pressed. PASS_HELD gives it to the program after all,
+  -- and DROP_HELD to nobody.
+  'PROCEDURE' HOLD_KEY;
+  'FUNCTION' WAS_TAPPED : 'TRUTH';
+  'PROCEDURE' PASS_HELD;
+  'PROCEDURE' DROP_HELD 'AS' "(void)was_tapped";
+  'FUNCTION' KEY_IS_HELD_BACK : 'TRUTH' 'AS' "tap.waits";
+  -- Go on to the next layout of the keyboard, or back to the first. Gives its name, or ""
+  -- if there is only one.
+  'FUNCTION' TURNED_LAYOUT : 'NUMBER' 'AS' "layout_now()";         -- from 0
+  'FUNCTION' TURN_LAYOUT(ON : 'TRUTH') : 'TEXT' 'AS' "layout_turn";
   'PROCEDURE' KEYS_TO(W : WINDOW);
   'PROCEDURE' KEYS_TO_NONE 'AS' "keys_to(NULL)";
 
@@ -102,6 +118,8 @@
   'FUNCTION' NEW_BLOCK(S : SCENE, COLOUR : 'NUMBER') : BLOCK 'AS' "block_new";
   'PROCEDURE' PUT_BLOCK(B : BLOCK, X : 'NUMBER' 'AS' "int", Y : 'NUMBER' 'AS' "int",
     WIDE : 'NUMBER' 'AS' "int", HIGH : 'NUMBER' 'AS' "int") 'AS' "block_put";
+
+  'PROCEDURE' RAISE_BLOCK(B : BLOCK) 'AS' "block_raise";
 
   -- Lettering. A label holds as many lines as its words do, each cut short if it
   -- would be wider than ROOM.
@@ -115,6 +133,8 @@
   'PROCEDURE' COUNT_MINUTES(D : DISPLAY);
   -- Have MOMENT happen, once, after so many thousandths of a second.
   'PROCEDURE' TELL_IN(D : DISPLAY, THOUSANDTHS : 'NUMBER');
+  -- The same, once everything has begun.
+  'PROCEDURE' TELL_SOON(THOUSANDTHS : 'NUMBER');
   'FUNCTION' CLOCK : 'TEXT' 'AS' "clock_now()";
 
   -- Windows. Each has a number of its own, never used again.
@@ -147,8 +167,10 @@
   'PROCEDURE' END_WINDOW(W : WINDOW) 'AS' "window_end";
   -- Put every window away, or bring them back. The board behind them stays.
   'PROCEDURE' SHOW_PROGRAMS(SHOWN : 'TRUTH') 'AS' "programs_shown";
-  -- The key that commands go with: a wheel turned with it moves the board along.
-  'PROCEDURE' USE_MODIFIER(NAME : 'TEXT');
+  -- Where the pointer was, and having the next button choose a part of the screen.
+  'FUNCTION' POINTER_X : 'NUMBER' 'AS' "current.x";
+  'FUNCTION' POINTER_Y : 'NUMBER' 'AS' "current.y";
+  'PROCEDURE' CHOOSE_PART(WANTED : 'TRUTH');
 
   -- How long nothing has been touched for, in seconds. It is 0 during a film.
   'FUNCTION' IDLE_SECONDS : 'NUMBER';

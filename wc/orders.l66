@@ -1,0 +1,126 @@
+-- Orders: what the compositor can be told to do, and the key that stands for each.
+-- There is nothing here about windows, so it can be tested by itself.
+--
+-- A tap of the order key has Mondas wait for one more key. That key stands for an order,
+-- which is a few words, and any order can be typed out as well.
+
+'USE' "../lib/text.l66";
+
+'RECORD' CHORD;
+  KEY   : 'TEXT';       -- as KEY_CALLED has it: "w", "shift s", "left"
+  ORDER : 'TEXT';       -- what it stands for: "RUN firefox"
+'END'
+
+-- Every order there is, for whoever is typing one, and what can follow it.
+'LET' ORDER_WORDS := [
+  "BACK", "CLOSE", "EDIT", "END", "FILES", "FIRST", "GO", "HOLD", "KEYS", "LANGUAGE", "LAST", "LEFT", "LINK",
+  "LOCK", "MOVE", "NARROWER", "OFF", "ON", "ORDER", "PICTURE", "REGISTER", "RESTART", "RESUME", "RIGHT", "RUN",
+  "SEE", "SLEEP", "TERMINAL", "WHOLE", "WIDER", "WIDTH"];
+
+-- What each key stands for until someone says otherwise. Digits aren't among them: they
+-- always go to a column.
+'FUNCTION' FIRST_CHORDS : 'LIST' 'OF' CHORD;
+'BEGIN'
+  'LET' ALL_OF := 'LIST' 'OF' CHORD;
+  'FOR' 'EACH' LINE 'IN' [
+    -- Programs.
+    "t TERMINAL", "space RUN", "e FILES", "i EDIT", "n LINK",
+    "w RUN firefox", "d RUN firefox --new-window https://discord.com/app", "v RUN vlc",
+    "a TERMINAL ani-cli", "p RUN protonvpn-app",
+    -- The window that is active.
+    "q CLOSE", "f WHOLE", "r WIDTH NEXT", "= WIDER", "- NARROWER", "h HOLD", "shift-h RESUME",
+    "shift-left MOVE LEFT", "shift-right MOVE RIGHT",
+    -- The board.
+    "left LEFT", "right RIGHT", "pageup BACK", "pagedown ON", "home FIRST", "end LAST",
+    "shift-= SEE MORE", "shift-- SEE FEWER", "tab REGISTER",
+    -- The machine.
+    "s PICTURE", "shift-s PICTURE PART", "l LANGUAGE", "x LOCK", "z SLEEP",
+    -- And orders themselves.
+    ": ORDER", "? KEYS"] 'DO' ALL_OF := WITH_CHORD(ALL_OF, LINE);
+  'ANSWER' ALL_OF;
+'END'
+
+-- The same with one more, given as a line: the key, a space, and the order. A key has
+-- one order only, and none if the line gives it none.
+'FUNCTION' WITH_CHORD(ALL_OF : 'LIST' 'OF' CHORD, LINE : 'TEXT') : 'LIST' 'OF' CHORD;
+'BEGIN'
+  'LET' WORDS := SPLIT(TRIM(LINE), " ");
+  'LET' KEY := KEY_WRITTEN(WORDS[1]);
+  'LET' ORDER := TRIM(JOINED(SLICE(WORDS, 2, COUNT(WORDS) - 1), " "));
+  'IF' ORDER <> "" 'THEN' 'IF' 'NOT' IS_ORDER(ORDER) 'THEN' 'REFUSE' "No such order. " + ORDER;
+  'LET' OTHERS_OF_IT := 'LIST' 'OF' CHORD;
+  'LET' PUT := 'FALSE';
+  'FOR' 'EACH' C 'IN' ALL_OF 'DO'
+    'IF' C.KEY <> KEY 'THEN' 'ADD' C 'TO' OTHERS_OF_IT
+    'ELSE' 'IF' ORDER <> "" 'THEN' 'BEGIN'                  -- it keeps its place in the list
+      'ADD' CHORD(KEY := KEY, ORDER := ORDER) 'TO' OTHERS_OF_IT;
+      PUT := 'TRUE';
+    'END'
+  'IF' 'NOT' PUT 'AND' ORDER <> "" 'THEN' 'ADD' CHORD(KEY := KEY, ORDER := ORDER) 'TO' OTHERS_OF_IT;
+  'ANSWER' OTHERS_OF_IT;
+'END'
+
+-- Whether something begins as an order does.
+'FUNCTION' IS_ORDER(ORDER : 'TEXT') : 'TRUTH';
+'BEGIN' 'ANSWER' CAPITALS(SPLIT(ORDER, " ")[1]) 'IN' ORDER_WORDS; 'END'
+
+-- The order that a key stands for, or "".
+'FUNCTION' ORDER_OF(ALL_OF : 'LIST' 'OF' CHORD, KEY : 'TEXT') : 'TEXT';
+'BEGIN'
+  'FOR' 'EACH' C 'IN' ALL_OF 'DO' 'IF' C.KEY = KEY 'THEN' 'ANSWER' C.ORDER;
+  'ANSWER' "";
+'END'
+
+-- The key that stands for an order, as it is shown to people, or "" if none does.
+'FUNCTION' KEY_FOR(ALL_OF : 'LIST' 'OF' CHORD, ORDER : 'TEXT') : 'TEXT';
+'BEGIN'
+  'FOR' 'EACH' C 'IN' ALL_OF 'DO' 'IF' C.ORDER = ORDER 'THEN' 'ANSWER' KEY_SHOWN(C.KEY);
+  'ANSWER' "";
+'END'
+
+-- ---- Names of keys ----
+
+-- A key as the settings have it: "w", "shift-s", "pageup".
+'FUNCTION' KEY_WRITTEN(NAME : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' KEY := SMALL_LETTERS(NAME);
+  'IF' STARTS(KEY, "shift-") 'AND' LENGTH(KEY) > 6 'THEN' KEY := "shift " + SLICE(KEY, 7, LENGTH(KEY) - 6);
+  'IF' KEY = "" 'OR' (LENGTH(KEY) = 1 'AND' KEY >= "0" 'AND' KEY <= "9") 'THEN' 'REFUSE' "Not a key to give an order. " + NAME;
+  'ANSWER' KEY;
+'END'
+
+-- The same, from what the keyboard calls it. Marks that some keyboards have on Shift
+-- and others don't go by what the key writes, and not by which key it is.
+'FUNCTION' KEY_CALLED(NAME : 'TEXT', WRITES : 'TEXT', SHIFT : 'TRUTH') : 'TEXT';
+'BEGIN'
+  'IF' WRITES 'IN' [":", "?"] 'THEN' 'ANSWER' WRITES;
+  'LET' KEY := 'CASE' NAME
+    'OF' "Return", "KP_Enter" 'THEN' "return"
+    'OF' "equal", "plus", "KP_Add" 'THEN' "="
+    'OF' "minus", "KP_Subtract" 'THEN' "-"
+    'OF' "Prior" 'THEN' "pageup"
+    'OF' "Next" 'THEN' "pagedown"
+    'OTHERWISE' SMALL_LETTERS(NAME)
+  'END';
+  'ANSWER' ('IF' SHIFT 'THEN' "shift " 'ELSE' "") + KEY;
+'END'
+
+-- And as it is shown to people: capitals, since that is what is printed on it.
+'FUNCTION' KEY_SHOWN(KEY : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' SHIFT := STARTS(KEY, "shift ");
+  'IF' SHIFT 'THEN' KEY := SLICE(KEY, 7, LENGTH(KEY) - 6);
+  KEY := 'CASE' KEY
+    'OF' "pageup" 'THEN' "Page Up"
+    'OF' "pagedown" 'THEN' "Page Down"
+    'OTHERWISE' CAPITALS(SLICE(KEY, 1, 1)) + SLICE(KEY, 2, LENGTH(KEY) - 1)
+  'END';
+  'ANSWER' ('IF' SHIFT 'THEN' "Shift " 'ELSE' "") + KEY;
+'END'
+
+-- Is it one of the keys that only go with others?
+'FUNCTION' ONLY_GOES_WITH(NAME : 'TEXT') : 'TRUTH';
+'BEGIN'
+  'ANSWER' NAME 'IN' ["Shift_L", "Shift_R", "Control_L", "Control_R", "Alt_L", "Alt_R", "Meta_L", "Meta_R",
+    "Super_L", "Super_R", "Caps_Lock", "Num_Lock", "ISO_Level3_Shift"];
+'END'

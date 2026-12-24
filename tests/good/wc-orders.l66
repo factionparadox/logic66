@@ -1,0 +1,36 @@
+-- Which key stands for which order.
+'USE' "../../wc/orders.l66";
+
+'PROCEDURE' TRY(ALL_OF : 'LIST' 'OF' CHORD, LINE : 'TEXT');
+'BEGIN'
+  'ATTEMPT' 'BEGIN'
+    'LET' NOW := WITH_CHORD(ALL_OF, LINE);
+    PRINT(LINE + ". " + TEXT_OF(COUNT(NOW)) + ", " + KEY_SHOWN(NOW[COUNT(NOW)].KEY) + ", " + NOW[COUNT(NOW)].ORDER);
+  'END'
+  'REFUSED' WHY 'DO' PRINT("Refused. " + WHY);
+'END'
+
+'PROGRAM' ORDERS;
+'BEGIN'
+  'LET' ALL_OF := FIRST_CHORDS();
+  -- Every one is an order, and is shown in a way that leads back to it.
+  'FOR' 'EACH' C 'IN' ALL_OF 'DO' 'BEGIN'
+    'IF' 'NOT' IS_ORDER(C.ORDER) 'OR' ORDER_OF(ALL_OF, C.KEY) <> C.ORDER 'THEN' PRINT("Wrong. " + C.KEY);
+    PRINT(KEY_SHOWN(C.KEY) + ". " + C.ORDER);
+  'END'
+  -- In order, so that the first one that begins with what is typed can be offered.
+  'FOR' I := 2 'TO' COUNT(ORDER_WORDS) 'DO' 'IF' ORDER_WORDS[I] <= ORDER_WORDS[I - 1] 'THEN' PRINT("Out of order. " + ORDER_WORDS[I]);
+
+  'FOR' 'EACH' K 'IN' [KEY_CALLED("Prior", "", 'FALSE'), KEY_CALLED("slash", "?", 'TRUE'), KEY_CALLED("colon", ":", 'FALSE'),
+    KEY_CALLED("equal", "+", 'TRUE'), KEY_CALLED("s", "S", 'TRUE'), KEY_CALLED("space", " ", 'FALSE'), KEY_CALLED("Left", "", 'TRUE')] 'DO'
+    PRINT(KEY_SHOWN(K) + ". " + ORDER_OF(ALL_OF, K));
+
+  TRY(ALL_OF, "b run mpv --fs");
+  TRY(ALL_OF, "SHIFT-B GO 66");
+  TRY(ALL_OF, "? ");
+  TRY(ALL_OF, "shift-- see 3");
+  TRY(ALL_OF, "b EXTERMINATE");
+  TRY(ALL_OF, "4 GO 5");
+  TRY(ALL_OF, "");
+  PRINT(ORDER_OF(WITH_CHORD(ALL_OF, "w RUN chromium"), "w") + ", " + TEXT_OF(COUNT(WITH_CHORD(ALL_OF, "w RUN chromium")) - COUNT(ALL_OF)));
+'END'

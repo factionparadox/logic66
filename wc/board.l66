@@ -298,6 +298,35 @@
   'ANSWER' FOLLOWED(B);
 'END'
 
+-- As near to MANY columns as there is room for.
+'FUNCTION' AS_WIDE_AS(B : BOARD, MANY : 'NUMBER') : BOARD;
+'BEGIN'
+  'IF' B.ACTIVE = 0 'OR' MANY < 1 'THEN' 'ANSWER' B;
+  'LET' A := WHERE_IS(B, B.ACTIVE);
+  'LET' WAS := 0;
+  'WHILE' B.PLACES[A].WIDE < MANY 'AND' B.PLACES[A].WIDE <> WAS 'DO' 'BEGIN'
+    WAS := B.PLACES[A].WIDE;
+    B := WIDER(B);
+  'END'
+  'WHILE' B.PLACES[A].WIDE > MANY 'DO' B := NARROWER(B);
+  'ANSWER' B;
+'END'
+
+-- The next of a third, a half, two thirds and all of the screen, and then a third again.
+-- One that there is no room for is passed over.
+'FUNCTION' NEXT_WIDTH(B : BOARD) : BOARD;
+'BEGIN'
+  'IF' B.ACTIVE = 0 'THEN' 'ANSWER' B;
+  'LET' A := WHERE_IS(B, B.ACTIVE);
+  'LET' NOW := B.PLACES[A].WIDE;
+  'LET' SIZES := [(B.SEEN + 2) / 3, (B.SEEN + 1) / 2, (B.SEEN * 2 + 2) / 3, B.SEEN];
+  'FOR' 'EACH' S 'IN' SIZES 'DO' 'IF' S > NOW 'THEN' 'BEGIN'
+    'LET' TRIED := AS_WIDE_AS(B, S);
+    'IF' TRIED.PLACES[A].WIDE = S 'THEN' 'ANSWER' TRIED;
+  'END'
+  'ANSWER' AS_WIDE_AS(B, SIZES[1]);
+'END'
+
 -- One column fewer, from the right.
 'FUNCTION' NARROWER(B : BOARD) : BOARD;
 'BEGIN'

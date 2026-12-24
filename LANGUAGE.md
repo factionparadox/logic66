@@ -611,7 +611,7 @@ A module can set another's options. The system runs first, then the modules, wit
 | `mondas/cybrpk.l66` | cybrpk in the system itself, so that it can be changed from the inside |
 | `mondas/desktop.l66` | Mondas WC and all it stands on: devices, seats, graphics drivers, lettering, the bus that programs talk over |
 | `mondas/network.l66` | A network with a cable, or a virtual machine's |
-| `mondas/wireless.l66` | Networks without a cable. `link`, or Super N, finds and joins them |
+| `mondas/wireless.l66` | Networks without a cable. `link`, or Alt and then N, finds and joins them |
 | `mondas/sound.l66` | Sound, by PipeWire |
 | `mondas/power.l66` | Slower and cooler on the battery, faster on the mains, by a rule |
 | `mondas/readout.l66` | A readout of the machine beside the mark of Mondas, printed by fastfetch |

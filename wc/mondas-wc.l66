@@ -6,6 +6,7 @@
 'USE' "../lib/report.l66";
 'USE' "../lib/mark.l66";
 'USE' "board.l66";
+'USE' "orders.l66";
 'USE' "wlroots.l66";
 
 -- ---- What can be changed ----
@@ -16,10 +17,11 @@
 'LET' DIM    := 0x5C86CC;
 'LET' BRIGHT := 0xA0CEFF;
 'LET' LIT    := 0xFFFFFF;           -- what is being pointed at
--- The key that goes with every command. In a window, Super belongs to the desktop
--- around it.
-'LET' ON_SCREEN := "Super";
-'LET' IN_WINDOW := "Alt";
+-- The key that is tapped before every order, as the keyboard calls it and as people do.
+-- The other Alt is left alone, since many keyboards write with it.
+'LET' ORDER_KEY := "Alt_L";
+'LET' ORDER_KEY_SHOWN := "Alt";
+'LET' PATIENCE := 1200;             -- thousandths of a second to wait for another digit or arrow
 'LET' TEXT_SIZE := 22;
 'LET' NAME_SIZE := 18;
 'LET' PAGE_SIZE := 28;              -- on the empty board
@@ -42,9 +44,9 @@
 -- every corner, and cut off to earth. They are in our own font, drawn by
 -- fonts/make.py, and need the space after them, being two characters wide.
 'LET' GLYPHS := [" ", " ", " "];
--- What each does, and the key that does the same: shown when it is pointed at.
+-- What each does, and the order that does the same: shown when it is pointed at.
 'LET' GLYPH_WORDS := ["Suspend", "Whole screen", "Off"];
-'LET' GLYPH_KEYS := ["Down", "W", "Q"];
+'LET' GLYPH_ORDERS := ["HOLD", "WHOLE", "CLOSE"];
 
 -- ---- What is known ----
 
@@ -58,10 +60,13 @@
 'FACT' DIALOGS := 'LIST' 'OF' DIALOG;   -- those in front of others, and not on it
 'FACT' FRONT := 0;                      -- the window that has the keys, or 0
 'FACT' FULL := 0;                       -- the window that has the whole screen, or 0
-'SWITCH' PAGE := WINDOWS_OF_IT, REGISTER, LOCKED;
+'SWITCH' PAGE := WINDOWS_OF_IT, REGISTER, KEYS, LOCKED;
 'FACT' PAGE_NOW := PAGE.WINDOWS_OF_IT;  -- what is over the board
 'FACT' PICKED := 1;                     -- the line chosen in the register
-'FACT' GOING := "";                     -- the digits of a column, while the modifier is held
+'FACT' GOING := "";                     -- the digits of a column, while more may come
+'FACT' LINGERS := 'FALSE';              -- is it waiting for another key only for a moment?
+'FACT' CHORDS := FIRST_CHORDS();        -- what each key stands for
+'FACT' LETTERS := "";                   -- the layout of the keyboard, unless it is the first
 'FACT' HEARS := 'FALSE';                 -- do programs' notices come here?
 'FACT' NOTICE := "";                    -- what a program has just said
 'FACT' NOTICE_AGE := 0;                 -- and for how many minutes it has been there
@@ -74,7 +79,14 @@
 'FACT' POINTED_IN := 0;                 -- and the window it belongs to
 'FACT' WIDE, HIGH : 'NUMBER';           -- the screen
 'FACT' OPEN := 'TRUE';
-'FACT' MODIFIER := IN_WINDOW;
+'FACT' OWN_SCREEN := 'FALSE';           -- or is it a window on another desktop?
+
+-- A window that is held by its name, or a part of the screen that is being chosen.
+'SWITCH' GRIP := NOTHING_HELD, CARRYING, SIZING, CHOOSING;
+'FACT' GRIP_NOW := GRIP.NOTHING_HELD;
+'FACT' HELD := 0;                       -- which window
+'FACT' FROM_X, FROM_Y : 'NUMBER';       -- where the pointer was then
+'FACT' GRIP_WORDS := "";                -- what will come of letting go now
 
 'RECORD' SEEN;                          -- a screen, and what it shows
   ON : SCREEN;
@@ -93,7 +105,7 @@
 'FACT' RENAMINGS := 0;                  -- how often a window's name has changed
 'FACT' MESSAGE := "";                   -- until the next key
 
-'SWITCH' QUESTION := NONE_OF_THEM, WHAT_TO_RUN, NEW_CODE;
+'SWITCH' QUESTION := NONE_OF_THEM, WHICH_KEY, WHAT_ORDER, WHAT_TO_RUN, NEW_CODE;
 'FACT' ASKED := QUESTION.NONE_OF_THEM;
 'FACT' TYPED := "";
 'FACT' PROGRAMS := 'LIST' 'OF' 'TEXT';  -- every one there is, once asked
@@ -101,19 +113,28 @@
 -- ---- What follows from it ----
 
 'RULE' ACTIVE_NOW := BOARD_NOW.ACTIVE;
-'RULE' SUGGESTION := 'IF' ASKED = QUESTION.WHAT_TO_RUN 'THEN' SUGGESTED(TYPED, PROGRAMS) 'ELSE' "";
+'RULE' SUGGESTION := 'CASE' ASKED
+    'OF' QUESTION.WHAT_TO_RUN 'THEN' SUGGESTED(TYPED, PROGRAMS)
+    'OF' QUESTION.WHAT_ORDER 'THEN' SUGGESTED(CAPITALS(TYPED), ORDER_WORDS)
+    'OTHERWISE' ""
+  'END';
+-- The words along the top are for whoever is there, and are lit while they wait for a key.
+'RULE' LEFT_COLOUR := 'IF' ASKED = QUESTION.NONE_OF_THEM 'AND' GRIP_NOW = GRIP.NOTHING_HELD 'THEN' BRIGHT 'ELSE' LIT;
 
 'RULE' LEFT_WORDS :=
   'IF' PAGE_NOW = PAGE.LOCKED 'THEN' ""
   'ELSE' 'IF' ASKED = QUESTION.NEW_CODE 'THEN' "New code to lock with. " + MARKS_FOR(TYPED) + "|"
   'ELSE' 'IF' ASKED = QUESTION.WHAT_TO_RUN 'THEN' "Run. " + TYPED + "|" + ('IF' SUGGESTION = "" 'THEN' "" 'ELSE' "   Tab. " + SUGGESTION)
+  'ELSE' 'IF' GRIP_WORDS <> "" 'THEN' GRIP_WORDS
+  'ELSE' 'IF' ASKED = QUESTION.WHAT_ORDER 'THEN' "Order. " + TYPED + "|" + ('IF' SUGGESTION = "" 'THEN' "" 'ELSE' "   Tab. " + SUGGESTION)
   'ELSE' 'IF' MESSAGE <> "" 'THEN' MESSAGE
-  'ELSE' 'IF' GOING <> "" 'THEN' "Column. " + GOING
-  'ELSE' 'IF' POINTED > 0 'THEN' GLYPH_WORDS[POINTED] + ". " + MODIFIER + " " + GLYPH_KEYS[POINTED]
+  'ELSE' 'IF' GOING <> "" 'THEN' "Column. " + GOING + "|"
+  'ELSE' 'IF' ASKED = QUESTION.WHICH_KEY 'THEN' "Order. |" + ('IF' LINGERS 'THEN' "" 'ELSE' HINT("   ", "KEYS", " for every key"))
+  'ELSE' 'IF' POINTED > 0 'THEN' GLYPH_WORDS[POINTED] + "." + HINT(" " + ORDER_KEY_SHOWN + ", ", GLYPH_ORDERS[POINTED], "")
   'ELSE' 'IF' NOTICE <> "" 'THEN' "Notice. " + NOTICE
   'ELSE' "Columns. " + TEXT_OF(BOARD_NOW.FROM_COLUMN) + "-" + TEXT_OF(BOARD_NOW.FROM_COLUMN + BOARD_NOW.SEEN - 1) + " of infinity"
     + ELSEWHERE(BOARD_NOW) + SUSPENDED_WORDS(BOARD_NOW, WINDOWS, RENAMINGS);
-'RULE' RIGHT_WORDS := ('IF' LINK = "" 'THEN' "" 'ELSE' "Link. " + LINK + "   ") + ('IF' POWER = "" 'THEN' "" 'ELSE' "Power. " + POWER + "   ") + "Time. " + TIME;
+'RULE' RIGHT_WORDS := ('IF' LETTERS = "" 'THEN' "" 'ELSE' "Keys. " + LETTERS + "   ") + ('IF' LINK = "" 'THEN' "" 'ELSE' "Link. " + LINK + "   ") + ('IF' POWER = "" 'THEN' "" 'ELSE' "Power. " + POWER + "   ") + "Time. " + TIME;
 
 'WHEN' 'CHANGED' ACTIVE_NOW 'DO' FRONT := TOP_OF(ACTIVE_NOW);
 'WHEN' 'CHANGED' FRONT 'DO' HAND_OVER_KEYS();     -- and then drawn, below
@@ -133,7 +154,16 @@
 'WHEN' 'CHANGED' WIDE 'DO' DRAW_BOARD();
 'WHEN' 'CHANGED' HIGH 'DO' DRAW_BOARD();
 'WHEN' 'CHANGED' LEFT_WORDS 'DO' DRAW_BAR();
+'WHEN' 'CHANGED' LEFT_COLOUR 'DO' DRAW_BAR();
+'WHEN' 'CHANGED' ASKED 'DO' 'IF' FULL <> 0 'THEN' LAY_OUT();       -- it makes room for the strip
 'WHEN' 'CHANGED' RIGHT_WORDS 'DO' DRAW_BAR();
+
+-- Words about the key for an order, or nothing if it has none.
+'FUNCTION' HINT(BEFORE : 'TEXT', ORDER : 'TEXT', AFTER : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' KEY := KEY_FOR(CHORDS, ORDER);
+  'ANSWER' 'IF' KEY = "" 'THEN' "" 'ELSE' BEFORE + KEY + AFTER;
+'END'
 
 -- How many windows there are that the screen doesn't show, on each side.
 'FUNCTION' ELSEWHERE(B : BOARD) : 'TEXT';
@@ -272,6 +302,7 @@
     BLOCKS["column " + TEXT_OF(C)] := NEW_BLOCK(S, LINES);
     LABELS["column " + TEXT_OF(C)] := NEW_LABEL(S, NAME_SIZE);
   'END'
+  'FOR' 'EACH' SIDE 'IN' ["top", "bottom", "left", "right"] 'DO' BLOCKS["edge " + SIDE] := NEW_BLOCK(S, LIT);
   LABELS["left"] := NEW_LABEL(S, TEXT_SIZE);
   LABELS["right"] := NEW_LABEL(S, TEXT_SIZE);
   LABELS["heading"] := NEW_LABEL(S, PAGE_SIZE * 4 / 3);
@@ -298,7 +329,7 @@
   'LET' R := LABELS["right"];
   WRITE(R, RIGHT_WORDS, BRIGHT, WIDE / 2);
   PUT_LABEL(R, WIDE - LABEL_WIDTH(R) - 12, TEXT_SIZE / 3);
-  WRITE(LABELS["left"], LEFT_WORDS, BRIGHT, WIDE - LABEL_WIDTH(R) - 48);
+  WRITE(LABELS["left"], LEFT_WORDS, LEFT_COLOUR, WIDE - LABEL_WIDTH(R) - 48);
   PUT_LABEL(LABELS["left"], 12, TEXT_SIZE / 3);
 'END'
 
@@ -340,15 +371,15 @@
       HEAD_WORDS := "MONDAS";
       WORDS := JOINED([
         "Board.     Empty",
-        "Terminal.  " + MODIFIER + " Return",
-        "Run.       " + MODIFIER + " R",
-        "Files.     " + MODIFIER + " F",
-        "Edit.      " + MODIFIER + " E",
-        "Link.      " + MODIFIER + " N",
-        "Register.  " + MODIFIER + " G",
-        "Go to.     " + MODIFIER + " and any number",
-        "See more.  " + MODIFIER + " Shift =",
-        "End.       " + MODIFIER + " Shift Q",
+        "Order.     Tap " + ORDER_KEY_SHOWN + ", then a key",
+        "",
+        "Terminal.  " + KEY_FOR(CHORDS, "TERMINAL"),
+        "Run.       " + KEY_FOR(CHORDS, "RUN"),
+        "Files.     " + KEY_FOR(CHORDS, "FILES"),
+        "Link.      " + KEY_FOR(CHORDS, "LINK"),
+        "Register.  " + KEY_FOR(CHORDS, "REGISTER"),
+        "Go to.     Any number",
+        "The rest.  " + KEY_FOR(CHORDS, "KEYS"),
         "",
         "Analysis.",
         "           Operational."], "\n");
@@ -368,6 +399,10 @@
       'END'
       'IF' COUNT(LINES_OF_IT) = 0 'THEN' WORDS := "Nothing is held";
       'IF' COUNT(NOTICES) > 0 'THEN' WORDS := WORDS + "\n\nNotices.\n" + JOINED(NOTICES, "\n");
+    'END'
+    'OF' PAGE.KEYS 'THEN' 'BEGIN'
+      HEAD_WORDS := "KEYS";
+      WORDS := KEY_LINES();
     'END'
     'OF' PAGE.LOCKED 'THEN' 'BEGIN'
       HEAD_WORDS := "LOCKED";
@@ -428,6 +463,25 @@
   PUT_LABEL(LABELS["ones"], LEFT, TOP);
 'END'
 
+-- Every key and its order, in as many columns as it takes to get them all on.
+'FUNCTION' KEY_LINES : 'TEXT';
+'BEGIN'
+  'LET' ALL_OF := [CHORD(KEY := "number", ORDER := "GO"), CHORD(KEY := "shift number", ORDER := "MOVE")] + CHORDS;
+  'LET' ROWS := (HIGH - HIGH / 6 - PAGE_SIZE * 9 / 2) / (PAGE_SIZE * 11 / 10) - 2;
+  'IF' ROWS < 5 'THEN' ROWS := 5;
+  'LET' LINES_OF_IT := 'LIST' 'OF' 'TEXT';
+  'FOR' I := 1 'TO' COUNT(ALL_OF) 'DO' 'BEGIN'
+    'LET' ORDER := ALL_OF[I].ORDER;
+    -- The order in capitals. What follows it stays as it was given.
+    'LET' FIRST := SPLIT(ORDER, " ")[1];
+    ORDER := CAPITALS(FIRST) + SLICE(ORDER, LENGTH(FIRST) + 1, LENGTH(ORDER) - LENGTH(FIRST));
+    'LET' LINE := FILLED_TO(KEY_SHOWN(ALL_OF[I].KEY), 14) + ('IF' LENGTH(ORDER) > 22 'THEN' SLICE(ORDER, 1, 21) + "~" 'ELSE' ORDER);
+    'IF' I <= ROWS 'THEN' 'ADD' LINE 'TO' LINES_OF_IT
+    'ELSE' LINES_OF_IT[(I - 1) 'MOD' ROWS + 1] := FILLED_TO(LINES_OF_IT[(I - 1) 'MOD' ROWS + 1], (I - 1) / ROWS * 38) + LINE;
+  'END'
+  'ANSWER' JOINED(LINES_OF_IT, "\n");
+'END'
+
 -- Words made up to a width with spaces.
 'FUNCTION' FILLED_TO(WORDS : 'TEXT', WIDTH : 'NUMBER') : 'TEXT';
 'BEGIN'
@@ -476,7 +530,9 @@
     'LET' ROOM := WIDTH_OF(P);
     MAKE_WHOLE(W, P.ID = FULL 'AND' P.FIRST > 0);
     'IF' P.FIRST = 0 'THEN' HIDE_WINDOW(W)
-    'ELSE' 'IF' P.ID = FULL 'THEN' PUT_WINDOW(W, 0, 0, WIDE, HIGH, 0)
+    -- While something is asked, it moves down to show the strip. It isn't made smaller,
+    -- which its program would have to be told of.
+    'ELSE' 'IF' P.ID = FULL 'THEN' PUT_WINDOW(W, 0, 'IF' ASKED = QUESTION.NONE_OF_THEM 'THEN' 0 'ELSE' BAR, WIDE, HIGH, 0)
     'ELSE' 'BEGIN'
       NAME_WINDOW(W, TEXT_OF(P.FIRST) + ". " + WINDOW_NAME(W), ROOM, 1);
       PUT_WINDOW(W, COLUMN_AT(P.FIRST), BAR, ROOM, HIGH - BAR, ABOVE);
@@ -617,7 +673,7 @@
   'ANSWER' "";
 'END'
 
--- A key while it is asking what to run.
+-- A key while something is being typed: an order, what to run, or a new code.
 'PROCEDURE' ANSWERED(K : 'TEXT');
 'BEGIN'
   'CASE' K
@@ -628,8 +684,9 @@
       'LET' WORDS := 'LIST' 'OF' 'TEXT';
       'FOR' 'EACH' WORD 'IN' SPLIT(TYPED, " ") 'DO' 'IF' WORD <> "" 'THEN' 'ADD' WORD 'TO' WORDS;
       'IF' ASKED = QUESTION.NEW_CODE 'THEN' 'BEGIN' KEEP_CODE(TYPED); 'LEAVE'; 'END'
+      'LET' IS_AN_ORDER := ASKED = QUESTION.WHAT_ORDER;
       ASKED := QUESTION.NONE_OF_THEM;
-      'IF' COUNT(WORDS) > 0 'THEN' START_PROGRAM(WORDS);
+      'IF' COUNT(WORDS) > 0 'THEN' 'IF' IS_AN_ORDER 'THEN' OBEY(JOINED(WORDS, " ")) 'ELSE' START_PROGRAM(WORDS);
     'END'
     'OTHERWISE' TYPED := TYPED + KEY_WRITES();
   'END'
@@ -669,6 +726,9 @@
   TYPED := "";
   MESSAGE := "";
   ASKED := QUESTION.NONE_OF_THEM;
+  -- A code may not be in the letters of the layout that is in use.
+  LETTERS := TURN_LAYOUT('FALSE');
+  LETTERS := "";
   'IF' KEPT_CODE() = "" 'THEN' ASKED := QUESTION.NEW_CODE
   'ELSE' PAGE_NOW := PAGE.LOCKED;
 'END'
@@ -741,38 +801,242 @@
   BOARD_NOW := SEEING(BOARD_NOW, MANY);
 'END'
 
--- Do what a key is for. Gives false if it isn't for anything.
-'FUNCTION' COMMANDED(K : 'TEXT', SHIFT : 'TRUTH') : 'TRUTH';
+-- Wait for one key, which stands for an order.
+'PROCEDURE' TAKE_ORDER;
 'BEGIN'
-  'CASE' K
-    'OF' "Return" 'THEN' START_PROGRAM(TERMINAL());
-    'OF' "r"      'THEN' 'BEGIN'
+  GOING := "";
+  LINGERS := 'FALSE';
+  TYPED := "";
+  'IF' PAGE_NOW <> PAGE.LOCKED 'THEN' PAGE_NOW := PAGE.WINDOWS_OF_IT;
+  ASKED := QUESTION.WHICH_KEY;
+'END'
+
+-- That will do.
+'PROCEDURE' ORDER_OVER;
+'BEGIN'
+  GOING := "";
+  LINGERS := 'FALSE';
+  'IF' ASKED = QUESTION.WHICH_KEY 'THEN' ASKED := QUESTION.NONE_OF_THEM;
+'END'
+
+-- The key that it was waiting for.
+'PROCEDURE' CHOSEN_KEY(NAME : 'TEXT', WRITES : 'TEXT', SHIFT : 'TRUTH');
+'BEGIN'
+  'IF' ONLY_GOES_WITH(NAME) 'THEN' 'LEAVE';
+  'IF' NAME = "Escape" 'THEN' 'BEGIN' ORDER_OVER(); 'LEAVE'; 'END'
+  -- The digits beside the letters, or at the end of the keyboard, or as they are written.
+  'LET' DIGIT := 'IF' STARTS(NAME, "KP_") 'OR' (WRITES >= "0" 'AND' WRITES <= "9" 'AND' LENGTH(WRITES) = 1) 'THEN' WRITES 'ELSE' NAME;
+  'IF' LENGTH(DIGIT) = 1 'AND' DIGIT >= "0" 'AND' DIGIT <= "9" 'THEN' 'BEGIN' GO_ON_TO(DIGIT, SHIFT); LINGER(); 'LEAVE'; 'END'
+  'LET' KEY := KEY_CALLED(NAME, WRITES, SHIFT);
+  'LET' ORDER := ORDER_OF(CHORDS, KEY);
+  GOING := "";
+  'IF' ORDER = "" 'THEN' 'BEGIN'
+    ORDER_OVER();
+    MESSAGE := "Refused. No order on " + KEY_SHOWN(KEY);
+    'LEAVE';
+  'END'
+  -- Some are often given again at once, so they needn't be asked for each time.
+  'IF' CAPITALS(SPLIT(ORDER, " ")[1]) 'IN' ["LEFT", "RIGHT", "BACK", "ON", "MOVE", "SEE", "WIDER", "NARROWER", "WIDTH"] 'THEN' LINGER()
+  'ELSE' ORDER_OVER();
+  OBEY(ORDER);
+'END'
+
+-- Wait a little longer, in case there is more.
+'PROCEDURE' LINGER;
+'BEGIN'
+  LINGERS := 'TRUE';
+  TELL_SOON(PATIENCE);
+'END'
+
+-- Do as an order says.
+'PROCEDURE' OBEY(ORDER : 'TEXT');
+'BEGIN'
+  'LET' WORDS := SPLIT(ORDER, " ");
+  'LET' REST := SLICE(WORDS, 2, COUNT(WORDS) - 1);
+  'LET' WHAT := 'IF' COUNT(REST) = 0 'THEN' "" 'ELSE' CAPITALS(REST[1]);
+  'ATTEMPT' 'CASE' CAPITALS(WORDS[1])
+    'OF' "TERMINAL" 'THEN' 'BEGIN'
+      'IF' COUNT(REST) > 0 'THEN' 'IF' 'NOT' IS_PROGRAM(REST[1]) 'THEN' 'REFUSE' REST[1] + " is not here";
+      START_PROGRAM(TERMINAL() + REST);
+    'END'
+    'OF' "RUN" 'THEN' 'IF' COUNT(REST) > 0 'THEN' START_PROGRAM(REST) 'ELSE' 'BEGIN'
       PROGRAMS := ALL_PROGRAMS();
       TYPED := "";
       ASKED := QUESTION.WHAT_TO_RUN;
     'END'
-    'OF' "f"      'THEN' START_PROGRAM(IN_TERMINAL("files", "Files"));
-    'OF' "e"      'THEN' START_PROGRAM(IN_TERMINAL("edit", "Edit"));
-    'OF' "n"      'THEN' START_PROGRAM(IN_TERMINAL("link", "Link"));
-    'OF' "Left"   'THEN' BOARD_NOW := 'IF' SHIFT 'THEN' CARRIED(BOARD_NOW, -1) 'ELSE' BESIDE(BOARD_NOW, -1);
-    'OF' "Right"  'THEN' BOARD_NOW := 'IF' SHIFT 'THEN' CARRIED(BOARD_NOW, 1) 'ELSE' BESIDE(BOARD_NOW, 1);
-    'OF' "equal"  'THEN' 'IF' SHIFT 'THEN' SEE(BOARD_NOW.SEEN + 1) 'ELSE' BOARD_NOW := WIDER(BOARD_NOW);
-    'OF' "minus"  'THEN' 'IF' SHIFT 'THEN' SEE(BOARD_NOW.SEEN - 1) 'ELSE' BOARD_NOW := NARROWER(BOARD_NOW);
-    'OF' "Down"   'THEN' BOARD_NOW := SUSPENDED(BOARD_NOW);
-    'OF' "Up"     'THEN' BOARD_NOW := RESUMED(BOARD_NOW);
-    'OF' "0", "1", "2", "3", "4", "5", "6", "7", "8", "9" 'THEN' GO_ON_TO(K, SHIFT);
-    'OF' "Prior"  'THEN' BOARD_NOW := MOVED_ALONG(BOARD_NOW, -BOARD_NOW.SEEN);
-    'OF' "Next"   'THEN' BOARD_NOW := MOVED_ALONG(BOARD_NOW, BOARD_NOW.SEEN);
-    'OF' "Home"   'THEN' BOARD_NOW := GONE_TO(BOARD_NOW, 1);
-    'OF' "End"    'THEN' BOARD_NOW := GONE_TO(BOARD_NOW, 'IF' LAST_HELD(BOARD_NOW) = 0 'THEN' 1 'ELSE' LAST_HELD(BOARD_NOW));
-    'OF' "Tab", "g" 'THEN' 'IF' PAGE_NOW = PAGE.REGISTER 'THEN' PAGE_NOW := PAGE.WINDOWS_OF_IT 'ELSE' OPEN_REGISTER();
-    'OF' "x"      'THEN' LOCK();
-    'OF' "w"      'THEN' FULL := 'IF' FULL <> 0 'THEN' 0 'ELSE' BOARD_NOW.ACTIVE;
-    'OF' "q"      'THEN' 'IF' SHIFT 'THEN' OPEN := 'FALSE'
-      'ELSE' 'IF' FRONT <> 0 'THEN' CLOSE_WINDOW(WINDOW_WITH(FRONT));
-    'OTHERWISE' 'ANSWER' 'FALSE';
+    'OF' "ORDER"    'THEN' 'BEGIN' TYPED := ""; ASKED := QUESTION.WHAT_ORDER; 'END'
+    'OF' "KEYS"     'THEN' PAGE_NOW := PAGE.KEYS;
+    'OF' "FILES"    'THEN' START_PROGRAM(IN_TERMINAL("files", "Files"));
+    'OF' "EDIT"     'THEN' START_PROGRAM(IN_TERMINAL("edit", "Edit"));
+    'OF' "LINK"     'THEN' START_PROGRAM(IN_TERMINAL("link", "Link"));
+    'OF' "REGISTER" 'THEN' OPEN_REGISTER();
+
+    -- The window that is active.
+    'OF' "CLOSE"    'THEN' 'IF' FRONT = 0 'THEN' 'REFUSE' "No window" 'ELSE' CLOSE_WINDOW(WINDOW_WITH(FRONT));
+    'OF' "WHOLE"    'THEN' 'IF' ACTIVE_ONE() > 0 'THEN' FULL := 'IF' FULL <> 0 'THEN' 0 'ELSE' BOARD_NOW.ACTIVE;
+    'OF' "HOLD"     'THEN' 'IF' ACTIVE_ONE() > 0 'THEN' BOARD_NOW := SUSPENDED(BOARD_NOW);
+    'OF' "RESUME"   'THEN' BOARD_NOW := RESUMED(BOARD_NOW);
+    'OF' "WIDER"    'THEN' 'IF' ACTIVE_ONE() > 0 'THEN' BOARD_NOW := WIDER(BOARD_NOW);
+    'OF' "NARROWER" 'THEN' 'IF' ACTIVE_ONE() > 0 'THEN' BOARD_NOW := NARROWER(BOARD_NOW);
+    'OF' "WIDTH"    'THEN' 'IF' ACTIVE_ONE() > 0 'THEN' BOARD_NOW := 'CASE' WHAT
+        'OF' "", "NEXT" 'THEN' NEXT_WIDTH(BOARD_NOW)
+        'OF' "ALL" 'THEN' AS_WIDE_AS(BOARD_NOW, BOARD_NOW.SEEN)
+        'OTHERWISE' AS_WIDE_AS(BOARD_NOW, COLUMN_FROM(WHAT))
+      'END';
+    'OF' "MOVE"     'THEN' 'IF' ACTIVE_ONE() > 0 'THEN' BOARD_NOW := 'CASE' WHAT
+        'OF' "LEFT"  'THEN' CARRIED(BOARD_NOW, -1)
+        'OF' "RIGHT" 'THEN' CARRIED(BOARD_NOW, 1)
+        'OTHERWISE' SENT_TO(BOARD_NOW, COLUMN_FROM(WHAT))
+      'END';
+
+    -- The board.
+    'OF' "GO"       'THEN' BOARD_NOW := GONE_TO(BOARD_NOW, COLUMN_FROM(WHAT));
+    'OF' "LEFT"     'THEN' BOARD_NOW := BESIDE(BOARD_NOW, -1);
+    'OF' "RIGHT"    'THEN' BOARD_NOW := BESIDE(BOARD_NOW, 1);
+    'OF' "BACK"     'THEN' BOARD_NOW := MOVED_ALONG(BOARD_NOW, -BOARD_NOW.SEEN);
+    'OF' "ON"       'THEN' BOARD_NOW := MOVED_ALONG(BOARD_NOW, BOARD_NOW.SEEN);
+    'OF' "FIRST"    'THEN' BOARD_NOW := GONE_TO(BOARD_NOW, 1);
+    'OF' "LAST"     'THEN' BOARD_NOW := GONE_TO(BOARD_NOW, 'IF' LAST_HELD(BOARD_NOW) = 0 'THEN' 1 'ELSE' LAST_HELD(BOARD_NOW));
+    'OF' "SEE"      'THEN' SEE('CASE' WHAT
+        'OF' "MORE"  'THEN' BOARD_NOW.SEEN + 1
+        'OF' "FEWER" 'THEN' BOARD_NOW.SEEN - 1
+        'OTHERWISE' COLUMN_FROM(WHAT)
+      'END');
+
+    -- The machine.
+    'OF' "PICTURE"  'THEN' 'IF' WHAT = "PART" 'THEN' 'BEGIN'
+      CHOOSE_PART('TRUE');
+      GRIP_NOW := GRIP.CHOOSING;
+      GRIP_WORDS := "Picture. Drag across a part of the screen";
+    'END'
+    'ELSE' TAKE_PICTURE("");
+    'OF' "LANGUAGE" 'THEN' 'BEGIN'
+      -- That desktop says what is typed, with every key.
+      'IF' 'NOT' OWN_SCREEN 'THEN' 'REFUSE' "In a window, the desktop outside decides that";
+      'LET' NAME := TURN_LAYOUT('TRUE');
+      'IF' NAME = "" 'THEN' 'REFUSE' "The keyboard has one layout";
+      LETTERS := NAME;
+      -- The first is the usual one, and there is no need to go on saying so.
+      'IF' TURNED_LAYOUT() = 0 'THEN' LETTERS := "";
+      MESSAGE := "Keys. " + NAME;
+    'END'
+    'OF' "LOCK"     'THEN' LOCK();
+    'OF' "SLEEP"    'THEN' SLEEP();
+    'OF' "OFF"      'THEN' START_PROGRAM(["mondas", "off"]);
+    'OF' "RESTART"  'THEN' START_PROGRAM(["mondas", "restart"]);
+    'OF' "END"      'THEN' OPEN := 'FALSE';
+    'OTHERWISE' 'REFUSE' "No such order. " + ORDER;
   'END'
-  'ANSWER' 'TRUE';
+  'REFUSED' WHY 'DO' MESSAGE := "Refused. " + WHY;
+'END'
+
+-- The active window, or a refusal.
+'FUNCTION' ACTIVE_ONE : 'NUMBER';
+'BEGIN'
+  'IF' BOARD_NOW.ACTIVE = 0 'THEN' 'REFUSE' "No window";
+  'ANSWER' BOARD_NOW.ACTIVE;
+'END'
+
+-- A number that an order gave.
+'FUNCTION' COLUMN_FROM(WORDS : 'TEXT') : 'NUMBER';
+'BEGIN'
+  'LET' N := 0;
+  'ATTEMPT' 'IF' LENGTH(WORDS) <= 6 'THEN' N := NUMBER_OF(WORDS) 'REFUSED' WHY 'DO' N := 0;
+  'IF' N < 1 'THEN' 'REFUSE' "Needs a number, from 1 to 999999";
+  'ANSWER' N;
+'END'
+
+'FUNCTION' IS_PROGRAM(NAME : 'TEXT') : 'TRUTH';
+'BEGIN'
+  'IF' FIND(NAME, "/", 1) > 0 'THEN' 'ANSWER' EXISTS(NAME);
+  'LET' FOLDERS := "";
+  'ATTEMPT' FOLDERS := SETTING("PATH") 'REFUSED' WHY 'DO' FOLDERS := "/usr/bin";
+  'FOR' 'EACH' FOLDER 'IN' SPLIT(FOLDERS, ":") 'DO' 'IF' EXISTS(FOLDER + "/" + NAME) 'THEN' 'ANSWER' 'TRUE';
+  'ANSWER' 'FALSE';
+'END'
+
+-- ---- Dragging ----
+
+-- The column that is so far across the screen.
+'FUNCTION' COLUMN_UNDER(X : 'NUMBER') : 'NUMBER';
+'BEGIN' 'ANSWER' BOARD_NOW.FROM_COLUMN + X * BOARD_NOW.SEEN / WIDE; 'END'
+
+-- Lines round a part of the screen, in front of everything. None if it has no size.
+'PROCEDURE' OUTLINE(X : 'NUMBER', Y : 'NUMBER', ACROSS : 'NUMBER', DOWN : 'NUMBER');
+'BEGIN'
+  'LET' THICK := 'IF' ACROSS > 0 'AND' DOWN > 0 'THEN' 2 'ELSE' 0;
+  PUT_BLOCK(BLOCKS["edge top"], X, Y, ACROSS, THICK);
+  PUT_BLOCK(BLOCKS["edge bottom"], X, Y + DOWN - THICK, ACROSS, THICK);
+  PUT_BLOCK(BLOCKS["edge left"], X, Y, THICK, DOWN);
+  PUT_BLOCK(BLOCKS["edge right"], X + ACROSS - THICK, Y, THICK, DOWN);
+  'FOR' 'EACH' SIDE 'IN' ["top", "bottom", "left", "right"] 'DO' RAISE_BLOCK(BLOCKS["edge " + SIDE]);
+'END'
+
+'FUNCTION' LEAST_OF(A : 'NUMBER', B : 'NUMBER') : 'NUMBER';
+'BEGIN' 'ANSWER' 'IF' A < B 'THEN' A 'ELSE' B; 'END'
+
+'FUNCTION' MOST_OF(A : 'NUMBER', B : 'NUMBER') : 'NUMBER';
+'BEGIN' 'ANSWER' 'IF' A > B 'THEN' A 'ELSE' B; 'END'
+
+-- A button went down on a window's name, or where a part of the screen is to begin. The
+-- left button carries a window, and the right changes how wide it is.
+'PROCEDURE' TAKE_HOLD(ID : 'NUMBER', BUTTON : 'NUMBER');
+'BEGIN'
+  FROM_X := POINTER_X();
+  FROM_Y := POINTER_Y();
+  HELD := ID;
+  'IF' GRIP_NOW <> GRIP.CHOOSING 'THEN' 'IF' WHERE_IS(BOARD_NOW, ID) > 0 'THEN'
+    GRIP_NOW := 'IF' BUTTON = 2 'THEN' GRIP.SIZING 'ELSE' GRIP.CARRYING;
+'END'
+
+-- What the board would be if the window were let go with the pointer here.
+'FUNCTION' IF_LET_GO(X : 'NUMBER') : BOARD;
+'BEGIN'
+  'LET' B := CHOSEN(BOARD_NOW, HELD);
+  'LET' P := B.PLACES[WHERE_IS(B, HELD)];
+  'IF' P.FIRST = 0 'OR' COLUMN_UNDER(X) = COLUMN_UNDER(FROM_X) 'THEN' 'ANSWER' BOARD_NOW;
+  'IF' GRIP_NOW = GRIP.SIZING 'THEN' 'ANSWER' AS_WIDE_AS(B, MOST_OF(COLUMN_UNDER(X) - P.FIRST + 1, 1));
+  'ANSWER' SENT_TO(B, MOST_OF(P.FIRST + COLUMN_UNDER(X) - COLUMN_UNDER(FROM_X), 1));
+'END'
+
+'PROCEDURE' DRAG_ON;
+'BEGIN'
+  'LET' X := POINTER_X();
+  'LET' Y := POINTER_Y();
+  'IF' GRIP_NOW = GRIP.CHOOSING 'THEN'
+    OUTLINE(LEAST_OF(X, FROM_X), LEAST_OF(Y, FROM_Y), MOST_OF(X, FROM_X) - LEAST_OF(X, FROM_X), MOST_OF(Y, FROM_Y) - LEAST_OF(Y, FROM_Y))
+  'ELSE' 'IF' GRIP_NOW <> GRIP.NOTHING_HELD 'AND' WHERE_IS(BOARD_NOW, HELD) > 0 'THEN' 'BEGIN'
+    'LET' B := IF_LET_GO(X);
+    'LET' P := B.PLACES[WHERE_IS(B, HELD)];
+    'IF' P.FIRST = 0 'THEN' 'LEAVE';
+    GRIP_WORDS := ('IF' GRIP_NOW = GRIP.SIZING 'THEN' "Width. " + TEXT_OF(P.WIDE) 'ELSE' "Move. Column " + TEXT_OF(P.FIRST));
+    OUTLINE(COLUMN_AT(P.FIRST), BAR, WIDTH_OF(P), HIGH - BAR);
+  'END'
+'END'
+
+'PROCEDURE' LET_LOOSE;
+'BEGIN'
+  'LET' WAS := GRIP_NOW;
+  'LET' X := POINTER_X();
+  'LET' Y := POINTER_Y();
+  OUTLINE(0, 0, 0, 0);
+  'IF' WAS = GRIP.CHOOSING 'THEN' 'BEGIN'
+    'LET' ACROSS := MOST_OF(X, FROM_X) - LEAST_OF(X, FROM_X);
+    'LET' DOWN := MOST_OF(Y, FROM_Y) - LEAST_OF(Y, FROM_Y);
+    'IF' ACROSS < 4 'OR' DOWN < 4 'THEN' MESSAGE := "Refused. Too small a part"
+    'ELSE' TAKE_PICTURE(TEXT_OF(LEAST_OF(X, FROM_X)) + "," + TEXT_OF(LEAST_OF(Y, FROM_Y)) + " " + TEXT_OF(ACROSS) + "x" + TEXT_OF(DOWN));
+  'END'
+  'ELSE' 'IF' WAS <> GRIP.NOTHING_HELD 'AND' WHERE_IS(BOARD_NOW, HELD) > 0 'THEN' BOARD_NOW := IF_LET_GO(X);
+  NOT_HOLDING();
+'END'
+
+'PROCEDURE' NOT_HOLDING;
+'BEGIN'
+  CHOOSE_PART('FALSE');
+  OUTLINE(0, 0, 0, 0);
+  GRIP_NOW := GRIP.NOTHING_HELD;
+  GRIP_WORDS := "";
+  HELD := 0;
 'END'
 
 -- Change the sound, and say how loud it is now.
@@ -790,14 +1054,15 @@
   'REFUSED' WHY 'DO' MESSAGE := "Refused. No sound here";
 'END'
 
--- A picture of the screen, in the person's own folder of them.
-'PROCEDURE' TAKE_PICTURE;
+-- A picture of the screen, in the person's own folder of them. PART is where on the
+-- screen, as "x,y widthxheight", or "" for all of it.
+'PROCEDURE' TAKE_PICTURE(PART : 'TEXT');
 'BEGIN'
   'ATTEMPT' 'BEGIN'
     'LET' FOLDER := SETTING("HOME") + "/Pictures";
     'IF' COMMAND(["mkdir", "-p", FOLDER]) <> 0 'THEN' 'REFUSE' "No folder for it";
     'LET' NAME := FOLDER + "/" + TRIM(OUTPUT_OF(["date", "+%Y-%m-%d %H.%M.%S"])) + ".png";
-    START_PROGRAM(["grim", NAME]);
+    START_PROGRAM(["grim"] + ('IF' PART = "" 'THEN' [NAME] 'ELSE' ["-g", PART, NAME]));
     'IF' MESSAGE = "" 'THEN' NOTICE := "Picture kept as " + NAME;
   'END'
   'REFUSED' WHY 'DO' MESSAGE := "Refused. " + WHY;
@@ -828,7 +1093,7 @@
     'OF' "XF86AudioPlay", "XF86AudioPause" 'THEN' START_PROGRAM(["playerctl", "play-pause"]);
     'OF' "XF86AudioNext"         'THEN' START_PROGRAM(["playerctl", "next"]);
     'OF' "XF86AudioPrev"         'THEN' START_PROGRAM(["playerctl", "previous"]);
-    'OF' "Print"                 'THEN' TAKE_PICTURE();
+    'OF' "Print"                 'THEN' TAKE_PICTURE("");
     'OTHERWISE' 'ANSWER' 'FALSE';
   'END'
   'ANSWER' 'TRUE';
@@ -837,13 +1102,32 @@
 'PROCEDURE' DEAL_WITH_KEY;
 'BEGIN'
   'LET' OURS := 'FALSE';
-  'IF' IS_DOWN() 'THEN' 'BEGIN'
+  'LET' IS_ORDER_KEY := KEY_NAME() = ORDER_KEY;
+  'IF' 'NOT' IS_DOWN() 'THEN' 'BEGIN'
+    -- The order key by itself. Tapped again, it takes that back, unless an order was
+    -- given in between: then it is for another.
+    'IF' IS_ORDER_KEY 'THEN' 'IF' WAS_TAPPED() 'THEN' 'BEGIN'
+      OURS := 'TRUE';
+      'IF' PAGE_NOW <> PAGE.LOCKED 'THEN'
+        'IF' ASKED = QUESTION.NONE_OF_THEM 'OR' LINGERS 'THEN' TAKE_ORDER() 'ELSE' 'BEGIN' ORDER_OVER(); ASKED := QUESTION.NONE_OF_THEM; 'END'
+    'END'
+  'END'
+  'ELSE' 'IF' IS_ORDER_KEY 'AND' 'NOT' IS_HELD("Control") 'AND' 'NOT' IS_HELD("Shift") 'AND' 'NOT' IS_HELD("Super") 'THEN' 'BEGIN'
     MESSAGE := "";
+    HOLD_KEY();
+    OURS := 'TRUE';
+  'END'
+  'ELSE' 'BEGIN'
+    MESSAGE := "";
+    -- Something else with it, so it wasn't for us.
+    'IF' ASKED = QUESTION.NONE_OF_THEM 'AND' PAGE_NOW = PAGE.WINDOWS_OF_IT 'THEN' PASS_HELD() 'ELSE' DROP_HELD();
     'IF' SPECIAL(KEY_NAME()) 'THEN' OURS := 'TRUE'
     'ELSE' 'IF' PAGE_NOW = PAGE.LOCKED 'THEN' 'BEGIN' IDENTIFY(KEY_NAME()); OURS := 'TRUE'; 'END'
-    'ELSE' 'IF' IS_HELD(MODIFIER) 'THEN' OURS := COMMANDED(KEY_NAME(), IS_HELD("Shift"))
+    'ELSE' 'IF' GRIP_NOW = GRIP.CHOOSING 'AND' KEY_NAME() = "Escape" 'THEN' 'BEGIN' NOT_HOLDING(); OURS := 'TRUE'; 'END'
+    'ELSE' 'IF' ASKED = QUESTION.WHICH_KEY 'THEN' 'BEGIN' CHOSEN_KEY(KEY_NAME(), KEY_WRITES(), IS_HELD("Shift")); OURS := 'TRUE'; 'END'
     'ELSE' 'IF' ASKED <> QUESTION.NONE_OF_THEM 'THEN' 'BEGIN' ANSWERED(KEY_NAME()); OURS := 'TRUE'; 'END'
     'ELSE' 'IF' PAGE_NOW = PAGE.REGISTER 'THEN' 'BEGIN' READ_REGISTER(KEY_NAME()); OURS := 'TRUE'; 'END'
+    'ELSE' 'IF' PAGE_NOW = PAGE.KEYS 'THEN' 'BEGIN' PAGE_NOW := PAGE.WINDOWS_OF_IT; OURS := 'TRUE'; 'END'
     'ELSE' NOTICE := 'IF' NOTICE_AGE > 0 'THEN' "" 'ELSE' NOTICE;
   'END'
   'IF' 'NOT' OURS 'THEN' PASS_KEY();
@@ -869,6 +1153,7 @@
 --   enlarge 175            how large everything is, in hundredths, or 0 to go by the screen
 --   see 6                  how many columns the screen shows to begin with
 --   blank 10               minutes with nothing touched before the screen goes off
+--   chord shift-w RUN vlc  the order that a key stands for, after the order key
 'PROCEDURE' READ_SETTINGS;
 'BEGIN'
   'LET' OWN := "";
@@ -887,6 +1172,7 @@
           ENLARGE := N;
         'END'
         'ELSE' 'IF' WORDS[1] = "see" 'THEN' SEE(NUMBER_OF(WORDS[2]))
+        'ELSE' 'IF' WORDS[1] = "chord" 'THEN' CHORDS := WITH_CHORD(CHORDS, JOINED(SLICE(WORDS, 2, COUNT(WORDS) - 1), " "))
         'ELSE' 'IF' WORDS[1] = "blank" 'THEN' MINUTES_TO_BLANK := NUMBER_OF(WORDS[2]);
       'END'
       'REFUSED' WHY 'DO' READING("Passed by", FILE_NAME + ". " + LINE);
@@ -934,7 +1220,7 @@
 'BEGIN'
   'FOR' I := 1 'TO' COUNT(SCREENS) 'DO' 'IF' IS_ABOUT(SCREENS[I].ON) 'THEN' 'BEGIN'
     'TAKE' I 'FROM' SCREENS;
-    'IF' MODIFIER = IN_WINDOW 'THEN' OPEN := 'FALSE' 'ELSE' MEASURE();
+    'IF' 'NOT' OWN_SCREEN 'THEN' OPEN := 'FALSE' 'ELSE' MEASURE();
     'LEAVE';
   'END'
 'END'
@@ -952,7 +1238,7 @@
   'IF' 'NOT' USE_FONT(FONT) 'THEN' 'REFUSE' "Font. " + FONT + " can't be used";
   'LET' WC := NEW_DISPLAY();
   'LET' BACK := NEW_BACKEND(WC);
-  'IF' 'NOT' IN_A_WINDOW(BACK) 'THEN' MODIFIER := ON_SCREEN;
+  OWN_SCREEN := 'NOT' IN_A_WINDOW(BACK);
   'LET' DRAWER := NEW_RENDERER(BACK);
   'LET' STORE := NEW_ALLOCATOR(BACK, DRAWER);
   'LET' PICTURE := NEW_SCENE();
@@ -962,15 +1248,15 @@
   'IF' 'NOT' START_BACKEND(BACK) 'THEN' 'REFUSE' "Display. Would not start";
   COUNT_MINUTES(WC);
   TELL_IN(WC, MOMENT_LENGTH);
-  USE_MODIFIER(MODIFIER);
   READ_SETTINGS();
   -- In a window, the desktop outside shows them.
-  'IF' MODIFIER = ON_SCREEN 'THEN' HEARS := HEAR_NOTICES(WC);
+  'IF' OWN_SCREEN 'THEN' HEARS := HEAR_NOTICES(WC);
 
   HEADING("MONDAS WC");
   READING("Name", NAME);
   READING("Drawn by", DRAWN_BY(DRAWER));
-  READING("End", MODIFIER + ", Shift and Q");
+  READING("Order", "Tap " + ORDER_KEY_SHOWN + ", then a key; ? lists them");
+  READING("End", "Tap " + ORDER_KEY_SHOWN + ", then type  :end  and press Return");
 
   'WHILE' OPEN 'DO'
     'CASE' NEXT(WC)
@@ -982,7 +1268,7 @@
         TIME := CLOCK();
         NOTICE_AGE := NOTICE_AGE + 1;
         'IF' NOTICE_AGE > 2 'THEN' NOTICE := "";
-        'IF' MINUTES_TO_BLANK > 0 'AND' MODIFIER = ON_SCREEN 'THEN'
+        'IF' MINUTES_TO_BLANK > 0 'AND' OWN_SCREEN 'THEN'
           'IF' IDLE_SECONDS() >= MINUTES_TO_BLANK * 60 'THEN' 'BEGIN'
             'IF' KEPT_CODE() <> "" 'AND' PAGE_NOW <> PAGE.LOCKED 'THEN' LOCK();
             TURN_SCREENS('FALSE');
@@ -990,14 +1276,19 @@
         POWER := POWER_WORDS();
         'IF' IN_MONDAS 'THEN' LINK := LINK_WORDS();
         -- The bus may not have been there yet.
-        'IF' MODIFIER = ON_SCREEN 'AND' 'NOT' HEARS 'THEN' HEARS := HEAR_NOTICES(WC);
+        'IF' OWN_SCREEN 'AND' 'NOT' HEARS 'THEN' HEARS := HEAR_NOTICES(WC);
       'END'
 
       -- The mark begins as noise, and each row in turn comes right. Nothing waits for it.
       'OF' HAPPENING.MOMENT 'THEN' 'BEGIN'
-        SETTLED := 'IF' MOMENTS < 5 'THEN' 0 'ELSE' (MOMENTS - 3) / 2;
-        MOMENTS := MOMENTS + 1;
-        'IF' SETTLED < 8 'THEN' TELL_IN(WC, MOMENT_LENGTH);
+        'IF' SETTLED < 8 'THEN' 'BEGIN'
+          SETTLED := 'IF' MOMENTS < 5 'THEN' 0 'ELSE' (MOMENTS - 3) / 2;
+          MOMENTS := MOMENTS + 1;
+          'IF' SETTLED < 8 'THEN' TELL_IN(WC, MOMENT_LENGTH)
+          'ELSE' 'IF' LINGERS 'THEN' TELL_SOON(PATIENCE);
+        'END'
+        -- Otherwise it was waiting for another digit or arrow, and none came.
+        'ELSE' 'IF' LINGERS 'THEN' ORDER_OVER();
       'END'
 
       'OF' HAPPENING.LID_CLOSED 'THEN' 'IF' IN_MONDAS 'THEN' SLEEP();
@@ -1005,10 +1296,10 @@
       'OF' HAPPENING.NEW_KEYBOARD 'THEN'
         'IF' 'NOT' BEGIN_KEYBOARD(THE_KEYBOARD(), KEYBOARD_LAYOUT()) 'THEN' 'REFUSE' "Keyboard. Its layout is not known";
       'OF' HAPPENING.KEY 'THEN' DEAL_WITH_KEY();
-      'OF' HAPPENING.MODIFIERS 'THEN' 'BEGIN'
-        'IF' GOING <> "" 'THEN' 'IF' 'NOT' IS_HELD(MODIFIER) 'THEN' GOING := "";
-        PASS_MODIFIERS();
-      'END'
+      'OF' HAPPENING.MODIFIERS 'THEN' 'IF' 'NOT' KEY_IS_HELD_BACK() 'THEN' PASS_MODIFIERS();
+      'OF' HAPPENING.GRIPPED 'THEN' TAKE_HOLD(ITS_ID(), THE_CONTROL());
+      'OF' HAPPENING.DRAGGED 'THEN' DRAG_ON();
+      'OF' HAPPENING.DROPPED 'THEN' LET_LOOSE();
       'OF' HAPPENING.ALONG 'THEN' 'IF' PAGE_NOW = PAGE.WINDOWS_OF_IT 'THEN' BOARD_NOW := MOVED_ALONG(BOARD_NOW, THE_CONTROL());
       'OF' HAPPENING.NOTICE 'THEN' 'BEGIN'
         NOTICE := THE_NOTICE();
@@ -1048,6 +1339,7 @@
       'END'
       'OF' HAPPENING.PRESSED 'THEN' 'BEGIN'
         'LET' ID := WINDOW_ID(THE_WINDOW());
+        ORDER_OVER();
         'IF' WHERE_IS(BOARD_NOW, ROOT_OF(ID)) > 0 'THEN' BOARD_NOW := CHOSEN(BOARD_NOW, ROOT_OF(ID));
         FRONT := ID;
       'END'

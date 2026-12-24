@@ -14,13 +14,17 @@
 'MODULE' DESKTOP;
   -- Whether to have it at all.
   'OPTION' ENABLE := 'FALSE';
-  -- What is written on the keys: "us", "gb", "de" and so on.
+  -- What is written on the keys: "us", "gb", "de" and so on. With several, such as
+  -- "gb,ru", tapping Alt and then L goes from each to the next.
   'OPTION' KEYBOARD := "us";
   -- Programs that always open at the same column, each like "firefox 7".
   'OPTION' ADDRESSES := 'LIST' 'OF' 'TEXT';
   -- Programs that open with so many columns, each like "foot 2", or "firefox all" for the
   -- whole screen. Others get half of it.
   'OPTION' WIDTHS := ["firefox all"];
+  -- What keys stand for after a tap of Alt, each a key and an order, like "shift-v RUN vlc".
+  -- A key with no order after it stands for nothing. wc/README.md has every order.
+  'OPTION' CHORDS := 'LIST' 'OF' 'TEXT';
   -- How large everything is, in hundredths: 150 is half as large again. 0 goes by how
   -- fine the screen is.
   'OPTION' ENLARGE := 0;
@@ -60,6 +64,7 @@
     'LET' WC_SETTINGS := "blank " + TEXT_OF(BLANK_AFTER) + "\nsee " + TEXT_OF(SEE) + "\nenlarge " + TEXT_OF(ENLARGE) + "\n";
     'FOR' 'EACH' W 'IN' WIDTHS 'DO' WC_SETTINGS := WC_SETTINGS + "width " + W + "\n";
     'FOR' 'EACH' A 'IN' ADDRESSES 'DO' WC_SETTINGS := WC_SETTINGS + "address " + A + "\n";
+    'FOR' 'EACH' C 'IN' CHORDS 'DO' WC_SETTINGS := WC_SETTINGS + "chord " + C + "\n";
     'LET' FOLDERS := "";
     'FOR' 'EACH' F 'IN' FONTS 'DO' FOLDERS := FOLDERS + "  <dir>" + PLACE_OF(F) + "/share/fonts</dir>\n";
     -- init and the compositor read these.

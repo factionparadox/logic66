@@ -86,15 +86,9 @@ static bool code_matches(const char *code, const char *kept_as)
 
 /* ---- Moving along the board ---- */
 
-/* With our modifier held, a wheel moves along, and so do three fingers on a
+/* With Alt held, a wheel moves along, and so do three fingers on a
    touchpad at any time. A column for every so much. */
-static uint32_t our_modifier = WLR_MODIFIER_LOGO;
 static double along;
-
-static void use_modifier(const char *name)
-{
-    our_modifier = strcmp(name, "Alt") ? WLR_MODIFIER_LOGO : WLR_MODIFIER_ALT;
-}
 
 static void moved_along(double by, double column)
 {
@@ -112,8 +106,9 @@ static void moved_along(double by, double column)
 static bool wheel_for_us(struct wlr_pointer_axis_event *e)
 {
     struct wlr_keyboard *k = wlr_seat_get_keyboard(seat);
-    if (!k || !(wlr_keyboard_get_modifiers(k) & our_modifier))
+    if (!k || !(wlr_keyboard_get_modifiers(k) & WLR_MODIFIER_ALT))
         return false;
+    tap.waits = false;                  /* it was held for this, and not tapped */
     moved_along(e->delta, 15);
     return true;
 }

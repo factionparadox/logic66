@@ -36,6 +36,7 @@
 #include <wlr/backend/session.h>
 #include <wlr/backend/wayland.h>
 #include <wlr/backend/x11.h>
+#include <wlr/interfaces/wlr_keyboard.h>
 #include <wlr/render/allocator.h>
 #include <wlr/render/pixman.h>
 #include <wlr/render/wlr_renderer.h>
@@ -91,6 +92,7 @@ struct happening {
     char typed[16];             /* and what it writes                        */
     char words[400];            /* a notice                                  */
     long number;                /* which control, or how many columns        */
+    int x, y;                   /* where the pointer was                     */
     struct wlr_keyboard_key_event key;
     struct wlr_keyboard_modifiers held;     /* the modifiers at that moment  */
     uint32_t mods;
@@ -204,8 +206,8 @@ static void heard_key(struct wl_listener *l, void *data)
         if (xkb_state_key_get_utf8(k->xkb_state, code, h->typed, sizeof h->typed) < 1 || (unsigned char)*h->typed < 32
             || *h->typed == 127)
             *h->typed = 0;
-        xkb_layout_index_t layout = xkb_state_key_get_layout(k->xkb_state, code);
-        if (xkb_keymap_key_get_syms_by_level(k->keymap, code, layout, 0, &syms) > 0)
+        /* By the first layout, so that orders are on the same keys in every language. */
+        if (xkb_keymap_key_get_syms_by_level(k->keymap, code, 0, 0, &syms) > 0)
             xkb_keysym_get_name(syms[0], h->text, sizeof h->text);
     }
 }
@@ -501,6 +503,9 @@ static void block_put(struct wlr_scene_rect *b, int x, int y, int wide, int high
     wlr_scene_node_set_position(&b->node, x, y);
     wlr_scene_rect_set_size(b, wide > 0 ? wide : 0, high > 0 ? high : 0);
 }
+
+/* In front of everything, windows too. */
+static void block_raise(struct wlr_scene_rect *b) { wlr_scene_node_raise_to_top(&b->node); }
 
 /* Draw what has changed, and tell programs that they may draw again. */
 static bool show(struct wlr_scene_output *v)
@@ -1064,9 +1069,83 @@ static uint32_t milliseconds(void)
     return (uint32_t)(t.tv_sec * 1000 + t.tv_nsec / 1000000);
 }
 
+/* ---- The order key ----
+
+   Tapped by itself, it is for us. Held while something else is pressed, it is for the
+   program. Which it is can't be known when it goes down, so it is held back until then. */
+
+static struct {
+    bool waits;
+    struct wlr_keyboard_key_event key;
+} tap;
+
+static void hold_key(void)
+{
+    wlr_seat_set_keyboard(seat, current.about);
+    tap.waits = true;
+    tap.key = current.key;
+}
+
+/* It has come up again. Was it by itself all that time? */
+static bool was_tapped(void)
+{
+    bool was = tap.waits;
+    tap.waits = false;
+    return was;
+}
+
+/* It wasn't: tell the program after all. */
+static void pass_held(void)
+{
+    struct wlr_keyboard *k = wlr_seat_get_keyboard(seat);
+    if (!tap.waits)
+        return;
+    tap.waits = false;
+    if (!k || tap.key.keycode >= KEY_CNT)
+        return;
+    passed[tap.key.keycode] = true;
+    wlr_seat_keyboard_notify_key(seat, tap.key.time_msec, tap.key.keycode, WL_KEYBOARD_KEY_STATE_PRESSED);
+    wlr_seat_keyboard_notify_modifiers(seat, &k->modifiers);
+}
+
 #include "daily.h"
 
 /* ---- The pointer ---- */
+
+/* A button is down on a window's name, or on a part of the screen that is being chosen.
+   Until it comes up, the pointer is for us. */
+static struct {
+    bool now, wanted;
+} grip;
+
+/* Have the next button that goes down choose a part of the screen, or not. */
+static void choose_part(bool wanted) { grip.wanted = wanted; }
+
+static struct happening *note_pointer(int what, struct window *w)
+{
+    struct happening *h = note(what, w);
+    if (h) {
+        h->x = (int)cursor->x;
+        h->y = (int)cursor->y;
+    }
+    return h;
+}
+
+/* Where it has got to. A mouse can move a thousand times a second, so one that hasn't
+   been dealt with yet is brought up to date. */
+static bool gripping(void)
+{
+    if (!grip.now)
+        return false;
+    struct happening *h = wl_list_empty(&waiting) ? NULL : wl_container_of(waiting.prev, h, link);
+    if (h && h->what == l66_HAPPENING_DRAGGED) {
+        h->x = (int)cursor->x;
+        h->y = (int)cursor->y;
+    } else {
+        note_pointer(l66_HAPPENING_DRAGGED, NULL);
+    }
+    return true;
+}
 
 /* The surface under the pointer, and the window it is part of. */
 static struct wlr_surface *under(double *x, double *y, struct window **w)
@@ -1129,7 +1208,8 @@ static void pointer_moved(struct wl_listener *l, void *data)
     if (kept)                           /* it stays where it is */
         return;
     wlr_cursor_move(cursor, &e->pointer->base, e->delta_x, e->delta_y);
-    pointer_look(e->time_msec);
+    if (!gripping())
+        pointer_look(e->time_msec);
 }
 
 static void pointer_put(struct wl_listener *l, void *data)
@@ -1138,7 +1218,8 @@ static void pointer_put(struct wl_listener *l, void *data)
     (void)l;
     awake();
     wlr_cursor_warp_absolute(cursor, &e->pointer->base, e->x, e->y);
-    pointer_look(e->time_msec);
+    if (!gripping())
+        pointer_look(e->time_msec);
 }
 
 static void pointer_button(struct wl_listener *l, void *data)
@@ -1148,7 +1229,21 @@ static void pointer_button(struct wl_listener *l, void *data)
     struct window *w;
     (void)l;
     awake();
+    if (grip.now) {                     /* any button ends it */
+        if (e->state == WL_POINTER_BUTTON_STATE_RELEASED) {
+            grip.now = false;
+            note_pointer(l66_HAPPENING_DROPPED, NULL);
+        }
+        return;
+    }
     if (e->state == WL_POINTER_BUTTON_STATE_PRESSED) {
+        pass_held();                    /* Alt and a click are for the program */
+        if (grip.wanted) {
+            grip.wanted = false;
+            grip.now = true;
+            note_pointer(l66_HAPPENING_GRIPPED, NULL);
+            return;
+        }
         long n = control_under(&w);
         if (n) {
             struct happening *h = note(l66_HAPPENING_CONTROL, w);
@@ -1156,8 +1251,18 @@ static void pointer_button(struct wl_listener *l, void *data)
                 h->number = n;
             return;
         }
-        if (under(&x, &y, &w), w)
+        struct wlr_surface *s = under(&x, &y, &w);
+        if (w)
             note(l66_HAPPENING_PRESSED, w);
+        /* On its name, and not on the program itself. */
+        if (w && !s && !w->floats && cursor->y < w->all.y + w->above
+            && (e->button == BTN_LEFT || e->button == BTN_RIGHT)) {
+            struct happening *h = note_pointer(l66_HAPPENING_GRIPPED, w);
+            if (h)
+                h->number = e->button == BTN_RIGHT ? 2 : 1;
+            grip.now = true;
+            return;
+        }
     }
     wlr_seat_pointer_notify_button(seat, e->time_msec, e->button, e->state);
 }
@@ -1267,6 +1372,26 @@ static void pass_modifiers(void)
 {
     wlr_seat_set_keyboard(seat, current.about);
     wlr_seat_keyboard_notify_modifiers(seat, &current.held);
+}
+
+static long layout_now(void)
+{
+    struct wlr_keyboard *k = wlr_seat_get_keyboard(seat);
+    return k ? (long)k->modifiers.group : 0;
+}
+
+/* The next layout of those the keyboard has, or the first. Gives its name. */
+static const char *layout_turn(bool on)
+{
+    struct wlr_keyboard *k = wlr_seat_get_keyboard(seat);
+    xkb_layout_index_t many = k && k->keymap ? xkb_keymap_num_layouts(k->keymap) : 0;
+    if (!many)
+        return "";
+    uint32_t n = on ? (k->modifiers.group + 1) % many : 0;
+    if (n != k->modifiers.group)
+        wlr_keyboard_notify_modifiers(k, k->modifiers.depressed, k->modifiers.latched, k->modifiers.locked, n);
+    const char *name = xkb_keymap_layout_get_name(k->keymap, n);
+    return name && many > 1 ? name : "";
 }
 
 /* Give the keys to a window's program, or to none. */
@@ -1643,6 +1768,8 @@ static void tell_in(struct wl_display *d, long thousandths)
     if (moment)
         wl_event_source_timer_update(moment, (int)thousandths);
 }
+
+static void tell_soon(long thousandths) { tell_in(seat->display, thousandths); }
 
 static const char *clock_now(void)
 {

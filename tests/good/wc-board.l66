@@ -81,6 +81,13 @@
   B := PLACED(B, 11, 0, 2);      DRAW("eleven wants two", B);
   B := GONE_TO(WITHOUT(WITHOUT(WITHOUT(B, 9), 10), 11), 1);
 
+  -- One window by itself goes round all four widths. One with another beside it goes
+  -- round those that there is room for.
+  'LET' ROUND := PLACED(EMPTY_BOARD(), 1, 1, 0);
+  'FOR' I := 1 'TO' 5 'DO' 'BEGIN' ROUND := NEXT_WIDTH(ROUND); DRAW("the next width", ROUND); 'END'
+  ROUND := CHOSEN(PLACED(AS_WIDE_AS(ROUND, 2), 2, 5, 9), 1);
+  'FOR' I := 1 'TO' 4 'DO' 'BEGIN' ROUND := NEXT_WIDTH(ROUND); DRAW("the next, with two beside it", ROUND); 'END'
+
   -- Many things in no sensible order.
   'LET' SEED := 66;
   'LET' LAST := 10;
@@ -88,7 +95,7 @@
     SEED := (SEED * 1103515245 + 12345) 'MOD' 2147483648;
     'LET' N := SEED / 65536;
     'LET' WAS := B;
-    'CASE' N 'MOD' 15
+    'CASE' N 'MOD' 17
       'OF' 0, 1 'THEN' 'IF' COUNT(B.PLACES) < 12 'THEN' 'BEGIN'
         LAST := LAST + 1;
         B := PLACED(B, LAST, 'IF' N / 14 'MOD' 3 = 0 'THEN' N / 42 'MOD' 30 + 1 'ELSE' 0, N / 1260 'MOD' 9);
@@ -99,6 +106,8 @@
         B := WITHOUT(B, ID);
         COMPARE(WAS, B, ID);
       'END'
+      'OF' 15 'THEN' 'BEGIN' B := NEXT_WIDTH(B); COMPARE(WAS, B, B.ACTIVE); 'END'
+      'OF' 16 'THEN' 'BEGIN' B := AS_WIDE_AS(B, N / 17 'MOD' 14); COMPARE(WAS, B, B.ACTIVE); 'END'
       'OF' 14 'THEN' B := SEEING(B, N / 15 'MOD' 12 + 1);
       'OF' 3 'THEN' 'BEGIN' B := SUSPENDED(B); COMPARE(WAS, B, WAS.ACTIVE); 'END'
       'OF' 4 'THEN' B := RESUMED(B);

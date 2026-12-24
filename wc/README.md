@@ -13,33 +13,44 @@ wc/mondas-wc
 
 `make needs` installs everything it is built with and uses, on Debian 13, MX 25 and the like. It only has to be done once.
 
-Started from a text console it has the whole screen, and its key is Super. Ctrl Alt F1 and so on still change to other consoles. Started from another desktop it opens in a window there, and its key is Alt. That window has no bar or buttons of the other desktop's round it. On Xfce, hold Alt and drag to move it, or drag with the right button to change its size. The keys below are written with Alt.
+Started from a text console it has the whole screen. Ctrl Alt F1 and so on still change to other consoles. Started from another desktop it opens in a window there. That window has no bar or buttons of the other desktop's round it. On Xfce, hold Alt and drag to move it, or drag with the right button to change its size.
 
 The board is a register: a line of columns, numbered from 1, that has no end. The screen shows six at a time to begin with, and as many as 24 if there is room: that is only how closely you look, not how many there are. A window holds up to a screenful of them next to each other, and its first column is its address. It keeps that until it is told to move, whatever else opens or closes.
 
-| Keys | What they do |
-|---|---|
-| Alt Return | Opens a terminal (`foot`) |
-| Alt F | Opens the files, in `apps/files.l66` |
-| Alt E | Opens the editor, in `apps/edit.l66` |
-| Alt N | Opens the networks, in `apps/link.l66` |
-| Alt R | Asks what to run. Tab completes the name |
-| Alt G, Alt Tab | Opens the register: every window, its columns, and how much memory its program has to itself. The arrows and Enter go to one, and Delete closes it. The last notices are under it |
-| Alt and a number | Goes to that column: Alt held for 1 and then 4 goes to 14. If nothing holds it, the next window opens there |
-| Alt Shift and a number | Sends the active window there |
-| Alt Left, Alt Right | Makes the next window along the active one, however far away it is |
-| Alt Page Up, Alt Page Down | Moves along by a whole screen. Alt with a wheel, or three fingers on a touchpad, moves along by columns |
-| Alt Home, Alt End | Goes to the beginning, or to the last window |
-| Alt Shift Left, Alt Shift Right | Moves the active window a column, or past the window in the way |
-| Alt =, Alt - | Gives the active window a column more, or fewer |
-| Alt Shift =, Alt Shift - | Shows a column more on the screen, or fewer |
-| Alt Down | Suspends the active window |
-| Alt Up | Brings back the one suspended last, to its old address |
-| Alt W | Gives the active window the whole screen, and takes it back |
-| Alt X | Locks. The first time, it asks for a code to lock with |
-| Alt Q | Closes the active window |
-| Alt Shift Q | Ends the compositor |
-| Print | Keeps a picture of the screen in `~/Pictures`, with `grim` |
+## Orders
+
+**Tap Alt, then press a key.** Nothing has to be held down. The strip along the top says `Order. |` while it waits. Escape, or Alt again, takes it back. Alt held with another key goes to the program as always, so its own shortcuts still work. Only the left Alt is the order key.
+
+| Key | Order | What it does |
+|---|---|---|
+| A number | `GO 14` | Goes to that column: 1 and then 4 goes to 14. If nothing holds it, the next window opens there |
+| Shift and a number | `MOVE 14` | Sends the active window there |
+| T | `TERMINAL` | Opens a terminal (`foot`). With a program after it, runs that in one |
+| Space | `RUN` | Asks what to run. Tab completes the name. With a program after it, runs that |
+| E | `FILES` | Opens the files, in `apps/files.l66` |
+| I | `EDIT` | Opens the editor, in `apps/edit.l66` |
+| N | `LINK` | Opens the networks, in `apps/link.l66` |
+| W, D, V, A, P | `RUN firefox` and so on | Firefox, Discord in Firefox, VLC, `ani-cli` and Proton VPN, for those that are installed |
+| Q | `CLOSE` | Closes the active window |
+| F | `WHOLE` | Gives it the whole screen, and takes it back |
+| R | `WIDTH NEXT` | A third of the screen, a half, two thirds, all of it, and round again. `WIDTH 4` and `WIDTH ALL` work too |
+| =, - | `WIDER`, `NARROWER` | A column more, or fewer |
+| H, Shift H | `HOLD`, `RESUME` | Suspends it, and brings back the one suspended last to its old address |
+| Shift Left, Shift Right | `MOVE LEFT`, `MOVE RIGHT` | Moves it a column, or past the window in the way |
+| Left, Right | `LEFT`, `RIGHT` | Makes the next window along the active one, however far away it is |
+| Page Up, Page Down | `BACK`, `ON` | Moves along by a whole screen. Alt held with a wheel, or three fingers on a touchpad, moves along by columns |
+| Home, End | `FIRST`, `LAST` | Goes to the beginning, or to the last window |
+| Shift =, Shift - | `SEE MORE`, `SEE FEWER` | Shows a column more on the screen, or fewer. `SEE 8` works too |
+| Tab | `REGISTER` | Every window, its columns, and how much memory its program has to itself. The arrows and Enter go to one, and Delete closes it. The last notices are under it |
+| S, Shift S | `PICTURE`, `PICTURE PART` | Keeps a picture of the screen in `~/Pictures`, with `grim`, or of a part that is dragged across. Print does the first as well |
+| L | `LANGUAGE` | Goes on to the keyboard's next layout, if it was given several. In a window the desktop outside decides that |
+| X, Z | `LOCK`, `SLEEP` | Locks, or sleeps. The first time, locking asks for a code to lock with |
+| : | `ORDER` | Has any order typed in full. Tab completes it |
+| ? | `KEYS` | Lists every key, as they are set now |
+
+After a number, an arrow or a change of width it waits a little over a second for another, so `Alt`, `Right`, `Right` goes two along. `OFF`, `RESTART` and `END`, which ends the compositor, have no key, so they have to be typed: `Alt`, then `:end`.
+
+The pointer can do some of it. Drag a window by its name to move it, or with the right button to change how wide it is. An outline and the strip say what will come of it.
 
 A new window opens at the column that was gone to, or in the most room there is on the screen, up to half a screen. If there is less than two columns, it gets the next free half screen further along. A program can also have an address or a width of its own.
 
@@ -53,11 +64,12 @@ width firefox all      how many columns a program opens with, or the whole scree
 enlarge 175            how large everything is, in hundredths, or 0 to go by the screen
 see 6                  how many columns the screen shows to begin with
 blank 10               minutes with nothing touched before the screen goes off, or 0
+chord shift-v RUN mpv  the order that a key stands for after Alt. With no order, it has none
 ```
 
 With a code to lock with, it also locks before the screen goes off and before the machine sleeps. The code is kept in `~/.config/mondas/code`, as what `crypt` makes of it. Removing that file means there is none.
 
-At the end of a window's name are its controls, drawn as a circuit diagram would have them. All three are one valve, and what is inside says what becomes of the current. Pointing at one says what it does, and its key.
+At the end of a window's name are its controls, drawn as a circuit diagram would have them. All three are one valve, and what is inside says what becomes of the current. Pointing at one says what it does, and its keys.
 
 | Control | Drawn as | What it does |
 |---|---|---|
@@ -79,12 +91,13 @@ They are ordinary Wayland programs, and are told exactly how large to be. One th
 
 Programs that only know X11 work too, if `xwayland` is installed. It is started the first time one of them needs it, and not before.
 
-The strip along the top says how much of the board is in use, what is suspended, the battery and the time.
+The strip along the top takes orders, and otherwise says how much of the board is in use, what is suspended, the battery and the time.
 
 Programs started from it get the same lettering, and a look to match: GTK 3 and 4, libadwaita and Qt 5 and 6. That all comes from `share/`. Nothing is installed or written to anyone's settings, so the same programs look as they always did on another desktop.
 
 The Qt part has to be built, with `make qt`. It needs `qt6-base-dev` for Qt 6 and `qtbase5-dev` for Qt 5, and leaves out whichever isn't there.
 
 - `board.l66` holds these rules, and nothing about drawing.
-- `mondas-wc.l66` is the compositor: what is known, what follows from it, and what each key does. Colours, the terminal and the modifier are at the top.
+- `orders.l66` has every order, and the key each is on to begin with.
+- `mondas-wc.l66` is the compositor: what is known, what follows from it, and what each key does. Colours, the terminal and the order key are at the top.
 - `wlroots.l66` declares what is used from C, and `wlroots.h` is the C that has to sit beside wlroots. `lettering.h` draws the text.
