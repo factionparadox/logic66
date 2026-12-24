@@ -139,25 +139,34 @@ def controls():
     return {"\ue660": held, "\ue661": whole, "\ue662": cut}
 
 
-def world():
-    """The mark of Mondas: a world with an M cut through it to the bottom, 1900 across
-    and around the point 0, 0. This is the plain one, for small sizes."""
-    r, c = 950, 420
-    disc = shape((-r + c, r), (r - c, r), (r, r - c), (r, -r + c), (r - c, -r), (-r + c, -r), (-r, -r + c), (-r, r - c))
-    letter = shape((-540, -1000), (-540, 600), (-300, 600), (0, 170), (300, 600), (540, 600), (540, -1000),
-                   (300, -1000), (300, 210), (0, -215), (-300, 210), (-300, -1000))
-    return op(disc, letter, PathOp.DIFFERENCE)
+# The chip is laid out as a terminal would show it: 32 letters across, and 12 lines.
+CELL, LINE = 56, 134
 
 
-def mark():
-    """The whole one. Mondas was the twin of another world: one half is lit, the other is
-    only an outline, and the M joins them."""
-    whole, right = world(), box(0, -1000, 1000, 1000)
-    edge = Path(whole)
-    edge.stroke(170, LineCap.BUTT_CAP, LineJoin.MITER_JOIN, 4)
-    edge.convertConicsToQuads()
-    hollow = op(whole, simplify(edge), PathOp.INTERSECTION)
-    return simplify(joined(op(whole, right, PathOp.DIFFERENCE), op(hollow, right, PathOp.INTERSECTION)))
+def chip():
+    """The mark of Mondas without its digits, around the point 0, 0. It is LOGIC 66 in 1s
+    and 0s, which are written over this, since they are of two colours, and may change."""
+    x, y, T = 14 * CELL, 5 * LINE, CELL + 4     # half the body, and how thick its edge is
+    parts = [op(box(-x, -y, x, y), box(T - x, T - y, x - T, y - T), PathOp.DIFFERENCE)]
+    for i in range(-2, 3):                      # five legs above and below
+        for s in (-1, 1):
+            parts.append(box(i * 5 * CELL - CELL, min(s * y, s * (y + LINE / 2)), i * 5 * CELL + CELL, max(s * y, s * (y + LINE / 2))))
+    for j in (-3, -1, 1, 3):                    # and four at each side
+        for s in (-1, 1):
+            parts.append(box(min(s * x, s * (x + 2 * CELL)), j * LINE - LINE / 4, max(s * x, s * (x + 2 * CELL)), j * LINE + LINE / 4))
+    return joined(*parts)
+
+
+def small_chip():
+    """The plain one, for icons, 1840 across. 64 digits would be lost there, so it only
+    says 0110 and 0110: 6 and 6."""
+    n = 80                                      # 23 squares each way
+    at = lambda x, y, w, h: box((x - 11.5) * n, (11.5 - y - h) * n, (x + w - 11.5) * n, (11.5 - y) * n)
+    body = joined(at(2, 2, 19, 19), *[at(5 + 4 * k, 0, 2, 23) for k in range(4)], *[at(0, 5 + 4 * k, 23, 2) for k in range(4)])
+    digit = {"0": ("###", "#.#", "#.#", "#.#", "###"), "1": (".#.", "##.", ".#.", ".#.", "###")}
+    holes = [at(4 + 4 * i + x, 6 + 6 * line + y, 1, 1) for line in range(2) for i, d in enumerate("0110")
+             for y, row in enumerate(digit[d]) for x, dot in enumerate(row) if dot == "#"]
+    return simplify(op(body, joined(*holes), PathOp.DIFFERENCE))
 
 
 # These look like others that Anchor does have.
@@ -201,9 +210,10 @@ def make(style, across, along):
     for ch, p in controls().items():
         ready["uni%04X" % ord(ch)] = heavier(p, across * 0.6, along)
         names[ord(ch)] = "uni%04X" % ord(ch)
-    # The mark of Mondas, whole and plain. The lettering has softened neither.
-    for code, p in ((0xE666, mark()), (0xE667, simplify(world()))):
-        ready["uni%04X" % code] = turned(p, 0.93, 0, 0, 0.93, 900, 700)
+    # The mark of Mondas: the chip that digits go on, and the plain one. The lettering
+    # has softened neither. The middle of each is at 900, 700.
+    for code, p in ((0xE666, chip()), (0xE667, small_chip())):
+        ready["uni%04X" % code] = turned(p, 1, 0, 0, 1, 900, 700)
         names[code] = "uni%04X" % code
     font.setGlyphOrder(font.getGlyphOrder() + list(ready))
 

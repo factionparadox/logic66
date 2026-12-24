@@ -4,6 +4,7 @@
 -- opens as a window there.
 'USE' "../lib/text.l66";
 'USE' "../lib/report.l66";
+'USE' "../lib/mark.l66";
 'USE' "board.l66";
 'USE' "wlroots.l66";
 
@@ -11,6 +12,7 @@
 
 'LET' GROUND := 0x0E2350;
 'LET' LINES  := 0x24438C;           -- between the columns, and round quiet windows
+'LET' DIM_BITS := 0x4A70B0;         -- a 0, on the mark
 'LET' DIM    := 0x5C86CC;
 'LET' BRIGHT := 0xA0CEFF;
 'LET' LIT    := 0xFFFFFF;           -- what is being pointed at
@@ -23,7 +25,9 @@
 'LET' TEXT_SIZE := 22;
 'LET' NAME_SIZE := 18;
 'LET' PAGE_SIZE := 28;              -- on the empty board
-'LET' MARK_SIZE := 280;             -- the mark of Mondas
+'LET' MARK_SIZE := 366;             -- the mark of Mondas, which is as wide as 7/8 of this
+'LET' MOMENT_LENGTH := 90;          -- thousandths of a second between its changes, as it settles
+'LET' BIT_SIZE := 22;               -- and the digits on it
 
 -- ---- Sizes that follow from those ----
 
@@ -80,6 +84,8 @@
 'FACT' BLOCKS := 'TABLE' 'OF' BLOCK;
 
 'FACT' TIME := "";
+'FACT' SETTLED := 0;                    -- how many rows of the mark are right yet, of 8
+'FACT' MOMENTS := 0;                    -- how often it has changed
 'FACT' POWER := "";
 'FACT' LINK := "";                      -- what connects it to others, only in Mondas
 'FACT' RENAMINGS := 0;                  -- how often a window's name has changed
@@ -120,6 +126,7 @@
 'WHEN' 'CHANGED' PAGE_NOW 'DO' CHANGE_PAGE();
 'WHEN' 'CHANGED' PICKED 'DO' DRAW_PAGE();
 'WHEN' 'CHANGED' NOTICES 'DO' DRAW_PAGE();
+'WHEN' 'CHANGED' MOMENTS 'DO' DRAW_MARK();
 'WHEN' 'CHANGED' TYPED 'DO' 'IF' PAGE_NOW = PAGE.LOCKED 'THEN' DRAW_PAGE();
 'WHEN' 'CHANGED' WIDE 'DO' DRAW_BOARD();
 'WHEN' 'CHANGED' HIGH 'DO' DRAW_BOARD();
@@ -268,6 +275,8 @@
   LABELS["page"] := NEW_LABEL(S, PAGE_SIZE);
   LABELS["picked"] := NEW_LABEL(S, PAGE_SIZE);
   LABELS["mark"] := NEW_LABEL(S, MARK_SIZE);
+  LABELS["zeros"] := NEW_LABEL(S, BIT_SIZE);
+  LABELS["ones"] := NEW_LABEL(S, BIT_SIZE);
 'END'
 
 -- The board itself, behind the windows.
@@ -369,12 +378,48 @@
   PUT_BLOCK(BLOCKS["heading"], X, Y + PAGE_SIZE * 5 / 3, LABEL_WIDTH(H), 'IF' HEAD_WORDS = "" 'THEN' 0 'ELSE' 4);
   WRITE(LABELS["page"], WORDS, BRIGHT, WIDE - X - 20);
   PUT_LABEL(LABELS["page"], X, Y + PAGE_SIZE * 3);
-  -- The mark of Mondas, on the right, if there is room for it.
-  'LET' MARK_X := WIDE - X - MARK_SIZE;
-  WRITE(LABELS["mark"], 'IF' MARK_X > X + PAGE_SIZE * 16 'AND' HEAD_WORDS <> "" 'AND' PAGE_NOW <> PAGE.REGISTER 'THEN' " " 'ELSE' "", BRIGHT, MARK_SIZE);
-  PUT_LABEL(LABELS["mark"], MARK_X, Y + PAGE_SIZE * 3);
+  DRAW_MARK();
   WRITE(LABELS["picked"], PICKED_LINE, LIT, WIDE - X - 20);
   PUT_LABEL(LABELS["picked"], X, Y + PAGE_SIZE * 3);
+'END'
+
+-- The mark of Mondas, on the right of the first page and the lock, if there is room for
+-- it: the chip, and then the digits on it, the 0s dimmer than the 1s.
+'PROCEDURE' DRAW_MARK;
+'BEGIN'
+  'IF' WIDE = 0 'THEN' 'LEAVE';
+  'LET' X := WIDE - WIDE / 10 - MARK_SIZE * 7 / 8;
+  'LET' Y := HIGH / 6 + PAGE_SIZE * 3;
+  'LET' SHOWN := X > WIDE / 10 + PAGE_SIZE * 16 'AND'
+    (PAGE_NOW = PAGE.LOCKED 'OR' (PAGE_NOW = PAGE.WINDOWS_OF_IT 'AND' COUNT(BOARD_NOW.PLACES) = 0));
+  'LET' ZEROS := 'LIST' 'OF' 'TEXT';
+  'LET' ONES := 'LIST' 'OF' 'TEXT';
+  'IF' SHOWN 'THEN' 'FOR' 'EACH' ROW 'IN' CHIP_BITS(SETTLED, MOMENTS) 'DO' 'BEGIN'
+    'LET' Z := "";
+    'LET' O := "";
+    'FOR' B := 1 'TO' 8 'DO' 'BEGIN'
+      'LET' IS_ONE := SLICE(ROW, B, 1) = "1";
+      'LET' GAP := 'IF' B = 8 'THEN' "" 'ELSE' "  ";
+      Z := Z + ('IF' IS_ONE 'THEN' " " 'ELSE' "0") + GAP;
+      O := O + ('IF' IS_ONE 'THEN' "1" 'ELSE' " ") + GAP;
+    'END'
+    'ADD' Z 'TO' ZEROS;
+    'ADD' O 'TO' ONES;
+  'END'
+  -- The middle of the chip is 900 across and 700 up, of the font's 2048, and a line of
+  -- writing stands 7/8 of its size down.
+  'LET' ACROSS := X + MARK_SIZE * 7 / 16;
+  'LET' DOWN := Y + MARK_SIZE * 3 / 8;
+  WRITE(LABELS["mark"], 'IF' SHOWN 'THEN' " " 'ELSE' "", BRIGHT, MARK_SIZE);
+  PUT_LABEL(LABELS["mark"], ACROSS - MARK_SIZE * 900 / 2048, DOWN - MARK_SIZE * 7 / 8 + MARK_SIZE * 700 / 2048);
+  WRITE(LABELS["zeros"], JOINED(ZEROS, "\n"), DIM_BITS, MARK_SIZE);
+  WRITE(LABELS["ones"], JOINED(ONES, "\n"), BRIGHT, MARK_SIZE);
+  -- 8 lines, each 11/10 of the size: from the middle of the first to the middle of all
+  -- is 3 and a half of them.
+  'LET' LEFT := ACROSS - LABEL_WIDTH(LABELS["zeros"]) / 2;
+  'LET' TOP := DOWN - BIT_SIZE * 77 / 20 - BIT_SIZE * 7 / 8 + BIT_SIZE * 700 / 2048;
+  PUT_LABEL(LABELS["zeros"], LEFT, TOP);
+  PUT_LABEL(LABELS["ones"], LEFT, TOP);
 'END'
 
 -- Words made up to a width with spaces.
@@ -891,6 +936,7 @@
   LISTEN_FOR_SCREENS(BACK);
   'IF' 'NOT' START_BACKEND(BACK) 'THEN' 'REFUSE' "Display. Would not start";
   COUNT_MINUTES(WC);
+  TELL_IN(WC, MOMENT_LENGTH);
   USE_MODIFIER(MODIFIER);
   READ_SETTINGS();
   -- In a window, the desktop outside shows them.
@@ -920,6 +966,13 @@
         'IF' IN_MONDAS 'THEN' LINK := LINK_WORDS();
         -- The bus may not have been there yet.
         'IF' MODIFIER = ON_SCREEN 'AND' 'NOT' HEARS 'THEN' HEARS := HEAR_NOTICES(WC);
+      'END'
+
+      -- The mark begins as noise, and each row in turn comes right. Nothing waits for it.
+      'OF' HAPPENING.MOMENT 'THEN' 'BEGIN'
+        SETTLED := 'IF' MOMENTS < 5 'THEN' 0 'ELSE' (MOMENTS - 3) / 2;
+        MOMENTS := MOMENTS + 1;
+        'IF' SETTLED < 8 'THEN' TELL_IN(WC, MOMENT_LENGTH);
       'END'
 
       'OF' HAPPENING.LID_CLOSED 'THEN' 'IF' IN_MONDAS 'THEN' SLEEP();

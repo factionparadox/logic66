@@ -1,21 +1,50 @@
--- The mark of Mondas, as text: one world over another, joined by an M. logo/make.py
--- draws it, and logo/mondas.txt is the same.
-'FUNCTION' MARK_OF_MONDAS : 'TEXT';
+-- The mark of Mondas: a chip with LOGIC 66 on it in 1s and 0s, a letter to a row. There
+-- are 8 letters, and 8 bits in each, so it comes out square.
+--
+-- It can also be shown settling: until its turn comes, a row is noise.
+-- logo/make.py draws the same thing as pictures.
+
+'LET' CHIP_SAYS := "LOGIC 66";
+
+-- The 8 rows of bits. The first SETTLED of them are right, and the others are noise,
+-- which is different for each MOMENT.
+'FUNCTION' CHIP_BITS(SETTLED : 'NUMBER', MOMENT : 'NUMBER') : 'LIST' 'OF' 'TEXT';
 'BEGIN'
-  'ANSWER'
-    "      ▄▄███████████▀▀▀▀▀▀▀▀▀▀█▄▄\n" +
-    "    ▄██████████████           ▀▀█▄\n" +
-    " ▄▄████████████████    ▄████████ ▀█▄▄\n" +
-    "████████      ▀████  ▄█▀      ██   ▀██\n" +
-    "████████        ███▄██        ██    ██\n" +
-    "████████         ▀██▀         ██    ██\n" +
-    "████████     █▄        ▄█     ██    ██\n" +
-    "████████     ███      ███     ██    ██\n" +
-    "████████     ████▄  ▄█▀██     ██    ██\n" +
-    "████████     ███████▀  ██     ██    ██\n" +
-    "████████     ██████    ██     ██    ██\n" +
-    "████████     ██████    ██     ██   ▄██\n" +
-    " ▀▀█████     ██████    ██     ██ ▄█▀▀\n" +
-    "    ▀███     ██████    ██     ███▀\n" +
-    "      ▀▀     ██████▄▄▄▄██     ▀▀\n";
+  'LET' ROWS := 'LIST' 'OF' 'TEXT';
+  'LET' NOISE := MOMENT * 7919 + 1966;
+  'FOR' I := 1 'TO' 8 'DO' 'BEGIN'
+    'LET' VALUE := BYTE_AT(CHIP_SAYS, I);
+    'IF' I > SETTLED 'THEN' 'BEGIN'
+      -- Any numbers that look unalike will do; nothing depends on them.
+      NOISE := (NOISE * 1_103_515_245 + 12_345) 'MOD' 2_147_483_648;
+      VALUE := NOISE / 65_536 'MOD' 256;
+    'END'
+    'LET' ROW := "";
+    'FOR' B := 1 'TO' 8 'DO' 'BEGIN'
+      ROW := ('IF' VALUE 'MOD' 2 = 1 'THEN' "1" 'ELSE' "0") + ROW;
+      VALUE := VALUE / 2;
+    'END'
+    'ADD' ROW 'TO' ROWS;
+  'END'
+  'ANSWER' ROWS;
+'END'
+
+-- The whole chip for a terminal: 12 lines, each 32 characters wide. ONE and ZERO are
+-- what to put before each digit to give it its look, and AFTER is put after it.
+'FUNCTION' CHIP_LINES(BITS : 'LIST' 'OF' 'TEXT', ONE : 'TEXT', ZERO : 'TEXT', AFTER : 'TEXT') : 'LIST' 'OF' 'TEXT';
+'BEGIN'
+  'LET' DRAWN := ["     ▄▄   ▄▄   ▄▄   ▄▄   ▄▄     ",
+                "  █▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀█  "];
+  'FOR' I := 1 'TO' 8 'DO' 'BEGIN'
+    -- The legs at the sides are on every other row.
+    'LET' LEG := 'IF' I 'MOD' 2 = 1 'THEN' "▄▄" 'ELSE' "  ";
+    'LET' ROW := LEG + "█  ";
+    'FOR' B := 1 'TO' 8 'DO' 'BEGIN'
+      'LET' DIGIT := SLICE(BITS[I], B, 1);
+      ROW := ROW + ('IF' DIGIT = "1" 'THEN' ONE 'ELSE' ZERO) + DIGIT + AFTER + "  ";
+    'END'
+    'ADD' ROW + "█" + LEG 'TO' DRAWN;
+  'END'
+  'ANSWER' DRAWN + ["  █▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄█  ",
+                  "     ▀▀   ▀▀   ▀▀   ▀▀   ▀▀     "];
 'END'

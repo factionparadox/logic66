@@ -1,0 +1,11 @@
+-- The mark of Mondas: right once it has settled, and noise of the same size before.
+'USE' "../../lib/mark.l66";
+
+'PROGRAM' P;
+'BEGIN'
+  'FOR' 'EACH' L 'IN' CHIP_LINES(CHIP_BITS(8, 0), "", "", "") 'DO' PRINT(L + "|");
+  'LET' HALF := CHIP_BITS(4, 1);
+  PRINT(HALF[4]);
+  'FOR' 'EACH' ROW 'IN' HALF 'DO' 'IF' LENGTH(ROW) <> 8 'THEN' PRINT("Wrong length");
+  'IF' CHIP_BITS(0, 1) = CHIP_BITS(0, 2) 'THEN' PRINT("Doesn't change");
+'END'

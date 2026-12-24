@@ -1,4 +1,4 @@
-<p align="center"><img src="logo/mondas.svg" width="220" alt="The mark of Mondas: one world over another, joined by an M"></p>
+<p align="center"><img src="logo/mondas.svg" width="340" alt="The mark of Mondas: a chip with LOGIC 66 on it in 1s and 0s"></p>
 
 # Mondas
 

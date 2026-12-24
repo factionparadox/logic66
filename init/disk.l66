@@ -86,11 +86,11 @@
 'END'
 
 -- The page to choose from. LEFT is how long until it goes on by itself, or 0 once a
--- key has been pressed.
-'PROCEDURE' SHOW_CHOICE(ALL : 'LIST' 'OF' 'NUMBER', AT : 'NUMBER', USUAL : 'NUMBER', LEFT : 'NUMBER');
+-- key has been pressed. The mark is beside it, with SETTLED rows of it right so far.
+'PROCEDURE' SHOW_CHOICE(ALL : 'LIST' 'OF' 'NUMBER', AT : 'NUMBER', USUAL : 'NUMBER', LEFT : 'NUMBER', SETTLED : 'NUMBER', MOMENT : 'NUMBER');
 'BEGIN'
   'LET' SIZE := TERMINAL_SIZE();
-  'LET' MARK := SPLIT(MARK_OF_MONDAS(), "\n");
+  'LET' MARK := CHIP_LINES(CHIP_BITS(SETTLED, MOMENT), STRONG, FAINT, PLAIN);
   'LET' BESIDE := ["", STRONG + "MONDAS", "", "Which system is to be started.", ""];
   -- As many as fit, with the active one among them.
   'LET' ROOM := SIZE[1] - 12;
@@ -105,7 +105,7 @@
     "", FAINT + "Up, Down. " + PLAIN + "Choose    " + FAINT + "Enter. " + PLAIN + "Start"];
   'LET' LINES_OF_IT := [""];
   'FOR' I := 1 'TO' SIZE[1] - 2 'DO'
-    'ADD' "   " + FITTED('IF' I <= COUNT(MARK) 'THEN' MARK[I] 'ELSE' "", 42)
+    'ADD' "   " + ('IF' I <= COUNT(MARK) 'THEN' MARK[I] 'ELSE' REPEATED(" ", 32)) + "    "
       + ('IF' I <= COUNT(BESIDE) 'THEN' BESIDE[I] 'ELSE' "") 'TO' LINES_OF_IT;
   DRAW_LINES(LINES_OF_IT, 0, 0);
 'END'
@@ -119,18 +119,26 @@
   'IF' COUNT(ALL) < 2 'THEN' 'ANSWER' USUAL;
   'LET' AT := 1;
   'FOR' I := 1 'TO' COUNT(ALL) 'DO' 'IF' ALL[I] = USUAL 'THEN' AT := I;
+  -- How long nothing has been pressed, in thousandths of a second. The mark settles in
+  -- the first 2 of the 3 seconds, so it holds nothing up.
+  'LET' WAITED := 0;
   'LET' LEFT := 3;
+  'LET' SETTLED := 0;
   'LET' CHOSEN := 'FALSE';
   TAKE_TERMINAL();
   'WHILE' 'NOT' CHOSEN 'DO' 'BEGIN'
-    SHOW_CHOICE(ALL, AT, USUAL, LEFT);
-    'LET' P := NEXT_PRESS('IF' LEFT > 0 'THEN' 1000 'ELSE' -1);
+    SHOW_CHOICE(ALL, AT, USUAL, LEFT, SETTLED, WAITED);
+    'LET' FOR_NOW := 'IF' LEFT = 0 'THEN' -1 'ELSE' 'IF' SETTLED < 8 'THEN' 100 'ELSE' 1000 - WAITED 'MOD' 1000;
+    'LET' P := NEXT_PRESS(FOR_NOW);
     'IF' COUNT(P) = 0 'THEN' 'BEGIN'
-      CHOSEN := LEFT = 1;
-      LEFT := LEFT - 1;
+      WAITED := WAITED + FOR_NOW;
+      LEFT := 3 - WAITED / 1000;
+      CHOSEN := LEFT = 0;
+      SETTLED := 'IF' WAITED < 400 'THEN' 0 'ELSE' 'IF' WAITED >= 2000 'THEN' 8 'ELSE' (WAITED - 400) / 200;
     'END'
     'ELSE' 'BEGIN'
       LEFT := 0;
+      SETTLED := 8;
       'CASE' P[1].NAME
         'OF' "Up"    'THEN' 'IF' AT > 1 'THEN' AT := AT - 1;
         'OF' "Down"  'THEN' 'IF' AT < COUNT(ALL) 'THEN' AT := AT + 1;

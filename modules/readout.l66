@@ -3,6 +3,7 @@
 -- Use it with:  'USE' "mondas/readout.l66";
 
 'USE' "../lib/mark.l66";
+'USE' "../lib/text.l66";
 
 'MODULE' READOUT;
   -- Whether to have it at all.
@@ -11,7 +12,7 @@
   'OPTION' PARTS := ["os", "kernel", "cpu", "memory", "battery", "uptime"];
   -- What goes between a name and its value.
   'OPTION' SEPARATOR := ".  ";
-  -- Whether to draw the mark of Mondas beside it: one world on another, and an M.
+  -- Whether to draw the mark of Mondas beside it: a chip with LOGIC 66 on it.
   'OPTION' LOGO := 'TRUE';
 
   'IF' ENABLE 'THEN' 'BEGIN'
@@ -27,10 +28,15 @@
            'ELSE' "\"none\"") + " },\n"
         + "  \"display\": { \"separator\": " + READOUT_QUOTED(SEPARATOR) + " },\n"
         + "  \"modules\": [" + SHOWN + "]\n}\n";
-      'IF' LOGO 'THEN' 'FILE' "mondas.txt" := MARK_OF_MONDAS();
+      'IF' LOGO 'THEN' 'FILE' "mondas.txt" := JOINED(CHIP_LINES(CHIP_BITS(8, 0), "", READOUT_DIM(), READOUT_DIM_OFF()), "\n") + "\n";
     'END'
   'END'
 'END'
+
+-- What a terminal takes as the start of blue letters, and the end of them. The 0s are
+-- in that, which is darker than the rest, so that the 1s stand out.
+'FUNCTION' READOUT_DIM : 'TEXT'; 'BEGIN' 'ANSWER' CHARACTER(27) + "[34m"; 'END'
+'FUNCTION' READOUT_DIM_OFF : 'TEXT'; 'BEGIN' 'ANSWER' CHARACTER(27) + "[39m"; 'END'
 
 -- Text as fastfetch's settings write it: in quotes, with a backslash before
 -- anything that would end them.

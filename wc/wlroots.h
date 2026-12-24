@@ -245,6 +245,11 @@ static int wc_next(struct wl_display *display)
     struct wl_event_loop *loop = wl_display_get_event_loop(display);
     struct happening *h;
 
+    /* What was put off until there was time, such as drawing the last change, may itself
+       be something that happens. Do it before looking, because dispatch would do it and
+       then go on to wait, with that still unheard. */
+    if (wl_list_empty(&waiting))
+        wl_event_loop_dispatch_idle(loop);
     if (wl_list_empty(&waiting)) {
         wl_display_flush_clients(display);
         if (wl_event_loop_dispatch(loop, -1) < 0) {
@@ -1620,6 +1625,23 @@ static void count_minutes(struct wl_display *d)
 {
     minute = wl_event_loop_add_timer(wl_display_get_event_loop(d), minute_over, NULL);
     minute_over(NULL);
+}
+
+static struct wl_event_source *moment;
+
+static int moment_over(void *data)
+{
+    (void)data;
+    note(l66_HAPPENING_MOMENT, NULL);
+    return 0;
+}
+
+static void tell_in(struct wl_display *d, long thousandths)
+{
+    if (!moment)
+        moment = wl_event_loop_add_timer(wl_display_get_event_loop(d), moment_over, NULL);
+    if (moment)
+        wl_event_source_timer_update(moment, (int)thousandths);
 }
 
 static const char *clock_now(void)

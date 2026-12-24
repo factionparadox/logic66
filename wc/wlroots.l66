@@ -19,6 +19,7 @@
   PRESSED,        -- THE_WINDOW was clicked in
   RENAMED,        -- THE_WINDOW has another name
   MINUTE,         -- another minute has begun
+  MOMENT,         -- the time asked for with TELL_IN is over
   LID_CLOSED,     -- the lid of a laptop
   WHOLE_ASKED,    -- THE_WINDOW wants the whole screen, or not: WANTS_WHOLE says
   CONTROL,        -- THE_CONTROL of THE_WINDOW was pressed
@@ -112,6 +113,8 @@
 
   -- The time, such as 12:41, and a happening each minute.
   'PROCEDURE' COUNT_MINUTES(D : DISPLAY);
+  -- Have MOMENT happen, once, after so many thousandths of a second.
+  'PROCEDURE' TELL_IN(D : DISPLAY, THOUSANDTHS : 'NUMBER');
   'FUNCTION' CLOCK : 'TEXT' 'AS' "clock_now()";
 
   -- Windows. Each has a number of its own, never used again.
