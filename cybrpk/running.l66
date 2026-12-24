@@ -16,7 +16,7 @@
   'LET' MISSING := WHAT_IS_MISSING(P, [U]);
   READING("Signed", "True");
   READING("Units", TEXT_OF(COUNT(MISSING)));
-  READING("Download", SIZE_TEXT(WEIGHT_OF(MISSING)));
+  SHOW_DOWNLOAD(MISSING);
   PRINT("");
   GET_UNITS(P, MISSING);
   -- Written last: a unit is only known once all of it is here.

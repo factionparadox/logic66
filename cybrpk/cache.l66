@@ -141,8 +141,12 @@
 'FUNCTION' LOOK_UP(P : PLACES, STORE_NAME : 'TEXT') : UNIT;
 'BEGIN'
   'IF' 'NOT' IS_STORE_NAME(STORE_NAME) 'THEN' 'REFUSE' STORE_NAME + ". Not a store name";
-  'LET' PAGE := P.ROOT + "/work/page";
-  DOWNLOAD(P.CACHE + "/" + SLICE(STORE_NAME, 1, 32) + ".narinfo", PAGE);
+  -- A page is kept once it is proved. What a name stands for never changes, so it is
+  -- as good as a new one, and what needs what can then be told without a network.
+  'LET' KEPT := P.ROOT + "/units/" + STORE_NAME;
+  'LET' PROVED := EXISTS(KEPT);
+  'LET' PAGE := 'IF' PROVED 'THEN' KEPT 'ELSE' P.ROOT + "/work/page";
+  'IF' 'NOT' PROVED 'THEN' DOWNLOAD(P.CACHE + "/" + SLICE(STORE_NAME, 1, 32) + ".narinfo", PAGE);
   'LET' LINES := SPLIT(READ_FILE(PAGE), "\n");
 
   'IF' PAGE_ENTRY(LINES, "StorePath") <> "/nix/store/" + STORE_NAME 'THEN'
@@ -164,7 +168,6 @@
 
   -- What the cache signs: everything on the page that matters.
   'LET' MESSAGE := "1;/nix/store/" + STORE_NAME + ";" + CHECKSUM + ";" + SIZE + ";" + LISTED;
-  'LET' PROVED := 'FALSE';
   'FOR' 'EACH' LINE 'IN' LINES 'DO'
     'IF' 'NOT' PROVED 'AND' STARTS(LINE, "Sig:") 'THEN'
       'ATTEMPT' PROVED := SIGNED(P, MESSAGE, TRIM(SLICE(LINE, 5, LENGTH(LINE) - 4)))
@@ -178,10 +181,12 @@
     'REFUSE' STORE_NAME + ". Unsafe address";
   'LET' WEIGHT := NUMBER_OF(SIZE);
   'IF' COUNT(PAGE_ENTRIES(LINES, "FileSize")) = 1 'THEN' WEIGHT := NUMBER_OF(PAGE_ENTRY(LINES, "FileSize"));
-  'ANSWER' UNIT(STORE_NAME := STORE_NAME, ADDRESS := ADDRESS,
+  'LET' U := UNIT(STORE_NAME := STORE_NAME, ADDRESS := ADDRESS,
               COMPRESSION := PAGE_ENTRY_OR(LINES, "Compression", "bzip2"),
               CHECKSUM := HEX_OF_NIX32(SLICE(CHECKSUM, 8, LENGTH(CHECKSUM) - 7)),
               SIZE := NUMBER_OF(SIZE), DOWNLOAD := WEIGHT, NEEDS := NEEDS);
+  'IF' PAGE <> KEPT 'THEN' MOVE(PAGE, KEPT);
+  'ANSWER' U;
 'END'
 
 -- Download a unit's archive, unpress it, and prove it.

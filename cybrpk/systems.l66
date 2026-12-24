@@ -573,7 +573,7 @@
   'ELSE' 'BEGIN'
     'IF' COUNT(FIRST) > 0 'THEN' READING("Needs", "being looked up");
     'LET' MISSING := WHAT_IS_MISSING(P, FIRST);
-    READING("Download", SIZE_TEXT(WEIGHT_OF(MISSING)));
+    SHOW_DOWNLOAD(MISSING);
     PRINT("");
     'LET' GO := SURE;
     'IF' 'NOT' SURE 'THEN' GO := AGREED("Proceed.");

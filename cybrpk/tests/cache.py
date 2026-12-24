@@ -159,6 +159,25 @@ publish(store_name("split-1.0"), {"lib": {}})
 publish(store_name("split-0.3"), {"lib": {}})      # unrelated, with the same name
 publish(store_name("split-1.0-bin"), {"bin": {"split": ("file", b"", True)}}, needs=[store_name("split-1.0")])
 
+# The same names as in the real list, where the newest number is something else: a
+# module for some language, and a stand-in with a standard's number for its version.
+publish(store_name("bus-4.1"), {"lib": {}})
+publish(store_name("bus-1.16.4"), {"bin": {"bus": ("file", b"", True)}})
+publish(store_name("bus-1.16.4-dev"), {})
+publish(store_name("procs-1003.1-2008"), {"bin": {}})
+publish(store_name("procs-4.0.7"), {"bin": {}})
+# One whose programs are in another part than what a setting points to.
+publish(store_name("zones-1"), {"share": {"zone": ("file", b"noon", False)}})
+publish(store_name("zones-1-bin"), {"bin": {"zdump": ("file", b"", True)}})
+# One made three times: with a card maker's libraries, with less in it, and as usual. And
+# one for another C library, which is smaller than any.
+gpu = publish(store_name("gpu-1"), {"big": ("file", b"x" * 9000000, False)})
+extra = publish(store_name("extra-1"), {"some": ("file", b"y" * 400000, False)})
+musl = publish(store_name("musl-1.2.5"), {"lib": {"libc.so": ("file", read(libc), True)}})
+for salt, needs, what in (("gpu", [glibc, extra, gpu], b"heavy"), ("less", [glibc], b"less"),
+                          ("", [glibc, extra], b"usual"), ("musl", [musl], b"musl")):
+    publish(store_name("fox-1", salt), {"bin": {"fox": ("file", b"#!/bin/sh\necho " + what + b"\n", True)}}, needs=needs)
+
 publish(store_name("nss-cacert-1"), {"etc": {"ssl": {"certs": {"ca-bundle.crt": ("file", b"a certificate\n", False)}}}})
 
 # Units that must be refused.

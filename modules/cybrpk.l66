@@ -9,7 +9,7 @@
   'OPTION' ENABLE := 'FALSE';
   -- What it runs to do its work: to fetch, to prove, to unpack, to put programs together
   -- and to seal them off.
-  'OPTION' USES := ["coreutils", "findutils", "curl", "openssl", "xz", "zstd", "binutils", "bubblewrap"];
+  'OPTION' USES := ["coreutils", "findutils", "gnugrep", "curl", "openssl", "xz", "zstd", "binutils", "bubblewrap"];
 
   'IF' ENABLE 'THEN' 'CONTAINS' "mondas-cybrpk", USES;
 'END'

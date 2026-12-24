@@ -129,9 +129,11 @@
   'ANSWER' UNITS;
 'END'
 
--- Choose which of several units with the same name is for this computer. The
--- list doesn't say, so look inside them.
-'FUNCTION' CHOOSE(P : PLACES, NAMES : 'LIST' 'OF' 'TEXT', WANTED : 'TEXT') : UNIT;
+-- Choose which of several units with the same name was meant. The list only has names,
+-- and nixpkgs builds much that shares one: for other processors, for other languages,
+-- and the same program again with other things built in. PART is which part of a unit
+-- to have, such as "out" or "lib", or "" for the one with its programs.
+'FUNCTION' CHOOSE(P : PLACES, NAMES : 'LIST' 'OF' 'TEXT', WANTED : 'TEXT', PART : 'TEXT') : UNIT;
 'BEGIN'
   -- The same one may be listed again for other processors: count it once.
   'LET' VERSIONS := 'LIST' 'OF' 'TEXT';
@@ -142,35 +144,125 @@
   -- That part is the one to have; it needs the others, so they come with it.
   -- It also settles which was meant when unrelated units share a name, as the
   -- program curl does with a library for Haskell: only one has programs.
-  'LET' PROGRAMS := 'LIST' 'OF' 'TEXT';
-  'LET' WITH_PROGRAMS := 'LIST' 'OF' 'TEXT';
-  'IF' 'NOT' IS_STORE_NAME(WANTED) 'THEN'
-    'FOR' 'EACH' V 'IN' VERSIONS 'DO' 'BEGIN'
-      'LET' PART := MATCHES(P, V + "-bin");
-      'IF' COUNT(PART) > 0 'THEN' 'BEGIN'
-        PROGRAMS := PROGRAMS + PART;
-        'ADD' V 'TO' WITH_PROGRAMS;
-      'END'
-    'END'
-  'IF' COUNT(WITH_PROGRAMS) > 0 'THEN' 'BEGIN' VERSIONS := WITH_PROGRAMS; NAMES := PROGRAMS; 'END'
-  -- Of several versions, the newest. Any other can be asked for in full.
-  'IF' COUNT(VERSIONS) > 1 'THEN' 'BEGIN'
+  'IF' 'NOT' IS_STORE_NAME(WANTED) 'AND' COUNT(VERSIONS) > 1 'THEN' 'BEGIN'
+    VERSIONS := LIKELY(P, VERSIONS);
+    -- Of those that are left, the newest. Any other can be asked for in full.
     'LET' BEST := VERSIONS[1];
     'FOR' 'EACH' V 'IN' VERSIONS 'DO' 'IF' IS_NEWER(V, BEST) 'THEN' BEST := V;
-    READING("Newest", BEST + ", of " + TEXT_OF(COUNT(VERSIONS)));
+    'IF' COUNT(VERSIONS) > 1 'THEN' READING("Newest", BEST + ", of " + TEXT_OF(COUNT(VERSIONS)));
+    VERSIONS := [BEST];
     'LET' ITS := 'LIST' 'OF' 'TEXT';
-    'FOR' 'EACH' NAME 'IN' NAMES 'DO'
-      'IF' PLAIN_NAME(NAME) = BEST 'OR' PLAIN_NAME(NAME) = BEST + "-bin" 'THEN' 'ADD' NAME 'TO' ITS;
+    'FOR' 'EACH' NAME 'IN' NAMES 'DO' 'IF' PLAIN_NAME(NAME) = BEST 'THEN' 'ADD' NAME 'TO' ITS;
     NAMES := ITS;
   'END'
+  'IF' 'NOT' IS_STORE_NAME(WANTED) 'AND' PART <> "out" 'THEN' 'BEGIN'
+    'LET' ITS := MATCHES(P, VERSIONS[1] + "-" + ('IF' PART = "" 'THEN' "bin" 'ELSE' PART));
+    'IF' COUNT(ITS) > 0 'THEN' NAMES := ITS
+    'ELSE' 'IF' PART <> "" 'THEN' 'REFUSE' VERSIONS[1] + ". Has no part called " + PART;
+  'END'
+  'IF' COUNT(NAMES) = 1 'THEN' 'ANSWER' LOOK_UP(P, NAMES[1]);
+
+  -- One name from here on, and several units that have it.
+  'LET' FIT := 'LIST' 'OF' UNIT;
   'FOR' 'EACH' NAME 'IN' NAMES 'DO' 'BEGIN'
     'LET' U := LOOK_UP(P, NAME);
-    'IF' COUNT(NAMES) = 1 'THEN' 'ANSWER' U;
-    'LET' SORT := PROCESSOR(ARCHIVE_OF(P, U));
-    'IF' SORT = 62 'OR' SORT = 0 'THEN' 'ANSWER' U;
-    READING("Passed by", NAME + ", for another processor");
+    'IF' IS_FOR_THIS(P, U) 'THEN' 'ADD' U 'TO' FIT;
   'END'
-  'REFUSE' WANTED + ". Nothing for this processor";
+  'IF' COUNT(FIT) = 0 'THEN' 'REFUSE' WANTED + ". Nothing for this processor";
+  'IF' COUNT(FIT) = 1 'THEN' 'ANSWER' FIT[1];
+  -- nixpkgs makes some again with a card maker's libraries for machine learning in them.
+  -- Firefox is one: made so, it brings gigabytes along. So nothing over twice the size of
+  -- the smallest is taken. Of the rest it's the fullest, since the smallest may be one
+  -- that had things left out of it.
+  'LET' WEIGHTS := 'LIST' 'OF' 'NUMBER';
+  'FOR' 'EACH' U 'IN' FIT 'DO' 'ADD' WEIGHT_WITH_NEEDS(P, U) 'TO' WEIGHTS;
+  'LET' LEAST := WEIGHTS[1];
+  'FOR' 'EACH' W 'IN' WEIGHTS 'DO' 'IF' W < LEAST 'THEN' LEAST := W;
+  'LET' BEST := 0;
+  'LET' HEAVY := 0;
+  'FOR' I := 1 'TO' COUNT(FIT) 'DO'
+    'IF' WEIGHTS[I] > 2 * LEAST 'THEN' HEAVY := HEAVY + 1
+    'ELSE' 'IF' BEST = 0 'THEN' BEST := I
+    'ELSE' 'IF' WEIGHTS[I] > WEIGHTS[BEST] 'THEN' BEST := I;
+  'IF' HEAVY > 0 'THEN'
+    READING("Passed by", PLAIN_NAME(FIT[BEST].STORE_NAME) + ", with more than twice the baggage: " + TEXT_OF(HEAVY) + " of " + TEXT_OF(COUNT(FIT)));
+  'ANSWER' FIT[BEST];
+'END'
+
+-- Of several names and versions, those that a person would mean. A program of its own is
+-- nearly always split into parts, so if any is, those that aren't are something else, as
+-- a module for some language is.
+'FUNCTION' LIKELY(P : PLACES, VERSIONS : 'LIST' 'OF' 'TEXT') : 'LIST' 'OF' 'TEXT';
+'BEGIN'
+  'LET' GOOD := 'LIST' 'OF' 'TEXT';
+  -- A stand-in for one command has the number of a standard, POSIX, for a version.
+  'FOR' 'EACH' V 'IN' VERSIONS 'DO' 'IF' 'NOT' ENDS(V, "-1003.1-2008") 'THEN' 'ADD' V 'TO' GOOD;
+  'IF' COUNT(GOOD) = 0 'THEN' GOOD := VERSIONS;
+  'FOR' 'EACH' SORT 'IN' [["bin"], ["dev", "man"]] 'DO' 'BEGIN'
+    'LET' WITH_IT := 'LIST' 'OF' 'TEXT';
+    'FOR' 'EACH' V 'IN' GOOD 'DO' 'BEGIN'
+      'LET' HAS := 'FALSE';
+      'FOR' 'EACH' PART 'IN' SORT 'DO' 'IF' 'NOT' HAS 'THEN' HAS := COUNT(MATCHES(P, V + "-" + PART)) > 0;
+      'IF' HAS 'THEN' 'ADD' V 'TO' WITH_IT;
+    'END'
+    'IF' COUNT(WITH_IT) > 0 'THEN' GOOD := WITH_IT;
+  'END'
+  'ANSWER' GOOD;
+'END'
+
+-- Is a unit for this processor, and for the usual C library? The page doesn't say, but
+-- the C library that it needs settles both, and there are only a few of those, so what is
+-- found out about each is kept. A unit that needs none has to be looked into itself.
+'FUNCTION' IS_FOR_THIS(P : PLACES, U : UNIT) : 'TRUTH';
+'BEGIN'
+  'LET' LIBRARY := C_LIBRARY_OF(P, U);
+  'LET' LOOK_IN := 'IF' LIBRARY = "" 'THEN' U.STORE_NAME 'ELSE' LIBRARY;
+  'IF' STARTS(PLAIN_NAME(LOOK_IN), "musl-") 'THEN' 'ANSWER' 'FALSE';
+  'LET' KEPT := P.ROOT + "/units/" + LOOK_IN + ".processor";
+  'IF' 'NOT' EXISTS(KEPT) 'THEN' WRITE_FILE(KEPT, TEXT_OF(PROCESSOR(ARCHIVE_OF(P, LOOK_UP(P, LOOK_IN)))));
+  'LET' SORT := NUMBER_OF(READ_FILE(KEPT));
+  'ANSWER' SORT = 62 'OR' SORT = 0;             -- ours, or for any
+'END'
+
+-- The nearest C library among what a unit needs, or "" if it needs none.
+'FUNCTION' C_LIBRARY_OF(P : PLACES, U : UNIT) : 'TEXT';
+'BEGIN'
+  'LET' KNOWN := 'TABLE' 'OF' 'TRUTH';
+  'LET' LAYER := U.NEEDS;
+  'WHILE' COUNT(LAYER) > 0 'DO' 'BEGIN'
+    'FOR' 'EACH' NAME 'IN' LAYER 'DO'
+      'FOR' 'EACH' LIBRARY 'IN' ["glibc", "musl"] 'DO'
+        'IF' STARTS(PLAIN_NAME(NAME), LIBRARY + "-") 'THEN'
+          'IF' IS_VERSION(SLICE(PLAIN_NAME(NAME), LENGTH(LIBRARY) + 1, LENGTH(PLAIN_NAME(NAME)) - LENGTH(LIBRARY))) 'THEN' 'ANSWER' NAME;
+    'LET' DEEPER := 'LIST' 'OF' 'TEXT';
+    'FOR' 'EACH' NAME 'IN' LAYER 'DO' 'IF' 'NOT' (NAME 'IN' KNOWN) 'THEN' 'BEGIN'
+      KNOWN[NAME] := 'TRUE';
+      DEEPER := DEEPER + LOOK_UP(P, NAME).NEEDS;
+    'END'
+    LAYER := 'LIST' 'OF' 'TEXT';
+    'FOR' 'EACH' NAME 'IN' DEEPER 'DO' 'IF' 'NOT' (NAME 'IN' KNOWN) 'AND' 'NOT' (NAME 'IN' LAYER) 'THEN' 'ADD' NAME 'TO' LAYER;
+  'END'
+  'ANSWER' "";
+'END'
+
+-- The size of a unit and of all it needs, in the store.
+'FUNCTION' WEIGHT_WITH_NEEDS(P : PLACES, U : UNIT) : 'NUMBER';
+'BEGIN'
+  'LET' KNOWN := 'TABLE' 'OF' 'TRUTH';
+  KNOWN[U.STORE_NAME] := 'TRUE';
+  'LET' WAITING := U.NEEDS;
+  'LET' WEIGHT := U.SIZE;
+  'LET' AT := 1;
+  'WHILE' AT <= COUNT(WAITING) 'DO' 'BEGIN'
+    'IF' 'NOT' (WAITING[AT] 'IN' KNOWN) 'THEN' 'BEGIN'
+      KNOWN[WAITING[AT]] := 'TRUE';
+      'LET' N := LOOK_UP(P, WAITING[AT]);
+      WEIGHT := WEIGHT + N.SIZE;
+      'FOR' 'EACH' NAME 'IN' N.NEEDS 'DO' 'IF' 'NOT' (NAME 'IN' KNOWN) 'THEN' 'ADD' NAME 'TO' WAITING;
+    'END'
+    AT := AT + 1;
+  'END'
+  'ANSWER' WEIGHT;
 'END'
 
 -- Is NAME something that could be the name of a unit?
@@ -181,14 +273,18 @@
   'ANSWER' IS_STORE_NAME("00000000000000000000000000000000-" + NAME) 'AND' BYTE_AT(NAME, 1) <> 46 'AND' BYTE_AT(NAME, 1) <> 45;
 'END'
 
--- The unit that WANTED stands for, proved.
+-- The unit that WANTED stands for, proved. It may end with "=" and which part of it to
+-- have: "tzdata=out" is where the times of each place are, and not the programs that
+-- come with them.
 'FUNCTION' SETTLE(P : PLACES, WANTED : 'TEXT') : UNIT;
 'BEGIN'
   'IF' 'NOT' IS_STORE_NAME(WANTED) 'AND' 'NOT' EXISTS(P.ROOT + "/names") 'THEN' GET_NAMES(P);
   READING("Search", WANTED);
-  'LET' FOUND := MATCHES(P, WANTED);
+  'LET' PARTS := 'IF' IS_STORE_NAME(WANTED) 'THEN' [WANTED] 'ELSE' SPLIT(WANTED, "=");
+  'LET' PART := 'IF' COUNT(PARTS) = 2 'THEN' PARTS[2] 'ELSE' "";
+  'LET' FOUND := MATCHES(P, 'IF' COUNT(PARTS) = 2 'THEN' PARTS[1] 'ELSE' WANTED);
   'IF' COUNT(FOUND) = 0 'THEN' 'REFUSE' WANTED + ". Unknown";
-  'ANSWER' CHOOSE(P, FOUND, WANTED);
+  'ANSWER' CHOOSE(P, FOUND, WANTED, PART);
 'END'
 
 -- Everything in and under UNITS that isn't in the store yet.
@@ -205,6 +301,25 @@
   'LET' WEIGHT := 0;
   'FOR' 'EACH' U 'IN' UNITS 'DO' WEIGHT := WEIGHT + U.DOWNLOAD;
   'ANSWER' WEIGHT;
+'END'
+
+-- Say how much is to be downloaded, and what the biggest pieces of it are, so that
+-- anything out of place is seen before it is agreed to.
+'PROCEDURE' SHOW_DOWNLOAD(UNITS : 'LIST' 'OF' UNIT);
+'BEGIN'
+  READING("Download", SIZE_TEXT(WEIGHT_OF(UNITS)) + ", in " + TEXT_OF(COUNT(UNITS)) + " units");
+  'LET' SHOWN := 'TABLE' 'OF' 'TRUTH';
+  'FOR' N := 1 'TO' 5 'DO' 'BEGIN'
+    'LET' BIGGEST := 0;
+    'FOR' I := 1 'TO' COUNT(UNITS) 'DO'
+      'IF' UNITS[I].DOWNLOAD >= 10000000 'AND' 'NOT' (UNITS[I].STORE_NAME 'IN' SHOWN) 'THEN'
+        'IF' BIGGEST = 0 'THEN' BIGGEST := I
+        'ELSE' 'IF' UNITS[I].DOWNLOAD > UNITS[BIGGEST].DOWNLOAD 'THEN' BIGGEST := I;
+    'IF' BIGGEST > 0 'THEN' 'BEGIN'
+      SHOWN[UNITS[BIGGEST].STORE_NAME] := 'TRUE';
+      READING('IF' N = 1 'THEN' "Biggest" 'ELSE' "And", PLAIN_NAME(UNITS[BIGGEST].STORE_NAME) + "  " + SIZE_TEXT(UNITS[BIGGEST].DOWNLOAD));
+    'END'
+  'END'
 'END'
 
 -- Fetch, prove and store every one of UNITS. The last found is the deepest, so

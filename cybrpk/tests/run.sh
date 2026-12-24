@@ -35,6 +35,14 @@ says "fetch"            0 "3 n 3."                 "$cybrpk" fetch hello
 says "fetch again"      0 "Download.  0 B"         "$cybrpk" fetch hello
 says "exact version"    0 "Found.     two-2.0"     "$cybrpk" fetch two-2.0
 says "several versions" 0 "Newest.    two-2.0, of 2"  "$cybrpk" fetch two
+says "not a module"     0 "Found.     bus-1.16.4"  "$cybrpk" fetch bus
+says "not a standard"   0 "Found.     procs-4.0.7" "$cybrpk" fetch procs
+says "programs' part"   0 "Found.     zones-1-bin" "$cybrpk" fetch zones
+"$cybrpk" fetch zones=out > /dev/null
+says "plain part"       0 "noon"                   cat "$CYBRPK_ROOT/nix/store/$(cat "$CYBRPK_ROOT/units/zones=out")/share/zone"
+says "no such part"     1 "zones-1. Has no part called doc" "$cybrpk" fetch zones=doc
+says "too heavy"        0 "twice the baggage: 1 of 3" "$cybrpk" fetch fox
+says "the usual one"    0 "echo usual"             cat "$CYBRPK_ROOT/nix/store/$(cat "$CYBRPK_ROOT/units/fox")/bin/fox"
 says "unknown"          1 "nothing. Unknown"       "$cybrpk" fetch nothing
 says "try outside"      1 "and not fetched"        "$cybrpk" try ../names
 if command -v bwrap > /dev/null && bwrap --ro-bind / / true 2> /dev/null; then
@@ -116,6 +124,7 @@ says "no file"          1 "cybrpk begin makes one"      "$cybrpk" switch
 says "begin"            0 "Made."                       "$cybrpk" begin
 says "begin twice"      1 "Already there"               "$cybrpk" begin
 says "begun file"       0 "figlet"                      ../l66 run "$CYBRPK_SYSTEM"
+says "nothing to go by" 1 "No system yet"               "$cybrpk" clear yes
 says "no systems"       0 "None yet"                    "$cybrpk" systems
 says "nowhere to go"    1 "No earlier system"           "$cybrpk" back
 
@@ -143,6 +152,20 @@ says "no further back"  1 "No earlier system"           "$cybrpk" back
 says "to a number"      0 "System 2 in use"             "$cybrpk" back 2
 says "unknown number"   1 "System 9. Unknown"           "$cybrpk" back 9
 says "not a number"     1 "System ../1. Unknown"        "$cybrpk" back ../1
+
+# Clearing: what any system needs stays, and what was only fetched goes.
+"$cybrpk" fetch two > /dev/null; mkdir "$root/nix/store/$(cat "$root/units/two" | sed s/two/half/)"
+says "clear, press n"   0 "Nothing was removed"         press n "$cybrpk" clear
+says "clear"            0 "2 units removed"             press y "$cybrpk" clear
+says "clear again"      0 "Nothing to remove"           "$cybrpk" clear
+lacks "its record"      "$root/units/two"
+says "still whole"      0 "Hello, world."               "$cybrpk" try hello
+says "back still works" 0 "System 1 in use"             "$cybrpk" back
+says "clear old"        0 "1 units removed"             "$cybrpk" clear old yes
+says "one system left"  0 "1.         2 units, in use"  "$cybrpk" systems
+lacks "the other"       "$root/systems/2"
+says "still runs"       0 "Hello, world."               "$cybrpk" try hello
+says "and again"        0 "System 2 in use"             "$cybrpk" switch yes
 
 # Settings files: given, changed, taken away, and brought back.
 describe "'CONTAINS' HELLO, LATER;" "'PROGRAM' HELLO; 'FILE' \"deep/a.ini\" := \"one\\\\\\ttwo\\n\"; 'FILE' \"b\" := \"\"; 'END'"

@@ -1,0 +1,92 @@
+-- What each system needs of the store, and removing what none of them does.
+
+'USE' "systems.l66";
+
+-- The units that one made here leads to. There is no page about it, so look for their
+-- names inside it.
+'FUNCTION' NAMED_IN(P : PLACES, STORE_NAME : 'TEXT') : 'LIST' 'OF' 'TEXT';
+'BEGIN'
+  'LET' FOUND := 'LIST' 'OF' 'TEXT';
+  'LET' SAID := OUTPUT_OF(["sh", "-c", "grep -aohrE '/nix/store/[0-9a-z]{32}-[-+._?=0-9A-Za-z]+' -- \"$1\" | sort -u || :", "cybrpk",
+                         P.ROOT + "/nix/store/" + STORE_NAME]);
+  'FOR' 'EACH' LINE 'IN' SPLIT(SAID, "\n") 'DO' 'IF' LENGTH(LINE) > 11 'THEN' 'BEGIN'
+    'LET' NAME := SLICE(LINE, 12, LENGTH(LINE) - 11);
+    'IF' IS_STORE_NAME(NAME) 'AND' NAME <> STORE_NAME 'AND' STORED(P, NAME) 'THEN' 'ADD' NAME 'TO' FOUND;
+  'END'
+  'ANSWER' FOUND;
+'END'
+
+'FUNCTION' IS_OWN(STORE_NAME : 'TEXT') : 'TRUTH';
+'BEGIN'
+  'FOR' 'EACH' O 'IN' OWN_UNITS 'DO' 'IF' STARTS(PLAIN_NAME(STORE_NAME), O + "-") 'THEN' 'ANSWER' 'TRUE';
+  'ANSWER' 'FALSE';
+'END'
+
+-- Everything that a system needs, however far down, added to KEEP.
+'FUNCTION' WITH_SYSTEM(P : PLACES, N : 'NUMBER', KEEP : 'TABLE' 'OF' 'TRUTH') : 'TABLE' 'OF' 'TRUTH';
+'BEGIN'
+  'LET' WAITING := 'LIST' 'OF' 'TEXT';
+  'FOR' 'EACH' C 'IN' READ_CHOICES(SYSTEM_FOLDER(P, N) + "/units") 'DO' 'ADD' C.STORE_NAME 'TO' WAITING;
+  'LET' AT := 1;
+  'WHILE' AT <= COUNT(WAITING) 'DO' 'BEGIN'
+    'LET' NAME := WAITING[AT];
+    'IF' 'NOT' (NAME 'IN' KEEP) 'THEN' 'BEGIN'
+      KEEP[NAME] := 'TRUE';
+      'LET' NEEDS := 'IF' IS_OWN(NAME) 'THEN' NAMED_IN(P, NAME) 'ELSE' LOOK_UP(P, NAME).NEEDS;
+      'FOR' 'EACH' OTHER 'IN' NEEDS 'DO' 'IF' 'NOT' (OTHER 'IN' KEEP) 'THEN' 'ADD' OTHER 'TO' WAITING;
+    'END'
+    AT := AT + 1;
+  'END'
+  'ANSWER' KEEP;
+'END'
+
+-- Remove every unit that no system needs. The systems themselves are all kept, unless
+-- OLD: then only the one in use is.
+'PROCEDURE' CLEAR_STORE(P : PLACES, OLD : 'TRUTH', SURE : 'TRUTH');
+'BEGIN'
+  HEADING("CLEAR");
+  -- With no system there would be nothing to go by, and everything would go.
+  'LET' NOW := CURRENT(P);
+  'IF' NOW = 0 'THEN' 'REFUSE' "No system yet; cybrpk switch makes one";
+  -- On Mondas itself, what is running is needed too, until the next start.
+  'IF' OLD 'AND' P.ROOT = "/disk" 'THEN'
+    'IF' TRIM(READ_FILE("/system/number")) <> TEXT_OF(NOW) 'THEN' 'REFUSE' "An earlier system is running; mondas restart starts the new one";
+  'LET' KEEP := 'TABLE' 'OF' 'TRUTH';
+  'LET' ALL := 'IF' OLD 'THEN' [NOW] 'ELSE' SYSTEMS(P);
+  'LET' GOING := COUNT(SYSTEMS(P)) - COUNT(ALL);
+  'FOR' 'EACH' N 'IN' ALL 'DO' KEEP := WITH_SYSTEM(P, N, KEEP);
+  'LET' UNUSED := 'LIST' 'OF' 'TEXT';
+  'FOR' 'EACH' GIVEN_NAME 'IN' NAMES_IN(P.ROOT + "/nix/store") 'DO'
+    'IF' 'NOT' (TEXT_OF(GIVEN_NAME) 'IN' KEEP) 'THEN' 'ADD' TEXT_OF(GIVEN_NAME) 'TO' UNUSED;
+  READING("Systems", TEXT_OF(COUNT(ALL)) + " kept, " + TEXT_OF(GOING) + " to remove");
+  READING("Needed", TEXT_OF(COUNT(KEEP)) + " units");
+  READING("Unused", TEXT_OF(COUNT(UNUSED)) + " units");
+  'IF' COUNT(UNUSED) = 0 'AND' GOING = 0 'THEN' 'BEGIN' ANALYSIS("Nothing to remove"); 'LEAVE'; 'END'
+  'LET' SIZE := 0;
+  'FOR' 'EACH' NAME 'IN' UNUSED 'DO'
+    SIZE := SIZE + NUMBER_OF(SPLIT(OUTPUT_OF(["du", "-s", "--block-size=1000", "--", P.ROOT + "/nix/store/" + NAME]), "\t")[1]) * 1000;
+  READING("Frees", SIZE_TEXT(SIZE));
+  PRINT("");
+  'LET' GO := SURE;
+  'IF' 'NOT' SURE 'THEN' GO := AGREED("Remove them.");
+  'IF' 'NOT' GO 'THEN' 'BEGIN' ANALYSIS("Nothing was removed"); 'LEAVE'; 'END'
+  -- The systems before their units, so that none is ever left without what it needs.
+  'IF' OLD 'THEN'
+    'FOR' 'EACH' N 'IN' SYSTEMS(P) 'DO' 'IF' N <> NOW 'THEN' CLEAR(SYSTEM_FOLDER(P, N));
+  'FOR' 'EACH' NAME 'IN' UNUSED 'DO' 'BEGIN'
+    -- The mark first: a unit without one is looked at again, and one that is half gone
+    -- must not be taken for whole. It is moved aside before that, in a single step.
+    CLEAR(P.ROOT + "/complete/" + NAME);
+    'LET' ASIDE := P.ROOT + "/work/unused";
+    CLEAR(ASIDE);
+    MOVE(P.ROOT + "/nix/store/" + NAME, ASIDE);
+    CLEAR(ASIDE);
+  'END'
+  -- And the records of units that were fetched by themselves.
+  'FOR' 'EACH' GIVEN_NAME 'IN' NAMES_IN(P.ROOT + "/units") 'DO' 'BEGIN'
+    'LET' RECORD_FILE := P.ROOT + "/units/" + TEXT_OF(GIVEN_NAME);
+    'IF' 'NOT' IS_STORE_NAME(SPLIT(TEXT_OF(GIVEN_NAME), ".processor")[1]) 'THEN'
+      'IF' 'NOT' COMPLETE(P, TRIM(READ_FILE(RECORD_FILE))) 'THEN' CLEAR(RECORD_FILE);
+  'END'
+  ANALYSIS(TEXT_OF(COUNT(UNUSED)) + " units removed");
+'END'

@@ -11,6 +11,7 @@
 -- have what another does.
 
 'USE' "virtual.l66";
+'USE' "clearing.l66";
 
 -- What starts a disk, whichever way it is joined to the computer, and what a keyboard
 -- needs. Not every kernel has each of these as a part of its own. They are spelt as their
@@ -107,20 +108,15 @@
   CLEAR(TREE);
   'FOR' 'EACH' FOLDER 'IN' ["", "/nix", "/nix/store", "/systems", "/units", "/complete", "/work", "/home", "/kernel"] 'DO'
     MAKE_FOLDER(TREE + FOLDER);
-  -- Everything in the store, but of the units that are made here only those in use.
-  'LET' USED := 'LIST' 'OF' 'TEXT';
-  'FOR' 'EACH' C 'IN' READ_CHOICES(SYSTEM_FOLDER(P, N) + "/units") 'DO' 'BEGIN'
-    'ADD' C.STORE_NAME 'TO' USED;
-    'IF' PLAIN_NAME(C.STORE_NAME) = "mondas-wc-1" 'THEN' 'ADD' MADE_HERE(P, "mondas-mesa") 'TO' USED;
-  'END'
+  -- What this system needs of the store, and no more.
+  'LET' USED := WITH_SYSTEM(P, N, 'TABLE' 'OF' 'TRUTH');
   'LET' LINKED := 'LIST' 'OF' 'TEXT';
   'FOR' 'EACH' GIVEN_NAME 'IN' NAMES_IN(P.ROOT + "/nix/store") 'DO' 'BEGIN'
     'LET' NAME := TEXT_OF(GIVEN_NAME);
-    'LET' OURS := 'FALSE';
-    'FOR' 'EACH' O 'IN' OWN_UNITS 'DO' 'IF' FIND(NAME, "-" + O + "-", 1) = 33 'THEN' OURS := 'TRUE';
-    'IF' 'NOT' OURS 'OR' NAME 'IN' USED 'THEN' 'BEGIN'
+    'IF' NAME 'IN' USED 'THEN' 'BEGIN'
       'ADD' P.ROOT + "/nix/store/" + NAME 'TO' LINKED;
       'IF' COMPLETE(P, NAME) 'THEN' WRITE_FILE(TREE + "/complete/" + NAME, "");
+      'IF' EXISTS(P.ROOT + "/units/" + NAME) 'THEN' COPY_TO(P.ROOT + "/units/" + NAME, TREE + "/units/" + NAME);
     'END'
     'IF' COUNT(LINKED) = 300 'THEN' 'BEGIN' LINK_ALL(LINKED, TREE + "/nix/store"); LINKED := []; 'END'
   'END'

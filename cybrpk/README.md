@@ -47,6 +47,10 @@ If any of this fails, the system in use stays exactly as it was.
 
 **Going back.** Every system is kept. `cybrpk back` returns to an earlier one without downloading anything. It doesn't change the system file, so the next `switch` follows the file again.
 
+**Which unit a name means.** The list from nixpkgs has only names, and many things share one. cybrpk takes a program over a module for some language, then the newest version, and always the build for this processor and the usual C library. Where nixpkgs made the same version several times, it passes by any that would bring more than twice what the smallest does, such as Firefox with AMD's libraries for machine learning in it. To say more exactly, give the version (`two-2.0`), the part (`tzdata=out`) or the whole store name.
+
+**Clearing.** `cybrpk clear` removes the units that no system needs, after asking. `cybrpk clear old` removes the earlier systems first, so there is then nothing to go back to.
+
 If two units have a program of the same name, the one asked for first is used, and cybrpk says so.
 
 ## Settings files

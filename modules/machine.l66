@@ -13,7 +13,7 @@
   -- Where in the world it is, such as "Europe/London". "" keeps to universal time.
   'OPTION' TIME_ZONE := "";
   -- The unit that knows what the time is in each place.
-  'OPTION' ZONES := "tzdata";
+  'OPTION' ZONES := "tzdata=out";
   -- The unit that holds the shell.
   'OPTION' SHELL := "bash-interactive";
   -- The shell's program in that unit.
