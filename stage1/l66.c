@@ -157,11 +157,13 @@ static int find_keyword(const char *w)
 
 /* Load a file into `src`. Refuse anything that is not plain UTF-8 text.
    Gives 0, and sets `src` all the same, if it is already part of the program. */
+static int bad_line(const char *text, size_t len);
 static int read_source(char *path)
 {
     FILE *f = fopen(path, "rb");
     struct stat st;
     size_t cap = 65536, n;
+    int line;
 
     if (!f || fstat(fileno(f), &st))
         trouble("%s: %s", path, strerror(errno));
@@ -200,26 +202,34 @@ static int read_source(char *path)
     fclose(f);
     src->text[src->len] = 0;
 
-    /* Walk the bytes, checking each UTF-8 sequence. */
+    if ((line = bad_line(src->text, src->len)))
+        reject(line, "This byte is not UTF-8 text");
+    return 1;
+}
+
+/* Walk the bytes, checking each UTF-8 sequence. Gives the line of the first that
+   is wrong, or 0. A zero must follow the last. */
+static int bad_line(const char *text, size_t len)
+{
     int line = 1;
-    for (size_t i = 0; i < src->len; ) {
-        unsigned char c = src->text[i];
+    for (size_t i = 0; i < len; ) {
+        unsigned char c = text[i];
         int more = c < 0x80 ? 0 : c >= 0xC2 && c <= 0xDF ? 1 :
                    (c & 0xF0) == 0xE0 ? 2 : c >= 0xF0 && c <= 0xF4 ? 3 : -1;
         if (c == 0 || more < 0)
-            reject(line, "This byte is not UTF-8 text");
+            return line;
         for (int k = 1; k <= more; k++) {
-            unsigned char d = src->text[i + k];    /* the final NUL stops this */
+            unsigned char d = text[i + k];         /* the final NUL stops this */
             if ((d & 0xC0) != 0x80 ||
                 (k == 1 && ((c == 0xE0 && d < 0xA0) || (c == 0xED && d > 0x9F) ||
                             (c == 0xF0 && d < 0x90) || (c == 0xF4 && d > 0x8F))))
-                reject(line, "This byte is not UTF-8 text");
+                return line;
         }
         if (c == '\n' && ++line > 1000000)
-            trouble("%s: too many lines", path);
+            trouble("too many lines in one file");
         i += 1 + more;
     }
-    return 1;
+    return 0;
 }
 
 static int word_start(int c) { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'); }
@@ -748,6 +758,37 @@ static Node *parse_path(Node *n)
 
 static Node *parse_statement(int *semi);
 
+/* What a file held when the program was made: 'FILE' "name", from where this
+   file is. */
+static Node *parse_held(void)
+{
+    now.kind = T_KEY;                   /* for tidy */
+    Node *n = node(N_TEXT, src->tok[at++].line);
+    char *name = src->tok[at++].s, *slash = strrchr(src->name, '/');
+    char *path = need(strlen(src->name) + strlen(name) + 2);
+    size_t cap = 65536, got;
+
+    if (slash && *name != '/')
+        memcpy(path, src->name, slash + 1 - src->name);
+    strcat(path, name);
+    FILE *f = fopen(path, "rb");
+    if (!f)
+        reject(n->line, "%s: %s", path, strerror(errno));
+    n->s = need(cap);
+    while ((got = fread(n->s + n->len, 1, cap - n->len - 1, f)) > 0) {
+        n->len += got;
+        if (cap - n->len < 2 && !(n->s = realloc(n->s, cap *= 2)))
+            trouble("out of memory");
+    }
+    if (ferror(f))
+        reject(n->line, "%s: this can't be read", path);
+    fclose(f);
+    n->s[n->len] = 0;
+    if (bad_line(n->s, n->len))
+        reject(n->line, "%s: this is not UTF-8 text", path);
+    return n;
+}
+
 /*
  * 'CASE' value
  *   'OF' value, value 'THEN' ...
@@ -850,6 +891,9 @@ static Node *parse_part(void)
         now.kind = T_KEY;
         n = node(N_READY, src->tok[at++].line);
         n->s = unit_name(expect_name("the name of a service"));
+    } else if ((is_key("FILE") || (now.kind == T_NAME && !strcmp(now.s, "FILE")))
+               && src->tok[at + 1].kind == T_TEXT) {
+        n = parse_held();
     } else if (is_key("TRUE") || is_key("FALSE")) {
         n = node(N_TRUTH, t->line);
         n->num = is_key("TRUE");
@@ -3351,11 +3395,12 @@ static void gen_telling(void)
         if (f->kind != K_TRUTH && f->kind != K_NUMBER)
             reject(f->line, "A fact is a truth or a number, but %s is %s", f->name, kind[f->kind].say);
         note(f->line);
+        int name = text_literal(f->name, strlen(f->name));
+        int sort = f->kind == K_TRUTH ? text_literal("truth", 5) : text_literal("number", 6);
         emit("\tleaq %s(%%rip), %%rax\n\tcall rt_tell_where\n"
              "\tleaq T%d(%%rip), %%rax\n\tcall rt_tell\n"
              "\tleaq T%d(%%rip), %%rax\n\tcall rt_tell_part\n",
-             f->value ? "rt_rule_is" : "rt_fact_is", text_literal(f->name, strlen(f->name)),
-             f->kind == K_TRUTH ? text_literal("truth", 5) : text_literal("number", 6));
+             f->value ? "rt_rule_is" : "rt_fact_is", name, sort);
         tell_pieces();
     }
     emit("\tcall rt_leave\n\tleave\n\tret\n");
@@ -4671,6 +4716,7 @@ static int usage(void)
           "                        words like -Wl,... after AS are for the linker\n"
           "l66 run   FILE.l66 ...  make it and run it, handing it the rest\n"
           "l66 options FILE.l66    list what can be set in the modules it uses\n"
+          "l66 show  FILE.l66      show the assembly it becomes, and any C\n"
           "l66 tidy  FILE.l66      put in the capitals and quotes\n", stderr);
     return 2;
 }
@@ -4688,7 +4734,7 @@ int main(int argc, char **argv)
     char *cmd = argv[1], *path = argv[2];
     size_t n = strlen(path);
     if (strcmp(cmd, "check") && strcmp(cmd, "build") && strcmp(cmd, "run") && strcmp(cmd, "tidy")
-        && strcmp(cmd, "options"))
+        && strcmp(cmd, "options") && strcmp(cmd, "show"))
         return usage();
     if (n < 5 || strcmp(path + n - 4, ".l66"))
         trouble("%s: LOGIC 66 files end in .l66", path);
@@ -4705,6 +4751,12 @@ int main(int argc, char **argv)
     if (!strcmp(cmd, "tidy")) {
         tidy(path);
         return 0;
+    }
+    if (!strcmp(cmd, "show")) {
+        fwrite(code, 1, code_len, stdout);
+        if (with_c)
+            fputs(glue_text, stdout);
+        return fflush(stdout) ? 2 : 0;
     }
 
     int program = 0;

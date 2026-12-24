@@ -1,0 +1,125 @@
+-- Kinds of value.
+--
+-- Every kind has a number: the plain ones first, then each record and each sort of list as
+-- it turns up. The same kind always has the same number.
+
+'USE' "parser.l66";
+
+'RECORD' KIND_OF;
+  LIST_HOLDS  : 'NUMBER';       -- what a list holds, or K_NONE
+  TABLE_HOLDS : 'NUMBER';       -- what a table holds, or K_NONE
+  HELD     : 'TRUTH';           -- text, bytes, lists, tables and records are: see runtime.s
+  A_RECORD : 'NUMBER';          -- its place in RECORDS, SWITCHES or HANDLES, or 0
+  A_SWITCH : 'NUMBER';
+  A_HANDLE : 'NUMBER';
+  SORT     : 'NUMBER';          -- 1 for a procedure, 2 for a function,
+  GIVEN    : 'LIST' 'OF' 'NUMBER';      -- and what it takes and gives
+  ANSWERS  : 'NUMBER';
+  SAYS     : 'TEXT';            -- how it is named in a report
+'END'
+'FACT' KINDS := 'LIST' 'OF' KIND_OF;
+
+'FUNCTION' PLAIN_KIND(SAYS : 'TEXT', HELD : 'TRUTH') : KIND_OF;
+'BEGIN' 'ANSWER' KIND_OF(LIST_HOLDS := 0, TABLE_HOLDS := 0, HELD := HELD, A_RECORD := 0, A_SWITCH := 0, A_HANDLE := 0, SORT := 0, GIVEN := NO_NUMBERS, ANSWERS := 0, SAYS := SAYS); 'END'
+
+-- Kinds are counted from 0, since that is how K_NONE and the others are.
+'FUNCTION' ADD_KIND(K : KIND_OF) : 'NUMBER';
+'BEGIN' 'ADD' K 'TO' KINDS; 'ANSWER' COUNT(KINDS) - 1; 'END'
+
+'FUNCTION' IS_HELD(K : 'NUMBER') : 'TRUTH';
+'BEGIN' 'ANSWER' KINDS[K + 1].HELD; 'END'
+'FUNCTION' SAYS(K : 'NUMBER') : 'TEXT';
+'BEGIN' 'ANSWER' KINDS[K + 1].SAYS; 'END'
+'FUNCTION' ITEM_OF(K : 'NUMBER') : 'NUMBER';    -- what a list of this kind holds, or K_NONE
+'BEGIN' 'ANSWER' KINDS[K + 1].LIST_HOLDS; 'END'
+'FUNCTION' ENTRY_OF(K : 'NUMBER') : 'NUMBER';   -- the same for a table
+'BEGIN' 'ANSWER' KINDS[K + 1].TABLE_HOLDS; 'END'
+'FUNCTION' MANY(K : 'NUMBER') : 'TEXT';
+'BEGIN' 'ANSWER' 'IF' K <= K_BYTES 'THEN' ["nothing", "truths", "numbers", "text", "bytes"][K + 1] 'ELSE' SAYS(K); 'END'
+
+'FUNCTION' LIST_KIND(K : 'NUMBER') : 'NUMBER';
+'BEGIN'
+  'FOR' I := 1 'TO' COUNT(KINDS) 'DO' 'IF' KINDS[I].LIST_HOLDS = K 'THEN' 'ANSWER' I - 1;
+  'LET' NEW := PLAIN_KIND("a list of " + MANY(K), 'TRUE');
+  NEW.LIST_HOLDS := K;
+  'ANSWER' ADD_KIND(NEW);
+'END'
+
+'FUNCTION' TABLE_KIND(K : 'NUMBER') : 'NUMBER';
+'BEGIN'
+  'FOR' I := 1 'TO' COUNT(KINDS) 'DO' 'IF' KINDS[I].TABLE_HOLDS = K 'THEN' 'ANSWER' I - 1;
+  'LET' NEW := PLAIN_KIND("a table of " + MANY(K), 'TRUE');
+  NEW.TABLE_HOLDS := K;
+  'ANSWER' ADD_KIND(NEW);
+'END'
+
+-- The kind of a procedure or function that takes and gives these.
+'FUNCTION' ROUTINE_KIND(SORT : 'NUMBER', GIVEN : 'LIST' 'OF' 'NUMBER', ANSWERS : 'NUMBER') : 'NUMBER';
+'BEGIN'
+  'FOR' I := 1 'TO' COUNT(KINDS) 'DO' 'IF' KINDS[I].SORT = SORT 'THEN' 'IF' KINDS[I].ANSWERS = ANSWERS 'AND' KINDS[I].GIVEN = GIVEN 'THEN' 'ANSWER' I - 1;
+  'LET' W := 'IF' SORT = 2 'THEN' "a function" 'ELSE' "a procedure";
+  'FOR' I := 1 'TO' COUNT(GIVEN) 'DO' W := W + ('IF' I > 1 'THEN' " and " 'ELSE' 'IF' SORT = 2 'THEN' " from " 'ELSE' " taking ") + SAYS(GIVEN[I]);
+  'IF' SORT = 2 'THEN' W := W + " to " + SAYS(ANSWERS);
+  'LET' NEW := PLAIN_KIND(W, 'FALSE');
+  NEW.SORT := SORT;
+  NEW.GIVEN := GIVEN;
+  NEW.ANSWERS := ANSWERS;
+  'ANSWER' ADD_KIND(NEW);
+'END'
+
+-- Look up a kind as it was written.
+'FUNCTION' FIND_KIND(PLACE : 'NUMBER') : 'NUMBER';
+'BEGIN'
+  'LET' W := WRITTENS[PLACE];
+  'LET' K := W.PLAIN;
+  'IF' W.SORT > 0 'THEN' 'BEGIN'
+    'LET' GIVEN := 'LIST' 'OF' 'NUMBER';
+    'FOR' 'EACH' G 'IN' W.GIVEN 'DO' 'ADD' FIND_KIND(G) 'TO' GIVEN;
+    K := ROUTINE_KIND(W.SORT, GIVEN, 'IF' W.ANSWERS > 0 'THEN' FIND_KIND(W.ANSWERS) 'ELSE' K_NONE);
+  'END'
+  'IF' W.NAME <> "" 'THEN' 'BEGIN'
+    'IF' W.NAME 'IN' RECORD_AT 'THEN' K := RECORDS[RECORD_AT[W.NAME]].KIND
+    'ELSE' 'IF' W.NAME 'IN' SWITCH_AT 'THEN' K := SWITCHES[SWITCH_AT[W.NAME]].KIND
+    'ELSE' 'IF' W.NAME 'IN' HANDLE_AT 'THEN' K := HANDLES[HANDLE_AT[W.NAME]].KIND
+    'ELSE' 'REFUSE' WRONG(W.LINE, 'IF' W.NAME 'IN' ROUTINE_AT 'OR' W.NAME 'IN' BUILT_IN 'THEN' W.NAME + " is not a kind of value" 'ELSE' "Nothing is called " + W.NAME);
+  'END'
+  'LET' I := LENGTH(W.WRAPS);
+  'WHILE' I > 0 'DO' 'BEGIN' K := 'IF' SLICE(W.WRAPS, I, 1) = "L" 'THEN' LIST_KIND(K) 'ELSE' TABLE_KIND(K); I := I - 1; 'END'
+  'ANSWER' K;
+'END'
+
+-- A record can't hold itself, since it would never end. Holding a list of itself is fine:
+-- the list can be empty.
+'FACT' LOOKED_IN := 'LIST' 'OF' 'NUMBER';
+'PROCEDURE' CHECK_ENDLESS(R : 'NUMBER', FIRST : 'NUMBER');
+'BEGIN'
+  'IF' R 'IN' LOOKED_IN 'THEN' 'LEAVE';
+  'ADD' R 'TO' LOOKED_IN;
+  'FOR' 'EACH' K 'IN' RECORDS[R].FIELD_KINDS 'DO' 'BEGIN'
+    'LET' INNER := KINDS[K + 1].A_RECORD;
+    'IF' INNER = FIRST 'THEN' 'BEGIN'
+      SRC := RECORDS[FIRST].SRC_OF;
+      'REFUSE' WRONG(RECORDS[FIRST].LINE, RECORDS[FIRST].NAME + " would hold itself without end; use a 'LIST' of it");
+    'END'
+    'IF' INNER > 0 'THEN' CHECK_ENDLESS(INNER, FIRST);
+  'END'
+'END'
+
+-- Work out every kind used in a definition.
+'PROCEDURE' FIND_KINDS;
+'BEGIN'
+  'FOR' I := 1 'TO' 5 'DO' 'ADD' PLAIN_KIND(["nothing", "a truth", "a number", "text", "bytes"][I], I > K_TEXT) 'TO' KINDS;
+  'FOR' I := 1 'TO' COUNT(RECORDS) 'DO' 'BEGIN' 'LET' K := PLAIN_KIND("a record " + RECORDS[I].NAME, 'TRUE'); K.A_RECORD := I; RECORDS[I].KIND := ADD_KIND(K); 'END'
+  'FOR' I := 1 'TO' COUNT(SWITCHES) 'DO' 'BEGIN' 'LET' K := PLAIN_KIND("a switch " + SWITCHES[I].NAME, 'FALSE'); K.A_SWITCH := I; SWITCHES[I].KIND := ADD_KIND(K); 'END'
+  'FOR' I := 1 'TO' COUNT(HANDLES) 'DO' 'BEGIN' 'LET' K := PLAIN_KIND("a handle " + HANDLES[I].NAME, 'FALSE'); K.A_HANDLE := I; HANDLES[I].KIND := ADD_KIND(K); 'END'
+  'FOR' I := 1 'TO' COUNT(RECORDS) 'DO' 'BEGIN'
+    SRC := RECORDS[I].SRC_OF;
+    'FOR' 'EACH' W 'IN' RECORDS[I].FIELD_WRITTEN 'DO' 'BEGIN' 'LET' K := FIND_KIND(W); 'ADD' K 'TO' RECORDS[I].FIELD_KINDS; 'END'
+  'END'
+  'FOR' I := 1 'TO' COUNT(RECORDS) 'DO' 'BEGIN' LOOKED_IN := NO_NUMBERS; CHECK_ENDLESS(I, I); 'END'
+  'FOR' I := 1 'TO' COUNT(ROUTINES) 'DO' 'BEGIN'
+    SRC := ROUTINES[I].SRC_OF;
+    'FOR' 'EACH' W 'IN' ROUTINES[I].GIVEN_WRITTEN 'DO' 'BEGIN' 'LET' K := FIND_KIND(W); 'ADD' K 'TO' ROUTINES[I].GIVEN_KINDS; 'END'
+    'IF' ROUTINES[I].IS_FUNCTION 'THEN' ROUTINES[I].ANSWERS := FIND_KIND(ROUTINES[I].ANSWER_WRITTEN);
+  'END'
+'END'

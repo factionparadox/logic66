@@ -17,9 +17,14 @@ LINKED = krail music view
 
 all: l66 cybrpk/cybrpk init/init $(APPS:%=apps/%)
 
-# runtime.s is held inside l66, so a change to either needs a new build.
-l66: stage1/l66.c stage1/runtime.s
+# l66 is written in LOGIC 66. The one in C is only here to make the first copy of it, so that
+# everything can be started from nothing but a C compiler. runtime.s is held inside both, so a
+# change to it needs a new build.
+l66-1: stage1/l66.c stage1/runtime.s
 	$(CC) -std=c11 $(CFLAGS) -Wa,-Istage1 -o $@ $<
+
+l66: l66-1 $(wildcard compiler/*.l66) lib/text.l66 stage1/runtime.s
+	./l66-1 build compiler/l66.l66 $@
 
 cybrpk/cybrpk: l66 $(wildcard cybrpk/*.l66) $(wildcard lib/*.l66)
 	./l66 build cybrpk/cybrpk.l66
@@ -104,10 +109,11 @@ wc/share/qt%/styles/mondas.so: wc/qt/mondas.cpp wc/qt/mondas.json
 
 test: all
 	tests/run.sh
+	tests/stages.sh
 	apps/tests/run.py
 	cybrpk/tests/run.sh
 
 clean:
-	rm -f l66 cybrpk/cybrpk init/init $(APPS:%=apps/%) $(LINKED:%=apps/%) net/tunnel apps/made/*.[ch] wc/mondas-wc wc/*-protocol.h wc/share/qt?/styles/mondas.so boot/*.o boot/start.efi
+	rm -f l66 l66-1 cybrpk/cybrpk init/init $(APPS:%=apps/%) $(LINKED:%=apps/%) net/tunnel apps/made/*.[ch] wc/mondas-wc wc/*-protocol.h wc/share/qt?/styles/mondas.so boot/*.o boot/start.efi
 
 .PHONY: all needs wc desktop qt test clean have-needs

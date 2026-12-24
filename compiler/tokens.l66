@@ -1,0 +1,286 @@
+-- Reading a file, and cutting it into words, numbers, text and signs.
+--
+-- Everything here and in the files beside it follows stage1/l66.c step by step, since both
+-- have to make the very same program from the same words.
+
+'USE' "../lib/text.l66";
+
+-- ---- What a program is made of, so far ----
+
+'SWITCH' TK := LAST, KEYWORD, NAMED, NUMERAL, WORDS, SIGN;
+
+'RECORD' TOKEN;
+  KIND  : TK;
+  LINE  : 'NUMBER';
+  FIRST : 'NUMBER';             -- the byte it begins at, and the one after it: for tidy
+  AFTER : 'NUMBER';
+  S     : 'TEXT';               -- the word, the sign, or what the text says
+  N     : 'NUMBER';
+'END'
+
+'RECORD' SOURCE_FILE;
+  NAME    : 'TEXT';             -- as the user typed it
+  PLACE   : 'TEXT';             -- the same, without the ways round, to know it by
+  WHOLE   : 'TEXT';
+  TOKENS  : 'LIST' 'OF' TOKEN;
+  USES    : 'LIST' 'OF' 'NUMBER';
+  ORDERED : 'TRUTH';
+'END'
+
+'FACT' SOURCES := 'LIST' 'OF' SOURCE_FILE;
+'FACT' SRC := 1;                -- the one being worked on
+'FACT' AT := 1;                 -- the parser's place in its tokens
+
+-- ---- Reports ----
+
+-- Print on the way for mistakes, whatever that is joined to.
+'PROCEDURE' SAY_WRONG(WORDS : 'TEXT');
+'BEGIN' 'IF' COMMAND(["sh", "-c", "printf %s \"$1\" >&2", "l66", WORDS]) <> 0 'THEN' 'LEAVE'; 'END'
+
+-- Trouble that isn't a mistake in the program, such as a file that is missing. This and
+-- WRONG never come back: they only seem to give a text so as to be used with 'REFUSE',
+-- after which nothing can follow.
+'FUNCTION' TROUBLE(WHY : 'TEXT') : 'TEXT';
+'BEGIN'
+  SAY_WRONG("l66: " + WHY + "\n");
+  STOP(2);
+  'ANSWER' "";
+'END'
+
+-- Reject the program: say where, show the line, and say what is wrong.
+'FUNCTION' WRONG(LINE : 'NUMBER', WHY : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' WHOLE := SOURCES[SRC].WHOLE;
+  'LET' I := 1;
+  'LET' N := 1;
+  'WHILE' N < LINE 'AND' I <= LENGTH(WHOLE) 'DO' 'BEGIN' 'IF' BYTE_AT(WHOLE, I) = 10 'THEN' N := N + 1; I := I + 1; 'END'
+  'WHILE' I <= LENGTH(WHOLE) 'AND' (BYTE_AT(WHOLE, I) = 32 'OR' BYTE_AT(WHOLE, I) = 9) 'DO' I := I + 1;
+  'LET' LAST := I;
+  'WHILE' LAST <= LENGTH(WHOLE) 'AND' BYTE_AT(WHOLE, LAST) <> 10 'AND' BYTE_AT(WHOLE, LAST) <> 13 'DO' LAST := LAST + 1;
+  SAY_WRONG("\n REJECTED\n --------            " + SOURCES[SRC].NAME + "\n\n    Line.      " + TEXT_OF(LINE) + "\n    Found.     " + SLICE(WHOLE, I, LAST - I)
+    + "\n    Analysis.\n               " + WHY + "\n\n");
+  STOP(1);
+  'ANSWER' "";
+'END'
+
+-- ---- Words the language keeps ----
+
+-- The stage each arrives in. Those with 10 more only mean something in a few places, and
+-- are ordinary names everywhere else if they have no quotes.
+'LET' KEYWORDS := [
+  "PROGRAM" : 1, "PROCEDURE" : 1, "FUNCTION" : 1, "BEGIN" : 1, "END" : 1, "LET" : 1, "IF" : 1, "THEN" : 1, "ELSE" : 1, "WHILE" : 1, "DO" : 1,
+  "FOR" : 1, "EACH" : 1, "IN" : 1, "TO" : 1, "ADD" : 1, "ANSWER" : 1, "LEAVE" : 1, "REFUSE" : 1, "ATTEMPT" : 1, "REFUSED" : 1, "NOT" : 1, "AND" : 1,
+  "OR" : 1, "MOD" : 1, "TRUE" : 1, "FALSE" : 1, "TRUTH" : 1, "NUMBER" : 1, "TEXT" : 1, "LIST" : 1, "OF" : 1, "RECORD" : 1, "USE" : 1, "BYTES" : 1,
+  "TABLE" : 1, "SWITCH" : 1, "CASE" : 1, "OTHERWISE" : 1, "TAKE" : 1, "EXTERNAL" : 1, "AS" : 1, "HEADER" : 11, "HANDLE" : 11, "FACT" : 1, "RULE" : 1,
+  "WHEN" : 1, "CHANGED" : 1, "SYSTEM" : 1, "MODULE" : 1, "OPTION" : 1, "OVERRIDE" : 1, "CONTAINS" : 11, "FILE" : 11, "PACKAGE" : 3, "ASSIMILATE" : 3,
+  "VERSION" : 13, "SOURCE" : 13, "CHECKSUM" : 13, "NEEDS" : 13, "BUILD" : 13, "FROM" : 11, "SERVICE" : 11, "RUN" : 11, "READY" : 11, "ONCE" : 11,
+  "EVERY" : 11, "MAKES" : 11, "WITH" : 11, "SECONDS" : 11, "MINUTES" : 11, "HOURS" : 11, "DAYS" : 11];
+
+-- ---- Reading ----
+
+-- A name with nothing in it that goes nowhere, so that one file is known by one name:
+-- "apps/../lib/text.l66" is "lib/text.l66".
+'FUNCTION' STRAIGHT(NAME : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' OUT := 'LIST' 'OF' 'TEXT';
+  'FOR' 'EACH' P 'IN' SPLIT(NAME, "/") 'DO'
+    'IF' P = "" 'OR' P = "." 'THEN' 'BEGIN' 'END'
+    'ELSE' 'IF' P = ".." 'AND' COUNT(OUT) > 0 'THEN' 'BEGIN' 'IF' OUT[COUNT(OUT)] = ".." 'THEN' 'ADD' P 'TO' OUT 'ELSE' 'TAKE' COUNT(OUT) 'FROM' OUT; 'END'
+    'ELSE' 'ADD' P 'TO' OUT;
+  'ANSWER' ('IF' STARTS(NAME, "/") 'THEN' "/" 'ELSE' "") + JOINED(OUT, "/");
+'END'
+
+-- Which line the first byte is on that isn't UTF-8, or 0 if they all are.
+'FUNCTION' BAD_LINE(GOT : 'BYTES') : 'NUMBER';
+'BEGIN'
+  'LET' LINE := 1;
+  'LET' I := 1;
+  'LET' SIZE := LENGTH(GOT);
+  'WHILE' I <= SIZE 'DO' 'BEGIN'
+    'LET' C := BYTE_AT(GOT, I);
+    'LET' MORE := 'IF' C < 0x80 'THEN' 0 'ELSE' 'IF' C >= 0xc2 'AND' C <= 0xdf 'THEN' 1 'ELSE' 'IF' C >= 0xe0 'AND' C < 0xf0 'THEN' 2 'ELSE' 'IF' C >= 0xf0 'AND' C <= 0xf4 'THEN' 3 'ELSE' -1;
+    'IF' C = 0 'OR' MORE < 0 'OR' I + MORE > SIZE 'THEN' 'ANSWER' LINE;
+    'FOR' K := 1 'TO' MORE 'DO' 'BEGIN'
+      'LET' D := BYTE_AT(GOT, I + K);
+      'IF' D < 0x80 'OR' D > 0xbf 'THEN' 'ANSWER' LINE;
+      'IF' K = 1 'THEN' 'IF' (C = 0xe0 'AND' D < 0xa0) 'OR' (C = 0xed 'AND' D > 0x9f) 'OR' (C = 0xf0 'AND' D < 0x90) 'OR' (C = 0xf4 'AND' D > 0x8f) 'THEN' 'ANSWER' LINE;
+    'END'
+    'IF' C = 10 'THEN' LINE := LINE + 1;
+    I := I + 1 + MORE;
+  'END'
+  'ANSWER' 0;
+'END'
+
+-- Load a file, and have it be the one that is worked on. False if it is part of the
+-- program already.
+'FUNCTION' READ_SOURCE(NAME : 'TEXT') : 'TRUTH';
+'BEGIN'
+  'LET' PLACE := STRAIGHT(NAME);
+  'FOR' I := 1 'TO' COUNT(SOURCES) 'DO' 'IF' SOURCES[I].PLACE = PLACE 'THEN' 'BEGIN' SRC := I; 'ANSWER' 'FALSE'; 'END'
+  'IF' COUNT(SOURCES) = 2000 'THEN' 'REFUSE' TROUBLE("too many files");
+  'IF' 'NOT' EXISTS(NAME) 'THEN' 'REFUSE' TROUBLE(NAME + ": No such file or directory");
+  'IF' ABOUT(NAME)[1] = 2 'THEN' 'REFUSE' TROUBLE(NAME + ": is a directory");
+  'LET' GOT := BYTES_OF("");
+  'ATTEMPT' GOT := READ_BYTES(NAME) 'REFUSED' WHY 'DO' 'REFUSE' TROUBLE(NAME + ": " + WHY);
+  'LET' F := SOURCE_FILE(NAME := NAME, PLACE := PLACE, WHOLE := "", TOKENS := 'LIST' 'OF' TOKEN, USES := 'LIST' 'OF' 'NUMBER', ORDERED := 'FALSE');
+  'ADD' F 'TO' SOURCES;
+  SRC := COUNT(SOURCES);
+  -- Reading it as text finds a mistake quickly, and looking for the line is for then.
+  'LET' BAD := 'FALSE';
+  'ATTEMPT' SOURCES[SRC].WHOLE := TEXT_OF(GOT) 'REFUSED' WHY 'DO' BAD := 'TRUE';
+  'IF' BAD 'OR' FIND(SOURCES[SRC].WHOLE, CHARACTER(0), 1) > 0 'THEN' 'BEGIN'
+    -- To show the line, what can't be shown is left out of it.
+    'LET' SHOWN := "";
+    'FOR' I := 1 'TO' LENGTH(GOT) 'DO' 'BEGIN' 'LET' B := BYTE_AT(GOT, I); 'IF' B < 128 'AND' B > 0 'THEN' SHOWN := SHOWN + CHARACTER(B) 'ELSE' SHOWN := SHOWN + "?"; 'END'
+    SOURCES[SRC].WHOLE := SHOWN;
+    'REFUSE' WRONG(BAD_LINE(GOT), "This byte is not UTF-8 text");
+  'END'
+  'ANSWER' 'TRUE';
+'END'
+
+-- ---- Cutting it up ----
+
+'FUNCTION' WORD_START(C : 'NUMBER') : 'TRUTH';
+'BEGIN' 'ANSWER' (C >= 65 'AND' C <= 90) 'OR' (C >= 97 'AND' C <= 122); 'END'
+'FUNCTION' DIGIT(C : 'NUMBER') : 'TRUTH';
+'BEGIN' 'ANSWER' C >= 48 'AND' C <= 57; 'END'
+'FUNCTION' WORD_CHARACTER(C : 'NUMBER') : 'TRUTH';
+'BEGIN' 'ANSWER' WORD_START(C) 'OR' DIGIT(C) 'OR' C = 95; 'END'
+
+'PROCEDURE' LEX;
+'BEGIN'
+  -- A zero at the end stops everything that looks on, so that nothing has to ask whether
+  -- there is more.
+  'LET' T := SOURCES[SRC].WHOLE + CHARACTER(0) + CHARACTER(0) + CHARACTER(0);
+  'LET' FOUND := 'LIST' 'OF' TOKEN;
+  'LET' I := 1;
+  'LET' LINE := 1;
+  'LET' MORE := 'TRUE';
+  'WHILE' MORE 'DO' 'BEGIN'
+    'LET' C := BYTE_AT(T, I);
+    'LET' FIRST := I;
+    'IF' C = 10 'THEN' 'BEGIN' LINE := LINE + 1; I := I + 1; 'END'
+    'ELSE' 'IF' C = 32 'OR' C = 9 'OR' C = 13 'THEN' I := I + 1
+    'ELSE' 'IF' C = 45 'AND' BYTE_AT(T, I + 1) = 45 'THEN' 'WHILE' BYTE_AT(T, I) <> 0 'AND' BYTE_AT(T, I) <> 10 'DO' I := I + 1
+    'ELSE' 'IF' C = 0 'THEN' 'BEGIN'
+      'ADD' TOKEN(KIND := TK.LAST, LINE := LINE, FIRST := I, AFTER := I, S := "the end of the file", N := 0) 'TO' FOUND;
+      MORE := 'FALSE';
+    'END'
+    'ELSE' 'IF' C = 39 'THEN' 'BEGIN'                           -- 'KEYWORD'
+      I := I + 1;
+      'WHILE' WORD_CHARACTER(BYTE_AT(T, I)) 'DO' I := I + 1;
+      'IF' I = FIRST + 1 'OR' BYTE_AT(T, I) <> 39 'THEN' 'REFUSE' WRONG(LINE, "A keyword needs a quote on both sides, like 'IF'");
+      'LET' S := CAPITALS(SLICE(T, FIRST + 1, I - FIRST - 1));
+      I := I + 1;
+      'IF' 'NOT' (S 'IN' KEYWORDS) 'THEN' 'REFUSE' WRONG(LINE, "'" + S + "' is not a LOGIC 66 keyword");
+      'ADD' TOKEN(KIND := TK.KEYWORD, LINE := LINE, FIRST := FIRST, AFTER := I, S := S, N := 0) 'TO' FOUND;
+    'END'
+    'ELSE' 'IF' WORD_START(C) 'THEN' 'BEGIN'                    -- a name, or a keyword without quotes
+      'WHILE' WORD_CHARACTER(BYTE_AT(T, I)) 'DO' I := I + 1;
+      'LET' S := CAPITALS(SLICE(T, FIRST, I - FIRST));
+      'LET' IS_KEY := S 'IN' KEYWORDS;
+      'IF' IS_KEY 'THEN' IS_KEY := KEYWORDS[S] < 10;
+      'ADD' TOKEN(KIND := 'IF' IS_KEY 'THEN' TK.KEYWORD 'ELSE' TK.NAMED, LINE := LINE, FIRST := FIRST, AFTER := I, S := S, N := 0) 'TO' FOUND;
+    'END'
+    'ELSE' 'IF' DIGIT(C) 'THEN' 'BEGIN'
+      'LET' V := 0;
+      'IF' C = 48 'AND' BYTE_AT(T, I + 1) = 120 'THEN' 'BEGIN'  -- 0x and hexadecimal
+        I := I + 2;
+        'LET' GOES_ON := 'TRUE';
+        'WHILE' GOES_ON 'DO' 'BEGIN'
+          'LET' H := BYTE_AT(T, I);
+          'IF' H >= 97 'AND' H <= 102 'THEN' H := H - 32;
+          'IF' DIGIT(H) 'OR' (H >= 65 'AND' H <= 70) 'THEN' 'BEGIN'
+            'IF' V > 9223372036854775807 / 16 'THEN' 'REFUSE' WRONG(LINE, "This number is too large");
+            V := V * 16 + ('IF' H <= 57 'THEN' H - 48 'ELSE' H - 55);
+          'END'
+          'ELSE' 'IF' H <> 95 'THEN' GOES_ON := 'FALSE';
+          'IF' GOES_ON 'THEN' I := I + 1;
+        'END'
+        'IF' I = FIRST + 2 'THEN' 'REFUSE' WRONG(LINE, "0x has to be followed by a number in hexadecimal");
+      'END'
+      'WHILE' DIGIT(BYTE_AT(T, I)) 'OR' BYTE_AT(T, I) = 95 'DO' 'BEGIN'
+        'IF' BYTE_AT(T, I) <> 95 'THEN' 'BEGIN'
+          'LET' D := BYTE_AT(T, I) - 48;
+          'IF' V > (9223372036854775807 - D) / 10 'THEN' 'REFUSE' WRONG(LINE, "This number is too large");
+          V := V * 10 + D;
+        'END'
+        I := I + 1;
+      'END'
+      'IF' BYTE_AT(T, I - 1) = 95 'OR' WORD_START(BYTE_AT(T, I)) 'THEN' 'REFUSE' WRONG(LINE, "This is neither a number nor a name");
+      'ADD' TOKEN(KIND := TK.NUMERAL, LINE := LINE, FIRST := FIRST, AFTER := I, S := "a number", N := V) 'TO' FOUND;
+    'END'
+    'ELSE' 'IF' C = 34 'AND' BYTE_AT(T, I + 1) = 34 'AND' BYTE_AT(T, I + 2) = 34 'THEN' 'BEGIN'
+      -- Text of several lines, taken exactly as written. The closing """ is on a line of
+      -- its own, and however far it is indented is taken off every line.
+      'LET' OPENED := LINE;
+      I := I + 3;
+      'WHILE' BYTE_AT(T, I) = 32 'OR' BYTE_AT(T, I) = 9 'DO' I := I + 1;
+      'IF' BYTE_AT(T, I) <> 10 'THEN' 'REFUSE' WRONG(OPENED, "Text that opens with \"\"\" begins on the next line");
+      'LET' BEGINS := I + 1;
+      'LET' CLOSE := BEGINS;
+      'LET' INDENT := 0;
+      'LET' LOOKING := 'TRUE';
+      'WHILE' LOOKING 'DO' 'BEGIN'
+        INDENT := 0;
+        'WHILE' BYTE_AT(T, CLOSE + INDENT) = 32 'OR' BYTE_AT(T, CLOSE + INDENT) = 9 'DO' INDENT := INDENT + 1;
+        'IF' BYTE_AT(T, CLOSE + INDENT) = 34 'AND' BYTE_AT(T, CLOSE + INDENT + 1) = 34 'AND' BYTE_AT(T, CLOSE + INDENT + 2) = 34 'THEN' LOOKING := 'FALSE'
+        'ELSE' 'BEGIN'
+          'WHILE' BYTE_AT(T, CLOSE) <> 10 'AND' BYTE_AT(T, CLOSE) <> 0 'DO' CLOSE := CLOSE + 1;
+          'IF' BYTE_AT(T, CLOSE) = 0 'THEN' 'REFUSE' WRONG(OPENED, "This text has no closing \"\"\" on a line of its own");
+          CLOSE := CLOSE + 1;
+        'END'
+      'END'
+      'LET' BEFORE := SLICE(T, CLOSE, INDENT);
+      'LET' S := "";
+      I := BEGINS;
+      'WHILE' I < CLOSE 'DO' 'BEGIN'
+        'LET' STOPS := I;
+        'WHILE' BYTE_AT(T, STOPS) <> 10 'DO' STOPS := STOPS + 1;
+        LINE := LINE + 1;
+        'LET' SPACES := I;
+        'WHILE' BYTE_AT(T, SPACES) = 32 'OR' BYTE_AT(T, SPACES) = 9 'DO' SPACES := SPACES + 1;
+        'IF' SPACES - I >= INDENT 'AND' SLICE(T, I, 'IF' SPACES - I >= INDENT 'THEN' INDENT 'ELSE' 0) = BEFORE 'THEN' S := S + SLICE(T, I + INDENT, STOPS - I - INDENT)
+        'ELSE' 'IF' SPACES < STOPS 'THEN' 'REFUSE' WRONG(LINE, "This line is indented less than the \"\"\" that closes the text");
+        S := S + "\n";
+        I := STOPS + 1;
+      'END'
+      I := CLOSE + INDENT + 3;
+      LINE := LINE + 1;
+      'ADD' TOKEN(KIND := TK.WORDS, LINE := OPENED, FIRST := FIRST, AFTER := I, S := S, N := 0) 'TO' FOUND;
+    'END'
+    'ELSE' 'IF' C = 34 'THEN' 'BEGIN'
+      'LET' S := "";
+      I := I + 1;
+      'LET' FROM_HERE := I;
+      'WHILE' BYTE_AT(T, I) <> 34 'DO' 'BEGIN'
+        'IF' BYTE_AT(T, I) = 0 'OR' BYTE_AT(T, I) = 10 'THEN' 'REFUSE' WRONG(LINE, "This text has no closing \"");
+        'IF' BYTE_AT(T, I) = 92 'THEN' 'BEGIN'
+          S := S + SLICE(T, FROM_HERE, I - FROM_HERE);
+          I := I + 1;
+          'CASE' BYTE_AT(T, I)
+            'OF' 110 'THEN' S := S + "\n";
+            'OF' 116 'THEN' S := S + "\t";
+            'OF' 34 'THEN' S := S + "\"";
+            'OF' 92 'THEN' S := S + "\\";
+            'OTHERWISE' 'REFUSE' WRONG(LINE, "Only \\n, \\t, \\\" and \\\\ may follow a backslash");
+          'END'
+          FROM_HERE := I + 1;
+        'END'
+        I := I + 1;
+      'END'
+      S := S + SLICE(T, FROM_HERE, I - FROM_HERE);
+      I := I + 1;
+      'ADD' TOKEN(KIND := TK.WORDS, LINE := LINE, FIRST := FIRST, AFTER := I, S := S, N := 0) 'TO' FOUND;
+    'END'
+    'ELSE' 'BEGIN'                                              -- signs
+      'LET' N := BYTE_AT(T, I + 1);
+      'LET' SIZE := 'IF' (N = 61 'AND' (C = 58 'OR' C = 60 'OR' C = 62)) 'OR' (C = 60 'AND' N = 62) 'THEN' 2 'ELSE' 1;
+      'IF' C > 127 'THEN' 'REFUSE' WRONG(LINE, "This sign has no meaning in LOGIC 66");
+      'IF' SIZE = 1 'AND' FIND("+-*/=<>():;,.[]", CHARACTER(C), 1) = 0 'THEN' 'REFUSE' WRONG(LINE, "This sign has no meaning in LOGIC 66");
+      I := I + SIZE;
+      'ADD' TOKEN(KIND := TK.SIGN, LINE := LINE, FIRST := FIRST, AFTER := I, S := SLICE(T, FIRST, SIZE), N := 0) 'TO' FOUND;
+    'END'
+  'END'
+  SOURCES[SRC].TOKENS := FOUND;
+'END'

@@ -1,0 +1,9 @@
+-- What a file held when the program was made.
+'LET' WORDS := 'FILE' "held.txt";
+'PROGRAM' HELD;
+'BEGIN'
+  SAY(WORDS);
+  PRINT(TEXT_OF(LENGTH(file "held.txt")));
+  'LET' FILE := "still a name";
+  PRINT(FILE);
+'END'

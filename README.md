@@ -20,7 +20,7 @@ An operating system in which one file says what the computer is, and everything 
 
 | Part | What it is |
 |---|---|
-| [LOGIC 66](LANGUAGE.md) | The language, and `l66`, its compiler. It makes small programs that need nothing else |
+| [LOGIC 66](LANGUAGE.md) | The language, and `l66`, its compiler, which is written in it and compiles itself. It makes small programs that need nothing else |
 | [cybrpk](cybrpk/README.md) | The package manager. It reads the file above, fetches what it asks for from nixpkgs, proves it is what was signed, and keeps every earlier system to go back to |
 | [start](boot/start.c) | What the computer's firmware runs. It loads the kernel, and nothing else |
 | [init](init/init.l66) | The first program. It starts services when what they wait for is true, and stops them when it isn't |

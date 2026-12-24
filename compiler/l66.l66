@@ -1,0 +1,197 @@
+-- The LOGIC 66 compiler, in LOGIC 66.
+--
+-- It does what stage1/l66.c does, which is only there to make the first copy of this, and makes the very same program from the same words: the
+-- test in tests/stages.sh holds the two against each other. It needs as and ld, and cc for
+-- a program that has C in it.
+
+'USE' "external.l66";
+
+'LET' RUNTIME := 'FILE' "../stage1/runtime.s";  -- what goes with every program
+
+-- What the linker is told besides, if anything. It only matters to a program that has C in
+-- it, since any other is complete by itself.
+'FACT' LINKER_WORDS := 'LIST' 'OF' 'TEXT';
+
+'FUNCTION' WORKED(WORDS : 'LIST' 'OF' 'TEXT') : 'TRUTH';
+'BEGIN' 'ANSWER' COMMAND(WORDS) = 0; 'END'
+
+-- What a program prints, cut up at every space.
+'FUNCTION' WORDS_FROM(LINE : 'TEXT') : 'LIST' 'OF' 'TEXT';
+'BEGIN'
+  'LET' OUT := 'LIST' 'OF' 'TEXT';
+  'FOR' 'EACH' L 'IN' SPLIT(LINE, "\n") 'DO' 'FOR' 'EACH' W 'IN' SPLIT(L, " ") 'DO' 'IF' W <> "" 'THEN' 'ADD' W 'TO' OUT;
+  'ANSWER' OUT;
+'END'
+
+-- ---- Making a program ----
+
+-- Compile the C part, and link a program that has one. Both are done by C's own compiler,
+-- which is strict here: nothing may be cut short, or be taken for something it isn't.
+'FUNCTION' MAKE_WITH_C(ASIDE : 'TEXT', OUT : 'TEXT') : 'TRUTH';
+'BEGIN'
+  'LET' W := ["cc", "-std=gnu11", "-O2", "-fno-pie", "-c", "-o", ASIDE + "/c.o", "-Wconversion", "-Wno-sign-conversion", "-Werror=conversion", "-Werror=float-conversion",
+    "-Werror=incompatible-pointer-types", "-Werror=int-conversion", "-Werror=implicit-function-declaration", "-Werror=discarded-qualifiers", "-Werror=return-type"];
+  'LET' L := 'LIST' 'OF' 'TEXT';
+  WRITE_FILE(ASIDE + "/c.c", JOINED(GLUE, ""));
+  'FOR' 'EACH' H 'IN' HEADERS 'DO' 'BEGIN'                      -- beside the file that asked
+    'LET' F := FOLDER_OF(SOURCES[H.SRC_OF].NAME);
+    'ADD' "-iquote" 'TO' W;
+    'ADD' ('IF' F = "" 'THEN' "." 'ELSE' 'IF' F = "/" 'THEN' F 'ELSE' SLICE(F, 1, LENGTH(F) - 1)) 'TO' W;
+  'END'
+  'FOR' 'EACH' I 'IN' LIBRARIES 'DO' 'BEGIN'
+    'LET' ASKED_FOR := 'LIST' 'OF' 'TEXT';
+    'ATTEMPT' 'BEGIN'
+      ASKED_FOR := WORDS_FROM(OUTPUT_OF(["pkg-config", "--cflags", I.NAME]));
+      L := L + WORDS_FROM(OUTPUT_OF(["pkg-config", "--libs", I.NAME]));
+    'END'
+    'REFUSED' WHY 'DO' 'BEGIN'
+      SAY_WRONG("l66: " + SOURCES[I.SRC_OF].NAME + ":" + NUM(I.LINE) + ": the library " + I.NAME + " isn't here, or its files for building with aren't\n");
+      'ANSWER' 'FALSE';
+    'END'
+    -- Its headers are not ours to judge.
+    'FOR' 'EACH' A 'IN' ASKED_FOR 'DO' 'IF' STARTS(A, "-I") 'THEN' 'ADD' "-isystem" + SLICE(A, 3, LENGTH(A) - 2) 'TO' W 'ELSE' 'ADD' A 'TO' W;
+  'END'
+  'ADD' ASIDE + "/c.c" 'TO' W;
+  'IF' 'NOT' WORKED(W) 'THEN' 'ANSWER' 'FALSE';
+  -- C's own functions for fractions are in a library apart, though they need no asking.
+  'ANSWER' WORKED(["cc", "-no-pie", "-z", "noexecstack", "-o", OUT, ASIDE + "/p.o", ASIDE + "/c.o"] + L + LINKER_WORDS + ["-Wl,--as-needed", "-lm"]);
+'END'
+
+-- Assemble and link the program into OUT.
+'FUNCTION' MAKE_PROGRAM(ASIDE : 'TEXT', OUT : 'TEXT') : 'TRUTH';
+'BEGIN'
+  'LET' S := ASIDE + "/p.s";
+  'LET' O := ASIDE + "/p.o";
+  WRITE_FILE(S, JOINED(CODE, "") + RUNTIME);
+  'IF' WITH_C 'THEN' 'ANSWER' WORKED(["as", "--64", "--defsym", "RT_WITH_C=1", "-o", O, S]) 'AND' MAKE_WITH_C(ASIDE, OUT);
+  'ANSWER' WORKED(["as", "--64", "-o", O, S]) 'AND' WORKED(["ld", "-m", "elf_x86_64", "-o", OUT, O]);
+'END'
+
+-- ---- Tidying ----
+
+-- Rewrite the file in its proper form: capitals, and quotes on keywords. Spacing, comments
+-- and text are left exactly as they are.
+'PROCEDURE' TIDY(PATH : 'TEXT');
+'BEGIN'
+  SRC := 1;                                                     -- not the files it uses
+  'LET' ASIDE := PATH + ".tidy";
+  'LET' WHOLE := SOURCES[1].WHOLE;
+  'LET' OUT := "";
+  'LET' DONE := 1;
+  'FOR' 'EACH' T 'IN' SOURCES[1].TOKENS 'DO' 'BEGIN'
+    OUT := OUT + SLICE(WHOLE, DONE, T.FIRST - DONE) + ('IF' T.KIND = TK.KEYWORD 'THEN' "'" + T.S + "'" 'ELSE' 'IF' T.KIND = TK.NAMED 'THEN' T.S 'ELSE' SLICE(WHOLE, T.FIRST, T.AFTER - T.FIRST));
+    DONE := T.AFTER;
+  'END'
+  'IF' OUT = WHOLE 'THEN' 'LEAVE';
+  'IF' EXISTS(ASIDE) 'THEN' 'REFUSE' TROUBLE(ASIDE + ": File exists");  -- never write over someone's file
+  'ATTEMPT' 'BEGIN'
+    WRITE_FILE(ASIDE, OUT);
+    ALLOW(ASIDE, ABOUT(PATH)[4]);
+    MOVE(ASIDE, PATH);                                          -- swap it in whole, or not at all
+  'END'
+  'REFUSED' WHY 'DO' 'BEGIN' 'IF' EXISTS(ASIDE) 'THEN' REMOVE(ASIDE); 'REFUSE' TROUBLE(PATH + ": " + WHY); 'END'
+'END'
+
+-- ---- Listing options ----
+
+'FUNCTION' SPACES(SIZE : 'NUMBER') : 'TEXT';
+'BEGIN' 'LET' OUT := ""; 'FOR' I := 1 'TO' SIZE 'DO' OUT := OUT + " "; 'ANSWER' OUT; 'END'
+-- A name, and spaces up to a column, of which there is always one at least.
+'FUNCTION' COLUMN(NAME : 'TEXT', WIDTH : 'NUMBER') : 'TEXT';
+'BEGIN' 'ANSWER' NAME + SPACES('IF' LENGTH(NAME) < WIDTH 'THEN' WIDTH + 1 - LENGTH(NAME) 'ELSE' 1); 'END'
+
+-- List the options of every module, with the note beside each.
+'PROCEDURE' SHOW_OPTIONS;
+'BEGIN'
+  'LET' SHOWN_ANY := 'FALSE';
+  'FOR' 'EACH' F 'IN' FILE_ORDER 'DO' 'BEGIN'
+    'LET' LINES := SPLIT(SOURCES[F].WHOLE, "\n");
+    'FOR' 'EACH' R 'IN' ROUTINES 'DO' 'IF' R.IS_MODULE 'AND' R.SRC_OF = F 'THEN' 'BEGIN'
+      'LET' UNDER := "";
+      'FOR' I := 1 'TO' LENGTH(R.NAME) 'DO' UNDER := UNDER + "-";
+      PRINT("\n " + R.NAME + "\n " + COLUMN(UNDER, 18) + BASE_OF(SOURCES[F].NAME) + "\n");
+      'FOR' 'EACH' O 'IN' OPTIONS 'DO' 'IF' O.MODULE_NAME = R.NAME 'THEN' 'BEGIN'
+        SHOWN_ANY := 'TRUE';
+        -- Of its usual value, the first line, if it has several.
+        PRINT("    " + COLUMN(O.NAME + ".", 14) + SAYS(O.KIND) + ('IF' O.USUAL > 0 'THEN' ", usually " + SPLIT(SLICE(SOURCES[F].WHOLE, O.FIRST, O.AFTER - O.FIRST), "\n")[1]
+          'ELSE' ", which has to be given"));
+        -- The comment on the lines just above it.
+        'LET' FIRST := O.LINE;
+        'WHILE' FIRST > 1 'AND' STARTS(TRIM(LINES['IF' FIRST > 1 'THEN' FIRST - 1 'ELSE' 1]), "--") 'DO' FIRST := FIRST - 1;
+        'FOR' L := FIRST 'TO' O.LINE - 1 'DO' PRINT(SPACES(19) + NOTE_IN(LINES[L]));
+      'END'
+    'END'
+  'END'
+  PRINT('IF' SHOWN_ANY 'THEN' "" 'ELSE' "There are no options here.");
+'END'
+-- What a line that is a comment says.
+'FUNCTION' NOTE_IN(LINE : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' I := FIND(LINE, "--", 1) + 2;
+  'WHILE' I <= LENGTH(LINE) 'AND' SLICE(LINE, I, 1) = " " 'DO' I := I + 1;
+  'ANSWER' SLICE(LINE, I, LENGTH(LINE) - I + 1);
+'END'
+
+-- ---- The commands ----
+
+'PROCEDURE' USAGE;
+'BEGIN'
+  SAY_WRONG("""
+    l66 check FILE.l66      find mistakes
+    l66 build FILE.l66 [AS] make a program, called AS if that is given
+                            words like -Wl,... after AS are for the linker
+    l66 run   FILE.l66 ...  make it and run it, handing it the rest
+    l66 options FILE.l66    list what can be set in the modules it uses
+    l66 show  FILE.l66      show the assembly it becomes, and any C
+    l66 tidy  FILE.l66      put in the capitals and quotes
+    """);
+  STOP(2);
+'END'
+
+'PROGRAM' L66;
+'BEGIN'
+  'LET' WORDS := ARGUMENTS();
+  'LET' SIZE := COUNT(WORDS);
+  'IF' SIZE < 2 'THEN' USAGE();
+  'LET' ORDER := WORDS[1];
+  'LET' PATH := WORDS[2];
+  'IF' 'NOT' (ORDER 'IN' ["check", "build", "run", "tidy", "options", "show"]) 'OR' (SIZE > 2 'AND' ORDER <> "run" 'AND' ORDER <> "build") 'THEN' USAGE();
+  'IF' ORDER = "build" 'THEN' 'FOR' I := 4 'TO' SIZE 'DO' 'BEGIN'
+    'IF' 'NOT' STARTS(WORDS[I], "-Wl,") 'AND' WORDS[I] <> "-static" 'THEN' USAGE();
+    'ADD' WORDS[I] 'TO' LINKER_WORDS;
+  'END'
+  'IF' LENGTH(PATH) < 5 'OR' 'NOT' ENDS(PATH, ".l66") 'THEN' 'REFUSE' TROUBLE(PATH + ": LOGIC 66 files end in .l66");
+
+  PARSE_EVERYTHING(PATH);
+  GEN_PROGRAM();                                                -- also finds mistakes in kinds
+
+  'CASE' ORDER
+    'OF' "check" 'THEN' 'LEAVE';
+    'OF' "options" 'THEN' 'BEGIN' SHOW_OPTIONS(); 'LEAVE'; 'END'
+    'OF' "tidy" 'THEN' 'BEGIN' TIDY(PATH); 'LEAVE'; 'END'
+    'OF' "show" 'THEN' 'BEGIN' SAY(JOINED(CODE, "")); 'IF' WITH_C 'THEN' SAY(JOINED(GLUE, "")); 'LEAVE'; 'END'
+    'OTHERWISE' 'BEGIN' 'END'
+  'END'
+  'LET' HAS_PROGRAM := 'FALSE';
+  'FOR' 'EACH' R 'IN' ROUTINES 'DO' 'IF' R.IS_PROGRAM 'THEN' HAS_PROGRAM := 'TRUE';
+  'IF' 'NOT' HAS_PROGRAM 'THEN' 'REFUSE' TROUBLE(PATH + ": there is no 'PROGRAM' or 'SYSTEM' in this file to " + ORDER);
+
+  'LET' OUT := 'IF' SIZE > 2 'THEN' WORDS[3] 'ELSE' SLICE(PATH, 1, LENGTH(PATH) - 4);  -- hello.l66 becomes hello
+  'IF' ORDER = "build" 'THEN' 'BEGIN'
+    'IF' STARTS(OUT, "-") 'THEN' OUT := "./" + OUT;             -- not to be taken for an option
+    -- Never write over what it is made from, whatever it is called there.
+    'LET' SAME := ["sh", "-c", "o=$1; shift; for f do [ \"$o\" -ef \"$f\" ] && exit 0; done; exit 1", "l66", OUT];
+    'FOR' 'EACH' S 'IN' SOURCES 'DO' 'ADD' S.NAME 'TO' SAME;
+    'IF' EXISTS(OUT) 'THEN' 'IF' WORKED(SAME) 'THEN' 'REFUSE' TROUBLE(OUT + ": this is what the program is made from; call it something else");
+  'END'
+  'LET' FOR_NOW := "";
+  'ATTEMPT' FOR_NOW := SETTING("TMPDIR") 'REFUSED' WHY 'DO' FOR_NOW := "";
+  'LET' ASIDE := TRIM(OUTPUT_OF(["mktemp", "-d", ('IF' FOR_NOW = "" 'THEN' "/tmp" 'ELSE' FOR_NOW) + "/l66-XXXXXX"]));
+  'LET' CODE_IS := 2;
+  'IF' ORDER = "run" 'THEN' OUT := ASIDE + "/program";
+  'ATTEMPT' 'IF' MAKE_PROGRAM(ASIDE, OUT) 'THEN' CODE_IS := 0 'REFUSED' WHY 'DO' SAY_WRONG("l66: " + WHY + "\n");
+  'IF' ORDER = "run" 'AND' CODE_IS = 0 'THEN' CODE_IS := COMMAND([OUT] + SLICE(WORDS, 3, SIZE - 2));
+  'FOR' 'EACH' F 'IN' ["p.s", "p.o", "c.c", "c.o", "program"] 'DO' 'IF' EXISTS(ASIDE + "/" + F) 'THEN' REMOVE(ASIDE + "/" + F);
+  'IF' 'NOT' WORKED(["rmdir", ASIDE]) 'THEN' SAY_WRONG("l66: could not remove " + ASIDE + "\n");
+  STOP(CODE_IS);
+'END'

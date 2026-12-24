@@ -1,0 +1,1048 @@
+-- The parser: words into a tree. One function for each thing that can be written, and
+-- where two mean the same thing in stage 1, they go by the same name here.
+
+'USE' "tree.l66";
+
+'RECORD' ASKED;                 -- a file asked for by 'USE', still to be read
+  PATH : 'TEXT';
+  BY   : 'NUMBER';              -- the file that asked
+'END'
+'FACT' USED := 'LIST' 'OF' ASKED;
+'FACT' DEPTH := 0;              -- how far nested, so that it can't run away
+'FACT' SEMI := 'TRUE';          -- must a semicolon follow the statement just read?
+'FACT' FILES_OF := 0;           -- the word that names the program whose settings are being read
+
+-- ---- Looking at the next word ----
+
+'FUNCTION' NOW : TOKEN;
+'BEGIN' 'ANSWER' SOURCES[SRC].TOKENS[AT]; 'END'
+'FUNCTION' AFTER_NOW : TOKEN;
+'BEGIN' 'ANSWER' SOURCES[SRC].TOKENS['IF' AT < COUNT(SOURCES[SRC].TOKENS) 'THEN' AT + 1 'ELSE' AT]; 'END'
+'FUNCTION' NOW_LINE : 'NUMBER';
+'BEGIN' 'ANSWER' SOURCES[SRC].TOKENS[AT].LINE; 'END'
+'FUNCTION' NOW_NAME : 'TRUTH';
+'BEGIN' 'ANSWER' SOURCES[SRC].TOKENS[AT].KIND = TK.NAMED; 'END'
+'FUNCTION' IS_LAST : 'TRUTH';
+'BEGIN' 'ANSWER' SOURCES[SRC].TOKENS[AT].KIND = TK.LAST; 'END'
+
+'FUNCTION' IS_KEY(W : 'TEXT') : 'TRUTH';
+'BEGIN' 'ANSWER' SOURCES[SRC].TOKENS[AT].KIND = TK.KEYWORD 'AND' SOURCES[SRC].TOKENS[AT].S = W; 'END'
+'FUNCTION' IS_SIGN(W : 'TEXT') : 'TRUTH';
+'BEGIN' 'ANSWER' SOURCES[SRC].TOKENS[AT].KIND = TK.SIGN 'AND' SOURCES[SRC].TOKENS[AT].S = W; 'END'
+'FUNCTION' IS_THAT(T : TOKEN, W : 'TEXT') : 'TRUTH';
+'BEGIN' 'ANSWER' T.KIND = TK.SIGN 'AND' T.S = W; 'END'
+
+-- Go on to the next word, and give the line this one was on.
+'FUNCTION' PASS : 'NUMBER';
+'BEGIN' 'LET' LINE := NOW_LINE(); AT := AT + 1; 'ANSWER' LINE; 'END'
+'FUNCTION' PASS_WORD : 'TEXT';
+'BEGIN' 'LET' S := NOW().S; AT := AT + 1; 'ANSWER' S; 'END'
+'PROCEDURE' SKIP;
+'BEGIN' AT := AT + 1; 'END'
+
+'FUNCTION' TAKE_KEY(W : 'TEXT') : 'TRUTH';
+'BEGIN' 'IF' 'NOT' IS_KEY(W) 'THEN' 'ANSWER' 'FALSE'; SKIP(); 'ANSWER' 'TRUE'; 'END'
+'FUNCTION' TAKE_SIGN(W : 'TEXT') : 'TRUTH';
+'BEGIN' 'IF' 'NOT' IS_SIGN(W) 'THEN' 'ANSWER' 'FALSE'; SKIP(); 'ANSWER' 'TRUE'; 'END'
+-- The same where it may be there or not, and nothing depends on it.
+'PROCEDURE' MAY_BE(W : 'TEXT');
+'BEGIN' 'IF' IS_SIGN(W) 'THEN' SKIP(); 'END'
+
+-- How a word is named in a report.
+'FUNCTION' SHOWN(T : TOKEN) : 'TEXT';
+'BEGIN' 'ANSWER' 'IF' T.KIND = TK.KEYWORD 'THEN' "'" + T.S + "'" 'ELSE' 'IF' T.KIND = TK.WORDS 'THEN' "text" 'ELSE' T.S; 'END'
+'FUNCTION' FOUND_IT : 'TEXT';
+'BEGIN' 'ANSWER' SHOWN(NOW()); 'END'
+
+-- A missing sign is reported on the line it should have ended.
+'FUNCTION' BLAME : 'NUMBER';
+'BEGIN'
+  'IF' AT > 1 'THEN' 'IF' SOURCES[SRC].TOKENS[AT - 1].LINE < NOW_LINE() 'THEN' 'ANSWER' SOURCES[SRC].TOKENS[AT - 1].LINE;
+  'ANSWER' NOW_LINE();
+'END'
+
+'PROCEDURE' EXPECT_KEY(W : 'TEXT');
+'BEGIN' 'IF' 'NOT' TAKE_KEY(W) 'THEN' 'REFUSE' WRONG(BLAME(), "Expected '" + W + "' but found " + FOUND_IT()); 'END'
+'PROCEDURE' EXPECT_SIGN(W : 'TEXT');
+'BEGIN' 'IF' 'NOT' TAKE_SIGN(W) 'THEN' 'REFUSE' WRONG(BLAME(), "Expected " + W + " but found " + FOUND_IT()); 'END'
+
+'PROCEDURE' DEEPER;
+'BEGIN' DEPTH := DEPTH + 1; 'IF' DEPTH > 500 'THEN' 'REFUSE' WRONG(NOW_LINE(), "This is nested too deeply"); 'END'
+'PROCEDURE' SHALLOWER;
+'BEGIN' DEPTH := DEPTH - 1; 'END'
+
+-- If this is a word whose stage hasn't been built, say so plainly.
+'PROCEDURE' CHECK_BUILT;
+'BEGIN'
+  'IF' NOW().KIND <> TK.KEYWORD 'THEN' 'LEAVE';
+  'LET' STAGE := KEYWORDS[NOW().S] 'MOD' 10;
+  'IF' STAGE > 1 'THEN' 'REFUSE' WRONG(NOW_LINE(), "'" + NOW().S + "' arrives in stage " + TEXT_OF(STAGE));
+'END'
+
+'FUNCTION' EXPECT_NAME(WHAT : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' T := NOW();
+  'IF' T.KIND = TK.KEYWORD 'THEN' 'REFUSE' WRONG(T.LINE, "'" + T.S + "' is a keyword, so it can't be " + WHAT);
+  'IF' T.KIND <> TK.NAMED 'THEN' 'REFUSE' WRONG(BLAME(), "Expected " + WHAT + " but found " + SHOWN(T));
+  SKIP();
+  'ANSWER' T.S;
+'END'
+
+'FUNCTION' EXPECT_TEXT(WHAT : 'TEXT') : 'TEXT';
+'BEGIN'
+  'IF' NOW().KIND <> TK.WORDS 'THEN' 'REFUSE' WRONG(BLAME(), "Expected " + WHAT + " in double quotes but found " + FOUND_IT());
+  'ANSWER' PASS_WORD();
+'END'
+
+-- Note that this word is a keyword here, for tidy.
+'PROCEDURE' MARK_KEY;
+'BEGIN' SOURCES[SRC].TOKENS[AT].KIND := TK.KEYWORD; 'END'
+
+-- Take a word that is a keyword here, with or without its quotes.
+'FUNCTION' TAKE_WORD(W : 'TEXT') : 'TRUTH';
+'BEGIN'
+  'LET' T := NOW();
+  'IF' (T.KIND <> TK.KEYWORD 'AND' T.KIND <> TK.NAMED) 'OR' T.S <> W 'THEN' 'ANSWER' 'FALSE';
+  'IF' T.KIND = TK.NAMED 'THEN' MARK_KEY();
+  SKIP();
+  'ANSWER' 'TRUE';
+'END'
+
+-- FIREFOX_BIN is the unit firefox-bin.
+'FUNCTION' UNIT_NAME(S : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' OUT := "";
+  'LET' LOW := SMALL_LETTERS(S);
+  'FOR' I := 1 'TO' LENGTH(LOW) 'DO' OUT := OUT + ('IF' BYTE_AT(LOW, I) = 95 'THEN' "-" 'ELSE' SLICE(LOW, I, 1));
+  'ANSWER' OUT;
+'END'
+
+-- ---- Kinds, as they are written ----
+
+-- Gives its place in WRITTENS.
+'FUNCTION' PARSE_KIND : 'NUMBER';
+'BEGIN'
+  'LET' W := WRITTEN(WRAPS := "", PLAIN := K_NONE, NAME := "", SORT := 0, GIVEN := NO_NUMBERS, ANSWERS := 0, LINE := NOW_LINE());
+  'WHILE' IS_KEY("LIST") 'OR' IS_KEY("TABLE") 'DO' 'BEGIN'
+    'IF' LENGTH(W.WRAPS) = 100 'THEN' 'REFUSE' WRONG(NOW_LINE(), "This is nested too deeply");
+    W.WRAPS := W.WRAPS + SLICE(PASS_WORD(), 1, 1);
+    EXPECT_KEY("OF");
+  'END'
+  CHECK_BUILT();
+  'IF' TAKE_KEY("TRUTH") 'THEN' W.PLAIN := K_TRUTH
+  'ELSE' 'IF' TAKE_KEY("NUMBER") 'THEN' W.PLAIN := K_NUMBER
+  'ELSE' 'IF' TAKE_KEY("TEXT") 'THEN' W.PLAIN := K_TEXT
+  'ELSE' 'IF' TAKE_KEY("BYTES") 'THEN' W.PLAIN := K_BYTES
+  'ELSE' 'IF' IS_KEY("PROCEDURE") 'OR' IS_KEY("FUNCTION") 'THEN' 'BEGIN'
+    -- 'PROCEDURE'(kind, kind)   or   'FUNCTION'(kind, kind) : kind
+    W.SORT := 'IF' IS_KEY("FUNCTION") 'THEN' 2 'ELSE' 1;
+    SKIP();
+    DEEPER();
+    'IF' TAKE_SIGN("(") 'THEN' 'BEGIN'
+      'ADD' PARSE_KIND() 'TO' W.GIVEN;
+      'WHILE' TAKE_SIGN(",") 'DO' 'ADD' PARSE_KIND() 'TO' W.GIVEN;
+      EXPECT_SIGN(")");
+    'END'
+    'IF' W.SORT = 2 'THEN' 'BEGIN' EXPECT_SIGN(":"); W.ANSWERS := PARSE_KIND(); 'END'
+    SHALLOWER();
+  'END'
+  'ELSE' 'IF' NOW_NAME() 'THEN' W.NAME := PASS_WORD()
+  'ELSE' 'REFUSE' WRONG(BLAME(), "Expected a kind of value but found " + FOUND_IT());
+  'ADD' W 'TO' WRITTENS;
+  'ANSWER' COUNT(WRITTENS);
+'END'
+
+-- ---- Values ----
+
+-- NAME(value, value, ...): the name has been read already. If the first thing inside is
+-- FIELD := value, this makes a record.
+'FUNCTION' PARSE_CALL(NAME : 'TEXT', LINE : 'NUMBER') : 'NUMBER';
+'BEGIN'
+  'LET' N := NEW_NODE(NK.V_CALL, LINE);
+  'LET' PARTS := 'LIST' 'OF' 'NUMBER';
+  NODES[N].S := NAME;
+  EXPECT_SIGN("(");
+  'IF' NOW_NAME() 'AND' IS_THAT(AFTER_NOW(), ":=") 'THEN' 'BEGIN'
+    'LET' NAMES := 'LIST' 'OF' 'TEXT';
+    'LET' MORE := 'TRUE';
+    'WHILE' MORE 'DO' 'BEGIN'
+      'ADD' EXPECT_NAME("the name of a field") 'TO' NAMES;
+      EXPECT_SIGN(":=");
+      'ADD' PARSE_VALUE() 'TO' PARTS;
+      MORE := TAKE_SIGN(",");
+    'END'
+    NODES[N].IS := NK.V_MAKE;
+    NODES[N].NAMES := NAMES;
+  'END'
+  'ELSE' 'IF' 'NOT' IS_SIGN(")") 'THEN' PARTS := PARSE_VALUES();
+  EXPECT_SIGN(")");
+  NODES[N].LIST_OF_IT := PARTS;
+  'ANSWER' N;
+'END'
+
+-- value, value, ...
+'FUNCTION' PARSE_VALUES : 'LIST' 'OF' 'NUMBER';
+'BEGIN'
+  'LET' PARTS := [PARSE_VALUE()];
+  'WHILE' TAKE_SIGN(",") 'DO' 'ADD' PARSE_VALUE() 'TO' PARTS;
+  'ANSWER' PARTS;
+'END'
+
+-- What may follow a value: .FIELD, [place] and (values), any number of times.
+'FUNCTION' PARSE_PATH(FIRST : 'NUMBER') : 'NUMBER';
+'BEGIN'
+  'LET' N := FIRST;
+  'LET' STEPS := 0;
+  'WHILE' 'TRUE' 'DO' 'BEGIN'
+    'LET' M := 0;
+    'IF' IS_SIGN(".") 'OR' IS_SIGN("[") 'THEN' 'BEGIN' STEPS := STEPS + 1; 'IF' STEPS > 500 'THEN' 'REFUSE' WRONG(NOW_LINE(), "This is nested too deeply"); 'END'
+    'IF' IS_SIGN(".") 'THEN' 'BEGIN'
+      M := NEW_NODE(NK.V_FIELD, PASS());
+      NODES[M].S := EXPECT_NAME("the name of a field");
+    'END'
+    'ELSE' 'IF' IS_SIGN("[") 'THEN' 'BEGIN'
+      M := NEW_NODE(NK.V_PLACE, PASS());
+      'LET' PLACE := PARSE_VALUE();
+      NODES[M].B := PLACE;
+      EXPECT_SIGN("]");
+    'END'
+    'ELSE' 'IF' IS_SIGN("(") 'AND' NODES[N].IS <> NK.V_TEXT 'AND' NODES[N].IS <> NK.V_NUMBER 'AND' NODES[N].IS <> NK.V_NAME 'THEN' 'BEGIN'
+      M := PARSE_CALL("", NOW_LINE());                  -- the procedure that is there
+      'IF' NODES[M].IS = NK.V_MAKE 'THEN' 'REFUSE' WRONG(NODES[M].LINE, "Only a record's own name can make one");
+    'END'
+    'ELSE' 'ANSWER' N;
+    NODES[M].A := N;
+    N := M;
+  'END'
+  'ANSWER' N;
+'END'
+
+-- 'CASE' value  'OF' value, value 'THEN' ...  'OTHERWISE' ...  'END'
+--
+-- What follows each 'THEN' is a value if WORTH is so, and otherwise a statement. Each arm
+-- is a node that holds what it is for in its list, and what to do in A; 'OTHERWISE' is an
+-- arm for nothing.
+'FUNCTION' PARSE_CASE(WORTH : 'TRUTH') : 'NUMBER';
+'BEGIN'
+  'LET' N := NEW_NODE(NK.CASES, PASS());
+  'LET' ARMS := 'LIST' 'OF' 'NUMBER';
+  'LET' LAST_ONE := 'FALSE';
+  'LET' OF_WHAT := PARSE_VALUE();
+  NODES[N].A := OF_WHAT;
+  'WHILE' IS_KEY("OF") 'OR' IS_KEY("OTHERWISE") 'DO' 'BEGIN'
+    'LET' IT := NEW_NODE(NK.ARM, NOW_LINE());
+    'IF' LAST_ONE 'THEN' 'REFUSE' WRONG(NOW_LINE(), "'OTHERWISE' comes last");
+    'IF' TAKE_KEY("OF") 'THEN' 'BEGIN'
+      'LET' FOR_THESE := PARSE_VALUES();
+      NODES[IT].LIST_OF_IT := FOR_THESE;
+      EXPECT_KEY("THEN");
+    'END'
+    'ELSE' 'BEGIN' SKIP(); LAST_ONE := 'TRUE'; 'END'
+    'LET' WHAT := 0;
+    'IF' WORTH 'THEN' WHAT := PARSE_VALUE()
+    'ELSE' 'BEGIN'
+      WHAT := PARSE_STATEMENT();
+      'IF' SEMI 'THEN' EXPECT_SIGN(";") 'ELSE' MAY_BE(";");
+    'END'
+    NODES[IT].A := WHAT;
+    'ADD' IT 'TO' ARMS;
+  'END'
+  'LET' EMPTY := COUNT(ARMS) = 0;
+  'IF' 'NOT' EMPTY 'THEN' EMPTY := COUNT(NODES[ARMS[1]].LIST_OF_IT) = 0;
+  'IF' EMPTY 'THEN' 'REFUSE' WRONG(BLAME(), "Expected 'OF' and what the value may be, but found " + FOUND_IT());
+  'IF' 'NOT' TAKE_KEY("END") 'THEN' 'REFUSE' WRONG(BLAME(), "Expected 'OF', 'OTHERWISE' or the 'END' of this 'CASE', but found " + FOUND_IT());
+  NODES[N].LIST_OF_IT := ARMS;
+  'IF' 'NOT' WORTH 'THEN' SEMI := 'FALSE';
+  'ANSWER' N;
+'END'
+
+-- What a file held when the program was made: 'FILE' "name", from where this file is.
+'FUNCTION' PARSE_HELD : 'NUMBER';
+'BEGIN'
+  MARK_KEY();
+  'LET' N := NEW_NODE(NK.V_TEXT, PASS());
+  'LET' NAME := NOW().S;
+  'LET' PATH := 'IF' STARTS(NAME, "/") 'THEN' NAME 'ELSE' FOLDER_OF(SOURCES[SRC].NAME) + NAME;
+  SKIP();
+  'IF' 'NOT' EXISTS(PATH) 'THEN' 'REFUSE' WRONG(NODES[N].LINE, PATH + ": No such file or directory");
+  'LET' GOT := BYTES_OF("");
+  'ATTEMPT' GOT := READ_BYTES(PATH) 'REFUSED' WHY 'DO' 'REFUSE' WRONG(NODES[N].LINE, PATH + ": this can't be read");
+  'ATTEMPT' NODES[N].S := TEXT_OF(GOT) 'REFUSED' WHY 'DO' 'REFUSE' WRONG(NODES[N].LINE, PATH + ": this is not UTF-8 text");
+  'ANSWER' N;
+'END'
+
+-- The smallest parts of a value.
+'FUNCTION' PARSE_PART : 'NUMBER';
+'BEGIN'
+  'LET' T := NOW();
+  'LET' N := 0;
+  DEEPER();
+  'IF' TAKE_SIGN("(") 'THEN' 'BEGIN' N := PARSE_VALUE(); EXPECT_SIGN(")"); 'END'
+  'ELSE' 'IF' TAKE_SIGN("-") 'THEN' 'BEGIN'
+    N := NEW_NODE(NK.V_NEGATE, T.LINE);
+    'LET' OF_WHAT := PARSE_PART();
+    NODES[N].A := OF_WHAT;
+    SHALLOWER();
+    'ANSWER' N;
+  'END'
+  'ELSE' 'IF' TAKE_SIGN("[") 'THEN' 'BEGIN'                     -- [value, value, ...]
+    N := NEW_NODE(NK.V_LIST, T.LINE);
+    'IF' TAKE_SIGN("]") 'THEN' 'BEGIN'                          -- []: of whatever kind is wanted
+      NODES[N].IS := NK.V_EMPTY;
+      NODES[N].NUM := 1;
+      SHALLOWER();
+      'ANSWER' N;
+    'END'
+    'LET' PARTS := [PARSE_VALUE()];
+    'IF' IS_SIGN(":") 'THEN' 'BEGIN'                            -- [name : value, ...]
+      NODES[N].IS := NK.V_TABLE;
+      EXPECT_SIGN(":");
+      'ADD' PARSE_VALUE() 'TO' PARTS;
+      'WHILE' TAKE_SIGN(",") 'DO' 'BEGIN' 'ADD' PARSE_VALUE() 'TO' PARTS; EXPECT_SIGN(":"); 'ADD' PARSE_VALUE() 'TO' PARTS; 'END'
+    'END'
+    'ELSE' 'WHILE' TAKE_SIGN(",") 'DO' 'ADD' PARSE_VALUE() 'TO' PARTS;
+    EXPECT_SIGN("]");
+    NODES[N].LIST_OF_IT := PARTS;
+  'END'
+  'ELSE' 'IF' IS_KEY("CASE") 'THEN' N := PARSE_CASE('TRUE')
+  'ELSE' 'IF' IS_KEY("LIST") 'OR' IS_KEY("TABLE") 'THEN' 'BEGIN'        -- an empty one
+    N := NEW_NODE(NK.V_EMPTY, T.LINE);
+    'LET' W := PARSE_KIND();
+    NODES[N].WRITTEN_AS := W;
+  'END'
+  'ELSE' 'IF' T.KIND = TK.NUMERAL 'THEN' 'BEGIN' N := NEW_NODE(NK.V_NUMBER, T.LINE); NODES[N].NUM := T.N; SKIP(); 'END'
+  'ELSE' 'IF' T.KIND = TK.WORDS 'THEN' 'BEGIN' N := NEW_NODE(NK.V_TEXT, T.LINE); NODES[N].S := T.S; SKIP(); 'END'
+  'ELSE' 'IF' IS_KEY("READY") 'OR' (NOW_NAME() 'AND' T.S = "READY" 'AND' AFTER_NOW().KIND = TK.NAMED) 'THEN' 'BEGIN'
+    -- 'READY' SEATS: whether a service has done what others wait for.
+    MARK_KEY();
+    N := NEW_NODE(NK.V_READY, PASS());
+    NODES[N].S := UNIT_NAME(EXPECT_NAME("the name of a service"));
+  'END'
+  'ELSE' 'IF' (IS_KEY("FILE") 'OR' (NOW_NAME() 'AND' T.S = "FILE")) 'AND' AFTER_NOW().KIND = TK.WORDS 'THEN' N := PARSE_HELD()
+  'ELSE' 'IF' IS_KEY("TRUE") 'OR' IS_KEY("FALSE") 'THEN' 'BEGIN'
+    N := NEW_NODE(NK.V_TRUTH, T.LINE);
+    NODES[N].NUM := 'IF' T.S = "TRUE" 'THEN' 1 'ELSE' 0;
+    SKIP();
+  'END'
+  'ELSE' 'IF' T.KIND = TK.NAMED 'THEN' 'BEGIN'
+    SKIP();
+    'IF' IS_SIGN("(") 'THEN' N := PARSE_CALL(T.S, T.LINE)
+    'ELSE' 'BEGIN' N := NEW_NODE(NK.V_NAME, T.LINE); NODES[N].S := T.S; 'END'
+  'END'
+  'ELSE' 'BEGIN' CHECK_BUILT(); 'REFUSE' WRONG(BLAME(), "Expected a value but found " + SHOWN(T)); 'END'
+  N := PARSE_PATH(N);
+  SHALLOWER();
+  'ANSWER' N;
+'END'
+
+-- a <sign> b
+'FUNCTION' PAIR(A : 'NUMBER', T : TOKEN, B : 'NUMBER') : 'NUMBER';
+'BEGIN'
+  'LET' N := NEW_NODE(NK.V_BINARY, T.LINE);
+  NODES[N].S := T.S;
+  NODES[N].A := A;
+  NODES[N].B := B;
+  'ANSWER' N;
+'END'
+
+'FUNCTION' PARSE_PRODUCT : 'NUMBER';
+'BEGIN'
+  'LET' N := PARSE_PART();
+  'WHILE' IS_SIGN("*") 'OR' IS_SIGN("/") 'OR' IS_KEY("MOD") 'DO' 'BEGIN' 'LET' T := NOW(); SKIP(); N := PAIR(N, T, PARSE_PART()); 'END'
+  'ANSWER' N;
+'END'
+
+'FUNCTION' PARSE_SUM : 'NUMBER';
+'BEGIN'
+  'LET' N := PARSE_PRODUCT();
+  'WHILE' IS_SIGN("+") 'OR' IS_SIGN("-") 'DO' 'BEGIN' 'LET' T := NOW(); SKIP(); N := PAIR(N, T, PARSE_PRODUCT()); 'END'
+  'ANSWER' N;
+'END'
+
+'FUNCTION' IS_COMPARISON : 'TRUTH';
+'BEGIN'
+  'LET' T := NOW();
+  'ANSWER' 'IF' T.KIND = TK.SIGN 'THEN' T.S 'IN' ["=", "<>", "<", ">", "<=", ">="] 'ELSE' T.KIND = TK.KEYWORD 'AND' T.S = "IN";
+'END'
+
+'FUNCTION' PARSE_COMPARISON : 'NUMBER';
+'BEGIN'
+  'IF' IS_KEY("NOT") 'THEN' 'BEGIN'
+    'LET' M := NEW_NODE(NK.V_NOT, PASS());
+    DEEPER();
+    'LET' OF_WHAT := PARSE_COMPARISON();
+    NODES[M].A := OF_WHAT;
+    SHALLOWER();
+    'ANSWER' M;
+  'END'
+  'LET' N := PARSE_SUM();
+  'IF' IS_COMPARISON() 'THEN' 'BEGIN'
+    'LET' T := NOW();
+    SKIP();
+    N := PAIR(N, T, PARSE_SUM());
+    'IF' IS_COMPARISON() 'THEN' 'REFUSE' WRONG(NOW_LINE(), "Compare two values at a time, and join them with 'AND'");
+  'END'
+  'ANSWER' N;
+'END'
+
+-- 'AND' and 'OR' may not be mixed without brackets.
+'FUNCTION' PARSE_LOGIC : 'NUMBER';
+'BEGIN'
+  'LET' N := PARSE_COMPARISON();
+  'LET' ALL := IS_KEY("AND");
+  'WHILE' IS_KEY("AND") 'OR' IS_KEY("OR") 'DO' 'BEGIN'
+    'IF' IS_KEY("AND") <> ALL 'THEN' 'REFUSE' WRONG(NOW_LINE(), "'AND' and 'OR' need brackets when they are mixed");
+    'LET' M := NEW_NODE('IF' ALL 'THEN' NK.V_AND 'ELSE' NK.V_OR, PASS());
+    'LET' OTHER := PARSE_COMPARISON();
+    NODES[M].A := N;
+    NODES[M].B := OTHER;
+    N := M;
+  'END'
+  'ANSWER' N;
+'END'
+
+'FUNCTION' PARSE_VALUE : 'NUMBER';
+'BEGIN'
+  'LET' N := 0;
+  DEEPER();
+  'IF' IS_KEY("IF") 'THEN' 'BEGIN'                              -- a choice of two values
+    N := NEW_NODE(NK.V_CHOICE, PASS());
+    'LET' A := PARSE_VALUE();
+    EXPECT_KEY("THEN");
+    'LET' B := PARSE_VALUE();
+    EXPECT_KEY("ELSE");
+    'LET' C := PARSE_VALUE();
+    NODES[N].A := A;
+    NODES[N].B := B;
+    NODES[N].C := C;
+  'END'
+  'ELSE' N := PARSE_LOGIC();
+  SHALLOWER();
+  'ANSWER' N;
+'END'
+
+-- ---- Statements that only a system has ----
+
+-- 'CONTAINS' unit, unit, ...: a bare name is a unit, unless it is the name of a value,
+-- which is only known later. Anything else is worked out.
+'FUNCTION' PARSE_CONTAINS : 'NUMBER';
+'BEGIN'
+  'LET' N := NEW_NODE(NK.S_CONTAINS, PASS());
+  'LET' PARTS := 'LIST' 'OF' 'NUMBER';
+  'LET' MORE := 'TRUE';
+  'WHILE' MORE 'DO' 'BEGIN'
+    'LET' T := NOW();
+    'IF' T.KIND = TK.NAMED 'AND' (IS_THAT(AFTER_NOW(), ",") 'OR' IS_THAT(AFTER_NOW(), ";")) 'THEN' 'BEGIN'
+      'LET' U := NEW_NODE(NK.V_UNIT, T.LINE);
+      NODES[U].S := T.S;
+      SKIP();
+      'ADD' U 'TO' PARTS;
+    'END'
+    'ELSE' 'ADD' PARSE_VALUE() 'TO' PARTS;
+    MORE := TAKE_SIGN(",");
+  'END'
+  NODES[N].LIST_OF_IT := PARTS;
+  'ANSWER' N;
+'END'
+
+-- Is this SERVICE, or the word W, typed without its quotes? Only the keyword can come
+-- straight before a name or text.
+'FUNCTION' SOFT(W : 'TEXT') : 'TRUTH';
+'BEGIN'
+  'LET' NEXT := AFTER_NOW().KIND;
+  'IF' NOW_NAME() 'AND' NOW().S = W 'AND' (NEXT = TK.WORDS 'OR' NEXT = TK.NAMED) 'THEN' 'BEGIN' MARK_KEY(); 'ANSWER' 'TRUE'; 'END'
+  'ANSWER' 'FALSE';
+'END'
+
+-- 'SERVICE' NAME; ['FROM' unit;] 'RUN' word, word, ...; 'END'
+'FUNCTION' PARSE_SERVICE : 'NUMBER';
+'BEGIN'
+  'LET' N := NEW_NODE(NK.S_SERVICE, PASS());
+  'LET' T := NOW();
+  'IF' T.KIND <> TK.NAMED 'AND' T.KIND <> TK.WORDS 'THEN' 'REFUSE' WRONG(BLAME(), "Expected a name for the service but found " + SHOWN(T));
+  SKIP();
+  NODES[N].S := 'IF' T.KIND = TK.NAMED 'THEN' UNIT_NAME(T.S) 'ELSE' T.S;
+  EXPECT_SIGN(";");
+  'IF' TAKE_WORD("FROM") 'THEN' 'BEGIN'
+    'LET' UNIT := 0;
+    'IF' NOW_NAME() 'AND' IS_THAT(AFTER_NOW(), ";") 'THEN' 'BEGIN' UNIT := NEW_NODE(NK.V_UNIT, NOW_LINE()); NODES[UNIT].S := PASS_WORD(); 'END'
+    'ELSE' UNIT := PARSE_VALUE();
+    NODES[N].A := UNIT;
+    EXPECT_SIGN(";");
+  'END'
+  'IF' 'NOT' TAKE_WORD("RUN") 'THEN' 'REFUSE' WRONG(BLAME(), "Expected 'RUN' and what the service runs, but found " + FOUND_IT());
+  'LET' WORDS := PARSE_VALUES();
+  NODES[N].LIST_OF_IT := WORDS;
+  EXPECT_SIGN(";");
+  'WHILE' 'NOT' TAKE_KEY("END") 'DO' 'BEGIN'                    -- how it runs, in any order
+    'LET' LINE := NOW_LINE();
+    'LET' HOW := "";
+    'FOR' 'EACH' H 'IN' ["ONCE", "EVERY", "AS", "MAKES", "WITH", "WHILE"] 'DO' 'IF' HOW = "" 'THEN' 'IF' TAKE_WORD(H) 'THEN' HOW := H;
+    'IF' HOW = "" 'THEN' 'REFUSE' WRONG(BLAME(), "Expected 'WHILE', 'AS', 'MAKES', 'WITH', 'ONCE', 'EVERY' or 'END' after what the service runs, but found " + FOUND_IT());
+    'LET' C := NODES[N].C;
+    'WHILE' C > 0 'DO' 'BEGIN' 'IF' NODES[C].S = HOW 'THEN' 'REFUSE' WRONG(LINE, "'" + HOW + "' is here twice"); C := NODES[C].C; 'END'
+    'IF' HOW = "WHILE" 'THEN' 'BEGIN'                           -- only while this is so
+      'IF' NODES[N].B > 0 'THEN' 'REFUSE' WRONG(LINE, "'WHILE' is here twice");
+      'LET' WHILE_THIS := PARSE_VALUE();
+      NODES[N].B := WHILE_THIS;
+    'END'
+    'ELSE' 'BEGIN'
+      C := NEW_NODE(NK.S_SERVICE, LINE);
+      NODES[C].S := HOW;
+      'IF' HOW = "WITH" 'THEN' 'BEGIN' 'LET' PARTS := PARSE_VALUES(); NODES[C].LIST_OF_IT := PARTS; 'END'
+      'ELSE' 'IF' HOW <> "ONCE" 'THEN' 'BEGIN' 'LET' PART := [PARSE_VALUE()]; NODES[C].LIST_OF_IT := PART; 'END'
+      'IF' HOW = "EVERY" 'THEN' 'BEGIN'                         -- 'EVERY' 6 'HOURS'
+        'LET' SECONDS_IN := ["SECONDS" : 1, "MINUTES" : 60, "HOURS" : 3600, "DAYS" : 86400];
+        'LET' U := NOW();
+        'IF' (U.KIND <> TK.NAMED 'AND' U.KIND <> TK.KEYWORD) 'OR' 'NOT' (U.S 'IN' SECONDS_IN) 'THEN' 'REFUSE' WRONG(BLAME(), "Expected SECONDS, MINUTES, HOURS or DAYS but found " + SHOWN(U));
+        NODES[C].NUM := SECONDS_IN[U.S];
+        SKIP();
+      'END'
+      NODES[C].C := NODES[N].C;
+      NODES[N].C := C;
+    'END'
+    EXPECT_SIGN(";");
+  'END'
+  'ANSWER' N;
+'END'
+
+-- 'WHEN' truth 'RUN' word, word, ...      inside a system: init runs a program
+-- 'WHEN' truth 'DO' statement             outside, in a program with facts
+--
+-- In place of the truth can be 'CHANGED' and the name of a fact or rule.
+'FUNCTION' PARSE_WHEN(OUTSIDE : 'TRUTH') : 'NUMBER';
+'BEGIN'
+  'LET' N := NEW_NODE(NK.S_WHEN, PASS());
+  'LET' A := 0;
+  'IF' IS_KEY("CHANGED") 'THEN' 'BEGIN' A := NEW_NODE(NK.V_CHANGED, PASS()); NODES[A].S := EXPECT_NAME("the name of a fact or rule"); 'END'
+  'ELSE' A := PARSE_VALUE();
+  NODES[N].A := A;
+  'IF' OUTSIDE 'THEN' 'BEGIN'
+    'IF' IS_KEY("RUN") 'OR' (NOW_NAME() 'AND' NOW().S = "RUN") 'THEN' 'REFUSE' WRONG(NOW_LINE(), "'WHEN' ... 'RUN' belongs inside a 'SYSTEM' or 'MODULE'; out here it is 'WHEN' ... 'DO'");
+    EXPECT_KEY("DO");
+    'LET' B := PARSE_STATEMENT();
+    NODES[N].B := B;
+    'IF' SEMI 'THEN' EXPECT_SIGN(";") 'ELSE' MAY_BE(";");
+    'ANSWER' N;
+  'END'
+  'IF' IS_KEY("DO") 'THEN' 'REFUSE' WRONG(NOW_LINE(), "'WHEN' ... 'DO' belongs outside everything else; in here it is 'WHEN' ... 'RUN'");
+  'IF' 'NOT' TAKE_WORD("RUN") 'THEN' 'REFUSE' WRONG(BLAME(), "Expected 'RUN' and what is to be run, but found " + FOUND_IT());
+  'LET' WORDS := PARSE_VALUES();
+  NODES[N].LIST_OF_IT := WORDS;
+  'ANSWER' N;
+'END'
+
+-- Is this CONTAINS, typed without its quotes? It is an ordinary name too, so look at what
+-- follows.
+'FUNCTION' SOFT_CONTAINS : 'TRUTH';
+'BEGIN'
+  'IF' 'NOT' NOW_NAME() 'THEN' 'ANSWER' 'FALSE';
+  'IF' NOW().S <> "CONTAINS" 'THEN' 'ANSWER' 'FALSE';
+  'IF' AFTER_NOW().KIND = TK.SIGN 'THEN' 'BEGIN'                -- CONTAINS[1] := ... or a list
+    'IF' AFTER_NOW().S <> "[" 'THEN' 'ANSWER' 'FALSE';
+    'LET' I := AT + 1;
+    'LET' LOOKING := 'TRUE';
+    'WHILE' LOOKING 'DO' 'BEGIN'
+      'LET' T := SOURCES[SRC].TOKENS[I];
+      'IF' IS_THAT(T, ":=") 'THEN' 'ANSWER' 'FALSE';
+      'IF' T.KIND = TK.LAST 'OR' IS_THAT(T, ";") 'THEN' LOOKING := 'FALSE';
+      I := I + 1;
+    'END'
+  'END'
+  MARK_KEY();
+  'ANSWER' 'TRUE';
+'END'
+
+-- 'PROGRAM' FOOT; ... 'END', as a statement: the settings of one program. It is an ordinary
+-- block, except that 'FILE' can be used in it.
+'FUNCTION' PARSE_SETTINGS : 'NUMBER';
+'BEGIN'
+  'LET' OPENED := PASS();
+  'LET' T := NOW();
+  'IF' FILES_OF > 0 'THEN' 'REFUSE' WRONG(OPENED, "The settings of one program can't be inside another's");
+  'IF' T.KIND <> TK.NAMED 'AND' T.KIND <> TK.WORDS 'THEN' 'REFUSE' WRONG(BLAME(), "Expected a program's name but found " + SHOWN(T));
+  'LET' WHOSE := AT;
+  SKIP();
+  EXPECT_SIGN(";");
+  FILES_OF := WHOSE;
+  'LET' N := PARSE_BODY(OPENED, "PROGRAM");
+  FILES_OF := 0;
+  'ANSWER' N;
+'END'
+
+-- 'FILE' name := text
+'FUNCTION' PARSE_FILE_GIVEN : 'NUMBER';
+'BEGIN'
+  'LET' N := NEW_NODE(NK.S_FILE, PASS());
+  'IF' FILES_OF = 0 'THEN' 'REFUSE' WRONG(NODES[N].LINE, "'FILE' belongs inside 'PROGRAM' ... 'END', which says whose file it is");
+  'LET' T := SOURCES[SRC].TOKENS[FILES_OF];
+  NODES[N].S := 'IF' T.KIND = TK.NAMED 'THEN' UNIT_NAME(T.S) 'ELSE' T.S;
+  'LET' A := PARSE_VALUE();
+  EXPECT_SIGN(":=");
+  'LET' B := PARSE_VALUE();
+  NODES[N].A := A;
+  NODES[N].B := B;
+  'ANSWER' N;
+'END'
+
+-- ---- Statements ----
+
+-- A name, and what follows it: a place that is to be changed.
+'FUNCTION' PARSE_TARGET(WHAT : 'TEXT') : 'NUMBER';
+'BEGIN'
+  'LET' N := NEW_NODE(NK.V_NAME, NOW_LINE());
+  NODES[N].S := EXPECT_NAME(WHAT);
+  'ANSWER' PARSE_PATH(N);
+'END'
+
+-- One statement, without its semicolon. SEMI says whether one must follow: a statement
+-- that ends in a 'BEGIN' ... 'END' block doesn't need one.
+'FUNCTION' PARSE_STATEMENT : 'NUMBER';
+'BEGIN'
+  DEEPER();
+  'LET' N := PARSE_ONE(NOW());
+  SHALLOWER();
+  'ANSWER' N;
+'END'
+
+'FUNCTION' PARSE_ONE(T : TOKEN) : 'NUMBER';
+'BEGIN'
+  'LET' N := 0;
+  'LET' A := 0;
+  'LET' B := 0;
+  'LET' C := 0;
+  'LET' NAME := "";
+  SEMI := 'TRUE';
+  'IF' IS_KEY("BEGIN") 'THEN' 'BEGIN' N := PARSE_BLOCK(); SEMI := 'FALSE'; 'ANSWER' N; 'END'
+  'IF' SOFT_CONTAINS() 'OR' IS_KEY("CONTAINS") 'THEN' 'ANSWER' PARSE_CONTAINS();
+  'IF' IS_KEY("PROGRAM") 'THEN' 'BEGIN' N := PARSE_SETTINGS(); SEMI := 'FALSE'; 'ANSWER' N; 'END'
+  'IF' SOFT("SERVICE") 'OR' IS_KEY("SERVICE") 'THEN' 'BEGIN' N := PARSE_SERVICE(); SEMI := 'FALSE'; 'ANSWER' N; 'END'
+  'IF' IS_KEY("FILE") 'THEN' 'ANSWER' PARSE_FILE_GIVEN();
+  'IF' FILES_OF > 0 'THEN' 'IF' SOFT("FILE") 'THEN' 'ANSWER' PARSE_FILE_GIVEN();
+  'IF' IS_KEY("OPTION") 'THEN' 'REFUSE' WRONG(T.LINE, "A module's options come first, before anything it does");
+  'IF' T.KIND = TK.KEYWORD 'THEN' 'BEGIN'
+    'CASE' T.S
+      'OF' "OVERRIDE" 'THEN' 'BEGIN'
+        SKIP();
+        N := NEW_NODE(NK.S_SET, T.LINE);
+        NODES[N].NUM := 1;
+        A := PARSE_TARGET("a module's name");
+        EXPECT_SIGN(":=");
+        B := PARSE_VALUE();
+      'END'
+      'OF' "LET" 'THEN' 'BEGIN'
+        SKIP();
+        N := NEW_NODE(NK.S_LET, T.LINE);
+        NAME := EXPECT_NAME("a name");
+        EXPECT_SIGN(":=");
+        A := PARSE_VALUE();
+      'END'
+      'OF' "IF" 'THEN' 'BEGIN'
+        SKIP();
+        N := NEW_NODE(NK.S_IF, T.LINE);
+        A := PARSE_VALUE();
+        EXPECT_KEY("THEN");
+        B := PARSE_STATEMENT();
+        'IF' IS_SIGN(";") 'AND' AFTER_NOW().KIND = TK.KEYWORD 'AND' AFTER_NOW().S = "ELSE" 'THEN' 'REFUSE' WRONG(NOW_LINE(), "There must be no semicolon before 'ELSE'");
+        'IF' TAKE_KEY("ELSE") 'THEN' C := PARSE_STATEMENT();
+      'END'
+      'OF' "CASE" 'THEN' 'ANSWER' PARSE_CASE('FALSE');
+      'OF' "WHEN" 'THEN' 'ANSWER' PARSE_WHEN('FALSE');
+      'OF' "TAKE" 'THEN' 'BEGIN'                                -- 'TAKE' place 'FROM' list
+        SKIP();
+        N := NEW_NODE(NK.S_TAKE, T.LINE);
+        B := PARSE_VALUE();
+        'IF' 'NOT' TAKE_WORD("FROM") 'THEN' 'REFUSE' WRONG(BLAME(), "Expected 'FROM' but found " + FOUND_IT());
+        A := PARSE_TARGET("the name of a list or table");
+      'END'
+      'OF' "WHILE" 'THEN' 'BEGIN'
+        SKIP();
+        N := NEW_NODE(NK.S_WHILE, T.LINE);
+        A := PARSE_VALUE();
+        EXPECT_KEY("DO");
+        B := PARSE_STATEMENT();
+      'END'
+      'OF' "FOR" 'THEN' 'BEGIN'
+        SKIP();
+        N := NEW_NODE(NK.S_FOR, T.LINE);
+        'IF' TAKE_KEY("EACH") 'THEN' 'BEGIN'
+          NODES[N].IS := NK.S_EACH;
+          NAME := EXPECT_NAME("a name");
+          EXPECT_KEY("IN");
+          A := PARSE_VALUE();
+        'END'
+        'ELSE' 'BEGIN'
+          NAME := EXPECT_NAME("a name");
+          EXPECT_SIGN(":=");
+          A := PARSE_VALUE();
+          EXPECT_KEY("TO");
+          B := PARSE_VALUE();
+        'END'
+        EXPECT_KEY("DO");
+        C := PARSE_STATEMENT();
+      'END'
+      'OF' "ADD" 'THEN' 'BEGIN'
+        SKIP();
+        N := NEW_NODE(NK.S_ADD, T.LINE);
+        B := PARSE_VALUE();
+        EXPECT_KEY("TO");
+        A := PARSE_TARGET("the name of a list");
+      'END'
+      'OF' "ANSWER" 'THEN' 'BEGIN' SKIP(); N := NEW_NODE(NK.S_ANSWER, T.LINE); A := PARSE_VALUE(); 'END'
+      'OF' "LEAVE" 'THEN' 'BEGIN' SKIP(); N := NEW_NODE(NK.S_LEAVE, T.LINE); 'END'
+      'OF' "REFUSE" 'THEN' 'BEGIN' SKIP(); N := NEW_NODE(NK.S_REFUSE, T.LINE); A := PARSE_VALUE(); 'END'
+      'OF' "ATTEMPT" 'THEN' 'BEGIN'
+        SKIP();
+        N := NEW_NODE(NK.S_ATTEMPT, T.LINE);
+        A := PARSE_STATEMENT();
+        EXPECT_KEY("REFUSED");
+        NAME := EXPECT_NAME("a name for the reason");
+        EXPECT_KEY("DO");
+        B := PARSE_STATEMENT();
+      'END'
+      'OTHERWISE' 'BEGIN' CHECK_BUILT(); 'REFUSE' WRONG(BLAME(), "Expected a statement but found " + SHOWN(T)); 'END'
+    'END'
+    NODES[N].S := NAME;
+  'END'
+  'ELSE' 'IF' T.KIND = TK.NAMED 'THEN' 'BEGIN'
+    SKIP();
+    'IF' IS_SIGN("(") 'THEN' 'BEGIN'
+      N := NEW_NODE(NK.S_DO, T.LINE);
+      A := PARSE_CALL(T.S, T.LINE);
+      'IF' NODES[A].IS = NK.V_MAKE 'THEN' 'REFUSE' WRONG(T.LINE, "This record is made but not used");
+      'IF' IS_SIGN(".") 'OR' IS_SIGN("[") 'OR' IS_SIGN(":=") 'THEN' 'REFUSE' WRONG(T.LINE, "An answer can't be changed; use 'LET' to name it first");
+    'END'
+    'ELSE' 'BEGIN'
+      N := NEW_NODE(NK.S_SET, T.LINE);
+      A := NEW_NODE(NK.V_NAME, T.LINE);
+      NODES[A].S := T.S;
+      A := PARSE_PATH(A);
+      'IF' NODES[A].IS = NK.V_CALL 'THEN' NODES[N].IS := NK.S_DO
+      'ELSE' 'BEGIN'
+        'IF' IS_SIGN("=") 'THEN' 'REFUSE' WRONG(T.LINE, "Use := to set a name; = only compares");
+        EXPECT_SIGN(":=");
+        B := PARSE_VALUE();
+      'END'
+    'END'
+  'END'
+  'ELSE' 'REFUSE' WRONG(BLAME(), "Expected a statement but found " + SHOWN(T));
+  NODES[N].A := A;
+  NODES[N].B := B;
+  NODES[N].C := C;
+  'ANSWER' N;
+'END'
+
+-- Statements up to 'END'. The word that opened them has been read.
+'FUNCTION' PARSE_BODY(OPENED : 'NUMBER', OPENER : 'TEXT') : 'NUMBER';
+'BEGIN'
+  'LET' N := NEW_NODE(NK.S_BLOCK, OPENED);
+  'LET' PARTS := 'LIST' 'OF' 'NUMBER';
+  'WHILE' 'NOT' TAKE_KEY("END") 'DO' 'BEGIN'
+    'IF' IS_LAST() 'THEN' 'REFUSE' WRONG(OPENED, "This '" + OPENER + "' has no 'END'");
+    'ADD' PARSE_STATEMENT() 'TO' PARTS;
+    'IF' SEMI 'THEN' EXPECT_SIGN(";") 'ELSE' MAY_BE(";");
+  'END'
+  NODES[N].LIST_OF_IT := PARTS;
+  'ANSWER' N;
+'END'
+
+'FUNCTION' PARSE_BLOCK : 'NUMBER';
+'BEGIN'
+  'LET' OPENED := NOW_LINE();
+  EXPECT_KEY("BEGIN");
+  'ANSWER' PARSE_BODY(OPENED, "BEGIN");
+'END'
+
+-- ---- Everything outside ----
+
+-- A new name for the whole program may be used only once.
+'FUNCTION' DEFINE_NAME : 'TEXT';
+'BEGIN'
+  'LET' LINE := NOW_LINE();
+  'LET' NAME := EXPECT_NAME("a name");
+  'IF' NAME 'IN' ROUTINE_AT 'OR' NAME 'IN' RECORD_AT 'OR' NAME 'IN' SWITCH_AT 'OR' NAME 'IN' HANDLE_AT 'OR' NAME 'IN' BUILT_IN 'THEN' 'REFUSE' WRONG(LINE, NAME + " is already defined");
+  'ANSWER' NAME;
+'END'
+
+-- NAME : kind, where the name can't be one of those there already. The kind is left in
+-- NAMED_KIND.
+'FACT' NAMED_KIND := 0;
+'FUNCTION' PARSE_NAMED_KIND(TAKEN : 'LIST' 'OF' 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' LINE := NOW_LINE();
+  'LET' S := EXPECT_NAME("a name");
+  'IF' S 'IN' TAKEN 'THEN' 'REFUSE' WRONG(LINE, S + " is already defined");
+  EXPECT_SIGN(":");
+  NAMED_KIND := PARSE_KIND();
+  'ANSWER' S;
+'END'
+
+'PROCEDURE' PARSE_RECORD;
+'BEGIN'
+  'LET' LINE := PASS();
+  'LET' R := RECORD_OF(NAME := DEFINE_NAME(), SRC_OF := SRC, LINE := LINE, FIELDS := NO_TEXTS, FIELD_WRITTEN := NO_NUMBERS, FIELD_KINDS := NO_NUMBERS, KIND := 0);
+  EXPECT_SIGN(";");
+  'WHILE' 'NOT' TAKE_KEY("END") 'DO' 'BEGIN'
+    'IF' IS_LAST() 'THEN' 'REFUSE' WRONG(LINE, "This 'RECORD' has no 'END'");
+    'LET' F := PARSE_NAMED_KIND(R.FIELDS);
+    'ADD' F 'TO' R.FIELDS;
+    'ADD' NAMED_KIND 'TO' R.FIELD_WRITTEN;
+    EXPECT_SIGN(";");
+  'END'
+  'IF' COUNT(R.FIELDS) = 0 'THEN' 'REFUSE' WRONG(LINE, "A record needs at least one field");
+  MAY_BE(";");
+  'ADD' R 'TO' RECORDS;
+  RECORD_AT[R.NAME] := COUNT(RECORDS);
+'END'
+
+-- 'SWITCH' NAME := POSITION, POSITION, ...;
+'PROCEDURE' PARSE_SWITCH;
+'BEGIN'
+  'LET' LINE := PASS();
+  'LET' W := SWITCH_OF(NAME := DEFINE_NAME(), LINE := LINE, POSITIONS := NO_TEXTS, KIND := 0);
+  EXPECT_SIGN(":=");
+  'LET' MORE := 'TRUE';
+  'WHILE' MORE 'DO' 'BEGIN'
+    'LET' HERE_LINE := NOW_LINE();
+    'LET' P := EXPECT_NAME("the name of a position");
+    'IF' P 'IN' W.POSITIONS 'THEN' 'REFUSE' WRONG(HERE_LINE, P + " is already defined");
+    'ADD' P 'TO' W.POSITIONS;
+    MORE := TAKE_SIGN(",");
+  'END'
+  'IF' COUNT(W.POSITIONS) < 2 'THEN' 'REFUSE' WRONG(LINE, "A switch needs at least two positions");
+  EXPECT_SIGN(";");
+  'ADD' W 'TO' SWITCHES;
+  SWITCH_AT[W.NAME] := COUNT(SWITCHES);
+'END'
+
+-- The folder of a file, with a / at the end, or "" if it has none.
+'FUNCTION' FOLDER_OF(NAME : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' I := LENGTH(NAME);
+  'WHILE' I > 0 'DO' 'BEGIN' 'IF' BYTE_AT(NAME, I) = 47 'THEN' 'ANSWER' SLICE(NAME, 1, I); I := I - 1; 'END'
+  'ANSWER' "";
+'END'
+'FUNCTION' BASE_OF(NAME : 'TEXT') : 'TEXT';
+'BEGIN' 'LET' N := LENGTH(FOLDER_OF(NAME)); 'ANSWER' SLICE(NAME, N + 1, LENGTH(NAME) - N); 'END'
+
+-- 'USE' "file.l66"; the name is taken from where this file is, unless it is one that comes
+-- with LOGIC 66, which is beside the compiler.
+'PROCEDURE' PARSE_USE;
+'BEGIN'
+  'LET' LINE := PASS();
+  'LET' T := NOW();
+  'IF' T.KIND <> TK.WORDS 'THEN' 'REFUSE' WRONG(BLAME(), "Expected the name of a file but found " + SHOWN(T));
+  SKIP();
+  'IF' LENGTH(T.S) < 5 'OR' 'NOT' ENDS(T.S, ".l66") 'THEN' 'REFUSE' WRONG(LINE, "LOGIC 66 files end in .l66");
+  'LET' PATH := 'IF' STARTS(T.S, "mondas/") 'THEN' FOLDER_OF(PROGRAM_PLACE()) + "modules/" + SLICE(T.S, 8, LENGTH(T.S) - 7)
+    'ELSE' 'IF' STARTS(T.S, "/") 'THEN' T.S 'ELSE' FOLDER_OF(SOURCES[SRC].NAME) + T.S;
+  'IF' 'NOT' EXISTS(PATH) 'THEN' 'REFUSE' WRONG(LINE, PATH + ": No such file or directory");
+  'ADD' ASKED(PATH := PATH, BY := SRC) 'TO' USED;
+  EXPECT_SIGN(";");
+'END'
+
+-- 'LET' NAME := value; outside everything else. The whole program can use the name, and
+-- nothing can change it.
+'PROCEDURE' PARSE_SHARED;
+'BEGIN'
+  'LET' LINE := PASS();
+  'LET' NAME := EXPECT_NAME("a name");
+  'IF' NAME 'IN' SHARED_AT 'THEN' 'REFUSE' WRONG(LINE, NAME + " is already defined");
+  EXPECT_SIGN(":=");
+  'LET' VALUE := PARSE_VALUE();
+  EXPECT_SIGN(";");
+  'ADD' SHARED_OF(NAME := NAME, SRC_OF := SRC, LINE := LINE, VALUE := VALUE, KIND := 0) 'TO' SHAREDS;
+  SHARED_AT[NAME] := COUNT(SHAREDS);
+'END'
+
+'PROCEDURE' ADD_FACT(NAME : 'TEXT', LINE : 'NUMBER', VALUE : 'NUMBER');
+'BEGIN'
+  'IF' NAME 'IN' FACT_AT 'THEN' 'REFUSE' WRONG(LINE, NAME + " is already defined");
+  'ADD' FACT_OF(NAME := NAME, SRC_OF := SRC, LINE := LINE, WRITTEN_AS := 0, VALUE := VALUE, BEGINS_AS := 0, KIND := 0, VISITED := 0) 'TO' FACTS;
+  FACT_AT[NAME] := COUNT(FACTS);
+'END'
+
+-- 'FACT' NAME, NAME : kind;   'FACT' NAME := first value;   'RULE' NAME := value;
+'PROCEDURE' PARSE_FACTS;
+'BEGIN'
+  'LET' LINE := NOW_LINE();
+  'LET' FIRST := COUNT(FACTS) + 1;
+  'IF' TAKE_KEY("RULE") 'THEN' 'BEGIN'
+    'LET' NAME := EXPECT_NAME("a name");
+    EXPECT_SIGN(":=");
+    ADD_FACT(NAME, LINE, PARSE_VALUE());
+  'END'
+  'ELSE' 'BEGIN'
+    SKIP();
+    ADD_FACT(EXPECT_NAME("a name"), LINE, 0);
+    'WHILE' TAKE_SIGN(",") 'DO' ADD_FACT(EXPECT_NAME("a name"), LINE, 0);
+    'IF' TAKE_SIGN(":=") 'THEN' 'BEGIN'
+      'IF' COUNT(FACTS) > FIRST 'THEN' 'REFUSE' WRONG(LINE, "Give each fact its first value by itself");
+      'LET' VALUE := PARSE_VALUE();
+      FACTS[FIRST].BEGINS_AS := VALUE;
+    'END'
+    'ELSE' 'BEGIN'
+      EXPECT_SIGN(":");
+      'LET' W := PARSE_KIND();
+      'FOR' I := FIRST 'TO' COUNT(FACTS) 'DO' FACTS[I].WRITTEN_AS := W;
+    'END'
+  'END'
+  EXPECT_SIGN(";");
+'END'
+
+-- 'OPTION' NAME := usual value;   or, if it has to be given,   'OPTION' NAME : kind;
+'PROCEDURE' PARSE_OPTION(OF_MODULE : 'TEXT');
+'BEGIN'
+  'LET' LINE := PASS();
+  'LET' NAME := EXPECT_NAME("a name");
+  'LET' FULL := OF_MODULE + "." + NAME;
+  'IF' FULL 'IN' OPTION_AT 'THEN' 'REFUSE' WRONG(LINE, NAME + " is already defined");
+  'LET' O := OPTION_OF(NAME := NAME, MODULE_NAME := OF_MODULE, FULL := FULL, SRC_OF := SRC, LINE := LINE, WRITTEN_AS := 0, USUAL := 0, FIRST := 0, AFTER := 0, KIND := 0);
+  'IF' TAKE_SIGN(":") 'THEN' O.WRITTEN_AS := PARSE_KIND()
+  'ELSE' 'BEGIN'
+    'IF' 'NOT' IS_SIGN(":=") 'THEN' 'REFUSE' WRONG(BLAME(), "An option needs its usual value, after :=, or its kind, after :");
+    SKIP();
+    O.FIRST := NOW().FIRST;
+    O.USUAL := PARSE_VALUE();
+    O.AFTER := SOURCES[SRC].TOKENS[AT - 1].AFTER;
+  'END'
+  EXPECT_SIGN(";");
+  'ADD' O 'TO' OPTIONS;
+  OPTION_AT[FULL] := COUNT(OPTIONS);
+'END'
+
+'FUNCTION' NEW_ROUTINE(LINE : 'NUMBER') : ROUTINE;
+'BEGIN'
+  'ANSWER' ROUTINE(NAME := "", SRC_OF := SRC, LINE := LINE, IS_PROGRAM := 'FALSE', IS_FUNCTION := 'FALSE', IS_SYSTEM := 'FALSE', IS_MODULE := 'FALSE', IS_EXTERNAL := 'FALSE',
+    C_DOES := "", C_TYPES := NO_TEXTS, GIVEN := NO_TEXTS, GIVEN_WRITTEN := NO_NUMBERS, GIVEN_KINDS := NO_NUMBERS, ANSWER_WRITTEN := 0, ANSWERS := 0, BODY := 0);
+'END'
+'PROCEDURE' ADD_ROUTINE(R : ROUTINE);
+'BEGIN' 'ADD' R 'TO' ROUTINES; ROUTINE_AT[R.NAME] := COUNT(ROUTINES); 'END'
+
+-- (NAME : kind, NAME : kind), if there is one, with what C wants after each if IN_C.
+'FUNCTION' WITH_GIVEN(OF_WHAT : ROUTINE, IN_C : 'TRUTH') : ROUTINE;
+'BEGIN'
+  'LET' R := OF_WHAT;
+  'IF' 'NOT' TAKE_SIGN("(") 'THEN' 'ANSWER' R;
+  'LET' MORE := 'TRUE';
+  'WHILE' MORE 'DO' 'BEGIN'
+    'LET' G := PARSE_NAMED_KIND(R.GIVEN);
+    'ADD' G 'TO' R.GIVEN;
+    'ADD' NAMED_KIND 'TO' R.GIVEN_WRITTEN;
+    'IF' IN_C 'THEN' 'BEGIN' 'IF' TAKE_KEY("AS") 'THEN' 'ADD' EXPECT_TEXT("the kind of number C wants") 'TO' R.C_TYPES 'ELSE' 'ADD' "" 'TO' R.C_TYPES; 'END'
+    MORE := TAKE_SIGN(",");
+  'END'
+  EXPECT_SIGN(")");
+  'ANSWER' R;
+'END'
+
+-- 'EXTERNAL' "library", ...;                     as pkg-config knows them
+--   'HEADER' "file.h", ...;
+--   'HANDLE' NAME 'AS' "struct x";
+--   'FUNCTION' NAME(A : kind, N : 'NUMBER' 'AS' "int") : kind 'AS' "f(A, N)";
+--   'PROCEDURE' NAME(...) 'AS' "...";
+-- 'END'
+--
+-- What follows the last 'AS' is a value in C, where what is given goes by its own name. If
+-- it is only a name, it is a function that takes them all.
+'PROCEDURE' PARSE_EXTERNAL;
+'BEGIN'
+  'LET' OPENED := PASS();
+  'LET' MORE := 'NOT' IS_SIGN(";");
+  WITH_C := 'TRUE';
+  'WHILE' MORE 'DO' 'BEGIN'
+    'LET' L := NOW_LINE();
+    'ADD' OF_C(NAME := EXPECT_TEXT("the name of a library"), SRC_OF := SRC, LINE := L) 'TO' LIBRARIES;
+    MORE := TAKE_SIGN(",");
+  'END'
+  EXPECT_SIGN(";");
+  'WHILE' 'NOT' TAKE_KEY("END") 'DO' 'BEGIN'
+    'LET' LINE := NOW_LINE();
+    'IF' IS_LAST() 'THEN' 'REFUSE' WRONG(OPENED, "This 'EXTERNAL' has no 'END'");
+    'IF' TAKE_WORD("HEADER") 'THEN' 'BEGIN'
+      MORE := 'TRUE';
+      'WHILE' MORE 'DO' 'BEGIN'
+        'LET' L := NOW_LINE();
+        'ADD' OF_C(NAME := EXPECT_TEXT("the name of a header"), SRC_OF := SRC, LINE := L) 'TO' HEADERS;
+        MORE := TAKE_SIGN(",");
+      'END'
+      EXPECT_SIGN(";");
+    'END'
+    'ELSE' 'IF' TAKE_WORD("HANDLE") 'THEN' 'BEGIN'
+      'LET' NAME := DEFINE_NAME();
+      EXPECT_KEY("AS");
+      'ADD' HANDLE_OF(NAME := NAME, C_TYPE := EXPECT_TEXT("what C calls it"), KIND := 0) 'TO' HANDLES;
+      HANDLE_AT[NAME] := COUNT(HANDLES);
+      EXPECT_SIGN(";");
+    'END'
+    'ELSE' 'BEGIN'
+      'LET' R := NEW_ROUTINE(LINE);
+      R.IS_EXTERNAL := 'TRUE';
+      R.IS_FUNCTION := IS_KEY("FUNCTION");
+      'IF' 'NOT' R.IS_FUNCTION 'AND' 'NOT' IS_KEY("PROCEDURE") 'THEN' 'REFUSE' WRONG(LINE, "Expected 'HEADER', 'HANDLE', 'FUNCTION', 'PROCEDURE' or 'END' but found " + FOUND_IT());
+      SKIP();
+      R.NAME := DEFINE_NAME();
+      R := WITH_GIVEN(R, 'TRUE');
+      'IF' R.IS_FUNCTION 'THEN' 'BEGIN' EXPECT_SIGN(":"); R.ANSWER_WRITTEN := PARSE_KIND(); 'END'
+      -- Without 'AS' it has the same name in C, in small letters.
+      R.C_DOES := 'IF' TAKE_KEY("AS") 'THEN' EXPECT_TEXT("what C has to do") 'ELSE' SMALL_LETTERS(R.NAME);
+      EXPECT_SIGN(";");
+      ADD_ROUTINE(R);
+    'END'
+  'END'
+'END'
+
+-- One file: records, programs, procedures and functions, in any order.
+'PROCEDURE' PARSE_FILE;
+'BEGIN'
+  AT := 1;
+  'WHILE' 'NOT' IS_LAST() 'DO' 'BEGIN'
+    CHECK_BUILT();
+    'IF' IS_KEY("USE") 'THEN' PARSE_USE()
+    'ELSE' 'IF' IS_KEY("RECORD") 'THEN' PARSE_RECORD()
+    'ELSE' 'IF' IS_KEY("LET") 'THEN' PARSE_SHARED()
+    'ELSE' 'IF' IS_KEY("SWITCH") 'THEN' PARSE_SWITCH()
+    'ELSE' 'IF' IS_KEY("EXTERNAL") 'THEN' 'BEGIN' PARSE_EXTERNAL(); MAY_BE(";"); 'END'
+    'ELSE' 'IF' IS_KEY("FACT") 'OR' IS_KEY("RULE") 'THEN' PARSE_FACTS()
+    'ELSE' 'IF' IS_KEY("WHEN") 'THEN' 'ADD' EVENT_OF(IT := PARSE_WHEN('TRUE'), SRC_OF := SRC) 'TO' EVENTS
+    'ELSE' PARSE_ROUTINE();
+  'END'
+'END'
+
+'PROCEDURE' PARSE_ROUTINE;
+'BEGIN'
+  'LET' R := NEW_ROUTINE(NOW_LINE());
+  R.IS_FUNCTION := IS_KEY("FUNCTION");
+  R.IS_SYSTEM := IS_KEY("SYSTEM");
+  R.IS_PROGRAM := IS_KEY("PROGRAM") 'OR' R.IS_SYSTEM;
+  R.IS_MODULE := IS_KEY("MODULE");
+  'IF' 'NOT' (R.IS_FUNCTION 'OR' R.IS_PROGRAM 'OR' R.IS_MODULE 'OR' IS_KEY("PROCEDURE")) 'THEN' 'REFUSE' WRONG(NOW_LINE(),
+    "Expected 'PROGRAM', 'SYSTEM', 'MODULE', 'FACT', 'RULE', 'WHEN', 'PROCEDURE', 'FUNCTION', 'RECORD', 'SWITCH', 'EXTERNAL', 'LET' or 'USE' but found " + FOUND_IT());
+  SKIP();
+  R.NAME := DEFINE_NAME();
+  'IF' R.IS_PROGRAM 'THEN' 'BEGIN'
+    'IF' SRC > 1 'THEN' 'REFUSE' WRONG(R.LINE, "A file brought in by 'USE' can't hold a 'PROGRAM' or a 'SYSTEM'");
+    'FOR' I := 1 'TO' COUNT(ROUTINES) 'DO' 'IF' ROUTINES[I].IS_PROGRAM 'THEN' 'REFUSE' WRONG(R.LINE, "A file can hold only one 'PROGRAM' or 'SYSTEM'");
+  'END'
+  'IF' 'NOT' R.IS_PROGRAM 'AND' 'NOT' R.IS_MODULE 'THEN' R := WITH_GIVEN(R, 'FALSE');
+  'IF' R.IS_FUNCTION 'THEN' 'BEGIN' EXPECT_SIGN(":"); R.ANSWER_WRITTEN := PARSE_KIND(); 'END'
+  EXPECT_SIGN(";");
+  'WHILE' R.IS_MODULE 'AND' IS_KEY("OPTION") 'DO' PARSE_OPTION(R.NAME);
+  R.BODY := 'IF' R.IS_SYSTEM 'THEN' PARSE_BODY(R.LINE, "SYSTEM") 'ELSE' 'IF' R.IS_MODULE 'THEN' PARSE_BODY(R.LINE, "MODULE") 'ELSE' PARSE_BLOCK();
+  MAY_BE(";");
+  ADD_ROUTINE(R);
+'END'
+
+-- The file asked for, then every file it uses, and every file those use.
+'PROCEDURE' PARSE_EVERYTHING(PATH : 'TEXT');
+'BEGIN'
+  'IF' READ_SOURCE(PATH) 'THEN' 'BEGIN' LEX(); PARSE_FILE(); 'END'
+  'LET' I := 1;
+  'WHILE' I <= COUNT(USED) 'DO' 'BEGIN'
+    'LET' FRESH := READ_SOURCE(USED[I].PATH);
+    'LET' IT := SRC;
+    'ADD' IT 'TO' SOURCES[USED[I].BY].USES;
+    'IF' FRESH 'THEN' 'BEGIN' LEX(); PARSE_FILE(); 'END'
+    I := I + 1;
+  'END'
+'END'

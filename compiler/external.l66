@@ -1,0 +1,190 @@
+-- What is written in C.
+--
+-- For each thing declared 'EXTERNAL' there are two parts. The first is in C, and goes in
+-- GLUE: a function that takes and gives plain numbers, and does what the 'AS' says. C's own
+-- compiler then checks that against C's own headers. The second is a routine like any
+-- other, which hands over what it was given.
+
+'USE' "statements.l66";
+
+'FACT' GLUE := 'LIST' 'OF' 'TEXT';
+
+'PROCEDURE' IN_C(MORE : 'TEXT');
+'BEGIN' 'ADD' MORE 'TO' GLUE; 'END'
+
+-- Is this a kind that C can be given, or can give?
+'FUNCTION' FITS_C(K : 'NUMBER', GIVING : 'TRUTH') : 'TRUTH';
+'BEGIN'
+  'IF' K >= K_TRUTH 'AND' K <= K_BYTES 'THEN' 'ANSWER' 'TRUE';
+  'LET' W := KINDS[K + 1];
+  'ANSWER' W.A_HANDLE > 0 'OR' W.A_SWITCH > 0 'OR' ('NOT' GIVING 'AND' W.SORT > 0);
+'END'
+
+-- Is this only a name, and so a function in C that takes everything given?
+'FUNCTION' ONLY_NAME(C : 'TEXT') : 'TRUTH';
+'BEGIN'
+  'IF' C = "" 'THEN' 'ANSWER' 'FALSE';
+  'IF' DIGIT(BYTE_AT(C, 1)) 'THEN' 'ANSWER' 'FALSE';
+  'FOR' I := 1 'TO' LENGTH(C) 'DO' 'IF' 'NOT' WORD_CHARACTER(BYTE_AT(C, I)) 'THEN' 'ANSWER' 'FALSE';
+  'ANSWER' 'TRUE';
+'END'
+
+'PROCEDURE' GEN_EXTERNAL(R : ROUTINE);
+'BEGIN'
+  'LET' SIZE := COUNT(R.GIVEN);
+  'LET' GIVES_BYTES := R.ANSWERS = K_BYTES;
+  'LET' NONE := 'IF' GIVES_BYTES 'THEN' "(struct l66_bytes){0, 0}" 'ELSE' "0";
+  SRC := R.SRC_OF;
+  BEGIN_ROUTINE(R.NAME, R.LINE);
+
+  -- In C.
+  IN_C("#line " + NUM(R.LINE) + " \"" + BASE_OF(SOURCES[SRC].NAME) + "\"\n" + ('IF' GIVES_BYTES 'THEN' "struct l66_bytes" 'ELSE' "long") + " x_" + R.NAME + "(");
+  'FOR' I := 1 'TO' SIZE 'DO' 'BEGIN'
+    'LET' K := R.GIVEN_KINDS[I];
+    'LET' W := KINDS[K + 1];
+    'LET' A := R.GIVEN[I];
+    'LET' C_TYPE := R.C_TYPES[I];
+    'IF' 'NOT' FITS_C(K, 'FALSE') 'THEN' 'REFUSE' WRONG(R.LINE, "C can't be given " + SAYS(K));
+    'IF' W.SORT > 0 'THEN' 'BEGIN'
+      'FOR' 'EACH' G 'IN' W.GIVEN 'DO' 'IF' IS_HELD(G) 'THEN' 'REFUSE' WRONG(R.LINE, "C can call " + A + " only if it takes plain values, but this takes " + SAYS(G));
+      'IF' IS_HELD(W.ANSWERS) 'THEN' 'REFUSE' WRONG(R.LINE, "C can call " + A + " only if its answer is a plain value");
+    'END'
+    'IF' C_TYPE <> "" 'AND' K <> K_NUMBER 'THEN' 'REFUSE' WRONG(R.LINE, "Only a number can say what C wants, but " + A + " is " + SAYS(K));
+    'IF' I > 1 'THEN' IN_C(", ");
+    IN_C('IF' W.A_HANDLE > 0 'THEN' HANDLES['IF' W.A_HANDLE > 0 'THEN' W.A_HANDLE 'ELSE' 1].C_TYPE + " *" + A
+      'ELSE' 'IF' K = K_TEXT 'THEN' "const char *" + A
+      'ELSE' 'IF' K = K_BYTES 'THEN' "const void *" + A + ", long " + A + "_length"
+      'ELSE' 'IF' W.SORT > 0 'THEN' "void *" + A
+      'ELSE' "long " + A + ('IF' C_TYPE <> "" 'THEN' "_given" 'ELSE' ""));
+  'END'
+  IN_C(('IF' SIZE = 0 'THEN' "void" 'ELSE' "") + ") {\n");
+  'FOR' I := 1 'TO' SIZE 'DO' 'BEGIN'                           -- a number must fit
+    'LET' A := R.GIVEN[I];
+    'LET' T := R.C_TYPES[I];
+    'IF' T <> "" 'THEN' IN_C(T + " " + A + " = (" + T + ")" + A + "_given; if ((long)" + A + " != " + A + "_given) { l66_refuse(\"" + A + ". Too big for C's " + T + "\"); return " + NONE + "; }\n");
+  'END'
+  IN_C("#line " + NUM(R.LINE) + "\n");
+  'IF' R.ANSWERS <> K_NONE 'AND' 'NOT' FITS_C(R.ANSWERS, 'TRUE') 'THEN' 'REFUSE' WRONG(R.LINE, "C can't give " + SAYS(R.ANSWERS));
+  'LET' GIVES := KINDS[R.ANSWERS + 1];
+  IN_C('IF' R.ANSWERS = K_NONE 'THEN' "(void)("
+    'ELSE' 'IF' GIVES.A_HANDLE > 0 'THEN' HANDLES['IF' GIVES.A_HANDLE > 0 'THEN' GIVES.A_HANDLE 'ELSE' 1].C_TYPE + " *l66_answer = ("
+    'ELSE' 'IF' R.ANSWERS = K_TEXT 'THEN' "const char *l66_answer = ("
+    'ELSE' 'IF' GIVES_BYTES 'THEN' "struct l66_bytes l66_answer = ("
+    'ELSE' 'IF' R.ANSWERS = K_TRUTH 'THEN' "long l66_answer = (" 'ELSE' "long l66_answer = (long)(");
+  IN_C(R.C_DOES);
+  'IF' ONLY_NAME(R.C_DOES) 'THEN' 'BEGIN'
+    IN_C("(");
+    'FOR' I := 1 'TO' SIZE 'DO' IN_C(('IF' I > 1 'THEN' ", " 'ELSE' "") + R.GIVEN[I] + ('IF' R.GIVEN_KINDS[I] = K_BYTES 'THEN' ", " + R.GIVEN[I] + "_length" 'ELSE' ""));
+    IN_C(")");
+  'END'
+  IN_C(")" + ('IF' R.ANSWERS = K_TRUTH 'THEN' " ? 1 : 0" 'ELSE' "") + ";\n");
+  'IF' GIVES.A_SWITCH > 0 'THEN' IN_C("if (l66_answer < 0 || l66_answer >= " + NUM(COUNT(SWITCHES[GIVES.A_SWITCH].POSITIONS)) + ") { l66_refuse(\"" + R.NAME
+    + ". Gave a position that " + SWITCHES[GIVES.A_SWITCH].NAME + " hasn't got\"); return 0; }\n");
+  IN_C("return " + ('IF' GIVES_BYTES 'THEN' "l66_answer" 'ELSE' 'IF' R.ANSWERS <> K_NONE 'THEN' "(long)l66_answer" 'ELSE' "0") + ";\n}\n");
+
+  -- In assembly. Held values belong to this routine, so C only borrows them.
+  OPEN_FRAME(R.NAME);
+  'FOR' I := 1 'TO' SIZE 'DO' 'BEGIN'
+    'LET' P := NEW_PLACE(IS_HELD(R.GIVEN_KINDS[I]));
+    EMIT("\tmovq " + NUM(16 + 8 * (SIZE - I)) + "(%rbp), %rax\n\tmovq %rax, " + AT_PLACE(P) + "\n");
+    'IF' R.GIVEN_KINDS[I] = K_TEXT 'THEN' EMIT("\tcall rt_name\n");     -- C stops at a zero byte
+  'END'
+  'LET' REGS := ["%rdi", "%rsi", "%rdx", "%rcx", "%r8", "%r9"];
+  'LET' TAKEN := 0;
+  'FOR' I := 1 'TO' SIZE 'DO' 'BEGIN'
+    'LET' K := R.GIVEN_KINDS[I];
+    'LET' EXTRA := 'IF' K = K_BYTES 'THEN' 1 'ELSE' 0;
+    'IF' TAKEN + EXTRA >= 6 'THEN' 'REFUSE' WRONG(R.LINE, "C can be given at most 6 values here, and bytes count as two");
+    'LET' REG := REGS[TAKEN + 1];
+    EMIT("\tmovq " + AT_PLACE(I - 1) + ", " + REG + "\n");
+    'IF' EXTRA = 1 'THEN' EMIT("\tmovq (" + REG + "), " + REGS[TAKEN + 2] + "\n");
+    'IF' IS_HELD(K) 'THEN' EMIT("\taddq $8, " + REG + "\n");
+    TAKEN := TAKEN + 1 + EXTRA;
+  'END'
+  EMIT("\tandq $-16, %rsp\n\tcall x_" + R.NAME + "\n\tcall rt_after_c\n");
+  'IF' R.ANSWERS = K_TEXT 'OR' GIVES_BYTES 'OR' GIVES.A_HANDLE > 0 'THEN' 'BEGIN'
+    'LET' T := TEXT_LITERAL(R.NAME);
+    EMIT("\tleaq " + T + "(%rip), %rcx\n\tcall " + ('IF' R.ANSWERS = K_TEXT 'THEN' "rt_text_given" 'ELSE' 'IF' GIVES_BYTES 'THEN' "rt_bytes_given" 'ELSE' "rt_something") + "\n");
+  'END'
+  EMIT("\tcall rt_leave\n\tleave\n\tret\n");
+  CLOSE_FRAME(R.NAME);
+'END'
+
+-- What every piece of C begins with.
+'PROCEDURE' BEGIN_GLUE;
+'BEGIN'
+  IN_C("""
+    #define _GNU_SOURCE
+    #include <stdbool.h>
+    #include <stddef.h>
+    #include <stdint.h>
+    /* Call a procedure or function that LOGIC 66 handed over. */
+    long l66_call(void *code, long count, const long *given);
+    /* Refuse. This comes back: what called C refuses once C has finished. */
+    void l66_refuse(const char *why);
+    /* What a function that answers with bytes gives back. They are copied at once. */
+    struct l66_bytes { const void *data; long length; };
+    """);
+  'FOR' 'EACH' W 'IN' SWITCHES 'DO' 'BEGIN'                     -- so that C can name positions too
+    IN_C("enum {");
+    'FOR' 'EACH' P 'IN' W.POSITIONS 'DO' IN_C(" l66_" + W.NAME + "_" + P + ",");
+    IN_C(" };\n");
+  'END'
+  'FOR' 'EACH' H 'IN' HEADERS 'DO'                              -- our own, or one of a library's
+    IN_C("#line " + NUM(H.LINE) + " \"" + BASE_OF(SOURCES[H.SRC_OF].NAME) + "\"\n#include \"" + H.NAME + "\"\n");
+'END'
+
+-- ---- The whole program ----
+
+-- Turn the whole tree into assembly, finding any mistakes on the way.
+'PROCEDURE' GEN_PROGRAM;
+'BEGIN'
+  'LET' HAS_PROGRAM := 'FALSE';
+  'LET' HAS_SYSTEM := 'FALSE';
+  FIND_KINDS();
+  EMIT("# Made by l66, stage 1.\n\t.text\n");
+  ORDER_FILES(1);
+  LIVE := 'TRUE';                                               -- unless there is a system or a module
+  'FOR' 'EACH' R 'IN' ROUTINES 'DO' 'IF' R.IS_SYSTEM 'OR' R.IS_MODULE 'THEN' LIVE := 'FALSE';
+  'IF' 'NOT' LIVE 'AND' COUNT(EVENTS) > 0 'THEN' 'BEGIN'
+    SRC := EVENTS[1].SRC_OF;
+    'REFUSE' WRONG(NODES[EVENTS[1].IT].LINE, "'WHEN' ... 'DO' is for a 'PROGRAM'. In a system, put 'WHEN' ... 'RUN' inside it");
+  'END'
+  GEN_SHARED();
+  'IF' LIVE 'THEN' GEN_SETTLING() 'ELSE' GEN_TELLING();
+  BEGIN_GLUE();
+  'FOR' I := 1 'TO' COUNT(ROUTINES) 'DO' 'BEGIN'
+    'LET' R := ROUTINES[I];
+    'IF' R.IS_EXTERNAL 'THEN' GEN_EXTERNAL(R) 'ELSE' GEN_ROUTINE(R, I);
+    'IF' R.IS_PROGRAM 'THEN' 'BEGIN' EMIT("\t.set rt_main, u_" + R.NAME + "\n"); HAS_PROGRAM := 'TRUE'; HAS_SYSTEM := R.IS_SYSTEM; 'END'
+  'END'
+  'IF' 'NOT' HAS_PROGRAM 'THEN' 'LEAVE';                        -- fine for check; build refuses it
+  'IF' HAS_SYSTEM 'AND' WITH_C 'THEN' 'REFUSE' TROUBLE("a 'SYSTEM' only describes, so it can't use anything 'EXTERNAL'");
+  'IF' 'NOT' HAS_SYSTEM 'AND' CONTAINS_SRC > 0 'THEN' 'BEGIN'
+    SRC := CONTAINS_SRC;
+    'REFUSE' WRONG(CONTAINS_LINE, "'" + CONTAINS_WORD + "' only means something as part of a 'SYSTEM'");
+  'END'
+
+  -- The shape of each record: see rt_release in runtime.s.
+  EMIT("\t.section .rodata\n\t.balign 8\n");
+  'FOR' 'EACH' R 'IN' RECORDS 'DO' 'BEGIN'
+    EMIT("R_" + R.NAME + ":\t.quad " + NUM(COUNT(R.FIELDS)) + "\n");
+    'FOR' F := 1 'TO' COUNT(R.FIELDS) 'DO' 'IF' IS_HELD(R.FIELD_KINDS[F]) 'THEN' EMIT("\t.quad " + NUM(F - 1) + "\n");
+    EMIT("\t.quad -1\n");
+  'END'
+
+  -- The name of each position of each switch, for TEXT_OF.
+  'FOR' 'EACH' W 'IN' SWITCHES 'DO' 'BEGIN'
+    'LET' L := 'LIST' 'OF' 'TEXT';
+    'FOR' 'EACH' P 'IN' W.POSITIONS 'DO' 'ADD' TEXT_LITERAL(P) 'TO' L;
+    EMIT("\t.section .rodata\n\t.balign 8\nW_" + W.NAME + ":\n");
+    'FOR' 'EACH' T 'IN' L 'DO' EMIT("\t.quad " + T + "\n");
+  'END'
+
+  -- The name of each file, for reports.
+  'LET' L := 'LIST' 'OF' 'TEXT';
+  'FOR' 'EACH' S 'IN' SOURCES 'DO' 'ADD' TEXT_LITERAL(BASE_OF(S.NAME)) 'TO' L;
+  EMIT("\t.section .rodata\n\t.balign 8\nrt_files:\n");
+  'FOR' 'EACH' T 'IN' L 'DO' EMIT("\t.quad " + T + "\n");
+  EMIT("\t.text\n");
+'END'

@@ -1,0 +1,2 @@
+-- 2|nowhere.txt: No such file
+'PROGRAM' P; 'BEGIN' PRINT('FILE' "nowhere.txt"); 'END'

@@ -38,6 +38,8 @@ Sections marked **Planned** are designed but not built. Section 9 lists the stat
     """;
 ```
 
+**Text from a file.** `'FILE' "notes.txt"` is what that file held when the program was made. The name is taken from where the source is. The program then carries the text itself, and doesn't need the file again.
+
 **The plain form.** Quotes and capitals are optional when typing. `if`, `If` and `'IF'` all mean `'IF'`, and `screen_rate` means `SCREEN_RATE`. `l66 tidy` rewrites a file in the proper form. The compiler accepts both.
 
 **Reserved words.** A keyword can't be used as a name. The exception is the words that only belong to packages and systems, such as `CONTAINS`, `FILE` and `VERSION`: without quotes, these are ordinary names.
@@ -494,7 +496,7 @@ A **system** is a whole machine, described in one file and whatever that file us
 
 - The program's name is the folder its settings go in: `foot/foot.ini`. It follows the same rule as a unit's name, or can be given as text. It doesn't add the unit: `'CONTAINS'` does that.
 - `PLACE_OF("name")` gives the full name of a unit's folder, for settings that need one: `PLACE_OF("nss-cacert") + "/etc/ssl/certs/ca-bundle.crt"`. The unit comes with the system. It works in the words of a service too.
-- What a file holds is any text, so it can be worked out, chosen, or come from a function.
+- What a file holds is any text, so it can be worked out, chosen, or come from a function. It can be kept beside the system file too: `'FILE' "foot.ini" := 'FILE' "settings/foot.ini";`
 - Any statement can go in the block, and the block can go in a procedure.
 - Giving a file twice with the same text is not a mistake. Giving it twice with different text is refused, naming both lines.
 
@@ -674,6 +676,7 @@ A refusal that nothing handled:
 | `l66 build FILE [AS]` | Makes a program, called `AS` if that is given. For one that uses C, words after that like `-Wl,-rpath,/folder` are for the linker |
 | `l66 run FILE ...` | Builds it and runs it, handing it any words that follow |
 | `l66 options FILE` | Lists what can be set in the modules it uses |
+| `l66 show FILE` | Shows the assembly it becomes, and any C |
 | `l66 tidy FILE` | Puts in the capitals and quotes, and changes nothing else |
 
 The compiler writes x86-64 assembly for Linux, which `as` and `ld` turn into a program. Unless something in them is `'EXTERNAL'`, the programs use no C library.
@@ -687,10 +690,10 @@ Building the tool needs a C compiler and `make`. `make` builds it and cybrpk, an
 | 1 | A compiler written in C: sections 1 to 3, 5, 7 and 8 | Done |
 | 2 | Facts, rules and events: section 4 | Done |
 | 3 | Packages and systems: section 6, with cybrpk written in LOGIC 66 | `'SYSTEM'`, `'CONTAINS'`, settings for programs, services and modules work, and cybrpk builds systems from them: see `cybrpk/README.md` |
-| 4 | The compiler rewritten in LOGIC 66, compiled by stage 1 | |
-| 5 | That compiler compiles itself twice, and the two results match byte for byte | |
+| 4 | The compiler rewritten in LOGIC 66, compiled by stage 1: `compiler/` | Done |
+| 5 | That compiler compiles itself twice, and the two results match byte for byte | Done: `tests/stages.sh` checks it |
 
-The C compiler is then frozen and kept, so that LOGIC 66 can always be started from nothing.
+`l66` is the compiler in LOGIC 66. `make` uses the one in C, `stage1/l66.c`, once, to make the first copy of it, so that LOGIC 66 can always be started from nothing but a C compiler. Both make the very same program from the same words.
 
 ## 10. Left out on purpose
 

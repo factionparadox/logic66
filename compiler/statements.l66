@@ -1,0 +1,931 @@
+-- The code for statements, and for everything around them: facts, events, services, shared
+-- values, modules, and whole routines.
+
+'USE' "values.l66";
+
+-- ---- Units and files ----
+
+-- A bare name where a unit is wanted is that unit, unless a value has it.
+'PROCEDURE' SETTLE_UNIT(U : 'NUMBER');
+'BEGIN'
+  'IF' NODES[U].IS <> NK.V_UNIT 'THEN' 'LEAVE';
+  'IF' IS_VALUE(NODES[U].S) 'OR' OWN_OPTION(NODES[U].S) > 0 'THEN' NODES[U].IS := NK.V_NAME
+  'ELSE' 'BEGIN' NODES[U].IS := NK.V_TEXT; NODES[U].S := UNIT_NAME(NODES[U].S); 'END'
+'END'
+
+-- 'FILE' name := text, for the program in S.
+'PROCEDURE' GEN_FILE_GIVEN(N : NODE);
+'BEGIN'
+  NEEDS_SYSTEM(N.LINE, "FILE");
+  GEN_WANTED(NODES[N.A].LINE, N.A, K_TEXT, "A file's name");
+  'LET' NAME := KEEP(K_TEXT);
+  GEN_WANTED(NODES[N.B].LINE, N.B, K_TEXT, "What a file holds");
+  'LET' WHOLE := KEEP(K_TEXT);
+  NOTE(N.LINE);
+  'LET' T := TEXT_LITERAL(N.S);
+  EMIT("\tleaq " + T + "(%rip), %rax\n\tmovq " + AT_PLACE(NAME) + ", %rcx\n\tmovq " + AT_PLACE(WHOLE) + ", %rdx\n\tcall rt_file_given\n");
+  LET_GO(WHOLE);
+  LET_GO(NAME);
+'END'
+
+'PROCEDURE' GEN_CONTAINS(N : NODE);
+'BEGIN'
+  NEEDS_SYSTEM(N.LINE, "CONTAINS");
+  'FOR' 'EACH' U 'IN' N.LIST_OF_IT 'DO' 'BEGIN'
+    SETTLE_UNIT(U);
+    'LET' K := GEN_VALUE(U);
+    'IF' K <> K_TEXT 'AND' ITEM_OF(K) <> K_TEXT 'THEN' 'REFUSE' WRONG(NODES[U].LINE, "'CONTAINS' takes text or a list of text, but this is " + SAYS(K));
+    'LET' P := KEEP(K);
+    NOTE(NODES[U].LINE);
+    EMIT('IF' K = K_TEXT 'THEN' "\tcall rt_contains\n" 'ELSE' "\tcall rt_contains_list\n");
+    LET_GO(P);
+  'END'
+'END'
+
+-- ---- What is worked out while the machine runs ----
+--
+-- A rule, or the 'WHILE' of a service, can't be worked out here, because the facts in it
+-- aren't known yet. So it goes into the description, for init to work out: every value
+-- first and then what is done to them, as in "ON_BATTERY NOT BATTERY_LEVEL 30 > AND". The
+-- parts that depend on no fact are worked out now, and go in as plain values.
+
+'RECORD' BIT;
+  WORDS : 'TEXT';               -- a part that is known now
+  PLACE : 'NUMBER';             -- or where its value is kept, if this isn't -1
+  KIND  : 'NUMBER';
+'END'
+'FACT' BITS := 'LIST' 'OF' BIT;
+
+'PROCEDURE' ADD_BIT(WORDS : 'TEXT');
+'BEGIN' 'ADD' BIT(WORDS := WORDS, PLACE := -1, KIND := 0) 'TO' BITS; 'END'
+
+-- The fact or rule that N names, unless a value has that name; or 0.
+'FUNCTION' NAMED_FACT(N : NODE) : 'NUMBER';
+'BEGIN'
+  'IF' N.IS <> NK.V_NAME 'THEN' 'ANSWER' 0;
+  'IF' IS_VALUE(N.S) 'OR' OWN_OPTION(N.S) > 0 'THEN' 'ANSWER' 0;
+  'ANSWER' PLACE_IN(FACT_AT, N.S);
+'END'
+
+'FUNCTION' HAS_FACT(PLACE : 'NUMBER') : 'TRUTH';
+'BEGIN'
+  'IF' PLACE = 0 'THEN' 'ANSWER' 'FALSE';
+  'LET' N := NODES[PLACE];
+  'IF' N.IS = NK.V_READY 'THEN' 'ANSWER' 'TRUE';
+  'IF' NAMED_FACT(N) > 0 'OR' HAS_FACT(N.A) 'OR' HAS_FACT(N.B) 'OR' HAS_FACT(N.C) 'THEN' 'ANSWER' 'TRUE';
+  'FOR' 'EACH' P 'IN' N.LIST_OF_IT 'DO' 'IF' HAS_FACT(P) 'THEN' 'ANSWER' 'TRUE';
+  'ANSWER' 'FALSE';
+'END'
+
+-- Take a value apart into pieces. Gives its kind.
+'FUNCTION' WATCH_VALUE(PLACE : 'NUMBER') : 'NUMBER';
+'BEGIN'
+  'LET' N := NODES[PLACE];
+  'LET' F := NAMED_FACT(N);
+  'IF' F > 0 'THEN' 'BEGIN' ADD_BIT(FACTS[F].NAME); 'ANSWER' FACTS[F].KIND; 'END'
+  'IF' N.IS = NK.V_READY 'THEN' 'BEGIN' ADD_BIT("READY:" + N.S); 'ANSWER' K_TRUTH; 'END'
+  'IF' 'NOT' HAS_FACT(PLACE) 'THEN' 'BEGIN'
+    'LET' K := GEN_VALUE(PLACE);
+    'IF' K <> K_TRUTH 'AND' K <> K_NUMBER 'THEN' 'REFUSE' WRONG(N.LINE, "A rule works with truths and numbers, but this is " + SAYS(K));
+    'LET' P := KEEP(K);
+    'ADD' BIT(WORDS := "", PLACE := P, KIND := K) 'TO' BITS;
+    'ANSWER' K;
+  'END'
+  'CASE' N.IS
+    'OF' NK.V_NOT 'THEN' 'BEGIN' WANT(N.LINE, WATCH_VALUE(N.A), K_TRUTH, "What follows 'NOT'"); ADD_BIT("NOT"); 'ANSWER' K_TRUTH; 'END'
+    'OF' NK.V_NEGATE 'THEN' 'BEGIN' WANT(N.LINE, WATCH_VALUE(N.A), K_NUMBER, "What follows -"); ADD_BIT("NEGATE"); 'ANSWER' K_NUMBER; 'END'
+    'OF' NK.V_AND, NK.V_OR 'THEN' 'BEGIN'
+      WANT(N.LINE, WATCH_VALUE(N.A), K_TRUTH, "What is joined by 'AND' or 'OR'");
+      WANT(N.LINE, WATCH_VALUE(N.B), K_TRUTH, "What is joined by 'AND' or 'OR'");
+      ADD_BIT('IF' N.IS = NK.V_AND 'THEN' "AND" 'ELSE' "OR");
+      'ANSWER' K_TRUTH;
+    'END'
+    'OF' NK.V_BINARY 'THEN' 'BEGIN'
+      'LET' K := WATCH_VALUE(N.A);
+      'LET' L := WATCH_VALUE(N.B);
+      'IF' K <> L 'THEN' 'REFUSE' WRONG(N.LINE, N.S + " can't join " + SAYS(K) + " and " + SAYS(L));
+      ADD_BIT(N.S);
+      'IF' N.S = "=" 'OR' N.S = "<>" 'THEN' 'ANSWER' K_TRUTH;
+      'IF' K <> K_NUMBER 'THEN' 'REFUSE' WRONG(N.LINE, N.S + " works on numbers, but this is " + SAYS(K));
+      'ANSWER' 'IF' N.S 'IN' ["<", ">", "<=", ">="] 'THEN' K_TRUTH 'ELSE' K_NUMBER;
+    'END'
+    'OF' NK.V_CHOICE 'THEN' 'BEGIN'
+      WANT(N.LINE, WATCH_VALUE(N.A), K_TRUTH, "What follows 'IF'");
+      'LET' K := WATCH_VALUE(N.B);
+      'IF' WATCH_VALUE(N.C) <> K 'THEN' 'REFUSE' WRONG(N.LINE, "Both sides of a choice must be the same kind");
+      ADD_BIT("IF");
+      'ANSWER' K;
+    'END'
+    'OTHERWISE' 'REFUSE' WRONG(N.LINE, "A fact can be used with 'AND', 'OR', 'NOT', 'IF', = and sums, but not in this");
+  'END'
+'END'
+
+-- Tell some of the pieces as one part of the line, beginning with MARK.
+'PROCEDURE' TELL_SOME(FIRST : 'NUMBER', LAST : 'NUMBER', MARK : 'TEXT');
+'BEGIN'
+  EMIT("\tleaq " + MARK + "(%rip), %rax\n\tcall rt_tell_part\n");
+  'FOR' I := FIRST 'TO' LAST 'DO' 'BEGIN'
+    'LET' B := BITS[I];
+    'IF' B.PLACE < 0 'THEN' 'BEGIN' 'LET' T := TEXT_LITERAL(B.WORDS); EMIT("\tleaq " + T + "(%rip), %rax\n\tcall rt_tell\n"); 'END'
+    'ELSE' EMIT("\tmovq " + AT_PLACE(B.PLACE) + ", %rax\n\tcall " + ('IF' B.KIND = K_TRUTH 'THEN' "rt_tell_truth" 'ELSE' "rt_tell_number") + "\n");
+    EMIT("\tleaq rt_space(%rip), %rax\n\tcall rt_tell\n");
+  'END'
+'END'
+
+-- End the line, and forget the pieces.
+'PROCEDURE' END_BITS;
+'BEGIN'
+  EMIT("\tleaq rt_newline(%rip), %rax\n\tcall rt_tell\n");
+  'LET' I := COUNT(BITS);
+  'WHILE' I > 0 'DO' 'BEGIN' 'IF' BITS[I].PLACE >= 0 'THEN' LET_GO(BITS[I].PLACE); I := I - 1; 'END'
+  BITS := 'LIST' 'OF' BIT;
+'END'
+
+-- ---- The order of facts and rules ----
+
+'FACT' FACT_ORDER := 'LIST' 'OF' 'NUMBER';      -- with those a rule needs before it
+'FACT' FOLLOWING := 'LIST' 'OF' 'NUMBER';       -- the rules being followed, to show a circle
+'FACT' USES_FACT := 'LIST' 'OF' 'TRUTH';
+'FACT' SEEN_ROUTINE := 'LIST' 'OF' 'TRUTH';
+
+'FUNCTION' ALL_FALSE(SIZE : 'NUMBER') : 'LIST' 'OF' 'TRUTH';
+'BEGIN' 'LET' OUT := 'LIST' 'OF' 'TRUTH'; 'FOR' I := 1 'TO' SIZE 'DO' 'ADD' 'FALSE' 'TO' OUT; 'ANSWER' OUT; 'END'
+
+-- Mark every fact and rule that a node mentions, or that anything it calls does. A value in
+-- a routine that happens to share a fact's name counts too; that can only do more work.
+'PROCEDURE' LOOK_FOR_FACTS(PLACE : 'NUMBER');
+'BEGIN'
+  'IF' PLACE = 0 'THEN' 'LEAVE';
+  'LET' N := NODES[PLACE];
+  'IF' N.S <> "" 'AND' (N.IS = NK.V_NAME 'OR' N.IS = NK.V_CALL 'OR' N.IS = NK.V_CHANGED) 'THEN' 'BEGIN'
+    'LET' F := PLACE_IN(FACT_AT, N.S);
+    'IF' F > 0 'THEN' USES_FACT[F] := 'TRUE'
+    'ELSE' 'BEGIN'
+      'LET' R := PLACE_IN(ROUTINE_AT, N.S);
+      'IF' R > 0 'THEN' 'IF' 'NOT' SEEN_ROUTINE[R] 'THEN' 'BEGIN' SEEN_ROUTINE[R] := 'TRUE'; LOOK_FOR_FACTS(ROUTINES[R].BODY); 'END'
+    'END'
+  'END'
+  LOOK_FOR_FACTS(N.A);
+  LOOK_FOR_FACTS(N.B);
+  LOOK_FOR_FACTS(N.C);
+  'FOR' 'EACH' P 'IN' N.LIST_OF_IT 'DO' LOOK_FOR_FACTS(P);
+'END'
+
+'FUNCTION' FACTS_IN(PLACE : 'NUMBER') : 'LIST' 'OF' 'TRUTH';
+'BEGIN'
+  USES_FACT := ALL_FALSE(COUNT(FACTS));
+  SEEN_ROUTINE := ALL_FALSE(COUNT(ROUTINES));
+  LOOK_FOR_FACTS(PLACE);
+  'ANSWER' USES_FACT;
+'END'
+
+'PROCEDURE' ORDER_FACT(F : 'NUMBER');
+'BEGIN'
+  'IF' FACTS[F].VISITED = 2 'THEN' 'LEAVE';
+  'IF' FACTS[F].VISITED = 1 'THEN' 'BEGIN'
+    'LET' I := COUNT(FOLLOWING);
+    'WHILE' FOLLOWING[I] <> F 'DO' I := I - 1;
+    'LET' ROUND := "";
+    'WHILE' I <= COUNT(FOLLOWING) 'DO' 'BEGIN'
+      'LET' NAME := FACTS[FOLLOWING[I]].NAME;
+      'IF' LENGTH(ROUND) + LENGTH(NAME) < 380 'THEN' ROUND := ROUND + NAME + ", ";
+      I := I + 1;
+    'END'
+    SRC := FACTS[F].SRC_OF;
+    'REFUSE' WRONG(FACTS[F].LINE, "Rules can't depend on themselves, but these go in a circle: " + ROUND + FACTS[F].NAME);
+  'END'
+  'IF' COUNT(FOLLOWING) = 1000 'THEN' 'REFUSE' WRONG(FACTS[F].LINE, "These rules depend on one another too deeply");
+  FACTS[F].VISITED := 1;
+  'ADD' F 'TO' FOLLOWING;
+  'LET' USES := FACTS_IN(FACTS[F].VALUE);
+  'FOR' I := 1 'TO' COUNT(USES) 'DO' 'IF' USES[I] 'THEN' ORDER_FACT(I);
+  'TAKE' COUNT(FOLLOWING) 'FROM' FOLLOWING;
+  FACTS[F].VISITED := 2;
+  'ADD' F 'TO' FACT_ORDER;
+'END'
+
+'PROCEDURE' ORDER_FACTS;
+'BEGIN'
+  'FOR' I := 1 'TO' COUNT(FACTS) 'DO' 'BEGIN'
+    SRC := FACTS[I].SRC_OF;
+    'IF' FACTS[I].NAME 'IN' SHARED_AT 'THEN' 'REFUSE' WRONG(FACTS[I].LINE, FACTS[I].NAME + " is already defined");
+  'END'
+  'FOR' I := 1 'TO' COUNT(FACTS) 'DO' ORDER_FACT(I);
+'END'
+
+-- Tell every fact and rule. This is made before the system itself, so that the kinds of the
+-- rules are known to it, but it runs last.
+'PROCEDURE' GEN_TELLING;
+'BEGIN'
+  BEGIN_ROUTINE("telling", 0);
+  OPEN_FRAME("telling");
+  ORDER_FACTS();
+  'FOR' 'EACH' I 'IN' FACT_ORDER 'DO' 'BEGIN'
+    'LET' F := FACTS[I];
+    SRC := F.SRC_OF;
+    HERE_LINE := F.LINE;
+    NEEDS_SYSTEM(F.LINE, 'IF' F.VALUE > 0 'THEN' "RULE" 'ELSE' "FACT");
+    'IF' HAS_FACT(F.BEGINS_AS) 'THEN' 'REFUSE' WRONG(F.LINE, "What a fact begins as can't depend on another fact");
+    'LET' K := 'IF' F.VALUE > 0 'THEN' WATCH_VALUE(F.VALUE) 'ELSE' 'IF' F.BEGINS_AS > 0 'THEN' WATCH_VALUE(F.BEGINS_AS) 'ELSE' FIND_KIND(F.WRITTEN_AS);
+    FACTS[I].KIND := K;
+    'IF' K <> K_TRUTH 'AND' K <> K_NUMBER 'THEN' 'REFUSE' WRONG(F.LINE, "A fact is a truth or a number, but " + F.NAME + " is " + SAYS(K));
+    NOTE(F.LINE);
+    'LET' NAME := TEXT_LITERAL(F.NAME);
+    'LET' SORT := TEXT_LITERAL('IF' K = K_TRUTH 'THEN' "truth" 'ELSE' "number");
+    EMIT("\tleaq " + ('IF' F.VALUE > 0 'THEN' "rt_rule_is" 'ELSE' "rt_fact_is") + "(%rip), %rax\n\tcall rt_tell_where\n\tleaq " + NAME
+      + "(%rip), %rax\n\tcall rt_tell\n\tleaq " + SORT + "(%rip), %rax\n\tcall rt_tell_part\n");
+    TELL_SOME(1, COUNT(BITS), "rt_empty");
+    END_BITS();
+  'END'
+  EMIT("\tcall rt_leave\n\tleave\n\tret\n");
+  CLOSE_FRAME("telling");
+'END'
+
+-- ---- Facts and events that a program keeps itself ----
+--
+-- A fact or rule F has three numbers at F_F: its value, whether it has been made, and
+-- whether it has changed since the events last looked. An event has two: whether its truth
+-- held last time, and whether it is about to act.
+--
+-- Whatever changes a fact then calls u_settling, which goes round until nothing more
+-- changes: first every rule that depends on something that did, then every event, and only
+-- then what the events do.
+
+-- Put the value in %rax into a fact or rule, and mark it if that is a change.
+'PROCEDURE' GEN_FACT_PUT(F : 'NUMBER', LINE : 'NUMBER');
+'BEGIN'
+  'LET' K := FACTS[F].KIND;
+  'LET' AT_FACT := "F_" + FACTS[F].NAME;
+  'LET' P := KEEP(K);
+  'LET' L := NEW_LABELS(2);
+  'LET' DONE := "L" + NUM(L + 1);
+  EMIT("\tcmpq $0, " + AT_FACT + "+8(%rip)\n\tje L" + NUM(L) + "\n");
+  'IF' IS_HELD(K) 'THEN' 'BEGIN'
+    NOTE(LINE);
+    EMIT("\tmovq " + AT_FACT + "(%rip), %rax\n\tmovq " + AT_PLACE(P) + ", %rcx\n\tcall rt_equal\n\ttestl %eax, %eax\n\tjne " + DONE + "\n");
+  'END'
+  'ELSE' EMIT("\tmovq " + AT_FACT + "(%rip), %rax\n\tcmpq " + AT_PLACE(P) + ", %rax\n\tje " + DONE + "\n");
+  EMIT("L" + NUM(L) + ":\tmovq " + AT_PLACE(P) + ", %rax\n");
+  'IF' IS_HELD(K) 'THEN' EMIT("\tmovq $0, " + AT_PLACE(P) + "\n\tleaq " + AT_FACT + "(%rip), %rcx\n\tcall rt_put\n")
+  'ELSE' EMIT("\tmovq %rax, " + AT_FACT + "(%rip)\n");
+  EMIT("\tmovq $1, " + AT_FACT + "+8(%rip)\n\tmovq $1, " + AT_FACT + "+16(%rip)\n" + DONE + ":\n");
+  LET_GO(P);
+'END'
+
+-- Part of what a fact holds was changed in place, if it is one.
+'PROCEDURE' FACT_TOUCHED(F : 'NUMBER', LINE : 'NUMBER');
+'BEGIN'
+  'IF' F = 0 'THEN' 'LEAVE';
+  NOTE(LINE);
+  EMIT("\tmovq $1, F_" + FACTS[F].NAME + "+16(%rip)\n\tcall u_settling\n");
+'END'
+
+-- Leave in %rax whether anything that a node depends on has changed.
+'PROCEDURE' EMIT_CHANGED(PLACE : 'NUMBER');
+'BEGIN'
+  'LET' USES := FACTS_IN(PLACE);
+  EMIT("\txorl %eax, %eax\n");
+  'FOR' I := 1 'TO' COUNT(USES) 'DO' 'IF' USES[I] 'THEN' EMIT("\torq F_" + FACTS[I].NAME + "+16(%rip), %rax\n");
+'END'
+
+'PROCEDURE' GEN_SETTLING;
+'BEGIN'
+  'FOR' I := 1 'TO' COUNT(FACTS) 'DO' 'BEGIN'
+    SRC := FACTS[I].SRC_OF;
+    'IF' FACTS[I].NAME 'IN' SHARED_AT 'THEN' 'REFUSE' WRONG(FACTS[I].LINE, FACTS[I].NAME + " is already defined");
+  'END'
+  BEGIN_ROUTINE("settling", 0);
+  OPEN_FRAME("settling");
+  ORDER_FACTS();
+
+  -- If this is already at work further down the stack, it will go round again: it has only
+  -- to be told.
+  'LET' ROUNDS := AT_PLACE(NEW_PLACE('FALSE'));
+  'LET' AGAIN := "L" + NUM(NEW_LABELS(1));
+  EMIT("\tmovq rt_settling(%rip), %rax\n\tcmpq %rsp, %rax\n\tjbe 1f\n\tmovq $1, rt_again(%rip)\n\tcall rt_leave\n\tleave\n\tret\n"
+    + "1:\tmovq %rsp, rt_settling(%rip)\n" + AGAIN + ":\tincq " + ROUNDS + "\n\tcmpq $1000, " + ROUNDS + "\n");
+  SRC := 1;
+  EMIT("\tjle 1f\n\tleaq rt_restless(%rip), %rax\n\tjmp rt_refuse\n1:\n");      -- by the last event
+  EMIT("\tmovq $0, rt_again(%rip)\n");
+
+  'FOR' 'EACH' I 'IN' FACT_ORDER 'DO' 'IF' FACTS[I].VALUE > 0 'THEN' 'BEGIN'
+    'LET' L := NEW_LABELS(2);
+    SRC := FACTS[I].SRC_OF;
+    HERE_LINE := FACTS[I].LINE;
+    EMIT("\tcmpq $0, F_" + FACTS[I].NAME + "+8(%rip)\n\tje L" + NUM(L) + "\n");
+    EMIT_CHANGED(FACTS[I].VALUE);
+    EMIT("\ttestq %rax, %rax\n\tje L" + NUM(L + 1) + "\nL" + NUM(L) + ":\n");
+    'LET' K := GEN_VALUE(FACTS[I].VALUE);
+    FACTS[I].KIND := K;
+    GEN_FACT_PUT(I, FACTS[I].LINE);
+    EMIT("L" + NUM(L + 1) + ":\n");
+  'END'
+  'FOR' I := 1 'TO' COUNT(EVENTS) 'DO' 'BEGIN'
+    'LET' N := NODES[EVENTS[I].IT];
+    'LET' L := "L" + NUM(NEW_LABELS(1));
+    'LET' E := "E_" + NUM(I - 1);
+    SRC := EVENTS[I].SRC_OF;
+    HERE_LINE := N.LINE;
+    'IF' NODES[N.A].IS = NK.V_CHANGED 'THEN' 'BEGIN'            -- not when it is first made
+      'IF' 'NOT' (NODES[N.A].S 'IN' FACT_AT) 'THEN' 'REFUSE' WRONG(N.LINE, NODES[N.A].S + " is not a fact or a rule");
+      EMIT("\tmovq F_" + NODES[N.A].S + "+16(%rip), %rax\n\tandq rt_begun(%rip), %rax\n\tje " + L + "\n\tmovq $1, " + E + "+8(%rip)\n" + L + ":\n");
+    'END'
+    'ELSE' 'BEGIN'
+      EMIT("\tcmpq $0, rt_begun(%rip)\n\tje 1f\n");
+      EMIT_CHANGED(N.A);
+      EMIT("\ttestq %rax, %rax\n\tje " + L + "\n1:\n");
+      GEN_WANTED(N.LINE, N.A, K_TRUTH, "What follows 'WHEN'");
+      'IF' 'NOT' ('TRUE' 'IN' FACTS_IN(N.A)) 'THEN' 'REFUSE' WRONG(N.LINE, "This depends on no fact, so it can never become true");
+      EMIT("\txchgq %rax, " + E + "(%rip)\n\ttestq %rax, %rax\n\tjne " + L + "\n\tmovq " + E + "(%rip), %rax\n\torq %rax, " + E + "+8(%rip)\n" + L + ":\n");
+    'END'
+  'END'
+  EMIT("\tmovq $1, rt_begun(%rip)\n");
+  'FOR' 'EACH' F 'IN' FACTS 'DO' EMIT("\tmovq $0, F_" + F.NAME + "+16(%rip)\n");
+  'FOR' I := 1 'TO' COUNT(EVENTS) 'DO' 'BEGIN'
+    'LET' L := "L" + NUM(NEW_LABELS(1));
+    'LET' E := "E_" + NUM(I - 1);
+    SRC := EVENTS[I].SRC_OF;
+    NOTE(NODES[EVENTS[I].IT].LINE);
+    EMIT("\tcmpq $0, " + E + "+8(%rip)\n\tje " + L + "\n\tmovq $0, " + E + "+8(%rip)\n\tcall u_when_" + NUM(I - 1) + "\n" + L + ":\n");
+  'END'
+  EMIT("\tcmpq $0, rt_again(%rip)\n\tjne " + AGAIN + "\n\tmovq $0, rt_settling(%rip)\n\tcall rt_leave\n\tleave\n\tret\n");
+  CLOSE_FRAME("settling");
+
+  'FOR' I := 1 'TO' COUNT(EVENTS) 'DO' 'BEGIN'                  -- what each event does
+    SRC := EVENTS[I].SRC_OF;
+    'LET' R := NEW_ROUTINE(NODES[EVENTS[I].IT].LINE);
+    R.NAME := "when_" + NUM(I - 1);
+    R.BODY := NODES[EVENTS[I].IT].B;
+    GEN_ROUTINE(R, 0);
+  'END'
+  EMIT("\t.bss\n\t.balign 8\n");
+  'FOR' I := 1 'TO' COUNT(EVENTS) 'DO' EMIT("E_" + NUM(I - 1) + ":\t.skip 16\n");
+  EMIT("\t.text\n");
+'END'
+
+-- 'WHEN' truth 'RUN' word, word: tells init. A word can depend on facts, and is then worked
+-- out at the moment it is needed.
+'PROCEDURE' GEN_WHEN(N : NODE);
+'BEGIN'
+  'LET' FIRST := 'LIST' 'OF' 'NUMBER';
+  'LET' LAST := 'LIST' 'OF' 'NUMBER';
+  'LET' P := 'LIST' 'OF' 'NUMBER';
+  'LET' K := 'LIST' 'OF' 'NUMBER';
+  NEEDS_SYSTEM(N.LINE, "WHEN");
+  'IF' NODES[N.A].IS = NK.V_CHANGED 'THEN' 'BEGIN'
+    'IF' 'NOT' (NODES[N.A].S 'IN' FACT_AT) 'THEN' 'REFUSE' WRONG(N.LINE, NODES[N.A].S + " is not a fact or a rule");
+    ADD_BIT("CHANGED");
+    ADD_BIT(NODES[N.A].S);
+  'END'
+  'ELSE' 'BEGIN'
+    'IF' 'NOT' HAS_FACT(N.A) 'THEN' 'REFUSE' WRONG(N.LINE, "This depends on no fact, so it can never become true");
+    WANT(NODES[N.A].LINE, WATCH_VALUE(N.A), K_TRUTH, "What follows 'WHEN'");
+  'END'
+  'LET' TRUTH_ENDS := COUNT(BITS);
+  'FOR' 'EACH' V 'IN' N.LIST_OF_IT 'DO' 'BEGIN'
+    'ADD' COUNT(BITS) + 1 'TO' FIRST;
+    'IF' HAS_FACT(V) 'THEN' 'BEGIN' 'ADD' WATCH_VALUE(V) 'TO' K; 'ADD' -1 'TO' P; 'END'
+    'ELSE' 'BEGIN'
+      'LET' KV := GEN_VALUE(V);
+      'IF' KV <> K_TEXT 'AND' ITEM_OF(KV) <> K_TEXT 'THEN' 'REFUSE' WRONG(NODES[V].LINE, "'RUN' takes text or a list of text, but this is " + SAYS(KV));
+      'ADD' KV 'TO' K;
+      'ADD' KEEP(KV) 'TO' P;
+    'END'
+    'ADD' COUNT(BITS) 'TO' LAST;
+  'END'
+  NOTE(N.LINE);
+  EMIT("\tleaq rt_when_is(%rip), %rax\n\tcall rt_tell_where\n\tincq rt_whens(%rip)\n\tmovq rt_whens(%rip), %rax\n\tcall rt_tell_number\n");
+  TELL_SOME(1, TRUTH_ENDS, "rt_empty");
+  'FOR' I := 1 'TO' COUNT(P) 'DO'
+    'IF' P[I] < 0 'THEN' TELL_SOME(FIRST[I], LAST[I], "rt_worked_out")
+    'ELSE' EMIT("\tmovq " + AT_PLACE(P[I]) + ", %rax\n\tcall " + ('IF' K[I] = K_TEXT 'THEN' "rt_tell_part" 'ELSE' "rt_tell_parts") + "\n");
+  END_BITS();
+  'LET' I := COUNT(P);
+  'WHILE' I > 0 'DO' 'BEGIN' 'IF' P[I] >= 0 'THEN' LET_GO(P[I]); I := I - 1; 'END'
+'END'
+
+-- 'SERVICE': its name, the unit it is from, and the words that run it. All are worked out
+-- first, so that nothing can interrupt the line that tells them.
+'PROCEDURE' GEN_SERVICE(N : NODE);
+'BEGIN'
+  'LET' FROM_PLACE := -1;
+  'LET' P := 'LIST' 'OF' 'NUMBER';
+  'LET' K := 'LIST' 'OF' 'NUMBER';
+  NEEDS_SYSTEM(N.LINE, "SERVICE");
+  'IF' N.A > 0 'THEN' 'BEGIN'
+    SETTLE_UNIT(N.A);
+    GEN_WANTED(NODES[N.A].LINE, N.A, K_TEXT, "The unit a service is from");
+    FROM_PLACE := KEEP(K_TEXT);
+  'END'
+  'FOR' 'EACH' V 'IN' N.LIST_OF_IT 'DO' 'BEGIN'
+    'LET' KV := GEN_VALUE(V);
+    'IF' KV <> K_TEXT 'AND' ITEM_OF(KV) <> K_TEXT 'THEN' 'REFUSE' WRONG(NODES[V].LINE, "'RUN' takes text or a list of text, but this is " + SAYS(KV));
+    'ADD' KV 'TO' K;
+    'ADD' KEEP(KV) 'TO' P;
+  'END'
+  NOTE(N.LINE);
+  'LET' NAME := TEXT_LITERAL(N.S);
+  EMIT("\tleaq rt_service_is(%rip), %rax\n\tcall rt_tell_where\n\tleaq " + NAME + "(%rip), %rax\n\tcall rt_tell_safely\n");
+  EMIT(('IF' FROM_PLACE >= 0 'THEN' "\tmovq " + AT_PLACE('IF' FROM_PLACE >= 0 'THEN' FROM_PLACE 'ELSE' 0) 'ELSE' "\tleaq rt_empty(%rip)") + ", %rax\n\tcall rt_tell_part\n");
+  'FOR' I := 1 'TO' COUNT(P) 'DO' EMIT("\tmovq " + AT_PLACE(P[I]) + ", %rax\n\tcall " + ('IF' K[I] = K_TEXT 'THEN' "rt_tell_part" 'ELSE' "rt_tell_parts") + "\n");
+  EMIT("\tleaq rt_newline(%rip), %rax\n\tcall rt_tell\n");
+
+  -- How it runs has a line of its own too, if there is anything to say: pairs of a word and
+  -- what goes with it.
+  'LET' HW := 'LIST' 'OF' 'TEXT';
+  'LET' HP := 'LIST' 'OF' 'NUMBER';
+  'LET' HK := 'LIST' 'OF' 'NUMBER';
+  'LET' C := N.C;
+  'WHILE' C > 0 'DO' 'BEGIN'
+    'LET' H := NODES[C];
+    'IF' COUNT(H.LIST_OF_IT) = 0 'THEN' 'BEGIN' 'ADD' H.S 'TO' HW; 'ADD' -1 'TO' HK; 'ADD' -1 'TO' HP; 'END'
+    'FOR' 'EACH' V 'IN' H.LIST_OF_IT 'DO' 'BEGIN'
+      'LET' KV := K_TEXT;
+      'IF' H.NUM > 0 'THEN' 'BEGIN'                             -- 'EVERY': as so many seconds
+        GEN_WANTED(H.LINE, V, K_NUMBER, "What follows 'EVERY'");
+        EMIT("\timulq $" + NUM(H.NUM) + ", %rax\n\tcall rt_number_text\n");
+      'END'
+      'ELSE' 'BEGIN'
+        KV := GEN_VALUE(V);
+        'IF' KV <> K_TEXT 'AND' (H.S <> "WITH" 'OR' ITEM_OF(KV) <> K_TEXT) 'THEN' 'REFUSE' WRONG(H.LINE, "'" + H.S + "' takes text, but this is " + SAYS(KV));
+      'END'
+      'ADD' H.S 'TO' HW;
+      'ADD' KV 'TO' HK;
+      'ADD' KEEP(KV) 'TO' HP;
+    'END'
+    C := H.C;
+  'END'
+  'IF' COUNT(HW) > 0 'THEN' 'BEGIN'
+    NOTE(N.LINE);
+    'LET' T := TEXT_LITERAL(N.S);
+    EMIT("\tleaq rt_how_is(%rip), %rax\n\tcall rt_tell_where\n\tleaq " + T + "(%rip), %rax\n\tcall rt_tell_safely\n");
+  'END'
+  'FOR' I := 1 'TO' COUNT(HW) 'DO' 'BEGIN'
+    -- A list is several of the same: a word, and then each part.
+    'LET' T := TEXT_LITERAL(HW[I]);
+    EMIT("\tleaq " + T + "(%rip), %rax\n\tcall rt_tell_part\n");
+    'IF' HK[I] < 0 'THEN' EMIT("\tleaq rt_empty(%rip), %rax\n\tcall rt_tell_part\n")
+    'ELSE' 'IF' HK[I] = K_TEXT 'THEN' EMIT("\tmovq " + AT_PLACE(HP[I]) + ", %rax\n\tcall rt_tell_part\n")
+    'ELSE' 'BEGIN' 'LET' U := TEXT_LITERAL(HW[I]); EMIT("\tleaq " + U + "(%rip), %rcx\n\tmovq " + AT_PLACE(HP[I]) + ", %rax\n\tcall rt_tell_pairs\n"); 'END'
+  'END'
+  'IF' COUNT(HW) > 0 'THEN' EMIT("\tleaq rt_newline(%rip), %rax\n\tcall rt_tell\n");
+  'LET' I := COUNT(HP);
+  'WHILE' I > 0 'DO' 'BEGIN' 'IF' HP[I] >= 0 'THEN' LET_GO(HP[I]); I := I - 1; 'END'
+
+  -- When it runs has a line of its own, empty if that is always.
+  'IF' N.B > 0 'THEN' WANT(NODES[N.B].LINE, WATCH_VALUE(N.B), K_TRUTH, "What follows 'WHILE'");
+  NOTE(N.LINE);
+  'LET' T := TEXT_LITERAL(N.S);
+  EMIT("\tleaq rt_while_is(%rip), %rax\n\tcall rt_tell_where\n\tleaq " + T + "(%rip), %rax\n\tcall rt_tell_safely\n");
+  TELL_SOME(1, COUNT(BITS), "rt_empty");
+  END_BITS();
+  I := COUNT(P);
+  'WHILE' I > 0 'DO' 'BEGIN' LET_GO(P[I]); I := I - 1; 'END'
+  'IF' FROM_PLACE >= 0 'THEN' LET_GO(FROM_PLACE);
+'END'
+
+-- ---- Statements ----
+
+-- Text that grows at its end:   PLACE := PLACE + a + b;   Everything that is added is worked
+-- out first, and then put after what is there, which is only moved when it has no more
+-- room. False, having done nothing, if N is something else.
+'FUNCTION' GEN_GROWING(N : NODE, P : PATH_OF) : 'TRUTH';
+'BEGIN'
+  'IF' COUNT(P.STEPS) > 0 'OR' P.A_FACT > 0 'OR' P.A_SHARED > 0 'OR' P.AN_OPTION > 0 'OR' (P.KIND <> K_TEXT 'AND' P.KIND <> K_BYTES) 'THEN' 'ANSWER' 'FALSE';
+  'LET' ADDED := 'LIST' 'OF' 'NUMBER';
+  'LET' KEPT := 'LIST' 'OF' 'NUMBER';
+  'LET' SUM := N.B;
+  'WHILE' NODES[SUM].IS = NK.V_BINARY 'AND' NODES[SUM].S = "+" 'AND' COUNT(ADDED) < 64 'DO' 'BEGIN' 'ADD' SUM 'TO' ADDED; SUM := NODES[SUM].A; 'END'
+  'LET' MANY_ARE := COUNT(ADDED);
+  'IF' MANY_ARE = 0 'OR' NODES[SUM].IS <> NK.V_NAME 'OR' NODES[SUM].S <> NODES[N.A].S 'THEN' 'ANSWER' 'FALSE';
+  'FOR' I := 1 'TO' MANY_ARE 'DO' 'BEGIN'                       -- the last is the first that is added
+    'LET' A := NODES[ADDED[MANY_ARE + 1 - I]];
+    'LET' K := GEN_VALUE(A.B);
+    'IF' K <> P.KIND 'THEN' 'REFUSE' WRONG(A.LINE, "+ can't join " + SAYS(P.KIND) + " and " + SAYS(K));
+    'ADD' KEEP(K) 'TO' KEPT;
+  'END'
+  'FOR' I := 1 'TO' MANY_ARE 'DO' 'BEGIN'
+    NOTE(NODES[ADDED[MANY_ARE + 1 - I]].LINE);
+    EMIT("\tleaq " + AT_PLACE(P.ROOT) + ", %rax\n\tmovq " + AT_PLACE(KEPT[I]) + ", %rcx\n\tcall rt_grow\n");
+    LET_GO(KEPT[I]);
+  'END'
+  'ANSWER' 'TRUE';
+'END'
+
+-- A statement whose names end with it. Gives whether nothing after it can be reached.
+'FUNCTION' GEN_WITHIN(PLACE : 'NUMBER', SEEN : 'NUMBER') : 'TRUTH';
+'BEGIN'
+  'LET' ENDED := GEN_STATEMENT(PLACE);
+  'IF' 'NOT' ENDED 'THEN' FORGET(SEEN);
+  UNSEE(SEEN);
+  'ANSWER' ENDED;
+'END'
+
+-- Write a statement. True if nothing after it can be reached.
+'FUNCTION' GEN_STATEMENT(PLACE : 'NUMBER') : 'TRUTH';
+'BEGIN'
+  'LET' N := NODES[PLACE];
+  'LET' SEEN := COUNT(LOCALS);
+  'CASE' N.IS
+    'OF' NK.S_BLOCK 'THEN' 'BEGIN'
+      'FOR' I := 1 'TO' COUNT(N.LIST_OF_IT) 'DO' 'IF' GEN_STATEMENT(N.LIST_OF_IT[I]) 'THEN' 'BEGIN'
+        'IF' I < COUNT(N.LIST_OF_IT) 'THEN' 'REFUSE' WRONG(NODES[N.LIST_OF_IT[I + 1]].LINE, "This can never be reached");
+        UNSEE(SEEN);
+        'ANSWER' 'TRUE';
+      'END'
+      FORGET(SEEN);                                             -- the block's names end with it
+    'END'
+    'OF' NK.S_LET 'THEN' 'BEGIN' 'LET' K := GEN_VALUE(N.A); SET_PLACE(NEW_LOCAL(N.S, K, 'FALSE', N.LINE)); 'END'    -- first, so it can't mention itself
+    'OF' NK.S_SET 'THEN' GEN_SET(N);
+    'OF' NK.S_TAKE 'THEN' GEN_TAKE(N);
+    'OF' NK.S_ADD 'THEN' GEN_ADD(N);
+    'OF' NK.CASES 'THEN' 'ANSWER' GEN_CASE(N, 'FALSE') = 1;
+    'OF' NK.S_WHEN 'THEN' GEN_WHEN(N);
+    'OF' NK.S_CONTAINS 'THEN' GEN_CONTAINS(N);
+    'OF' NK.S_FILE 'THEN' GEN_FILE_GIVEN(N);
+    'OF' NK.S_SERVICE 'THEN' GEN_SERVICE(N);
+    'OF' NK.S_DO 'THEN' 'IF' GEN_CALL(N.A) <> K_NONE 'THEN' 'REFUSE' WRONG(N.LINE, "The answer from " + ('IF' NODES[N.A].S = "" 'THEN' "this" 'ELSE' NODES[N.A].S) + " is not used");
+    'OF' NK.S_IF 'THEN' 'BEGIN'
+      'LET' L := NEW_LABELS(2);
+      GEN_WANTED(N.LINE, N.A, K_TRUTH, "What follows 'IF'");
+      EMIT("\ttestq %rax, %rax\n\tje L" + NUM(L) + "\n");
+      'LET' A := GEN_WITHIN(N.B, SEEN);
+      EMIT("\tjmp L" + NUM(L + 1) + "\nL" + NUM(L) + ":\n");
+      'LET' B := 'FALSE';
+      'IF' N.C > 0 'THEN' B := GEN_WITHIN(N.C, SEEN);
+      EMIT("L" + NUM(L + 1) + ":\n");
+      'ANSWER' A 'AND' B;
+    'END'
+    'OF' NK.S_WHILE 'THEN' 'BEGIN'
+      'LET' L := NEW_LABELS(2);
+      EMIT("L" + NUM(L) + ":\n");
+      GEN_WANTED(N.LINE, N.A, K_TRUTH, "What follows 'WHILE'");
+      EMIT("\ttestq %rax, %rax\n\tje L" + NUM(L + 1) + "\n");
+      'LET' ENDED := GEN_WITHIN(N.B, SEEN);
+      EMIT("\tjmp L" + NUM(L) + "\nL" + NUM(L + 1) + ":\n");
+    'END'
+    'OF' NK.S_FOR 'THEN' 'BEGIN'                                -- both ends are worked out once
+      'LET' L := NEW_LABELS(2);
+      GEN_WANTED(N.LINE, N.A, K_NUMBER, "Where 'FOR' starts");
+      'LET' A := KEEP(K_NUMBER);
+      GEN_WANTED(N.LINE, N.B, K_NUMBER, "Where 'FOR' stops");
+      TAKE_BACK(A, "%rcx");
+      'LET' P := AT_PLACE(NEW_LOCAL(N.S, K_NUMBER, 'TRUE', N.LINE));
+      'LET' Q := AT_PLACE(NEW_PLACE('FALSE'));                  -- a nameless place for the far end
+      EMIT("\tmovq %rcx, " + P + "\n\tmovq %rax, " + Q + "\n\tcmpq %rax, %rcx\n\tjg L" + NUM(L + 1) + "\nL" + NUM(L) + ":\n");
+      'IF' 'NOT' GEN_STATEMENT(N.C) 'THEN' FORGET(SEEN + 1);
+      UNSEE(SEEN);
+      -- Test before adding, so the largest number can't overflow.
+      EMIT("\tmovq " + P + ", %rax\n\tcmpq " + Q + ", %rax\n\tjge L" + NUM(L + 1) + "\n\tincq " + P + "\n\tjmp L" + NUM(L) + "\nL" + NUM(L + 1) + ":\n");
+    'END'
+    'OF' NK.S_EACH 'THEN' GEN_EACH(N, SEEN);
+    'OF' NK.S_ANSWER, NK.S_LEAVE 'THEN' 'BEGIN'
+      'IF' N.IS = NK.S_ANSWER 'THEN' 'BEGIN'
+        'IF' HERE_ANSWERS = K_NONE 'THEN' 'REFUSE' WRONG(N.LINE, "Only a 'FUNCTION' gives an answer");
+        GEN_WANTED(N.LINE, N.A, HERE_ANSWERS, "The answer");
+      'END'
+      'ELSE' 'BEGIN'
+        'IF' HERE_ANSWERS <> K_NONE 'THEN' 'REFUSE' WRONG(N.LINE, "A 'FUNCTION' has to give an 'ANSWER'");
+        'LET' CAN_LEAVE := HERE > 0;
+        'IF' CAN_LEAVE 'THEN' CAN_LEAVE := 'NOT' ROUTINES[HERE].IS_SYSTEM 'AND' 'NOT' ROUTINES[HERE].IS_MODULE;
+        'IF' 'NOT' CAN_LEAVE 'THEN' 'REFUSE' WRONG(N.LINE, "Only a 'PROCEDURE' or a 'PROGRAM' can be left");
+      'END'
+      'IF' COUNT(GUARDS) > 0 'THEN' EMIT("\tmovq " + NUM(GUARDS[1]) + "(%rbp), %rcx\n\tmovq %rcx, rt_guard(%rip)\n");    -- leave every open 'ATTEMPT'
+      EMIT("\tcall rt_leave\n\tleave\n\tret\n");
+      'ANSWER' 'TRUE';
+    'END'
+    'OF' NK.S_REFUSE 'THEN' 'BEGIN'
+      GEN_WANTED(N.LINE, N.A, K_TEXT, "The reason");
+      NOTE(N.LINE);
+      EMIT("\tjmp rt_refuse\n");
+      'ANSWER' 'TRUE';
+    'END'
+    'OF' NK.S_ATTEMPT 'THEN' 'ANSWER' GEN_ATTEMPT(N, SEEN);
+    'OTHERWISE' 'REFUSE' TROUBLE("internal: statement " + TEXT_OF(N.IS));
+  'END'
+  'ANSWER' 'FALSE';
+'END'
+
+'PROCEDURE' GEN_SET(N : NODE);
+'BEGIN'
+  'LET' O := NAMED_OPTION(N.A);
+  'IF' O > 0 'THEN' 'BEGIN'
+    GEN_WANTED(N.LINE, N.B, OPTIONS[O].KIND, OPTIONS[O].FULL);
+    NOTE(N.LINE);
+    EMIT("\tleaq O_" + OPTIONS[O].FULL + "(%rip), %rcx\n\tmovl $" + NUM(HOW_COMPARED(OPTIONS[O].KIND)) + ", %edx\n\tcall " + ('IF' N.NUM = 1 'THEN' "rt_option_override" 'ELSE' "rt_option_set") + "\n");
+    'LEAVE';
+  'END'
+  'IF' N.NUM = 1 'THEN' 'REFUSE' WRONG(N.LINE, "'OVERRIDE' is only for the options of a module");
+  'LET' P := START_PATH(N.A, 'TRUE');
+  'IF' GEN_GROWING(N, P) 'THEN' 'LEAVE';
+  GEN_WANTED(N.LINE, N.B, P.KIND, "What is put here");
+  'IF' COUNT(P.STEPS) = 0 'THEN' 'BEGIN'
+    'IF' P.A_FACT > 0 'THEN' 'BEGIN' GEN_FACT_PUT(P.A_FACT, N.LINE); EMIT("\tcall u_settling\n"); 'END'
+    'ELSE' SET_PLACE(P.ROOT);
+    'LEAVE';
+  'END'
+  'LET' Q := KEEP(P.KIND);
+  FINISH_PATH(P, 2);
+  EMIT("\tmovq %rax, %rcx\n");
+  TAKE_BACK(Q, "%rax");
+  EMIT('IF' IS_HELD(P.KIND) 'THEN' "\tcall rt_put\n" 'ELSE' "\tmovq %rax, (%rcx)\n");
+  FACT_TOUCHED(P.A_FACT, N.LINE);
+'END'
+
+-- 'TAKE' place 'FROM' list
+'PROCEDURE' GEN_TAKE(N : NODE);
+'BEGIN'
+  'LET' O := NAMED_OPTION(N.A);
+  'IF' O > 0 'THEN' 'REFUSE' WRONG(N.LINE, OPTIONS[O].FULL + " is an option, so nothing can be taken out of it");
+  'LET' P := START_PATH(N.A, 'TRUE');
+  'IF' ITEM_OF(P.KIND) = 0 'AND' ENTRY_OF(P.KIND) = 0 'THEN' 'REFUSE' WRONG(N.LINE, "'TAKE' takes something out of a list or a table, but this is " + SAYS(P.KIND));
+  'LET' K := 'IF' ITEM_OF(P.KIND) > 0 'THEN' K_NUMBER 'ELSE' K_TEXT;
+  GEN_WANTED(N.LINE, N.B, K, 'IF' K = K_TEXT 'THEN' "The name to take out of a table" 'ELSE' "The place to take out of a list");
+  'LET' Q := KEEP(K);
+  FINISH_PATH(P, 1);
+  NOTE(N.LINE);
+  EMIT("\tmovq " + AT_PLACE(Q) + ", %rcx\n\tcall " + ('IF' K = K_TEXT 'THEN' "rt_take_name" 'ELSE' "rt_take_item") + "\n");
+  LET_GO(Q);
+  FACT_TOUCHED(P.A_FACT, N.LINE);
+'END'
+
+-- 'ADD' value 'TO' list
+'PROCEDURE' GEN_ADD(N : NODE);
+'BEGIN'
+  'LET' O := NAMED_OPTION(N.A);
+  'IF' O > 0 'THEN' 'BEGIN'
+    'LET' HOLDS := ITEM_OF(OPTIONS[O].KIND);
+    'IF' HOLDS = 0 'THEN' 'REFUSE' WRONG(N.LINE, "'ADD' puts something in a list, but " + OPTIONS[O].FULL + " is " + SAYS(OPTIONS[O].KIND));
+    GEN_WANTED(N.LINE, N.B, HOLDS, "What is added");
+    'LET' R := KEEP(HOLDS);
+    NOTE(N.LINE);
+    EMIT("\tleaq O_" + OPTIONS[O].FULL + "(%rip), %rax\n\tleaq " + AT_PLACE(R) + ", %rcx\n\tmovl $" + ('IF' IS_HELD(HOLDS) 'THEN' "1" 'ELSE' "0") + ", %edx\n\tcall rt_option_add\n");
+    TAKE_BACK(R, "%rax");
+    'LEAVE';
+  'END'
+  'LET' P := START_PATH(N.A, 'TRUE');
+  'LET' K := ITEM_OF(P.KIND);
+  'IF' K = 0 'THEN' 'REFUSE' WRONG(N.LINE, "'ADD' puts something in a list, but this is " + SAYS(P.KIND));
+  GEN_WANTED(N.LINE, N.B, K, "What is added");
+  'LET' Q := KEEP(K);
+  FINISH_PATH(P, 1);
+  NOTE(N.LINE);
+  EMIT("\tleaq " + AT_PLACE(Q) + ", %rcx\n\tcall rt_add\n");
+  TAKE_BACK(Q, "%rax");                                         -- the list holds it now
+  FACT_TOUCHED(P.A_FACT, N.LINE);
+'END'
+
+-- 'FOR' 'EACH': the list is held, so it can't change.
+'PROCEDURE' GEN_EACH(N : NODE, SEEN : 'NUMBER');
+'BEGIN'
+  'LET' L := NEW_LABELS(2);
+  'LET' K := GEN_VALUE(N.A);
+  'IF' ITEM_OF(K) = 0 'AND' ENTRY_OF(K) = 0 'THEN' 'REFUSE' WRONG(N.LINE, "'EACH' goes through a list or a table, but this is " + SAYS(K));
+  'LET' A := NEW_PLACE('TRUE');
+  'LET' Q := AT_PLACE(NEW_PLACE('FALSE'));
+  SET_PLACE(A);
+  'LET' STEP := 'IF' ENTRY_OF(K) > 0 'THEN' "2" 'ELSE' "1";     -- in a table, a name every second place
+  K := 'IF' ENTRY_OF(K) > 0 'THEN' K_TEXT 'ELSE' ITEM_OF(K);
+  'LET' P := NEW_LOCAL(N.S, K, 'TRUE', N.LINE);
+  EMIT("\tmovq $0, " + Q + "\nL" + NUM(L) + ":\n\tmovq " + AT_PLACE(A) + ", %rcx\n\tmovq " + Q + ", %rdx\n\tcmpq (%rcx), %rdx\n\tjge L" + NUM(L + 1)
+    + "\n\tmovq 16(%rcx,%rdx,8), %rax\n\taddq $" + STEP + ", " + Q + "\n");
+  'IF' IS_HELD(K) 'THEN' EMIT("\tcall rt_retain\n");
+  SET_PLACE(P);
+  'IF' 'NOT' GEN_STATEMENT(N.C) 'THEN' FORGET(SEEN + 1);
+  UNSEE(SEEN + 1);
+  EMIT("\tjmp L" + NUM(L) + "\nL" + NUM(L + 1) + ":\n");
+  FORGET(SEEN);
+  MAKE_EMPTY(A);
+'END'
+
+'FUNCTION' GEN_ATTEMPT(N : NODE, SEEN : 'NUMBER') : 'TRUTH';
+'BEGIN'
+  -- A record of where to go if something refuses: the record before it, this routine's
+  -- frame, and the address to jump to.
+  'LET' L := NEW_LABELS(2);
+  'LET' REC := 0;
+  'FOR' I := 1 'TO' 3 'DO' REC := OFFSET(NEW_PLACE('FALSE'));   -- the lowest of the three
+  'IF' COUNT(GUARDS) = 512 'THEN' 'REFUSE' WRONG(N.LINE, "This is nested too deeply");
+  EMIT("\tmovq rt_guard(%rip), %rax\n\tmovq %rax, " + NUM(REC) + "(%rbp)\n\tmovq %rbp, " + NUM(REC + 8) + "(%rbp)\n\tleaq L" + NUM(L) + "(%rip), %rax\n\tmovq %rax, " + NUM(REC + 16)
+    + "(%rbp)\n\tleaq " + NUM(REC) + "(%rbp), %rax\n\tmovq %rax, rt_guard(%rip)\n");
+  'ADD' REC 'TO' GUARDS;
+  'LET' FIRST := COUNT(PLACES);
+  'LET' A := GEN_WITHIN(N.A, SEEN);
+  'TAKE' COUNT(GUARDS) 'FROM' GUARDS;
+  EMIT("\tmovq " + NUM(REC) + "(%rbp), %rax\n\tmovq %rax, rt_guard(%rip)\n\tjmp L" + NUM(L + 1) + "\n");
+
+  -- It refused. rt_refuse has already put the earlier record back. Any value left half-way
+  -- in this routine is let go of.
+  EMIT("L" + NUM(L) + ":\n\tleaq -frame_" + HERE_NAME + "(%rbp), %rsp\n");
+  'FOR' I := FIRST 'TO' COUNT(PLACES) - 1 'DO' 'IF' FOR_HELD(I) 'THEN' MAKE_EMPTY(I);
+  'FOR' 'EACH' P 'IN' SPARES 'DO' 'IF' P < FIRST 'AND' FOR_HELD(P) 'THEN' MAKE_EMPTY(P);
+  EMIT("\tmovq rt_reason(%rip), %rax\n");
+  SET_PLACE(NEW_LOCAL(N.S, K_TEXT, 'TRUE', N.LINE));
+  'LET' B := GEN_WITHIN(N.B, SEEN);
+  EMIT("L" + NUM(L + 1) + ":\n");
+  'ANSWER' A 'AND' B;
+'END'
+
+-- ---- Routines ----
+
+-- The start of a routine. The frame's size is only known at the end, so it goes in as a
+-- name. Every place starts at 0, and the list of held places goes on top.
+'PROCEDURE' OPEN_FRAME(NAME : 'TEXT');
+'BEGIN'
+  EMIT("\nu_" + NAME + ":\n\tpushq %rbp\n\tmovq %rsp, %rbp\n\tsubq $frame_" + NAME + ", %rsp\n\tmovq %rsp, %rdi\n\tmovl $frame_" + NAME
+    + " / 8, %ecx\n\txorl %eax, %eax\n\trep stosq\n\tleaq P_" + NAME + "(%rip), %rax\n\tmovq %rax, -8(%rbp)\n");
+'END'
+
+'PROCEDURE' CLOSE_FRAME(NAME : 'TEXT');
+'BEGIN'
+  'LET' OUT := "\t.set frame_" + NAME + ", " + NUM(8 * (COUNT(PLACES) + 1)) + "\n\t.section .rodata\n\t.balign 4\nP_" + NAME + ":\n";
+  'FOR' I := 0 'TO' COUNT(PLACES) - 1 'DO' 'IF' FOR_HELD(I) 'THEN' OUT := OUT + "\t.long " + NUM(OFFSET(I)) + "\n";
+  EMIT(OUT + "\t.long 0\n\t.text\n");
+'END'
+
+-- The order to make the shared values in: a file's come after those of the files it uses,
+-- and otherwise as they are written.
+'FACT' FILE_ORDER := 'LIST' 'OF' 'NUMBER';
+'PROCEDURE' ORDER_FILES(S : 'NUMBER');
+'BEGIN'
+  'IF' SOURCES[S].ORDERED 'THEN' 'LEAVE';
+  SOURCES[S].ORDERED := 'TRUE';
+  'FOR' 'EACH' U 'IN' SOURCES[S].USES 'DO' ORDER_FILES(U);
+  'ADD' S 'TO' FILE_ORDER;
+'END'
+
+-- Work out every shared value. This comes first, so that their kinds are known to everything
+-- else. Each has 16 bytes: the value, and whether it is ready.
+'PROCEDURE' GEN_SHARED;
+'BEGIN'
+  -- If one is worked out by a function that uses another, only running it can tell whether
+  -- that one is ready.
+  SRC := 1;
+  BEGIN_ROUTINE("making", 0);
+  OPEN_FRAME("making");
+  'FOR' 'EACH' F 'IN' FILE_ORDER 'DO' 'BEGIN'
+    'FOR' I := 1 'TO' COUNT(SHAREDS) 'DO' 'IF' SHAREDS[I].SRC_OF = F 'THEN' 'BEGIN'
+      'LET' NAME := "S_" + SHAREDS[I].NAME;
+      SRC := F;
+      HERE_LINE := SHAREDS[I].LINE;
+      'LET' K := GEN_VALUE(SHAREDS[I].VALUE);
+      SHAREDS[I].KIND := K;
+      EMIT("\tmovq %rax, " + NAME + "(%rip)\n\tmovq $1, " + NAME + "+8(%rip)\n");
+    'END'
+    'FOR' I := 1 'TO' COUNT(OPTIONS) 'DO' 'IF' OPTIONS[I].SRC_OF = F 'THEN' 'BEGIN'     -- then its options
+      SRC := F;
+      HERE_LINE := OPTIONS[I].LINE;
+      'IF' OPTIONS[I].USUAL = 0 'THEN' 'BEGIN' 'LET' K := FIND_KIND(OPTIONS[I].WRITTEN_AS); OPTIONS[I].KIND := K; 'END'
+      'ELSE' 'BEGIN'
+        'LET' K := GEN_VALUE(OPTIONS[I].USUAL);
+        OPTIONS[I].KIND := K;
+        EMIT("\tmovq %rax, O_" + OPTIONS[I].FULL + "(%rip)\n\tmovq $1, O_" + OPTIONS[I].FULL + "+48(%rip)\n");
+      'END'
+    'END'
+  'END'
+  'IF' LIVE 'THEN' 'FOR' I := 1 'TO' COUNT(FACTS) 'DO' 'IF' FACTS[I].VALUE = 0 'THEN' 'BEGIN'
+    'LET' F := FACTS[I];
+    'LET' K := K_NONE;
+    SRC := F.SRC_OF;
+    HERE_LINE := F.LINE;
+    'IF' F.BEGINS_AS > 0 'THEN' K := GEN_VALUE(F.BEGINS_AS)
+    'ELSE' 'BEGIN'
+      K := FIND_KIND(F.WRITTEN_AS);
+      'IF' (IS_HELD(K) 'AND' K <> K_TEXT 'AND' K <> K_BYTES) 'OR' KINDS[K + 1].SORT > 0 'OR' KINDS[K + 1].A_SWITCH > 0 'THEN' 'REFUSE' WRONG(F.LINE, F.NAME + " is " + SAYS(K) + ", so it needs a first value, after :=");
+      EMIT('IF' IS_HELD(K) 'THEN' "\tleaq rt_empty(%rip), %rax\n" 'ELSE' "\txorl %eax, %eax\n");
+    'END'
+    FACTS[I].KIND := K;
+    EMIT("\tmovq %rax, F_" + F.NAME + "(%rip)\n\tmovq $1, F_" + F.NAME + "+8(%rip)\n");
+  'END'
+  EMIT("\tcall rt_leave\n\tleave\n\tret\n");
+  CLOSE_FRAME("making");
+  EMIT("\t.bss\n\t.balign 8\n");
+  'FOR' 'EACH' F 'IN' FACTS 'DO' EMIT("F_" + F.NAME + ":\t.skip 24\n");
+  'FOR' 'EACH' S 'IN' SHAREDS 'DO' EMIT("S_" + S.NAME + ":\t.skip 16\n");
+
+  -- What is in an option's place: see "Options" in runtime.s.
+  'LET' L := 'LIST' 'OF' 'TEXT';
+  'FOR' 'EACH' O 'IN' OPTIONS 'DO' 'ADD' TEXT_LITERAL(O.FULL) 'TO' L;
+  EMIT("\t.data\n\t.balign 8\n");
+  'FOR' I := 1 'TO' COUNT(OPTIONS) 'DO' EMIT("O_" + OPTIONS[I].FULL + ":\t.quad 0, 0, 0, 0, " + L[I] + ", " + ('IF' IS_HELD(OPTIONS[I].KIND) 'THEN' "1" 'ELSE' "0") + ", 0\n");
+  EMIT("\t.text\n");
+'END'
+
+-- ---- Modules ----
+
+'FACT' OPTIONS_SET := 'LIST' 'OF' 'TRUTH';      -- for each routine, if it is a module: whether what
+'FACT' OPTIONS_READ := 'LIST' 'OF' 'TRUTH';     -- is being looked through sets or reads its options
+
+-- Look through a node, and everything it calls, for modules whose options are set or read. A
+-- value that happens to share a module's name may count as well; that can only make the
+-- order stricter.
+'PROCEDURE' LOOK_FOR_OPTIONS(PLACE : 'NUMBER');
+'BEGIN'
+  'IF' PLACE = 0 'THEN' 'LEAVE';
+  'LET' N := NODES[PLACE];
+  'IF' (N.IS = NK.V_CALL 'OR' N.IS = NK.V_NAME) 'AND' N.S <> "" 'THEN' 'BEGIN'
+    'LET' R := PLACE_IN(ROUTINE_AT, N.S);
+    'IF' R > 0 'THEN' 'IF' 'NOT' SEEN_ROUTINE[R] 'THEN' 'BEGIN' SEEN_ROUTINE[R] := 'TRUE'; LOOK_FOR_OPTIONS(ROUTINES[R].BODY); 'END'
+  'END'
+  'IF' N.IS = NK.V_FIELD 'THEN' 'IF' OF_MODULE(PLACE) > 0 'THEN' 'BEGIN' OPTIONS_READ[OF_MODULE(PLACE)] := 'TRUE'; 'LEAVE'; 'END'
+  'IF' (N.IS = NK.S_SET 'OR' N.IS = NK.S_ADD) 'AND' OF_MODULE(N.A) > 0 'THEN' OPTIONS_SET[OF_MODULE(N.A)] := 'TRUE'
+  'ELSE' LOOK_FOR_OPTIONS(N.A);
+  LOOK_FOR_OPTIONS(N.B);
+  LOOK_FOR_OPTIONS(N.C);
+  'FOR' 'EACH' P 'IN' N.LIST_OF_IT 'DO' LOOK_FOR_OPTIONS(P);
+'END'
+
+-- The module in MODULE.OPTION, by its place in ROUTINES, or 0.
+'FUNCTION' OF_MODULE(PLACE : 'NUMBER') : 'NUMBER';
+'BEGIN'
+  'IF' PLACE = 0 'THEN' 'ANSWER' 0;
+  'IF' NODES[PLACE].IS <> NK.V_FIELD 'THEN' 'ANSWER' 0;
+  'LET' M := NODES[NODES[PLACE].A];
+  'IF' M.IS <> NK.V_NAME 'THEN' 'ANSWER' 0;
+  'ANSWER' 'IF' IS_MODULE(M.S) 'THEN' ROUTINE_AT[M.S] 'ELSE' 0;
+'END'
+
+-- Run every module. One that sets an option comes before all those that use it, and
+-- otherwise they go in the order of their files.
+'PROCEDURE' GEN_MODULES;
+'BEGIN'
+  'LET' MODULES := 'LIST' 'OF' 'NUMBER';
+  'LET' SETTING_OF := 'LIST' 'OF' 'LIST' 'OF' 'TRUTH';
+  'LET' READING_OF := 'LIST' 'OF' 'LIST' 'OF' 'TRUTH';
+  'LET' BLOCKER := 'LIST' 'OF' 'NUMBER';
+  'FOR' R := 1 'TO' COUNT(ROUTINES) 'DO' 'IF' ROUTINES[R].IS_MODULE 'THEN' 'BEGIN'
+    SEEN_ROUTINE := ALL_FALSE(COUNT(ROUTINES));
+    OPTIONS_SET := ALL_FALSE(COUNT(ROUTINES));
+    OPTIONS_READ := ALL_FALSE(COUNT(ROUTINES));
+    LOOK_FOR_OPTIONS(ROUTINES[R].BODY);
+    OPTIONS_READ[R] := 'TRUE';                                  -- its own
+    'ADD' R 'TO' MODULES;
+    'ADD' OPTIONS_SET 'TO' SETTING_OF;
+    'ADD' OPTIONS_READ 'TO' READING_OF;
+    'ADD' 0 'TO' BLOCKER;
+  'END'
+  'LET' SIZE := COUNT(MODULES);
+  'LET' PLACED := ALL_FALSE(SIZE);
+  'LET' LEFT := SIZE;
+  'WHILE' LEFT > 0 'DO' 'BEGIN'
+    'LET' FOUND := 0;
+    'LET' STUCK := 0;
+    'FOR' 'EACH' F 'IN' FILE_ORDER 'DO' 'FOR' I := 1 'TO' SIZE 'DO' 'IF' FOUND = 0 'AND' 'NOT' PLACED[I] 'AND' ROUTINES[MODULES[I]].SRC_OF = F 'THEN' 'BEGIN'
+      BLOCKER[I] := 0;
+      'FOR' S := 1 'TO' SIZE 'DO' 'IF' 'NOT' PLACED[S] 'AND' S <> I 'THEN'                -- who must go first?
+        'FOR' 'EACH' M 'IN' MODULES 'DO' 'IF' SETTING_OF[S][M] 'AND' READING_OF[I][M] 'THEN' BLOCKER[I] := S;
+      'IF' BLOCKER[I] = 0 'THEN' FOUND := I;
+      STUCK := I;
+    'END'
+    'IF' FOUND = 0 'THEN' 'BEGIN'                               -- follow them round to find the circle
+      'FOR' I := 1 'TO' COUNT(ROUTINES) 'DO' STUCK := BLOCKER[STUCK];
+      'LET' ROUND := ROUTINES[MODULES[STUCK]].NAME;
+      'LET' M := BLOCKER[STUCK];
+      'WHILE' M <> STUCK 'DO' 'BEGIN'
+        'LET' NAME := ROUTINES[MODULES[M]].NAME;
+        'IF' LENGTH(ROUND) + LENGTH(NAME) < 380 'THEN' ROUND := ROUND + ", " + NAME;
+        M := BLOCKER[M];
+      'END'
+      SRC := ROUTINES[MODULES[STUCK]].SRC_OF;
+      'REFUSE' WRONG(ROUTINES[MODULES[STUCK]].LINE, "These modules set each other's options, in a circle: " + ROUND);
+    'END'
+    EMIT("\tcall u_" + ROUTINES[MODULES[FOUND]].NAME + "\n");
+    PLACED[FOUND] := 'TRUE';
+    LEFT := LEFT - 1;
+  'END'
+'END'
+
+-- A program, procedure or function. PLACE is where it is in ROUTINES, or 0 if it isn't.
+'PROCEDURE' GEN_ROUTINE(R : ROUTINE, PLACE : 'NUMBER');
+'BEGIN'
+  SRC := R.SRC_OF;
+  BEGIN_ROUTINE(R.NAME, R.LINE);
+  HERE := PLACE;
+  HERE_ANSWERS := R.ANSWERS;
+  HERE_MODULE := 'IF' R.IS_MODULE 'THEN' R.NAME 'ELSE' "";
+  'LET' SIZE := COUNT(R.GIVEN);
+
+  OPEN_FRAME(R.NAME);
+  'FOR' I := 1 'TO' SIZE 'DO' 'BEGIN'                           -- take in the values given
+    'LET' P := NEW_LOCAL(R.GIVEN[I], R.GIVEN_KINDS[I], 'FALSE', R.LINE);
+    EMIT("\tmovq " + NUM(16 + 8 * (SIZE - I)) + "(%rbp), %rax\n\tmovq %rax, " + AT_PLACE(P) + "\n");
+  'END'
+  EMIT("\tcmpq rt_floor(%rip), %rsp\n");
+  REFUSE_UNLESS("ja", "rt_deep", R.LINE);
+
+  'IF' R.IS_MODULE 'THEN' NEEDS_SYSTEM(R.LINE, "MODULE");
+  'IF' R.IS_PROGRAM 'THEN' 'BEGIN'
+    'IF' R.IS_SYSTEM 'THEN' EMIT("\tmovq $2, rt_print_to(%rip)\n");
+    EMIT("\tcall u_making\n");
+    'IF' LIVE 'THEN' EMIT("\tcall u_settling\n");
+  'END'
+  'LET' ENDED := GEN_STATEMENT(R.BODY);
+  'IF' R.ANSWERS <> K_NONE 'AND' 'NOT' ENDED 'THEN' 'REFUSE' WRONG(R.LINE, R.NAME + " can reach its end without an 'ANSWER'");
+  'IF' R.IS_SYSTEM 'THEN' 'BEGIN'
+    GEN_MODULES();                                              -- once the system has had its say
+    EMIT("\tcall u_telling\n");
+    SRC := R.SRC_OF;
+  'END'
+  'IF' 'NOT' ENDED 'THEN' EMIT("\tcall rt_leave\n\tleave\n\tret\n");
+  CLOSE_FRAME(R.NAME);
+'END'

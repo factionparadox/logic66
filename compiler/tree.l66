@@ -1,0 +1,190 @@
+-- The tree that the parser builds, and everything that has a name.
+--
+-- Nodes are kept in one long list and known by their places in it, with 0 for none, so
+-- that several parts can hold the same one.
+
+'USE' "tokens.l66";
+
+-- A kind of value as it is written: 'LIST' 'OF' UNIT and so on. Records can be used before
+-- they are defined, so names are only looked up at the end.
+'RECORD' WRITTEN;
+  WRAPS   : 'TEXT';             -- L or T for each 'LIST' 'OF' or 'TABLE' 'OF' before it
+  PLAIN   : 'NUMBER';           -- K_TRUTH and so on, or 0
+  NAME    : 'TEXT';             -- of a record, a switch or a handle, or ""
+  SORT    : 'NUMBER';           -- 1 for a 'PROCEDURE', 2 for a 'FUNCTION'
+  GIVEN   : 'LIST' 'OF' 'NUMBER';       -- and what it takes, by place in WRITTENS
+  ANSWERS : 'NUMBER';
+  LINE    : 'NUMBER';
+'END'
+'FACT' WRITTENS := 'LIST' 'OF' WRITTEN;
+
+-- The kinds that are always there. Every other has a number after these.
+'LET' K_NONE := 0;
+'LET' K_TRUTH := 1;
+'LET' K_NUMBER := 2;
+'LET' K_TEXT := 3;
+'LET' K_BYTES := 4;
+
+'SWITCH' NK := V_TRUTH, V_NUMBER, V_TEXT, V_NAME, V_CALL, V_NOT, V_NEGATE, V_AND, V_OR, V_BINARY, V_CHOICE, V_FIELD, V_PLACE, V_LIST, V_EMPTY, V_MAKE, V_TABLE,
+  S_BLOCK, S_LET, S_SET, S_ADD, S_DO, S_IF, S_WHILE, S_FOR, S_EACH, S_ANSWER, S_LEAVE, S_REFUSE, S_ATTEMPT, S_CONTAINS, V_UNIT, S_FILE, S_SERVICE,
+  CASES, ARM, S_TAKE, S_WHEN, V_CHANGED, V_READY;
+
+'RECORD' NODE;
+  IS    : NK;
+  LINE  : 'NUMBER';
+  S     : 'TEXT';               -- a name, a sign or text
+  NUM   : 'NUMBER';
+  A     : 'NUMBER';             -- the parts, in the order they are written
+  B     : 'NUMBER';
+  C     : 'NUMBER';
+  LIST_OF_IT : 'LIST' 'OF' 'NUMBER';    -- statements of a block, or values of a call
+  NAMES : 'LIST' 'OF' 'TEXT';   -- V_MAKE: the field that each value is for
+  WRITTEN_AS : 'NUMBER';        -- V_EMPTY: the kind of the list
+  WANTED : 'NUMBER';            -- V_EMPTY for []: the kind that its place wants
+'END'
+'FACT' NODES := 'LIST' 'OF' NODE;
+
+'LET' NO_NUMBERS := 'LIST' 'OF' 'NUMBER';
+'LET' NO_TEXTS := 'LIST' 'OF' 'TEXT';
+
+'FUNCTION' NEW_NODE(IS : NK, LINE : 'NUMBER') : 'NUMBER';
+'BEGIN'
+  'ADD' NODE(IS := IS, LINE := LINE, S := "", NUM := 0, A := 0, B := 0, C := 0, LIST_OF_IT := NO_NUMBERS, NAMES := NO_TEXTS, WRITTEN_AS := 0, WANTED := 0) 'TO' NODES;
+  'ANSWER' COUNT(NODES);
+'END'
+
+-- ---- Everything with a name ----
+
+'RECORD' ROUTINE;               -- a program, procedure, function, or something of C's
+  NAME : 'TEXT';
+  SRC_OF : 'NUMBER';
+  LINE : 'NUMBER';
+  IS_PROGRAM  : 'TRUTH';
+  IS_FUNCTION : 'TRUTH';
+  IS_SYSTEM   : 'TRUTH';        -- a program that gives a description
+  IS_MODULE   : 'TRUTH';        -- a part of a system, with options
+  IS_EXTERNAL : 'TRUTH';        -- it is written in C,
+  C_DOES : 'TEXT';              -- and this is what C has to do
+  C_TYPES : 'LIST' 'OF' 'TEXT'; -- the kind of number C wants for each, or ""
+  GIVEN : 'LIST' 'OF' 'TEXT';
+  GIVEN_WRITTEN : 'LIST' 'OF' 'NUMBER';
+  GIVEN_KINDS : 'LIST' 'OF' 'NUMBER';
+  ANSWER_WRITTEN : 'NUMBER';
+  ANSWERS : 'NUMBER';           -- the kind given back, or K_NONE
+  BODY : 'NUMBER';
+'END'
+'FACT' ROUTINES := 'LIST' 'OF' ROUTINE;
+'FACT' ROUTINE_AT := 'TABLE' 'OF' 'NUMBER';
+
+'RECORD' RECORD_OF;
+  NAME : 'TEXT';
+  SRC_OF : 'NUMBER';
+  LINE : 'NUMBER';
+  FIELDS : 'LIST' 'OF' 'TEXT';
+  FIELD_WRITTEN : 'LIST' 'OF' 'NUMBER';
+  FIELD_KINDS : 'LIST' 'OF' 'NUMBER';
+  KIND : 'NUMBER';
+'END'
+'FACT' RECORDS := 'LIST' 'OF' RECORD_OF;
+'FACT' RECORD_AT := 'TABLE' 'OF' 'NUMBER';
+
+'RECORD' SWITCH_OF;             -- a value with a few named positions
+  NAME : 'TEXT';
+  LINE : 'NUMBER';
+  POSITIONS : 'LIST' 'OF' 'TEXT';
+  KIND : 'NUMBER';
+'END'
+'FACT' SWITCHES := 'LIST' 'OF' SWITCH_OF;
+'FACT' SWITCH_AT := 'TABLE' 'OF' 'NUMBER';
+
+'RECORD' HANDLE_OF;             -- something of C's that is only passed on
+  NAME : 'TEXT';
+  C_TYPE : 'TEXT';              -- what it points to, as C says it
+  KIND : 'NUMBER';
+'END'
+'FACT' HANDLES := 'LIST' 'OF' HANDLE_OF;
+'FACT' HANDLE_AT := 'TABLE' 'OF' 'NUMBER';
+
+'RECORD' OF_C;                  -- something C has to include, or a library
+  NAME : 'TEXT';
+  SRC_OF : 'NUMBER';
+  LINE : 'NUMBER';
+'END'
+'FACT' HEADERS := 'LIST' 'OF' OF_C;
+'FACT' LIBRARIES := 'LIST' 'OF' OF_C;
+'FACT' WITH_C := 'FALSE';       -- is anything declared 'EXTERNAL'?
+
+'RECORD' SHARED_OF;             -- a 'LET' outside everything else
+  NAME : 'TEXT';
+  SRC_OF : 'NUMBER';
+  LINE : 'NUMBER';
+  VALUE : 'NUMBER';
+  KIND : 'NUMBER';              -- known once it has been made
+'END'
+'FACT' SHAREDS := 'LIST' 'OF' SHARED_OF;
+'FACT' SHARED_AT := 'TABLE' 'OF' 'NUMBER';
+
+'RECORD' OPTION_OF;             -- something about a module that can be set
+  NAME : 'TEXT';
+  MODULE_NAME : 'TEXT';
+  FULL : 'TEXT';                -- both: "DESK.COLUMNS"
+  SRC_OF : 'NUMBER';
+  LINE : 'NUMBER';
+  WRITTEN_AS : 'NUMBER';        -- its kind, if that is all that is given,
+  USUAL : 'NUMBER';             -- or what it is unless it is set,
+  FIRST : 'NUMBER';             -- and where that is in the file
+  AFTER : 'NUMBER';
+  KIND : 'NUMBER';
+'END'
+'FACT' OPTIONS := 'LIST' 'OF' OPTION_OF;
+'FACT' OPTION_AT := 'TABLE' 'OF' 'NUMBER';      -- by the full name
+
+'RECORD' FACT_OF;               -- a 'FACT', or a 'RULE' if it has a value
+  NAME : 'TEXT';
+  SRC_OF : 'NUMBER';
+  LINE : 'NUMBER';
+  WRITTEN_AS : 'NUMBER';
+  VALUE : 'NUMBER';
+  BEGINS_AS : 'NUMBER';
+  KIND : 'NUMBER';
+  VISITED : 'NUMBER';           -- 1 while its needs are being followed, 2 after
+'END'
+'FACT' FACTS := 'LIST' 'OF' FACT_OF;
+'FACT' FACT_AT := 'TABLE' 'OF' 'NUMBER';
+
+'RECORD' EVENT_OF;              -- a 'WHEN' ... 'DO'
+  IT : 'NUMBER';
+  SRC_OF : 'NUMBER';
+'END'
+'FACT' EVENTS := 'LIST' 'OF' EVENT_OF;
+
+-- The place a table gives for a name, or 0.
+'FUNCTION' PLACE_IN(T : 'TABLE' 'OF' 'NUMBER', NAME : 'TEXT') : 'NUMBER';
+'BEGIN' 'ANSWER' 'IF' NAME 'IN' T 'THEN' T[NAME] 'ELSE' 0; 'END'
+
+'FUNCTION' FIND_OPTION(MODULE_NAME : 'TEXT', NAME : 'TEXT') : 'NUMBER';
+'BEGIN' 'ANSWER' PLACE_IN(OPTION_AT, MODULE_NAME + "." + NAME); 'END'
+
+'FUNCTION' IS_MODULE(NAME : 'TEXT') : 'TRUTH';
+'BEGIN' 'LET' R := PLACE_IN(ROUTINE_AT, NAME); 'ANSWER' R > 0 'AND' ROUTINES['IF' R > 0 'THEN' R 'ELSE' 1].IS_MODULE; 'END'
+
+-- ---- What is part of the language ----
+
+-- Each takes some kinds of value and gives one: a letter for each. N is a number, T text,
+-- B bytes, ? a truth, E text or bytes, W a list of text, L a list of bytes, C a list of
+-- numbers, * anything, and - nothing. Then the helper in runtime.s that does it.
+'LET' BUILT_IN := [
+  "PRINT" : "T - rt_print", "SAY" : "T - rt_say", "KEY" : " N rt_key", "FORGET_KEYS" : " - rt_forget_keys", "STOP" : "N - rt_stop",
+  "TEXT_OF" : "* T ", "COUNT" : "* N ", "LENGTH" : "E N ", "SLICE" : "ENN E rt_slice", "BYTE_AT" : "EN N rt_byte_at",
+  "CHARACTER" : "N T rt_character", "BYTE" : "N B rt_byte", "BYTES_OF" : "T B rt_text_bytes", "READ_FILE" : "E T rt_read_file",
+  "READ_BYTES" : "E B rt_read_bytes", "READ_PART" : "ENN B rt_read_part", "WRITE_FILE" : "EE - rt_write_file", "MAKE_FOLDER" : "E - rt_make_folder",
+  "MAKE_LINK" : "EE - rt_make_link", "MAKE_RUNNABLE" : "E - rt_make_runnable", "MOVE" : "EE - rt_move", "REMOVE" : "E - rt_remove",
+  "EXISTS" : "E ? rt_exists", "NAMES_IN" : "E L rt_names_in", "SETTING" : "T T rt_setting", "PROGRAM_PLACE" : " T rt_program_place",
+  "ARGUMENTS" : " W rt_arguments", "COMMAND" : "W N rt_command", "OUTPUT_OF" : "W T rt_output_of", "PLACE_OF" : "T T rt_place_of",
+  "HEAR_HARDWARE" : " - rt_hear_hardware", "START" : "WWT N rt_start", "TAKE_TERMINAL" : " - rt_take_terminal",
+  "GIVE_TERMINAL_BACK" : " - rt_put_terminal_back", "KEYS" : "N B rt_keys", "TERMINAL_SIZE" : " C rt_terminal_size", "ABOUT" : "E C rt_about",
+  "FOR_USER" : "NC - rt_for_user", "GIVE" : "ENN - rt_give", "ALLOW" : "EN - rt_allow", "HEAR_FOLDER" : "T - rt_hear_folder",
+  "NEXT_EVENT" : "N C rt_next_event", "SEND" : "NN - rt_send", "MOUNT" : "TTTT - rt_mount", "MOVE_ROOT" : "T - rt_move_root",
+  "LOAD_MODULE" : "T - rt_load_module", "HOST_NAME" : "T - rt_host_name", "SET_LIMIT" : "NN - rt_set_limit", "TAKE_RESTART_KEYS" : " - rt_take_keys",
+  "POWER_OFF" : " - rt_power_off", "RESTART" : " - rt_restart",
+  "SORTED" : "own"];            -- takes a function, so it has code of its own

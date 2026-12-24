@@ -6,7 +6,7 @@
 #   bad/     programs the compiler must reject; the first line of each says
 #            which line it must blame, and part of the reason
 cd "$(dirname "$0")/.." || exit 2
-l66=$PWD/l66
+l66=${L66:-$PWD/l66}
 work=$(mktemp -d) || exit 2
 trap 'rm -rf "$work" tests/good/tidy-[12].l66 examples/tidy-[12].l66' EXIT
 ulimit -v 200000        # so that memory which isn't handed back is noticed

@@ -73,7 +73,7 @@
 -- store name.
 'FUNCTION' MADE_HERE(P : PLACES, NAME : 'TEXT') : 'TEXT';
 'BEGIN'
-  'IF' 'NOT' EXISTS(MONDAS_FOLDER() + "/stage1/l66.c") 'THEN' 'BEGIN'
+  'IF' 'NOT' EXISTS(MONDAS_FOLDER() + "/compiler/l66.l66") 'THEN' 'BEGIN'
     'LET' KEPT := 'IF' CURRENT(P) = 0 'THEN' "" 'ELSE' CHOSEN(READ_CHOICES(P.ROOT + "/current/units"), NAME);
     'IF' KEPT = "" 'THEN' 'REFUSE' NAME + ". Can only be made from the folder of Mondas's own source";
     'ANSWER' KEPT;
@@ -86,8 +86,7 @@
 'END'
 
 -- cybrpk and l66, in folders like those they are in here, so that each finds what it
--- needs. Neither needs a library: programs in LOGIC 66 never do, and l66, which is in C,
--- is built again so as not to.
+-- needs. Neither needs a library: programs in LOGIC 66 never do.
 'FUNCTION' MADE_CYBRPK(P : PLACES) : 'TEXT';
 'BEGIN'
   'LET' HERE := MONDAS_FOLDER();
@@ -99,10 +98,10 @@
   'LET' ASIDE := P.ROOT + "/work/made";
   CLEAR(ASIDE);
   'FOR' 'EACH' FOLDER 'IN' ["", "/bin", "/cybrpk", "/init"] 'DO' MAKE_FOLDER(ASIDE + FOLDER);
-  MUST(["cc", "-std=c11", "-O2", "-static", "-Wa,-I" + HERE + "/stage1", "-o", ASIDE + "/l66", HERE + "/stage1/l66.c"], "l66. Can't be built");
+  COPY_TO(HERE + "/l66", ASIDE + "/l66");
   COPY_TO(PROGRAM_PLACE(), ASIDE + "/cybrpk/cybrpk");
   COPY_TO(INIT, ASIDE + "/init/init");
-  'FOR' 'EACH' FILE 'IN' ["/cybrpk/cybrpk", "/init/init"] 'DO' MAKE_RUNNABLE(ASIDE + FILE);
+  'FOR' 'EACH' FILE 'IN' ["/l66", "/cybrpk/cybrpk", "/init/init"] 'DO' MAKE_RUNNABLE(ASIDE + FILE);
   COPY_TO(HERE + "/lib", ASIDE + "/lib");
   COPY_TO(HERE + "/modules", ASIDE + "/modules");
   MAKE_LINK(ASIDE + "/bin/l66", "../l66");
