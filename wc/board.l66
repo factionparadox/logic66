@@ -16,6 +16,7 @@
   FIRST : 'NUMBER';       -- its first column, from 1, or 0 if it is suspended
   WIDE  : 'NUMBER';       -- how many columns it holds
   WAS   : 'NUMBER';       -- while it is suspended, its first column before that
+  HAD   : 'NUMBER';       -- and how many it held
 'END'
 
 'RECORD' BOARD;
@@ -143,34 +144,38 @@
 -- Give a window a place, and make it active. ADDRESS is the column it should have,
 -- or 0 for any. If that is held by another, it gets the first free after it. For any,
 -- it is the column that was gone to, or else the most room there is on the screen,
--- if that is two columns or more, or else the first full width after the active one.
--- There is always one of those, since the board has no end.
-'FUNCTION' PLACED(B : BOARD, ID : 'NUMBER', ADDRESS : 'NUMBER') : BOARD;
+-- if that is enough, or else the first full width after the active one. There is
+-- always one of those, since the board has no end.
+--
+-- WANTED is how many columns it should have, or 0 for the usual. It is never more than
+-- a screenful. Two are enough room for the usual, but a width that was asked for is
+-- only taken whole.
+'FUNCTION' PLACED(B : BOARD, ID : 'NUMBER', ADDRESS : 'NUMBER', WANTED : 'NUMBER') : BOARD;
 'BEGIN'
+  'LET' FULL_WIDTH := 'IF' WANTED = 0 'THEN' USUAL_WIDTH(B) 'ELSE' 'IF' WANTED > B.SEEN 'THEN' B.SEEN 'ELSE' WANTED;
+  'LET' LEAST := 'IF' WANTED = 0 'AND' FULL_WIDTH > 2 'THEN' 2 'ELSE' FULL_WIDTH;
   'LET' FIRST := 'IF' ADDRESS > 0 'THEN' ADDRESS 'ELSE' 'IF' B.AT > 0 'AND' IS_FREE(B, B.AT) 'THEN' B.AT 'ELSE' 0;
   'LET' WIDE := 0;
   'IF' FIRST > 0 'THEN' 'BEGIN'
     'WHILE' 'NOT' IS_FREE(B, FIRST) 'DO' FIRST := FIRST + 1;
-    WIDE := FREE_FROM(B, FIRST, USUAL_WIDTH(B));
+    WIDE := FREE_FROM(B, FIRST, FULL_WIDTH);
   'END'
   'ELSE' 'BEGIN'
-    -- One column is too little, unless that is all that a window ever gets.
-    'LET' LEAST := 'IF' USUAL_WIDTH(B) = 1 'THEN' 1 'ELSE' 2;
     'FOR' C := B.FROM_COLUMN 'TO' B.FROM_COLUMN + B.SEEN - LEAST 'DO' 'BEGIN'
       'LET' LEFT_OF_IT := B.FROM_COLUMN + B.SEEN - C;
-      'LET' ROOM := FREE_FROM(B, C, 'IF' LEFT_OF_IT < USUAL_WIDTH(B) 'THEN' LEFT_OF_IT 'ELSE' USUAL_WIDTH(B));
+      'LET' ROOM := FREE_FROM(B, C, 'IF' LEFT_OF_IT < FULL_WIDTH 'THEN' LEFT_OF_IT 'ELSE' FULL_WIDTH);
       'IF' ROOM >= LEAST 'AND' ROOM > WIDE 'THEN' 'BEGIN' WIDE := ROOM; FIRST := C; 'END'
     'END'
     'IF' WIDE = 0 'THEN' 'BEGIN'
       FIRST := B.FROM_COLUMN;
       'IF' B.ACTIVE <> 0 'THEN' FIRST := B.PLACES[WHERE_IS(B, B.ACTIVE)].FIRST;
-      'WHILE' FREE_FROM(B, FIRST, USUAL_WIDTH(B)) < USUAL_WIDTH(B) 'DO' FIRST := FIRST + 1;
-      WIDE := USUAL_WIDTH(B);
+      'WHILE' FREE_FROM(B, FIRST, FULL_WIDTH) < FULL_WIDTH 'DO' FIRST := FIRST + 1;
+      WIDE := FULL_WIDTH;
     'END'
   'END'
   'LET' I := WHERE_IS(B, ID);
   'IF' I > 0 'THEN' 'TAKE' I 'FROM' B.PLACES;
-  'ADD' PLACE(ID := ID, FIRST := FIRST, WIDE := WIDE, WAS := 0) 'TO' B.PLACES;
+  'ADD' PLACE(ID := ID, FIRST := FIRST, WIDE := WIDE, WAS := 0, HAD := 0) 'TO' B.PLACES;
   'ANSWER' CHOSEN(B, ID);
 'END'
 
@@ -211,15 +216,16 @@
 'BEGIN'
   'LET' ID := B.ACTIVE;
   'IF' ID = 0 'THEN' 'ANSWER' B;
-  'LET' WAS := B.PLACES[WHERE_IS(B, ID)].FIRST;
+  'LET' P := B.PLACES[WHERE_IS(B, ID)];
   B := WITHOUT(B, ID);
-  'ADD' PLACE(ID := ID, FIRST := 0, WIDE := 0, WAS := WAS) 'TO' B.PLACES;
+  'ADD' PLACE(ID := ID, FIRST := 0, WIDE := 0, WAS := P.FIRST, HAD := P.WIDE) 'TO' B.PLACES;
   'ANSWER' B;
 'END'
 
--- Bring back a suspended window, to its old address or the first free after it.
+-- Bring back a suspended window, to its old address or the first free after it, and as
+-- wide as it was if there is room.
 'FUNCTION' RESUMED_ONE(B : BOARD, ID : 'NUMBER') : BOARD;
-'BEGIN' 'ANSWER' PLACED(B, ID, B.PLACES[WHERE_IS(B, ID)].WAS); 'END'
+'BEGIN' 'ANSWER' PLACED(B, ID, B.PLACES[WHERE_IS(B, ID)].WAS, B.PLACES[WHERE_IS(B, ID)].HAD); 'END'
 
 -- Bring back the one that was suspended last.
 'FUNCTION' RESUMED(B : BOARD) : BOARD;

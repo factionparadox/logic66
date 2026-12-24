@@ -41,7 +41,7 @@ The board is a register: a line of columns, numbered from 1, that has no end. Th
 | Alt Shift Q | Ends the compositor |
 | Print | Keeps a picture of the screen in `~/Pictures`, with `grim` |
 
-A new window opens at the column that was gone to, or in the most room there is on the screen, up to half a screen. If there is less than two columns, it gets the next free half screen further along. A program can also have an address of its own.
+A new window opens at the column that was gone to, or in the most room there is on the screen, up to half a screen. If there is less than two columns, it gets the next free half screen further along. A program can also have an address or a width of its own.
 
 ## Settings
 
@@ -49,6 +49,8 @@ A new window opens at the column that was gone to, or in the most room there is 
 
 ```
 address firefox 7      the column that a program's windows open at
+width firefox all      how many columns a program opens with, or the whole screen
+enlarge 175            how large everything is, in hundredths, or 0 to go by the screen
 see 6                  how many columns the screen shows to begin with
 blank 10               minutes with nothing touched before the screen goes off, or 0
 ```
@@ -67,7 +69,7 @@ They are three characters of Mondas Anchor, U+E660 to U+E662, and each is as wid
 
 The brightness keys need `brightnessctl`, and the volume keys `wpctl`.
 
-On a fine screen everything is enlarged to suit. `ENLARGE`, at the top of `mondas-wc.l66`, sets it by hand. With several screens, the board is on the first, and the others are blank.
+On a fine screen everything is enlarged to suit. `enlarge` sets it by hand. With several screens, the board is on the first, and the others are blank.
 
 A dialog doesn't take columns: it sits in front of the window it belongs to. When a window closes, its columns are left free and nothing else moves.
 

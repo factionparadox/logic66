@@ -18,6 +18,12 @@
   'OPTION' KEYBOARD := "us";
   -- Programs that always open at the same column, each like "firefox 7".
   'OPTION' ADDRESSES := 'LIST' 'OF' 'TEXT';
+  -- Programs that open with so many columns, each like "foot 2", or "firefox all" for the
+  -- whole screen. Others get half of it.
+  'OPTION' WIDTHS := ["firefox all"];
+  -- How large everything is, in hundredths: 150 is half as large again. 0 goes by how
+  -- fine the screen is.
+  'OPTION' ENLARGE := 0;
   -- How many minutes with nothing touched before the screen goes off. 0 for never.
   'OPTION' BLANK_AFTER := 10;
   -- How many columns the screen shows to begin with. The board itself has no end.
@@ -51,7 +57,8 @@
 
   'IF' ENABLE 'THEN' 'BEGIN'
     'CONTAINS' SOURCE, TERMINAL, HELPERS;
-    'LET' WC_SETTINGS := "blank " + TEXT_OF(BLANK_AFTER) + "\nsee " + TEXT_OF(SEE) + "\n";
+    'LET' WC_SETTINGS := "blank " + TEXT_OF(BLANK_AFTER) + "\nsee " + TEXT_OF(SEE) + "\nenlarge " + TEXT_OF(ENLARGE) + "\n";
+    'FOR' 'EACH' W 'IN' WIDTHS 'DO' WC_SETTINGS := WC_SETTINGS + "width " + W + "\n";
     'FOR' 'EACH' A 'IN' ADDRESSES 'DO' WC_SETTINGS := WC_SETTINGS + "address " + A + "\n";
     'LET' FOLDERS := "";
     'FOR' 'EACH' F 'IN' FONTS 'DO' FOLDERS := FOLDERS + "  <dir>" + PLACE_OF(F) + "/share/fonts</dir>\n";

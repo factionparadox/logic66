@@ -47,16 +47,16 @@
 'PROGRAM' WC_BOARD;
 'BEGIN'
   'LET' B := EMPTY_BOARD();      DRAW("empty", B);
-  B := PLACED(B, 1, 0);          DRAW("one opens", B);
+  B := PLACED(B, 1, 0, 0);          DRAW("one opens", B);
   B := WIDER(B);                 DRAW("wider", B);
-  B := PLACED(B, 2, 0);          DRAW("two opens in what is left", B);
-  B := PLACED(B, 3, 0);          DRAW("three opens further on", B);
-  B := PLACED(B, 4, 12);         DRAW("four has an address", B);
+  B := PLACED(B, 2, 0, 0);          DRAW("two opens in what is left", B);
+  B := PLACED(B, 3, 0, 0);          DRAW("three opens further on", B);
+  B := PLACED(B, 4, 12, 0);         DRAW("four has an address", B);
   B := BESIDE(BESIDE(B, -1), -1); DRAW("twice left", B);
   B := BESIDE(BESIDE(B, -1), -1); DRAW("no further", B);
   B := MOVED_ALONG(B, 6);        DRAW("a screen along", B);
   B := GONE_TO(B, 20);           DRAW("gone to twenty", B);
-  B := PLACED(B, 5, 0);          DRAW("five opens there", B);
+  B := PLACED(B, 5, 0, 0);          DRAW("five opens there", B);
   B := CARRIED(B, -1);           DRAW("carried left", B);
   B := SENT_TO(B, 8);            DRAW("sent to eight, which is held", B);
   B := SUSPENDED(CHOSEN(B, 1));  DRAW("one is suspended", B);
@@ -67,13 +67,19 @@
   B := WITHOUT(WITHOUT(WITHOUT(WITHOUT(B, 2), 3), 5), 4); DRAW("all gone", B);
 
   B := SEEING(B, 9);             DRAW("nine are seen", B);
-  B := PLACED(PLACED(B, 6, 0), 7, 0); DRAW("six and seven open", B);
+  B := PLACED(PLACED(B, 6, 0, 0), 7, 0, 0); DRAW("six and seven open", B);
   B := SEEING(B, 3);             DRAW("three are seen", B);
   B := SEEING(B, 0);             DRAW("none can't be", B);
   B := SEEING(WITHOUT(WITHOUT(B, 6), 7), 6);
   B := GONE_TO(B, 1);            DRAW("six again", B);
-  B := PLACED(B, 8, 1000000);    DRAW_FAR(B);
+  B := PLACED(B, 8, 1000000, 0);    DRAW_FAR(B);
   B := GONE_TO(WITHOUT(B, 8), 1);
+
+  B := PLACED(B, 9, 0, 0);       DRAW("nine opens", B);
+  B := PLACED(B, 10, 0, 24);     DRAW("ten wants the whole screen", B);
+  B := RESUMED(SUSPENDED(B));    DRAW("and has it when it comes back", B);
+  B := PLACED(B, 11, 0, 2);      DRAW("eleven wants two", B);
+  B := GONE_TO(WITHOUT(WITHOUT(WITHOUT(B, 9), 10), 11), 1);
 
   -- Many things in no sensible order.
   'LET' SEED := 66;
@@ -85,7 +91,7 @@
     'CASE' N 'MOD' 15
       'OF' 0, 1 'THEN' 'IF' COUNT(B.PLACES) < 12 'THEN' 'BEGIN'
         LAST := LAST + 1;
-        B := PLACED(B, LAST, 'IF' N / 14 'MOD' 3 = 0 'THEN' N / 42 'MOD' 30 + 1 'ELSE' 0);
+        B := PLACED(B, LAST, 'IF' N / 14 'MOD' 3 = 0 'THEN' N / 42 'MOD' 30 + 1 'ELSE' 0, N / 1260 'MOD' 9);
         COMPARE(WAS, B, LAST);
       'END'
       'OF' 2 'THEN' 'IF' COUNT(B.PLACES) > 0 'THEN' 'BEGIN'

@@ -20,8 +20,6 @@
 -- around it.
 'LET' ON_SCREEN := "Super";
 'LET' IN_WINDOW := "Alt";
--- How much to enlarge everything, in hundredths, or 0 to go by the screen.
-'LET' ENLARGE := 0;
 'LET' TEXT_SIZE := 22;
 'LET' NAME_SIZE := 18;
 'LET' PAGE_SIZE := 28;              -- on the empty board
@@ -69,6 +67,8 @@
 'FACT' NOTICE_AGE := 0;                 -- and for how many minutes it has been there
 'FACT' NOTICES := 'LIST' 'OF' 'TEXT';   -- the last few, newest first
 'FACT' MINUTES_TO_BLANK := 10;          -- with nothing touched, before the screen goes off; 0 for never
+'FACT' ENLARGE := 0;                    -- how much to enlarge everything, in hundredths, or 0 to go by the screen
+'FACT' WIDTHS := 'TABLE' 'OF' 'NUMBER';         -- how many columns some programs open with
 'FACT' ADDRESSES := 'TABLE' 'OF' 'NUMBER';      -- the columns some programs always have
 'FACT' POINTED := 0;                    -- the glyph that the pointer is on, from 1
 'FACT' POINTED_IN := 0;                 -- and the window it belongs to
@@ -213,7 +213,8 @@
   'END'
   'ELSE' 'BEGIN'
     'LET' CLASS := SMALL_LETTERS(WINDOW_CLASS(W));
-    BOARD_NOW := PLACED(BOARD_NOW, ID, 'IF' CLASS 'IN' ADDRESSES 'THEN' ADDRESSES[CLASS] 'ELSE' 0);
+    BOARD_NOW := PLACED(BOARD_NOW, ID, 'IF' CLASS 'IN' ADDRESSES 'THEN' ADDRESSES[CLASS] 'ELSE' 0,
+      'IF' CLASS 'IN' WIDTHS 'THEN' WIDTHS[CLASS] 'ELSE' 0);
     -- Some programs can't be made narrow. Give them more, if there is any free.
     'FOR' I := 1 'TO' BOARD_NOW.SEEN 'DO'
       'IF' BOARD_NOW.ACTIVE = ID 'AND' WIDE > 0 'THEN'
@@ -864,6 +865,8 @@
 -- What the system says of it, and then what the person does. Each line is one of
 --
 --   address firefox 7      the first column that a program's windows open at
+--   width firefox all      how many columns a program opens with, or the whole screen
+--   enlarge 175            how large everything is, in hundredths, or 0 to go by the screen
 --   see 6                  how many columns the screen shows to begin with
 --   blank 10               minutes with nothing touched before the screen goes off
 'PROCEDURE' READ_SETTINGS;
@@ -875,6 +878,14 @@
       'LET' WORDS := SPLIT(TRIM(LINE), " ");
       'ATTEMPT' 'BEGIN'
         'IF' WORDS[1] = "address" 'THEN' ADDRESSES[SMALL_LETTERS(WORDS[2])] := NUMBER_OF(WORDS[3])
+        'ELSE' 'IF' WORDS[1] = "width" 'THEN'
+          -- More than any screen shows, which comes to the same as all of it.
+          WIDTHS[SMALL_LETTERS(WORDS[2])] := 'IF' WORDS[3] = "all" 'THEN' MOST_SEEN 'ELSE' NUMBER_OF(WORDS[3])
+        'ELSE' 'IF' WORDS[1] = "enlarge" 'THEN' 'BEGIN'
+          'LET' N := NUMBER_OF(WORDS[2]);
+          'IF' N <> 0 'AND' (N < 50 'OR' N > 400) 'THEN' 'REFUSE' "Enlarge. From 50 to 400";
+          ENLARGE := N;
+        'END'
         'ELSE' 'IF' WORDS[1] = "see" 'THEN' SEE(NUMBER_OF(WORDS[2]))
         'ELSE' 'IF' WORDS[1] = "blank" 'THEN' MINUTES_TO_BLANK := NUMBER_OF(WORDS[2]);
       'END'

@@ -12,7 +12,7 @@
  1 1 1 1 2 2 3 3 3 . . 4 4 4 . . [ . .*5*5*5 . ]   carried left
  1 1 1 1 2 2 3 3 3 [*5*5 4 4 4 . ]   sent to eight, which is held
  [ . . . .*2*2 ] 3 3 3 5 5 4 4 4 (1)   one is suspended
- [*1*1*1 . 2 2 ] 3 3 3 5 5 4 4 4   and comes back to its address
+ [*1*1*1*1 2 2 ] 3 3 3 5 5 4 4 4   and comes back to its address
  [ . . . .*2*2 ] 3 3 3 5 5 4 4 4   one closes
  . . . [ . 3 3 3*2*2 ] 5 5 4 4 4   two carried past three
  . . . . 3 3 3 2 [ 2*4*4*4 5 5 ]   four carried past five
@@ -23,4 +23,8 @@
  . . . . . . . . . 6 6 6 . . [*7*7*7 ]   none can't be
  [ + . . . . . ]   six again
 Column 1000000, shown from 999997
+ [*9*9*9 . . . ]   nine opens
+ 9 9 9 [*10*10*10*10*10*10 ]   ten wants the whole screen
+ 9 9 9 [*10*10*10*10*10*10 ]   and has it when it comes back
+ 9 9 9 10 10 [ 10 10 10 10*11*11 ]   eleven wants two
 Always sound
