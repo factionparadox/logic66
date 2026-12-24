@@ -6,6 +6,7 @@ so what was seen was heavier and rounder. This makes that, and:
 
   - gives the capital I its feet, which it had on the screen
   - puts the underscore at the bottom, since it was the same as a dash
+  - adds the letters of Russian, Ukrainian and Belarusian
   - adds the dashes, quotes, arrows and other marks that programs use now
 
 Usage: fonts/make.py    (needs fontTools and skia-pathops)
@@ -182,6 +183,113 @@ def ligatures():
     return pair, triple
 
 
+def drawn(wide, start, *steps):
+    """A stroke along a line that can bend. A step is a point, or two to bend by and a point."""
+    p = Path()
+    p.moveTo(*start)
+    for q in steps:
+        p.lineTo(*q) if len(q) == 2 else p.cubicTo(*q)
+    p.stroke(wide, LineCap.BUTT_CAP, LineJoin.MITER_JOIN, 4)
+    p.convertConicsToQuads()
+    return simplify(p)
+
+
+def rounded(x0, y0, x1, y1, left, right):
+    """A box, with either end as round as it can be."""
+    r, k, p = min((y1 - y0) / 2, (x1 - x0) / 2), 0.5523, Path()
+    p.moveTo(x0 + (r if left else 0), y0)
+    if right:
+        p.lineTo(x1 - r, y0); p.cubicTo(x1 - r + k * r, y0, x1, y0 + r - k * r, x1, y0 + r)
+        p.lineTo(x1, y1 - r); p.cubicTo(x1, y1 - r + k * r, x1 - r + k * r, y1, x1 - r, y1)
+    else:
+        p.lineTo(x1, y0); p.lineTo(x1, y1)
+    if left:
+        p.lineTo(x0 + r, y1); p.cubicTo(x0 + r - k * r, y1, x0, y1 - r + k * r, x0, y1 - r)
+        p.lineTo(x0, y0 + r); p.cubicTo(x0, y0 + r - k * r, x0 + r - k * r, y0, x0 + r, y0)
+    else:
+        p.lineTo(x0, y1)
+    p.close()
+    return p
+
+
+def cyrillic(latin):
+    """The letters that Anchor hasn't got for Russian, Ukrainian and Belarusian. LATIN gives
+    the path of one that it has, and those that are the same are left as they are.
+
+    The capitals are 1400 high and the small letters 1000, as Anchor's are. Most small ones
+    are the capital again, so both come from one drawing."""
+    T = STEM
+    flip = lambda p, about: turned(p, -1, 0, 0, 1, about, 0)
+    bowl = lambda x0, x1, y0, y1, t=T: op(rounded(x0, y0, x1, y1, False, True), rounded(x0 + t, y0 + T, x1 - t, y1 - T, False, True), PathOp.DIFFERENCE)
+    loop = lambda x0, x1, y0, y1, t=T: op(rounded(x0, y0, x1, y1, True, True), rounded(x0 + t, y0 + T, x1 - t, y1 - T, True, True), PathOp.DIFFERENCE)
+    within = lambda p, h: op(p, box(-100, 0, 1000, h), PathOp.INTERSECTION)
+
+    def both(h):
+        m = h / 2
+        stem = lambda x, t=T: box(x, 0, x + t, h)
+        i = joined(stem(50), stem(650), shape((50, 0), (200, 0), (800, h), (650, h)))
+        breve = drawn(120, (250, h + 390), (250, h + 160, 600, h + 160, 600, h + 390))
+        g = joined(stem(50), box(50, h - T, 750, h))
+        soft = 0.58 * h
+        return {
+            "б": joined(stem(50), box(50, h - T, 740, h), bowl(50, 800, 0, 0.6 * h)),
+            "г": g, "ґ": joined(g, box(610, h - T, 750, h + 220)),
+            "д": joined(box(20, 0, 830, T), box(20, -260, 150, T), box(700, -260, 830, T), box(575, 0, 720, h), box(270, h - T, 720, h),
+                        within(drawn(140, (180, -20), (260, 0.25 * h, 330, 0.6 * h, 340, h + 5)), h)),
+            "ж": within(joined(box(365, 0, 485, h), *[line(125, (425 + a * 20, m), (425 + a * 370, m + b * (m + 90))) for a in (-1, 1) for b in (-1, 1)]), h),
+            "з": drawn(T, (120, h - 0.2 * h), (180, h - 75, 300, h - 75, 400, h - 75), (600, h - 75, 690, h - 0.14 * h, 690, 0.75 * h),
+                       (690, 0.6 * h, 600, 0.52 * h, 420, 0.52 * h), (270, 0.52 * h)),
+            "и": i, "й": joined(i, breve),
+            "к": within(joined(stem(50), line(T, (150, m), (330, m), (790, h + 60)), line(T, (320, m + 20), (790, -60))), h),
+            "л": joined(stem(650), box(300, h - T, 800, h), drawn(T, (375, h - 10), (375, 0.42 * h), (375, 0.16 * h, 260, 75, 40, 75))),
+            "м": joined(stem(50, 140), stem(660, 140), within(line(135, (100, h + 60), (425, 0.3 * h), (750, h + 60)), h)),
+            "н": joined(stem(50), stem(650), box(50, m - 75, 800, m + 75)),
+            "п": joined(stem(50), stem(650), box(50, h - T, 800, h)),
+            "т": joined(box(350, 0, 500, h), box(50, h - T, 800, h)),
+            "ц": joined(stem(30), stem(560), box(30, 0, 830, T), box(695, -260, 830, T)),
+            "ч": joined(stem(650), drawn(T, (125, h), (125, 0.7 * h), (125, 0.45 * h, 250, 0.42 * h, 420, 0.42 * h), (700, 0.42 * h))),
+            "ш": joined(stem(50, 125), stem(362, 125), stem(675, 125), box(50, 0, 800, T)),
+            "щ": joined(stem(40, 115), stem(315, 115), stem(590, 115), box(40, 0, 830, T), box(715, -260, 830, T)),
+            "ъ": joined(stem(180), box(20, h - T, 330, h), bowl(180, 820, 0, soft)),
+            "ы": joined(stem(50, 125), bowl(50, 550, 0, soft, 125), stem(675, 125)),
+            "ь": joined(stem(50), bowl(50, 800, 0, soft)),
+            "ю": joined(stem(50, 125), box(50, m - 75, 420, m + 75), loop(330, 805, 0, h, 125)),
+            "я": within(joined(stem(650), flip(bowl(50, 800, 0.36 * h, h), 850), line(T, (430, 0.42 * h), (130, -60))), h),
+        }
+
+    small, large = both(1000), both(1400)
+    out = dict(small)
+    out.update({k.upper(): p for k, p in large.items()})
+    for h, k in ((1000, "з"), (1400, "З")):     # the lower half comes round to meet the upper
+        out[k] = joined(out[k], drawn(T, (270, 0.52 * h), (420, 0.52 * h), (620, 0.52 * h, 725, 0.44 * h, 725, 0.28 * h),
+                                      (725, 0.12 * h, 620, 75, 410, 75), (300, 75, 170, 75, 95, 0.19 * h)))
+    # Those that aren't a smaller capital, and capitals that Anchor's own are like.
+    out["б"] = joined(loop(50, 800, 0, 900), drawn(T, (125, 450), (125, 900), (125, 1290, 400, 1230, 730, 1330)))
+    out["в"] = joined(box(50, 0, 200, 1000), bowl(50, 760, 425, 1000), bowl(50, 800, 0, 575))
+    out["ф"] = joined(loop(15, 835, 0, 1000, 130), box(360, -500, 490, 1400))
+    out["Ф"] = joined(loop(15, 835, 230, 1170, 130), box(360, 0, 490, 1400))
+    out["у"], out["ў"] = latin("y"), joined(latin("y"), drawn(120, (250, 1390), (250, 1160, 600, 1160, 600, 1390)))
+    y = joined(op(line(T, (100, 1470), (470, 520)), box(0, 0, 900, 1400), PathOp.INTERSECTION),
+               op(drawn(T, (760, 1480), (480, 380), (420, 140, 330, 75, 130, 75)), box(0, 0, 900, 1400), PathOp.INTERSECTION))
+    out["У"], out["Ў"] = y, joined(y, drawn(120, (250, 1790), (250, 1560, 600, 1560, 600, 1790)))
+    out["И"] = flip(latin("N"), 850)
+    out["Й"] = joined(out["И"], drawn(120, (250, 1790), (250, 1560, 600, 1560, 600, 1790)))
+    out["Я"] = flip(latin("R"), 850)
+    out["э"], out["Э"] = joined(flip(latin("c"), 850), box(330, 425, 720, 575)), joined(flip(latin("C"), 850), box(300, 625, 720, 775))
+    out["є"], out["Є"] = joined(latin("c"), box(130, 425, 520, 575)), joined(latin("C"), box(130, 625, 550, 775))
+    for cyr, lat in zip("АВЕКМНОРСТХІаеорсхіЁёї", "ABEKMHOPCTXIaeopcxiËëï"):
+        out[cyr] = latin(lat)
+    out["Ї"] = joined(latin("I"), box(230, 1500, 380, 1640), box(520, 1500, 670, 1640))
+    out["№"] = joined(box(40, 0, 135, 1400), box(345, 0, 440, 1400), shape((40, 1400), (135, 1400), (440, 0), (345, 0)),
+                      op(rounded(540, 650, 830, 1150, True, True), rounded(630, 760, 740, 1040, True, True), PathOp.DIFFERENCE), box(540, 390, 830, 490))
+    out["₽"] = joined(turned(latin("P"), 0.9, 0, 0, 1, 90, 0), box(0, 540, 290, 690), box(0, 230, 560, 360))
+    return out
+
+
+# So much is in these that the whole width of the beam would close them up.
+CROWDED = "ЖжШшЩщЫыЮюФфМм№"
+
+
 # The chip is laid out as a terminal would show it: 32 letters across, and 12 lines.
 CELL, LINE = 56, 134
 
@@ -241,6 +349,7 @@ def make(style, across, along):
     names = dict(cmap)
     marks = new_marks()
     marks["\u20ac"] = joined(paths[cmap[ord("C")]], box(0, 470, 560, 600), box(0, 800, 560, 930))
+    marks.update(cyrillic(lambda ch: marks.get(ch) or paths[cmap[ord(ch)]]))
     for ch, p in marks.items():
         name = names.get(ord(ch)) or "uni%04X" % ord(ch)
         paths[name], names[ord(ch)] = p, name
@@ -268,10 +377,12 @@ def make(style, across, along):
     font.setGlyphOrder(font.getGlyphOrder() + list(ready))
 
     glyf = font["glyf"]
+    crowded = {names[ord(ch)] for ch in CROWDED}
     for name, p in [*paths.items(), *ready.items()]:
         pen = TTGlyphPen(None)
         # A TrueType outline goes clockwise, and in quadratic curves.
-        simplify(p if name in ready else heavier(p, across, along), clockwise=True).draw(Cu2QuPen(pen, 2.0))
+        beam = min(across * 0.75, 80) if name in crowded else across
+        simplify(p if name in ready else heavier(p, beam, along), clockwise=True).draw(Cu2QuPen(pen, 2.0))
         glyf[name] = pen.glyph()
         glyf[name].recalcBounds(glyf)
         font["hmtx"][name] = (WIDE, getattr(glyf[name], "xMin", 0))
