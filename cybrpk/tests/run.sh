@@ -477,6 +477,11 @@ if [ -x ../wc/mondas-wc ]; then
     unit=$(echo "$root"/nix/store/*-mondas-wc-*)
     says "linked to itself" 0 "/nix/store/${unit##*/}/lib/ld.so" readelf -l "$unit/wc/mondas-wc"
     says "finds it all"     1 "mondas-wc.l66"               "$cybrpk" try mondas-wc x
+    # The same as a system has it: with the store, and nothing else of this computer.
+    for app in apps/krail apps/music apps/view net/tunnel; do
+        bwrap --ro-bind "$root/nix" /nix --proc /proc "/nix/store/${unit##*/}/lib/ld.so" --list "/nix/store/${unit##*/}/$app" > "$work/out" 2>&1
+        if grep -q "libc.so" "$work/out" && ! grep -q "not found" "$work/out"; then pass; else fail "$app finds its libraries"; fi
+    done
 fi
 
 # Mistakes name the line, and leave everything as it was.

@@ -12,6 +12,7 @@ Programs written in LOGIC 66. `make` builds all but Krail, music and view, and `
 | link | Networks | N |
 | sound | Where sound comes out, and how loud each program is | O |
 | music | Plays your music, by album | M |
+| player | Holds and goes on with whatever plays, in any program | The keyboard's own keys |
 | view | Pictures, and documents such as PDF | Files opens them in it |
 | guide | The manuals, in columns | G |
 | tool | Small jobs, such as copying | |
@@ -119,7 +120,13 @@ Without one it plays from your music folder. The albums are at the left and what
 | /  | Finds an album by its name, who it is by, or what is on it |
 | F5 | Looks for new files |
 
-What each file says about itself is remembered in `~/.local/state/mondas/music`, so only new ones have to be read. The keyboard's own keys for music don't reach it yet.
+What each file says about itself is remembered in `~/.local/state/mondas/music`, so only new ones have to be read. The keyboard's own keys work from any column, and so does any program that controls players by MPRIS.
+
+## Player
+
+`apps/player [toggle, play, hold, stop, next, last, forward or back]`
+
+By itself it prints what plays, in which program, and how far it is. With an order, it gives it to that program: Music, Firefox, or any other that answers to MPRIS. If there are several, it is the one that plays, or else the one that an order last went to. `forward` and `back` are ten seconds each. The keyboard's own keys for music do this.
 
 ## View
 

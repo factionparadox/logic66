@@ -1076,9 +1076,12 @@
     'OF' "XF86AudioLowerVolume"  'THEN' SOUND(["set-volume", "@DEFAULT_AUDIO_SINK@", "5%-"]);
     'OF' "XF86AudioMute"         'THEN' SOUND(["set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"]);
     'OF' "XF86AudioMicMute"      'THEN' SOUND(["set-mute", "@DEFAULT_AUDIO_SOURCE@", "toggle"]);
-    'OF' "XF86AudioPlay", "XF86AudioPause" 'THEN' START_PROGRAM(["playerctl", "play-pause"]);
-    'OF' "XF86AudioNext"         'THEN' START_PROGRAM(["playerctl", "next"]);
-    'OF' "XF86AudioPrev"         'THEN' START_PROGRAM(["playerctl", "previous"]);
+    'OF' "XF86AudioPlay", "XF86AudioPause" 'THEN' START_PROGRAM(["player", "toggle"]);
+    'OF' "XF86AudioNext"         'THEN' START_PROGRAM(["player", "next"]);
+    'OF' "XF86AudioPrev"         'THEN' START_PROGRAM(["player", "last"]);
+    'OF' "XF86AudioStop"         'THEN' START_PROGRAM(["player", "stop"]);
+    'OF' "XF86AudioForward"      'THEN' START_PROGRAM(["player", "forward"]);
+    'OF' "XF86AudioRewind"       'THEN' START_PROGRAM(["player", "back"]);
     'OF' "Print"                 'THEN' TAKE_PICTURE("");
     'OTHERWISE' 'ANSWER' 'FALSE';
   'END'

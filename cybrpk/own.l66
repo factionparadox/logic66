@@ -16,7 +16,7 @@
 'USE' "names.l66";
 
 -- The programs in apps that go with the compositor, besides Krail.
-'LET' APPS_OF_IT := ["files", "edit", "link", "shav", "readout", "talon", "tool", "sound", "guide"];
+'LET' APPS_OF_IT := ["files", "edit", "link", "shav", "readout", "talon", "tool", "sound", "guide", "player"];
 -- And those that use libraries, so they are linked again, as Krail is.
 'LET' LINKED_APPS := ["apps/krail", "apps/music", "apps/view", "net/tunnel"];
 -- What looks after devices and seats, if a system asks for Mondas's own.
@@ -225,8 +225,19 @@
   MUST([HERE + "/l66", "build", BUILT + ".l66", ASIDE + "/wc/mondas-wc", "-Wl,--dynamic-linker=" + ITS + "/ld.so",
         "-Wl,--disable-new-dtags", "-Wl,-rpath," + ITS + ":/nix/store/" + MESA + "/lib"], NAME + ". Can't be built");
   'FOR' 'EACH' APP 'IN' LINKED_APPS 'DO' 'BEGIN'
+    -- One library here can know of a folder of its own, where it looks for others and
+    -- nowhere else, as PulseAudio's does. That folder isn't there in a system. What the
+    -- program itself asks for is found first, so then it asks for all of them.
+    'LET' ASKS_FOR := 'LIST' 'OF' 'TEXT';
+    'LET' HIDDEN := 'FALSE';
+    'LET' ITS_OWN := LIBRARIES_OF(HERE + "/" + APP);
+    'FOR' 'EACH' L 'IN' ITS_OWN 'DO' 'IF' L <> "ld.so" 'THEN' 'BEGIN'
+      'ADD' "-Wl,--no-as-needed," + ITS_OWN[L] 'TO' ASKS_FOR;
+      HIDDEN := HIDDEN 'OR' 'NOT' (FOLDER_PART(ITS_OWN[L]) 'IN' [LIBRARY_FOLDER, "/lib/x86_64-linux-gnu", "/lib64", "/usr/lib64"]);
+    'END'
+    'IF' 'NOT' HIDDEN 'THEN' ASKS_FOR := [];
     MUST([HERE + "/l66", "build", HERE + "/" + APP + ".l66", ASIDE + "/" + APP, "-Wl,--dynamic-linker=" + ITS + "/ld.so",
-          "-Wl,--disable-new-dtags", "-Wl,-rpath," + ITS], APP + ". Can't be built");
+          "-Wl,--disable-new-dtags", "-Wl,-rpath," + ITS] + ASKS_FOR, APP + ". Can't be built");
     'LET' PARTS := SPLIT(APP, "/");
     MAKE_LINK(ASIDE + "/bin/" + PARTS[2], "../" + APP);
   'END'

@@ -1,0 +1,101 @@
+-- PLAYER: what plays, whichever program that is, and what can be done to it.
+--
+-- Usage: player              what plays, and how far it is
+--        player toggle       hold it, or go on
+--        player play, hold, stop, next, last
+--        player forward, back   ten seconds
+--
+-- The compositor uses this for the keyboard's own keys. It works with every program that lets
+-- itself be controlled, as Firefox and Mondas's own Music do. If there are several, it is the
+-- one that plays, or else the one that these orders last went to.
+
+'USE' "../lib/machine.l66";
+'USE' "../lib/report.l66";
+'USE' "../lib/bus.l66";
+
+'LET' EACH_IS := "org.mpris.MediaPlayer2.";
+'LET' OBJECT_OF_IT := "/org/mpris/MediaPlayer2";
+'LET' PLAYER_OF_IT := "org.mpris.MediaPlayer2.Player";
+
+'RECORD' ONE_THAT_PLAYS;
+  NAME  : 'TEXT';               -- on the bus
+  STATE : 'TEXT';               -- "Playing", "Paused" or "Stopped"
+'END'
+
+-- What it says of itself by this name.
+'FUNCTION' ASKED(WHO : 'TEXT', PART : 'TEXT', WHAT : 'TEXT') : VALUE;
+'BEGIN'
+  BUS_CALL(WHO, OBJECT_OF_IT, "org.freedesktop.DBus.Properties", "Get", "ss", PUT_TEXT(PUT_TEXT(NONE_YET(), PART), WHAT));
+  'ANSWER' TAKE_VALUE("v");
+'END'
+
+'FUNCTION' ALL_OF_THEM : 'LIST' 'OF' ONE_THAT_PLAYS;
+'BEGIN'
+  'LET' OUT := 'LIST' 'OF' ONE_THAT_PLAYS;
+  BUS_CALL(BUS_ITSELF, "/org/freedesktop/DBus", BUS_ITSELF, "ListNames", "", NONE_YET());
+  'FOR' 'EACH' N 'IN' TAKE_VALUE("as").PARTS 'DO' 'IF' STARTS(N.WORDS, EACH_IS) 'THEN'
+    -- One that is stuck isn't one that plays.
+    'ATTEMPT' 'ADD' ONE_THAT_PLAYS(NAME := N.WORDS, STATE := ASKED(N.WORDS, PLAYER_OF_IT, "PlaybackStatus").WORDS) 'TO' OUT 'REFUSED' WHY 'DO' SAY("");
+  'ANSWER' OUT;
+'END'
+
+-- Where the name of the last one is kept, for as long as the person is here.
+'FUNCTION' KEPT_IN : 'TEXT';
+'BEGIN' 'ATTEMPT' 'ANSWER' SETTING("XDG_RUNTIME_DIR") + "/player" 'REFUSED' WHY 'DO' 'ANSWER' ""; 'END'
+
+'FUNCTION' THE_ONE(ALL : 'LIST' 'OF' ONE_THAT_PLAYS) : ONE_THAT_PLAYS;
+'BEGIN'
+  'IF' COUNT(ALL) = 0 'THEN' 'REFUSE' "Nothing here plays anything";
+  'LET' LAST := TRIM(SAID_BY(KEPT_IN()));
+  -- Best is one that plays and was last, and then any that plays, that was last, or that is held.
+  'LET' BEST := 1;
+  'LET' MOST := -1;
+  'FOR' I := 1 'TO' COUNT(ALL) 'DO' 'BEGIN'
+    'LET' WORTH := ('CASE' ALL[I].STATE 'OF' "Playing" 'THEN' 4 'OF' "Paused" 'THEN' 1 'OTHERWISE' 0 'END') + ('IF' ALL[I].NAME = LAST 'THEN' 2 'ELSE' 0);
+    'IF' WORTH > MOST 'THEN' 'BEGIN' BEST := I; MOST := WORTH; 'END'
+  'END'
+  'ANSWER' ALL[BEST];
+'END'
+
+'FUNCTION' MINUTES(MICRO : 'NUMBER') : 'TEXT';
+'BEGIN' 'LET' S := MICRO / 1000000; 'ANSWER' TEXT_OF(S / 60) + ":" + ('IF' S 'MOD' 60 < 10 'THEN' "0" 'ELSE' "") + TEXT_OF(S 'MOD' 60); 'END'
+
+'PROCEDURE' SHOW(P : ONE_THAT_PLAYS);
+'BEGIN'
+  'LET' M := ASKED(P.NAME, PLAYER_OF_IT, "Metadata");
+  'LET' NONE := A_TEXT("s", "");
+  HEADING("PLAYER");
+  READING("Program", ASKED(P.NAME, "org.mpris.MediaPlayer2", "Identity").WORDS);
+  READING("State", 'CASE' P.STATE 'OF' "Playing" 'THEN' "playing" 'OF' "Paused" 'THEN' "held" 'OTHERWISE' "stopped" 'END');
+  'LET' TITLE := NAMED_IN(M, "xesam:title", NONE).WORDS;
+  'IF' TITLE <> "" 'THEN' READING("Title", TITLE);
+  'LET' BY := 'LIST' 'OF' 'TEXT';
+  'FOR' 'EACH' A 'IN' NAMED_IN(M, "xesam:artist", NONE).PARTS 'DO' 'IF' A.WORDS <> "" 'THEN' 'ADD' A.WORDS 'TO' BY;
+  'IF' COUNT(BY) > 0 'THEN' READING("By", JOINED(BY, ", "));
+  'LET' ALBUM := NAMED_IN(M, "xesam:album", NONE).WORDS;
+  'IF' ALBUM <> "" 'THEN' READING("Album", ALBUM);
+  'LET' LONG := NAMED_IN(M, "mpris:length", NONE).AMOUNT;
+  'ATTEMPT' 'IF' LONG > 0 'THEN' READING("At", MINUTES(ASKED(P.NAME, PLAYER_OF_IT, "Position").AMOUNT) + " of " + MINUTES(LONG)) 'REFUSED' WHY 'DO' SAY("");
+  PRINT("");
+'END'
+
+'PROGRAM' PLAYER;
+'BEGIN'
+  'LET' W := ARGUMENTS();
+  'LET' ORDERS := ["toggle" : "PlayPause", "play" : "Play", "hold" : "Pause", "stop" : "Stop", "next" : "Next", "last" : "Previous", "forward" : "Seek", "back" : "Seek"];
+  'IF' COUNT(W) > 1 'THEN' 'REFUSE' "Usage. player [toggle, play, hold, stop, next, last, forward or back]";
+  'IF' COUNT(W) = 1 'THEN' 'IF' 'NOT' (W[1] 'IN' ORDERS) 'THEN' 'REFUSE' W[1] + ". Not an order; they are toggle, play, hold, stop, next, last, forward and back";
+  'LET' PLACE := SESSION_BUS_PLACE();
+  'IF' PLACE = "" 'THEN' 'REFUSE' "There is no bus here that programs talk over";
+  BUS_PATIENCE := 1000;
+  BUS_JOIN(PLACE);
+  'LET' P := THE_ONE(ALL_OF_THEM());
+  'IF' COUNT(W) = 0 'THEN' SHOW(P)
+  'ELSE' 'BEGIN'
+    'LET' FILE := KEPT_IN();
+    'IF' FILE <> "" 'THEN' 'ATTEMPT' WRITE_FILE(FILE, P.NAME) 'REFUSED' WHY 'DO' SAY("");
+    'LET' SEEKS := ORDERS[W[1]] = "Seek";
+    BUS_CALL(P.NAME, OBJECT_OF_IT, PLAYER_OF_IT, ORDERS[W[1]], 'IF' SEEKS 'THEN' "x" 'ELSE' "",
+             'IF' 'NOT' SEEKS 'THEN' NONE_YET() 'ELSE' PUT_LARGE(NONE_YET(), 'IF' W[1] = "back" 'THEN' -10000000 'ELSE' 10000000));
+  'END'
+'END'

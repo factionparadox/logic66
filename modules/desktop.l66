@@ -40,8 +40,8 @@
   'OPTION' RUNS := ["mondas-wc"];
   -- A spare terminal, for if Mondas's own ever fails: the order for it is RUN foot.
   'OPTION' TERMINAL := "foot";
-  -- What its keys use: pictures of the screen, brightness, and pausing what plays.
-  'OPTION' HELPERS := ["grim", "brightnessctl", "playerctl", "wl-clipboard"];
+  -- What its keys use: pictures of the screen, and brightness.
+  'OPTION' HELPERS := ["grim", "brightnessctl", "wl-clipboard"];
   -- Graphics drivers for every other program. "" for none.
   'OPTION' GRAPHICS := "mesa";
   -- Lettering for whatever Mondas Anchor doesn't have.

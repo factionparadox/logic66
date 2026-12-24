@@ -341,6 +341,65 @@ if os.path.exists(os.path.join(APPS, "music")):
     t.press("/", "zzz")
     check("nothing found", b"Nothing here" in t.seen)
     t.press("\x1b", F10)
+
+    # Asked from somewhere else, as the keyboard's own keys do
+    def player(*words, name="player"):
+        p = subprocess.Popen([os.path.join(APPS, name), *words], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        while p.poll() is None:         # nobody else takes in what the others draw meanwhile
+            for one in opened:
+                one.wait(None, 0.1)
+            time.sleep(0.01)
+        return p.stdout.read().decode()
+    opened = []
+
+    os.environ.pop("DBUS_SESSION_BUS_ADDRESS", None)
+    check("no bus", "There is no bus here" in player())
+    if shutil.which("dbus-daemon"):
+        put("bus.conf", "<busconfig><type>session</type><listen>unix:path=%s</listen><auth>EXTERNAL</auth><policy context='default'><allow send_destination='*' eavesdrop='true'/><allow eavesdrop='true'/>"
+                        "<allow own='*'/></policy></busconfig>" % path("bus"))
+        bus = subprocess.Popen(["dbus-daemon", "--nofork", "--config-file=" + path("bus.conf")], stderr=subprocess.DEVNULL)
+        for _ in range(100):
+            if os.path.exists(path("bus")):
+                break
+            time.sleep(0.02)
+        os.environ["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=" + path("bus") + ",guid=0"
+        os.environ["XDG_RUNTIME_DIR"] = path("")
+        check("nothing plays", "Nothing here plays" in player("next"))
+        t = Terminal("music", "tunes")
+        opened.append(t)
+        said = player()
+        check("it is there. " + said, "Program.   Music" in said and "stopped" in said)
+        player("toggle")
+        said = player()
+        check("it begins. " + said, "held" in said and "Title.     a" in said and "Album.     Set" in said and "0:00 of 1:01" in said)
+        player("forward")
+        check("ten seconds on", "0:10 of 1:01" in player())
+        player("back")
+        player("back")
+        check("not before the beginning", "0:00 of 1:01" in player())
+        player("next")
+        check("the next", "Title.     b" in player())
+        player("last")
+        check("the last", "Title.     a" in player())
+        t.press("n")
+        check("keys still work", "Title.     b" in player())
+        check("an order it hasn't", "Not an order" in player("dance"))
+        second = Terminal("music", "tunes")
+        opened.append(second)
+        player("next")
+        check("a second one is another. ", "Title.     b" in player())
+        if shutil.which("playerctl"):       # someone else's view of the same
+            said = subprocess.run(["playerctl", "-p", "music", "metadata"], capture_output=True, text=True).stdout
+            check("as others see it. " + said, "xesam:title" in said and "61000000" in said and "file:///" in said)
+            check("how loud", subprocess.run(["playerctl", "-p", "music", "volume", "0.5"]).returncode == 0
+                  and "0.5" in subprocess.run(["playerctl", "-p", "music", "volume"], capture_output=True, text=True).stdout)
+        second.press(F10)
+        bus.kill()
+        bus.wait()
+        t.press("p")
+        check("it goes on without a bus", b"a" in t.seen and not t.ended)
+        t.press(F10)
+        check("music off", t.ended)
 if os.path.exists(os.path.join(APPS, "view")):
     put("x.png", "not one")
     t = Terminal("view", "x.png")

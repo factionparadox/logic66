@@ -3,6 +3,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -16,6 +17,25 @@ static int bus_also_count;
 static char *bus_held;                          /* what has come, but not been taken */
 static size_t bus_have, bus_room;
 static size_t bus_taken;                        /* how much of that is the message being looked at */
+
+static bool bus_heeds;                          /* does a signal, as when a window changes size, end a wait? */
+static void bus_heed_signals(bool yes) { bus_heeds = yes; }
+
+/* Numbers with a fraction, which are hundredths in LOGIC 66. */
+static struct l66_bytes bus_fraction(long hundredths)
+{
+    static char b[8];
+    double d = (double)hundredths / 100;
+    memcpy(b, &d, 8);
+    return (struct l66_bytes){b, 8};
+}
+static long bus_hundredths(const void *data, long length)
+{
+    double d = 0;
+    if (length == 8)
+        memcpy(&d, data, 8);
+    return d > 9e15 || d < -9e15 || d != d ? 0 : (long)(d * 100 + (d < 0 ? -0.5 : 0.5));
+}
 
 static bool bus_put(const void *data, size_t length, int fd)
 {
@@ -69,11 +89,15 @@ static const char *bus_open(const char *path)
     if (strlen(path) >= sizeof a.sun_path)
         return "Its name is too long";
     strcpy(a.sun_path, path);
+    /* A name that begins with an @ is in no folder, and is as long as it is. */
+    socklen_t size = *path == '@' ? (socklen_t)(offsetof(struct sockaddr_un, sun_path) + strlen(path)) : (socklen_t)sizeof a;
+    if (*path == '@')
+        a.sun_path[0] = 0;
     if (bus >= 0)
         close(bus);
     bus_have = bus_taken = 0;
     bus = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-    if (bus < 0 || connect(bus, (struct sockaddr *)&a, sizeof a))
+    if (bus < 0 || connect(bus, (struct sockaddr *)&a, size))
         return strerror(errno);
     snprintf(who, sizeof who, "%u", (unsigned)geteuid());
     for (char *c = who; *c; c++)
@@ -123,7 +147,7 @@ static long bus_wait(long ms)
         for (int i = 0; i < bus_also_count; i++)
             p[i + 1] = (struct pollfd){bus_also[i], POLLIN, 0};
         int n = poll(p, (nfds_t)bus_also_count + 1, (int)ms);
-        if (n < 0 && errno == EINTR)
+        if (n < 0 && errno == EINTR && !bus_heeds)
             continue;
         if (n <= 0)
             return 0;

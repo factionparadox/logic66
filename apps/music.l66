@@ -3,9 +3,13 @@
 -- Usage: music [folder or file]
 --
 -- What each file says of itself is remembered, so that only new ones have to be read.
+--
+-- The keyboard's own keys for music reach it from any column, and so does any other program
+-- that controls players: it answers over the person's bus, as MPRIS has it.
 
 'USE' "../lib/machine.l66";
 'USE' "../lib/screen.l66";
+'USE' "../lib/bus.l66";
 
 'EXTERNAL' "sndfile", "libpulse-simple";
   'HEADER' "music.h";
@@ -126,7 +130,7 @@
   'FOR' 'EACH' K 'IN' BY_FOLDER 'DO' 'BEGIN' 'LET' A := BY_FOLDER[K]; A.PIECES := SORTED(A.PIECES, EARLIER_ON); 'ADD' A 'TO' ALBUMS; 'END'
   ALBUMS := SORTED(ALBUMS, ALBUM_BEFORE);
   'IF' KEPT_IN <> "" 'AND' READ > 0 'THEN' 'ATTEMPT' WRITE_FILE(KEPT_IN, JOINED(LINES, "\n") + "\n") 'REFUSED' WHY 'DO' MESSAGE := WHY;
-  MESSAGE := TEXT_OF(COUNT(ALBUMS)) + " albums, " + TEXT_OF(COUNT(LINES)) + " pieces";
+  MESSAGE := TEXT_OF(COUNT(ALBUMS)) + ('IF' COUNT(ALBUMS) = 1 'THEN' " album, " 'ELSE' " albums, ") + TEXT_OF(COUNT(LINES)) + ('IF' COUNT(LINES) = 1 'THEN' " piece" 'ELSE' " pieces");
   CHOOSE_SHOWN();
 'END'
 
@@ -264,7 +268,157 @@
   DRAW_LINES(LINES, 'IF' FINDING 'THEN' COUNT(LINES) - 1 'ELSE' 0, LETTERS(SAID) + 1);
 'END'
 
+-- ---- Answering others ----
+
+'LET' ON_BUS_AT := "/org/mpris/MediaPlayer2";
+'LET' PLAYER_IS := "org.mpris.MediaPlayer2.Player";
+'FACT' ANSWERS := 'FALSE';                      -- is there a bus, and are we on it?
+'FACT' TOLD := "";                              -- what everyone was last told
+'FACT' JUMPED := 'FALSE';                       -- has it gone somewhere else in the piece since?
+
+'PROCEDURE' ANSWER_FROM_NOW;
+'BEGIN'
+  'LET' PLACE := SESSION_BUS_PLACE();
+  'IF' PLACE = "" 'THEN' 'LEAVE';
+  'ATTEMPT' 'BEGIN'
+    BUS_PATIENCE := 1000;                       -- it can play without
+    BUS_JOIN(PLACE);
+    -- A second one goes by another name, that the bus gives to nobody else.
+    'IF' 'NOT' BUS_BECOME("org.mpris.MediaPlayer2.music") 'THEN'
+      ANSWERS := BUS_BECOME("org.mpris.MediaPlayer2.music.instance" + JOINED(SPLIT(JOINED(SPLIT(BUS_NAME, ":"), ""), "."), "_"))
+    'ELSE' ANSWERS := 'TRUE';
+    BUS_WATCH(0);                               -- the keys, which come from the terminal
+    BUS_HEED_SIGNALS('TRUE');
+  'END'
+  'REFUSED' WHY 'DO' ANSWERS := 'FALSE';
+  'IF' 'NOT' ANSWERS 'THEN' BUS_CLOSE();
+'END'
+
+-- A file's name as an address has it.
+'FUNCTION' ADDRESS_OF(NAME : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' OUT := "file://";
+  'LET' DIGITS := "0123456789ABCDEF";
+  'FOR' I := 1 'TO' LENGTH(NAME) 'DO' 'BEGIN'
+    'LET' B := BYTE_AT(NAME, I);
+    'IF' (B >= 97 'AND' B <= 122) 'OR' (B >= 64 'AND' B <= 90) 'OR' (B >= 45 'AND' B <= 57) 'OR' B = 95 'OR' B = 126 'THEN' OUT := OUT + CHARACTER(B)
+    'ELSE' OUT := OUT + "%" + SLICE(DIGITS, B / 16 + 1, 1) + SLICE(DIGITS, B 'MOD' 16 + 1, 1);
+  'END'
+  'ANSWER' OUT;
+'END'
+
+'FUNCTION' TRACK_NAME : 'TEXT';
+'BEGIN' 'ANSWER' 'IF' NOW = 0 'THEN' "/org/mpris/MediaPlayer2/TrackList/NoTrack" 'ELSE' "/org/mondas/music/" + TEXT_OF(MUSIC_STARTED()); 'END'
+'FUNCTION' ABOUT_PIECE : VALUE;
+'BEGIN'
+  'LET' T := ["mpris:trackid" : A_TEXT("o", TRACK_NAME())];
+  'IF' NOW > 0 'THEN' 'BEGIN'
+    'LET' P := QUEUE[NOW];
+    T["mpris:length"] := A_NUMBER("x", MUSIC_LENGTH() * 1000000);
+    T["xesam:title"] := A_TEXT("s", P.TITLE);
+    T["xesam:artist"] := A_LIST([P.ARTIST]);
+    T["xesam:album"] := A_TEXT("s", P.ALBUM);
+    T["xesam:url"] := A_TEXT("s", ADDRESS_OF(P.FILE_OF));
+    'IF' P.PLACE > 0 'AND' P.PLACE < 100000 'THEN' T["xesam:trackNumber"] := A_NUMBER("i", P.PLACE);
+  'END'
+  'ANSWER' A_TABLE(T);
+'END'
+
+-- What it is doing. Where in the piece it is isn't told, only answered.
+'FUNCTION' ABOUT_PLAYING : 'TABLE' 'OF' VALUE;
+'BEGIN'
+  'ANSWER' ["PlaybackStatus" : A_TEXT("s", 'IF' NOW = 0 'THEN' "Stopped" 'ELSE' 'IF' MUSIC_PLAYS() 'THEN' "Playing" 'ELSE' "Paused"),
+          "Metadata" : ABOUT_PIECE(), "Volume" : A_NUMBER("d", LEVEL), "Rate" : A_NUMBER("d", 100), "MinimumRate" : A_NUMBER("d", 100), "MaximumRate" : A_NUMBER("d", 100),
+          "CanGoNext" : A_TRUTH(NOW > 0 'AND' NOW < COUNT(QUEUE)), "CanGoPrevious" : A_TRUTH(NOW > 0), "CanPlay" : A_TRUTH(COUNT(ALBUMS) > 0),
+          "CanPause" : A_TRUTH(NOW > 0), "CanSeek" : A_TRUTH(NOW > 0), "CanControl" : A_TRUTH('TRUE')];
+'END'
+'FUNCTION' ABOUT_PROGRAM : 'TABLE' 'OF' VALUE;
+'BEGIN'
+  'ANSWER' ["Identity" : A_TEXT("s", "Music"), "CanQuit" : A_TRUTH('TRUE'), "CanRaise" : A_TRUTH('FALSE'), "HasTrackList" : A_TRUTH('FALSE'),
+          "SupportedUriSchemes" : A_LIST('LIST' 'OF' 'TEXT'), "SupportedMimeTypes" : A_LIST('LIST' 'OF' 'TEXT')];
+'END'
+
+-- Tell everyone, if anything that they were told is no longer so.
+'PROCEDURE' TELL_OTHERS;
+'BEGIN'
+  'IF' 'NOT' ANSWERS 'THEN' 'LEAVE';
+  'LET' STATE := TRACK_NAME() + " " + TEXT_OF(MUSIC_PLAYS()) + " " + TEXT_OF(LEVEL) + " " + TEXT_OF(COUNT(QUEUE));
+  'ATTEMPT' 'BEGIN'
+    'IF' STATE <> TOLD 'THEN' SEND_SIGNAL(ON_BUS_AT, "org.freedesktop.DBus.Properties", "PropertiesChanged", "sa{sv}as",
+                                     PUT_VALUE(PUT_VALUE(PUT_TEXT(NONE_YET(), PLAYER_IS), A_TABLE(ABOUT_PLAYING())), A_LIST('LIST' 'OF' 'TEXT')));
+    'IF' JUMPED 'THEN' SEND_SIGNAL(ON_BUS_AT, PLAYER_IS, "Seeked", "x", PUT_LARGE(NONE_YET(), MUSIC_AT() * 1000000));
+  'END'
+  'REFUSED' WHY 'DO' LOSE_BUS();
+  TOLD := STATE;
+  JUMPED := 'FALSE';
+'END'
+'PROCEDURE' LOSE_BUS;
+'BEGIN' ANSWERS := 'FALSE'; BUS_CLOSE(); 'END'
+
+-- Do what someone asks. Whatever it can't do is refused to them, and not shown here.
+'PROCEDURE' HEED(M : MESSAGE);
+'BEGIN'
+  'IF' M.SORT <> SORT_OF_MESSAGE.CALL 'THEN' 'LEAVE';
+  'IF' M.INTERFACE = "org.freedesktop.DBus.Properties" 'THEN' 'BEGIN'
+    -- Which part is asked about comes first in all of these.
+    'LET' SAID := TAKING;
+    'LET' WHOSE := TAKE_TEXT();
+    'IF' M.MEMBER = "Set" 'THEN' 'IF' TAKE_TEXT() = "Volume" 'THEN' 'BEGIN' SET_LEVEL(TAKE_VALUE("v").AMOUNT); ANSWER_CALL(M, "", NONE_YET()); 'LEAVE'; 'END'
+    TAKING := SAID;
+    TAKEN := 0;
+    'LET' K := 'IF' WHOSE = PLAYER_IS 'THEN' ABOUT_PLAYING() 'ELSE' ABOUT_PROGRAM();
+    'IF' WHOSE = PLAYER_IS 'THEN' K["Position"] := A_NUMBER("x", MUSIC_AT() * 1000000);
+    ANSWER_PROPERTIES(M, K);
+    'LEAVE';
+  'END'
+  'CASE' M.MEMBER
+    'OF' "PlayPause" 'THEN' 'IF' NOW = 0 'THEN' BEGIN_ANY() 'ELSE' HOLD_MUSIC(MUSIC_PLAYS());
+    'OF' "Play"      'THEN' 'IF' NOW = 0 'THEN' BEGIN_ANY() 'ELSE' HOLD_MUSIC('FALSE');
+    'OF' "Pause"     'THEN' HOLD_MUSIC('TRUE');
+    'OF' "Stop"      'THEN' 'BEGIN' HOLD_MUSIC('TRUE'); JUMP_TO(0); 'END'
+    'OF' "Next"      'THEN' PLAY_FROM(QUEUE, 'IF' NOW = 0 'THEN' 0 'ELSE' NOW + 1);
+    'OF' "Previous"  'THEN' GO_BACK();
+    'OF' "Seek"      'THEN' JUMP_TO(MUSIC_AT() + TAKE_LARGE() / 1000000);
+    'OF' "SetPosition" 'THEN' 'IF' TAKE_TEXT() = TRACK_NAME() 'THEN' JUMP_TO(TAKE_LARGE() / 1000000);      -- or it is for one that is over
+    'OF' "Quit"      'THEN' OPEN := 'FALSE';
+    'OF' "Ping"      'THEN' SAY("");
+    'OTHERWISE' 'BEGIN' REFUSE_CALL(M, "org.freedesktop.DBus.Error.UnknownMethod", M.MEMBER + " isn't something that Music does"); 'LEAVE'; 'END'
+  'END'
+  ANSWER_CALL(M, "", NONE_YET());
+'END'
+-- Nothing plays yet, so it begins with whatever is chosen.
+'PROCEDURE' BEGIN_ANY;
+'BEGIN' 'LET' SEEN := ALBUM_SEEN(); 'IF' COUNT(SEEN) > 0 'THEN' PLAY_FROM(SEEN[1].PIECES, 'IF' SIDE = 1 'THEN' 1 'ELSE' AT[2]); 'END'
+
+-- What was pressed next, answering others meanwhile.
+'FUNCTION' PRESSED_OR_ASKED(MS : 'NUMBER') : 'LIST' 'OF' PRESS;
+'BEGIN'
+  'IF' 'NOT' ANSWERS 'OR' MORE_PRESSED() 'THEN' 'ANSWER' NEXT_PRESS(MS);
+  'IF' COUNT(WAITING_ONES) > 0 'THEN' HEED_SAFELY(BUS_NEXT(0))
+  'ELSE' 'CASE' BUS_WAIT(MS)
+    'OF' 1 'THEN' HEED_SAFELY(OPENED(BUS_MESSAGE()));
+    'OF' 2 'THEN' LOSE_BUS();
+    'OF' 3 'THEN' 'ANSWER' NEXT_PRESS(0);
+  'END'
+  'ANSWER' 'LIST' 'OF' PRESS;
+'END'
+'PROCEDURE' HEED_SAFELY(M : MESSAGE);
+'BEGIN'
+  'ATTEMPT' HEED(M) 'REFUSED' WHY 'DO' 'BEGIN'
+    MESSAGE := "Refused. " + WHY;
+    'ATTEMPT' REFUSE_CALL(M, "org.freedesktop.DBus.Error.Failed", WHY) 'REFUSED' W 'DO' LOSE_BUS();
+  'END'
+'END'
+
 -- ---- Doing ----
+
+'PROCEDURE' JUMP_TO(SECOND : 'NUMBER');
+'BEGIN' MUSIC_GO_TO('IF' SECOND < 0 'THEN' 0 'ELSE' SECOND); JUMPED := 'TRUE'; 'END'
+-- To the beginning of this one first, as everything that plays music does.
+'PROCEDURE' GO_BACK;
+'BEGIN' 'IF' NOW > 0 'THEN' 'IF' MUSIC_AT() > 3 'OR' NOW = 1 'THEN' JUMP_TO(0) 'ELSE' PLAY_FROM(QUEUE, NOW - 1); 'END'
+'PROCEDURE' SET_LEVEL(N : 'NUMBER');
+'BEGIN' LEVEL := 'IF' N > 100 'THEN' 100 'ELSE' 'IF' N < 0 'THEN' 0 'ELSE' N; MUSIC_LEVEL(LEVEL); 'END'
 
 'PROCEDURE' ACT_ON(P : PRESS, FOLDER : 'TEXT', KEPT_IN : 'TEXT');
 'BEGIN'
@@ -300,17 +454,11 @@
       AT[S] := I;
     'END'
     'OF' " " 'THEN' 'IF' NOW > 0 'THEN' HOLD_MUSIC(MUSIC_PLAYS());
-    'OF' "," 'THEN' MUSIC_GO_TO(MUSIC_AT() - 10);
-    'OF' "." 'THEN' MUSIC_GO_TO(MUSIC_AT() + 10);
+    'OF' "," 'THEN' JUMP_TO(MUSIC_AT() - 10);
+    'OF' "." 'THEN' JUMP_TO(MUSIC_AT() + 10);
     'OF' "n" 'THEN' PLAY_FROM(QUEUE, 'IF' NOW = 0 'THEN' 0 'ELSE' NOW + 1);
-    -- To the beginning of this one first, as everything that plays music does.
-    'OF' "p" 'THEN' 'IF' NOW > 0 'THEN' 'IF' MUSIC_AT() > 3 'OR' NOW = 1 'THEN' MUSIC_GO_TO(0) 'ELSE' PLAY_FROM(QUEUE, NOW - 1);
-    'OF' "+", "=", "-" 'THEN' 'BEGIN'
-      LEVEL := LEVEL + ('IF' P.WRITES = "-" 'THEN' -5 'ELSE' 5);
-      'IF' LEVEL > 100 'THEN' LEVEL := 100;
-      'IF' LEVEL < 0 'THEN' LEVEL := 0;
-      MUSIC_LEVEL(LEVEL);
-    'END'
+    'OF' "p" 'THEN' GO_BACK();
+    'OF' "+", "=", "-" 'THEN' SET_LEVEL(LEVEL + ('IF' P.WRITES = "-" 'THEN' -5 'ELSE' 5));
     'OF' "/" 'THEN' 'BEGIN' FINDING := 'TRUE'; ONLY := ""; SIDE := 1; CHOOSE_SHOWN(); 'END'
     'OF' "F5" 'THEN' READ_LIBRARY(FOLDER, KEPT_IN);
     'OF' "F10", "Ctrl C", "Ctrl Q", "q" 'THEN' OPEN := 'FALSE';
@@ -334,8 +482,9 @@
   'IF' COUNT(W) > 1 'THEN' 'REFUSE' "Usage. music [folder or file]";
   'LET' FOLDER := 'IF' COUNT(W) = 1 'THEN' W[1] 'ELSE' MUSIC_FOLDER();
   'LET' ONE := "";
+  -- Others are told where each piece is, and are somewhere else themselves.
+  'IF' COUNT(W) = 1 'AND' EXISTS(FOLDER) 'THEN' FOLDER := TRIM(OUTPUT_OF(["realpath", "--", FOLDER]));
   'IF' EXISTS(FOLDER) 'THEN' 'IF' ABOUT(FOLDER)[1] = 1 'THEN' 'BEGIN'
-    FOLDER := TRIM(OUTPUT_OF(["realpath", "--", FOLDER]));
     ONE := FOLDER;
     FOLDER := SLICE(ONE, 1, LENGTH(ONE) - LENGTH(LAST_OF(ONE, 0)) - 1);
   'END'
@@ -356,11 +505,13 @@
     SIDE := 2;
     'ATTEMPT' PLAY_FROM(ALBUMS[A].PIECES, I) 'REFUSED' WHY 'DO' MESSAGE := "Refused. " + WHY;
   'END'
+  ANSWER_FROM_NOW();
   'WHILE' OPEN 'DO' 'BEGIN'
     KEEP_UP();
+    TELL_OTHERS();
     'IF' 'NOT' MORE_PRESSED() 'THEN' DRAW();
     -- While nothing plays, nothing changes until a key does it.
-    'FOR' 'EACH' P 'IN' NEXT_PRESS('IF' MUSIC_PLAYS() 'THEN' 1000 'ELSE' -1) 'DO' 'ATTEMPT' ACT_ON(P, FOLDER, KEPT_IN) 'REFUSED' WHY 'DO' MESSAGE := "Refused. " + WHY;
+    'FOR' 'EACH' P 'IN' PRESSED_OR_ASKED('IF' MUSIC_PLAYS() 'THEN' 1000 'ELSE' -1) 'DO' 'ATTEMPT' ACT_ON(P, FOLDER, KEPT_IN) 'REFUSED' WHY 'DO' MESSAGE := "Refused. " + WHY;
   'END'
   GIVE_TERMINAL_BACK();
 'END'

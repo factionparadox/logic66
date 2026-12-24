@@ -20,6 +20,9 @@
   'PROCEDURE' BUS_WATCH(FD : 'NUMBER');
   'PROCEDURE' BUS_UNWATCH(FD : 'NUMBER');
   'FUNCTION' BUS_WHICH : 'NUMBER';
+  'PROCEDURE' BUS_HEED_SIGNALS(YES : 'TRUTH');
+  'FUNCTION' BUS_FRACTION(HUNDREDTHS : 'NUMBER') : 'BYTES';
+  'FUNCTION' BUS_HUNDREDTHS(DATA : 'BYTES') : 'NUMBER';
 'END'
 
 'LET' BUS_ITSELF := "org.freedesktop.DBus";
@@ -40,6 +43,7 @@
 'END'
 
 'FACT' BUS_SERIAL := 0;
+'FACT' BUS_PATIENCE := 25000;                   -- how long an answer is waited for, in milliseconds
 'FACT' BUS_NAME := "";                          -- what the bus calls us, such as ":1.5"
 'FACT' TAKING := BYTES_OF("");                  -- what came with the message being looked at
 'FACT' TAKEN := 0;                              -- how much of that has been taken
@@ -56,7 +60,12 @@
 'FUNCTION' PUT_NUMBER(B : 'BYTES', N : 'NUMBER') : 'BYTES';
 'BEGIN' 'ANSWER' PUT_GAP(B, 4) + FOUR_BYTES(N); 'END'
 'FUNCTION' PUT_LARGE(B : 'BYTES', N : 'NUMBER') : 'BYTES';
-'BEGIN' 'ANSWER' PUT_GAP(B, 8) + FOUR_BYTES(N 'MOD' 4294967296) + FOUR_BYTES(N / 4294967296); 'END'
+'BEGIN'
+  'LET' LOW := N 'MOD' 4294967296;
+  'IF' LOW < 0 'THEN' LOW := LOW + 4294967296;
+  'LET' HIGH := (N - LOW) / 4294967296;
+  'ANSWER' PUT_GAP(B, 8) + FOUR_BYTES(LOW) + FOUR_BYTES('IF' HIGH < 0 'THEN' HIGH + 4294967296 'ELSE' HIGH);
+'END'
 'FUNCTION' PUT_TRUTH(B : 'BYTES', T : 'TRUTH') : 'BYTES';
 'BEGIN' 'ANSWER' PUT_NUMBER(B, 'IF' T 'THEN' 1 'ELSE' 0); 'END'
 'FUNCTION' PUT_TEXT(B : 'BYTES', T : 'TEXT') : 'BYTES';
@@ -68,6 +77,73 @@
 -- of things and 4 for text and numbers.
 'FUNCTION' PUT_LIST(B : 'BYTES', ITEMS : 'BYTES', EACH_FROM : 'NUMBER') : 'BYTES';
 'BEGIN' 'ANSWER' PUT_GAP(PUT_NUMBER(B, LENGTH(ITEMS)), EACH_FROM) + ITEMS; 'END'
+
+-- ---- Values that say what they are ----
+
+-- What something is asked about can be of any kind, so it goes with the letters for its kind:
+-- s and o for text, b for a truth, i, u, x and t for numbers, d for hundredths, "as" for a list
+-- of text, "a{sv}" for a table of more such values, and "(so)" for a few things in a row.
+'RECORD' VALUE;
+  KIND   : 'TEXT';
+  WORDS  : 'TEXT';
+  AMOUNT : 'NUMBER';            -- a truth is 1 or 0
+  PARTS  : 'LIST' 'OF' VALUE;
+  NAMES  : 'LIST' 'OF' 'TEXT';  -- in a table, what each of those is called
+'END'
+'FUNCTION' A_TEXT(KIND : 'TEXT', T : 'TEXT') : VALUE;
+'BEGIN' 'ANSWER' VALUE(KIND := KIND, WORDS := T, AMOUNT := 0, PARTS := 'LIST' 'OF' VALUE, NAMES := 'LIST' 'OF' 'TEXT'); 'END'
+'FUNCTION' A_NUMBER(KIND : 'TEXT', N : 'NUMBER') : VALUE;
+'BEGIN' 'LET' V := A_TEXT(KIND, ""); V.AMOUNT := N; 'ANSWER' V; 'END'
+'FUNCTION' A_TRUTH(T : 'TRUTH') : VALUE;
+'BEGIN' 'ANSWER' A_NUMBER("b", 'IF' T 'THEN' 1 'ELSE' 0); 'END'
+'FUNCTION' A_ROW(KIND : 'TEXT', PARTS : 'LIST' 'OF' VALUE) : VALUE;
+'BEGIN' 'LET' V := A_TEXT(KIND, ""); V.PARTS := PARTS; 'ANSWER' V; 'END'
+'FUNCTION' A_LIST(WORDS : 'LIST' 'OF' 'TEXT') : VALUE;
+'BEGIN' 'LET' V := A_TEXT("as", ""); 'FOR' 'EACH' W 'IN' WORDS 'DO' 'ADD' A_TEXT("s", W) 'TO' V.PARTS; 'ANSWER' V; 'END'
+'FUNCTION' A_TABLE(ALL : 'TABLE' 'OF' VALUE) : VALUE;
+'BEGIN'
+  'LET' V := A_TEXT("a{sv}", "");
+  'FOR' 'EACH' N 'IN' ALL 'DO' 'BEGIN' 'ADD' N 'TO' V.NAMES; 'ADD' ALL[N] 'TO' V.PARTS; 'END'
+  'ANSWER' V;
+'END'
+
+-- Put one after what is there, without its kind.
+'FUNCTION' PUT_VALUE(B : 'BYTES', V : VALUE) : 'BYTES';
+'BEGIN'
+  'IF' V.KIND 'IN' ["s", "o"] 'THEN' 'ANSWER' PUT_TEXT(B, V.WORDS);
+  'IF' V.KIND 'IN' ["b", "i", "u"] 'THEN' 'ANSWER' PUT_NUMBER(B, V.AMOUNT);
+  'IF' V.KIND 'IN' ["x", "t"] 'THEN' 'ANSWER' PUT_LARGE(B, V.AMOUNT);
+  'IF' V.KIND = "d" 'THEN' 'ANSWER' PUT_GAP(B, 8) + BUS_FRACTION(V.AMOUNT);
+  'IF' STARTS(V.KIND, "(") 'THEN' 'BEGIN'
+    B := PUT_GAP(B, 8);
+    'FOR' 'EACH' P 'IN' V.PARTS 'DO' B := PUT_VALUE(B, P);
+    'ANSWER' B;
+  'END'
+  -- A list: how long it is comes first, and is only known at the end.
+  B := PUT_NUMBER(B, 0);
+  'LET' HEAD := LENGTH(B) - 4;
+  'IF' V.KIND <> "as" 'THEN' B := PUT_GAP(B, 8);
+  'LET' FIRST := LENGTH(B);
+  'FOR' I := 1 'TO' COUNT(V.PARTS) 'DO'
+    B := 'IF' V.KIND = "a{sv}" 'THEN' PUT_MARKED(PUT_TEXT(PUT_GAP(B, 8), V.NAMES[I]), V.PARTS[I]) 'ELSE' PUT_VALUE(B, V.PARTS[I]);
+  'ANSWER' SLICE(B, 1, HEAD) + FOUR_BYTES(LENGTH(B) - FIRST) + SLICE(B, HEAD + 5, LENGTH(B) - HEAD - 4);
+'END'
+-- And with it.
+'FUNCTION' PUT_MARKED(B : 'BYTES', V : VALUE) : 'BYTES';
+'BEGIN' 'ANSWER' PUT_VALUE(PUT_KIND(B, V.KIND), V); 'END'
+
+-- Answer someone who asks what something is like, by one name or by all.
+'PROCEDURE' ANSWER_PROPERTIES(M : MESSAGE, K : 'TABLE' 'OF' VALUE);
+'BEGIN'
+  'IF' M.MEMBER = "Get" 'THEN' 'BEGIN'
+    'LET' WHOSE := TAKE_TEXT();
+    'LET' NAME := TAKE_TEXT();
+    'IF' NAME 'IN' K 'THEN' ANSWER_CALL(M, "v", PUT_MARKED(NONE_YET(), K[NAME]))
+    'ELSE' REFUSE_CALL(M, "org.freedesktop.DBus.Error.UnknownProperty", WHOSE + " has no " + NAME + " here");
+  'END'
+  'ELSE' 'IF' M.MEMBER = "GetAll" 'THEN' ANSWER_CALL(M, "a{sv}", PUT_VALUE(NONE_YET(), A_TABLE(K)))
+  'ELSE' REFUSE_CALL(M, "org.freedesktop.DBus.Error.PropertyReadOnly", "That can't be set");
+'END'
 
 'PROCEDURE' SEND_MESSAGE(M : MESSAGE, BODY : 'BYTES', DESTINATION : 'TEXT', FD : 'NUMBER');
 'BEGIN'
@@ -116,6 +192,64 @@
   'ANSWER' T;
 'END'
 
+-- How many of the letters from here on are for one thing.
+'FUNCTION' ONE_KIND(KINDS : 'TEXT', AT : 'NUMBER') : 'NUMBER';
+'BEGIN'
+  'LET' C := SLICE(KINDS, AT, 1);
+  'IF' C = "a" 'THEN' 'ANSWER' 1 + ONE_KIND(KINDS, AT + 1);
+  'IF' C <> "(" 'AND' C <> "{" 'THEN' 'ANSWER' 1;
+  'LET' N := 1;
+  'WHILE' 'NOT' (SLICE(KINDS, AT + N, 1) 'IN' [")", "}"]) 'DO' N := N + ONE_KIND(KINDS, AT + N);
+  'ANSWER' N + 1;
+'END'
+-- Take one of this kind, whatever it is. What comes with its own kind is given as that.
+'FUNCTION' TAKE_VALUE(KIND : 'TEXT') : VALUE;
+'BEGIN'
+  'LET' C := SLICE(KIND, 1, 1);
+  'LET' V := A_TEXT(KIND, "");
+  'CASE' C
+    'OF' "v" 'THEN' V := TAKE_VALUE(TAKE_KIND());
+    'OF' "s", "o" 'THEN' V.WORDS := TAKE_TEXT();
+    'OF' "g" 'THEN' V.WORDS := TAKE_KIND();
+    'OF' "y" 'THEN' V.AMOUNT := TAKE_BYTE();
+    'OF' "b", "u", "h" 'THEN' V.AMOUNT := TAKE_NUMBER();
+    'OF' "i" 'THEN' 'BEGIN' V.AMOUNT := TAKE_NUMBER(); 'IF' V.AMOUNT >= 2147483648 'THEN' V.AMOUNT := V.AMOUNT - 4294967296; 'END'
+    'OF' "n", "q" 'THEN' 'BEGIN' TAKE_GAP(2); V.AMOUNT := TAKE_BYTE(); V.AMOUNT := V.AMOUNT + TAKE_BYTE() * 256; 'END'
+    'OF' "x", "t" 'THEN' V.AMOUNT := TAKE_LARGE();
+    'OF' "d" 'THEN' 'BEGIN' TAKE_GAP(8); TAKEN := TAKEN + 8; V.AMOUNT := BUS_HUNDREDTHS(SLICE(TAKING, TAKEN - 7, 8)); 'END'
+    'OF' "(", "{" 'THEN' 'BEGIN'
+      TAKE_GAP(8);
+      'LET' I := 2;
+      'WHILE' I < LENGTH(KIND) 'DO' 'BEGIN' 'LET' N := ONE_KIND(KIND, I); 'ADD' TAKE_VALUE(SLICE(KIND, I, N)) 'TO' V.PARTS; I := I + N; 'END'
+    'END'
+    'OF' "a" 'THEN' 'BEGIN'
+      'LET' INSIDE := SLICE(KIND, 2, LENGTH(KIND) - 1);
+      'LET' N := TAKE_NUMBER();
+      'IF' SLICE(INSIDE, 1, 1) 'IN' ["(", "{", "x", "t", "d"] 'THEN' TAKE_GAP(8);
+      'LET' LAST := TAKEN + N;
+      'WHILE' TAKEN < LAST 'DO' 'BEGIN'
+        'LET' ONE := TAKE_VALUE(INSIDE);
+        'IF' STARTS(INSIDE, "{") 'THEN' 'BEGIN' 'ADD' ONE.PARTS[1].WORDS 'TO' V.NAMES; ONE := ONE.PARTS[2]; 'END'
+        'ADD' ONE 'TO' V.PARTS;
+      'END'
+    'END'
+    'OTHERWISE' 'REFUSE' "Bus. Not a kind: " + KIND;
+  'END'
+  'ANSWER' V;
+'END'
+-- Too big a number refuses, as any does. One below zero has its highest bit set.
+'FUNCTION' TAKE_LARGE : 'NUMBER';
+'BEGIN'
+  TAKE_GAP(8);
+  'LET' LOW := TAKE_NUMBER();
+  'LET' HIGH := TAKE_NUMBER();
+  'IF' HIGH >= 2147483648 'THEN' HIGH := HIGH - 4294967296;
+  'ANSWER' LOW + HIGH * 4294967296;
+'END'
+-- What a table has by this name, or OTHERWISE_IT_IS.
+'FUNCTION' NAMED_IN(V : VALUE, NAME : 'TEXT', OTHERWISE_IT_IS : VALUE) : VALUE;
+'BEGIN' 'FOR' I := 1 'TO' COUNT(V.NAMES) 'DO' 'IF' V.NAMES[I] = NAME 'THEN' 'ANSWER' V.PARTS[I]; 'ANSWER' OTHERWISE_IT_IS; 'END'
+
 -- Take a whole message apart, and leave what came with it for the TAKE functions.
 'FUNCTION' OPENED(WHOLE : 'BYTES') : MESSAGE;
 'BEGIN'
@@ -158,13 +292,13 @@
 'END'
 
 -- Ask someone for something, and wait for the answer, which is left to be taken. Refuses if
--- they do, or if they say nothing for 25 seconds.
+-- they do, or if they say nothing for as long as BUS_PATIENCE.
 'PROCEDURE' BUS_CALL(WHO : 'TEXT', OBJECT : 'TEXT', INTERFACE : 'TEXT', MEMBER : 'TEXT', SIGNATURE : 'TEXT', BODY : 'BYTES');
 'BEGIN'
   SEND_MESSAGE(A_MESSAGE(SORT_OF_MESSAGE.CALL, OBJECT, INTERFACE, MEMBER, SIGNATURE), BODY, WHO, -1);
   'LET' ASKED := BUS_SERIAL;
   'WHILE' 'TRUE' 'DO' 'BEGIN'
-    'LET' N := BUS_WAIT(25000);
+    'LET' N := BUS_WAIT(BUS_PATIENCE);
     'IF' N = 0 'THEN' 'REFUSE' WHO + ". Doesn't answer";
     'IF' N = 2 'THEN' 'REFUSE' "The bus is gone";
     'IF' N = 1 'THEN' 'BEGIN'
@@ -186,6 +320,20 @@
   'IF' N = 2 'THEN' 'REFUSE' "The bus is gone";
   'IF' N = 1 'THEN' 'ANSWER' OPENED(BUS_MESSAGE());
   'ANSWER' A_MESSAGE(SORT_OF_MESSAGE.NOTHING, "", "", "", "");
+'END'
+
+-- Where the bus of a person's own programs is, or "" if there is none.
+'FUNCTION' SESSION_BUS_PLACE : 'TEXT';
+'BEGIN'
+  'LET' SAID := "";
+  'ATTEMPT' SAID := SETTING("DBUS_SESSION_BUS_ADDRESS") 'REFUSED' WHY 'DO' 'ANSWER' "";
+  -- "unix:path=/run/user/1000/bus,guid=...", of which there can be several
+  'FOR' 'EACH' A 'IN' SPLIT(SAID, ";") 'DO' 'IF' STARTS(A, "unix:") 'THEN'
+    'FOR' 'EACH' P 'IN' SPLIT(SLICE(A, 6, LENGTH(A) - 5), ",") 'DO' 'BEGIN'
+      'IF' STARTS(P, "path=") 'THEN' 'ANSWER' SLICE(P, 6, LENGTH(P) - 5);
+      'IF' STARTS(P, "abstract=") 'THEN' 'ANSWER' "@" + SLICE(P, 10, LENGTH(P) - 9);
+    'END'
+  'ANSWER' "";
 'END'
 
 'PROCEDURE' BUS_JOIN(PLACE : 'TEXT');

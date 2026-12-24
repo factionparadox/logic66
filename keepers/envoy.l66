@@ -158,11 +158,10 @@
   'IF' WHAT = "sleep" 'THEN' BEFORE_SLEEP() 'ELSE' BEFORE_END(WHAT);
 'END'
 
--- Everything there is to know of the machine, the person's session, the person and the seat, each
--- as a kind and what it is.
-'FUNCTION' KNOWN(OBJECT : 'TEXT') : 'TABLE' 'OF' 'BYTES';
+-- Everything there is to know of the machine, the person's session, the person and the seat.
+'FUNCTION' KNOWN(OBJECT : 'TEXT') : 'TABLE' 'OF' VALUE;
 'BEGIN'
-  'LET' K := 'TABLE' 'OF' 'BYTES';
+  'LET' K := 'TABLE' 'OF' VALUE;
   'LET' HERE := PERSON <> "";
   'CASE' OBJECT
     'OF' LOGIN_AT 'THEN' 'BEGIN'
@@ -174,17 +173,17 @@
       K["Docked"] := A_TRUTH('FALSE');
       K["BlockInhibited"] := A_TEXT("s", ALL_HELD("block"));
       K["DelayInhibited"] := A_TEXT("s", ALL_HELD("delay"));
-      K["InhibitDelayMaxUSec"] := PUT_LARGE(PUT_KIND(NONE_YET(), "t"), LONGEST_DELAY * 1000);
+      K["InhibitDelayMaxUSec"] := A_NUMBER("t", LONGEST_DELAY * 1000);
       K["HandlePowerKey"] := A_TEXT("s", "ignore");
       K["HandleLidSwitch"] := A_TEXT("s", "suspend");
-      K["NCurrentSessions"] := PUT_LARGE(PUT_KIND(NONE_YET(), "t"), 'IF' HERE 'THEN' 1 'ELSE' 0);
+      K["NCurrentSessions"] := A_NUMBER("t", 'IF' HERE 'THEN' 1 'ELSE' 0);
     'END'
     'OF' SESSION_AT 'THEN' 'BEGIN'
       K["Id"] := A_TEXT("s", "1");
       K["Name"] := A_TEXT("s", PERSON);
-      K["User"] := PUT_TEXT(PUT_NUMBER(PUT_GAP(PUT_KIND(NONE_YET(), "(uo)"), 8), USER_NUMBER), USER_AT);
-      K["Seat"] := PUT_TEXT(PUT_TEXT(PUT_GAP(PUT_KIND(NONE_YET(), "(so)"), 8), "seat0"), SEAT_AT);
-      K["VTNr"] := PUT_NUMBER(PUT_KIND(NONE_YET(), "u"), 1);
+      K["User"] := A_ROW("(uo)", [A_NUMBER("u", USER_NUMBER), A_TEXT("o", USER_AT)]);
+      K["Seat"] := A_ROW("(so)", [A_TEXT("s", "seat0"), A_TEXT("o", SEAT_AT)]);
+      K["VTNr"] := A_NUMBER("u", 1);
       K["Type"] := A_TEXT("s", "wayland");
       K["Class"] := A_TEXT("s", "user");
       K["Desktop"] := A_TEXT("s", "mondas");
@@ -195,18 +194,18 @@
       K["IdleHint"] := A_TRUTH(IDLE);
     'END'
     'OF' USER_AT 'THEN' 'BEGIN'
-      K["UID"] := PUT_NUMBER(PUT_KIND(NONE_YET(), "u"), USER_NUMBER);
-      K["GID"] := PUT_NUMBER(PUT_KIND(NONE_YET(), "u"), GROUPS["users"]);
+      K["UID"] := A_NUMBER("u", USER_NUMBER);
+      K["GID"] := A_NUMBER("u", GROUPS["users"]);
       K["Name"] := A_TEXT("s", PERSON);
       K["State"] := A_TEXT("s", "active");
       K["RuntimePath"] := A_TEXT("s", "/run/user/" + TEXT_OF(USER_NUMBER));
-      K["Display"] := PUT_TEXT(PUT_TEXT(PUT_GAP(PUT_KIND(NONE_YET(), "(so)"), 8), "1"), SESSION_AT);
+      K["Display"] := A_ROW("(so)", [A_TEXT("s", "1"), A_TEXT("o", SESSION_AT)]);
       K["Linger"] := A_TRUTH('TRUE');
       K["IdleHint"] := A_TRUTH(IDLE);
     'END'
     'OF' SEAT_AT 'THEN' 'BEGIN'
       K["Id"] := A_TEXT("s", "seat0");
-      K["ActiveSession"] := PUT_TEXT(PUT_TEXT(PUT_GAP(PUT_KIND(NONE_YET(), "(so)"), 8), "1"), SESSION_AT);
+      K["ActiveSession"] := A_ROW("(so)", [A_TEXT("s", "1"), A_TEXT("o", SESSION_AT)]);
       K["CanGraphical"] := A_TRUTH('TRUE');
       K["CanTTY"] := A_TRUTH('TRUE');
       K["IdleHint"] := A_TRUTH(IDLE);
@@ -214,10 +213,6 @@
   'END'
   'ANSWER' K;
 'END'
-'FUNCTION' A_TRUTH(T : 'TRUTH') : 'BYTES';
-'BEGIN' 'ANSWER' PUT_TRUTH(PUT_KIND(NONE_YET(), "b"), T); 'END'
-'FUNCTION' A_TEXT(KIND : 'TEXT', T : 'TEXT') : 'BYTES';
-'BEGIN' 'ANSWER' PUT_TEXT(PUT_KIND(NONE_YET(), KIND), T); 'END'
 'FUNCTION' ON_MAINS : 'TRUTH';
 'BEGIN'
   'ATTEMPT' 'FOR' 'EACH' N 'IN' NAMES_IN("/sys/class/power_supply") 'DO' 'BEGIN'
@@ -242,44 +237,6 @@
   'IF' OBJECT = LOGIN_AT + "/user/self" 'THEN' 'ANSWER' USER_AT;
   'IF' OBJECT 'IN' [LOGIN_AT + "/seat/self", LOGIN_AT + "/seat/auto"] 'THEN' 'ANSWER' SEAT_AT;
   'ANSWER' OBJECT;
-'END'
-
-'PROCEDURE' ANSWER_PROPERTIES(M : MESSAGE);
-'BEGIN'
-  'LET' K := KNOWN(OBJECT_IS(M.OBJECT));
-  'IF' M.MEMBER = "Get" 'THEN' 'BEGIN'
-    'LET' WHOSE := TAKE_TEXT();
-    'LET' NAME := TAKE_TEXT();
-    'IF' NAME 'IN' K 'THEN' ANSWER_CALL(M, "v", K[NAME])
-    'ELSE' REFUSE_CALL(M, "org.freedesktop.DBus.Error.UnknownProperty", WHOSE + " has no " + NAME + " here");
-    'LEAVE';
-  'END'
-  'IF' M.MEMBER = "GetAll" 'THEN' 'BEGIN'
-    -- A list of names and what they are. Each begins at a multiple of 8, and so has to be put
-    -- where it will be, for the gaps in it to be right.
-    'LET' ITEMS := NONE_YET();
-    'FOR' 'EACH' NAME 'IN' K 'DO' ITEMS := PUT_VALUE(PUT_TEXT(PUT_GAP(ITEMS, 8), NAME), K[NAME]);
-    ANSWER_CALL(M, "a{sv}", PUT_LIST(NONE_YET(), ITEMS, 8));
-    'LEAVE';
-  'END'
-  REFUSE_CALL(M, "org.freedesktop.DBus.Error.PropertyReadOnly", "That can't be set");
-'END'
--- Put what was put together by itself after something else, which moves the gaps in it.
-'FUNCTION' PUT_VALUE(B : 'BYTES', V : 'BYTES') : 'BYTES';
-'BEGIN'
-  'LET' N := BYTE_AT(V, 1);
-  'LET' KIND := TEXT_OF(SLICE(V, 2, N));
-  B := PUT_KIND(B, KIND);
-  -- Only these kinds are made here.
-  TAKING := V;
-  TAKEN := N + 2;
-  'IF' STARTS(KIND, "(") 'THEN' 'BEGIN' TAKE_GAP(8); B := PUT_GAP(B, 8); KIND := SLICE(KIND, 2, LENGTH(KIND) - 2); 'END'
-  'FOR' I := 1 'TO' LENGTH(KIND) 'DO' 'CASE' SLICE(KIND, I, 1)
-    'OF' "b", "u" 'THEN' B := PUT_NUMBER(B, TAKE_NUMBER());
-    'OF' "t" 'THEN' 'BEGIN' TAKE_GAP(8); 'LET' LOW := TAKE_NUMBER(); B := PUT_LARGE(B, LOW + TAKE_NUMBER() * 4294967296); 'END'
-    'OTHERWISE' B := PUT_TEXT(B, TAKE_TEXT());
-  'END'
-  'ANSWER' B;
 'END'
 
 'PROCEDURE' ANSWER_MANAGER(M : MESSAGE);
@@ -371,7 +328,7 @@
 'BEGIN'
   'IF' M.SORT = SORT_OF_MESSAGE.SIGNAL 'AND' M.MEMBER = "ActivationRequest" 'AND' M.SENDER = BUS_ITSELF 'THEN' ANSWER_BUS(TAKE_TEXT());
   'IF' M.SORT <> SORT_OF_MESSAGE.CALL 'THEN' 'LEAVE';
-  'IF' M.INTERFACE = "org.freedesktop.DBus.Properties" 'THEN' ANSWER_PROPERTIES(M)
+  'IF' M.INTERFACE = "org.freedesktop.DBus.Properties" 'THEN' ANSWER_PROPERTIES(M, KNOWN(OBJECT_IS(M.OBJECT)))
   'ELSE' 'IF' M.INTERFACE = "org.freedesktop.DBus.Peer" 'THEN' ANSWER_DONE(M)
   'ELSE' 'IF' M.INTERFACE = "org.freedesktop.DBus.Introspectable" 'THEN' ANSWER_TEXT(M, "s", INTROSPECTED(M.OBJECT))
   'ELSE' 'IF' M.INTERFACE 'IN' [LOGIN + ".Manager", ""] 'AND' M.OBJECT = LOGIN_AT 'THEN' ANSWER_MANAGER(M)
@@ -399,7 +356,7 @@
   'IF' COUNT(K) > 0 'THEN' 'BEGIN'
     'LET' SORT := 'CASE' OBJECT_IS(OBJECT) 'OF' LOGIN_AT 'THEN' "Manager" 'OF' SESSION_AT 'THEN' "Session" 'OF' USER_AT 'THEN' "User" 'OTHERWISE' "Seat" 'END';
     OUT := OUT + " <interface name=\"" + LOGIN + "." + SORT + "\">\n";
-    'FOR' 'EACH' N 'IN' K 'DO' OUT := OUT + "  <property name=\"" + N + "\" type=\"" + TEXT_OF(SLICE(K[N], 2, BYTE_AT(K[N], 1))) + "\" access=\"read\"/>\n";
+    'FOR' 'EACH' N 'IN' K 'DO' OUT := OUT + "  <property name=\"" + N + "\" type=\"" + K[N].KIND + "\" access=\"read\"/>\n";
     OUT := OUT + " </interface>\n";
   'END'
   'ANSWER' OUT + "</node>\n";
