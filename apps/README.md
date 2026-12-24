@@ -13,6 +13,7 @@ Programs written in LOGIC 66. `make` builds all but Krail, music and view, and `
 | sound | Where sound comes out, and how loud each program is | O |
 | music | Plays your music, by album | M |
 | player | Holds and goes on with whatever plays, in any program | The keyboard's own keys |
+| light | How bright the screen and the keys are | The keyboard's own keys |
 | view | Pictures, and documents such as PDF | Files opens them in it |
 | guide | The manuals, in columns | G |
 | tool | Small jobs, such as copying | |
@@ -127,6 +128,12 @@ What each file says about itself is remembered in `~/.local/state/mondas/music`,
 `apps/player [toggle, play, hold, stop, next, last, forward or back]`
 
 By itself it prints what plays, in which program, and how far it is. With an order, it gives it to that program: Music, Firefox, or any other that answers to MPRIS. If there are several, it is the one that plays, or else the one that an order last went to. `forward` and `back` are ten seconds each. The keyboard's own keys for music do this.
+
+## Light
+
+`apps/light [keys] [up, down, or a number up to 100]`
+
+By itself it says how bright the screen is, and the light under the keys if there is one. A step is smaller the darker it is, as eyes see it, and the screen never goes out altogether. `light keys toggle` turns the keys' light off and on. Outside Mondas it asks systemd-logind, which lets whoever is at the screen do this.
 
 ## View
 

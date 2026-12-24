@@ -322,6 +322,34 @@ t.press(F10)
 t.wait(b"nothing", 0.3)
 check("guide off", t.ended)
 
+# ---- light, with lamps that are only files ----
+for name, sort, most, now in (("backlight/acpi", "firmware", 200, 100), ("backlight/raw", "raw", 1000, 5), ("leds/x::kbd_backlight", "", 3, 0), ("leds/caps", "", 1, 0)):
+    put("sys/%s/type" % name, sort)
+    put("sys/%s/max_brightness" % name, "%d\n" % most)
+    put("sys/%s/brightness" % name, "%d\n" % now)
+
+
+def light(*words):
+    p = subprocess.run([os.path.join(APPS, "light"), *words], capture_output=True, text=True, env=dict(os.environ, LIGHT_FROM=path("sys")))
+    return p.stdout + p.stderr
+
+
+check("light", "Screen.    50 of 100, by acpi" in light() and "Keys.      0 of 100, by x::kbd_backlight" in light())
+light("up")
+check("brighter", get("sys/backlight/acpi/brightness") == "112")
+light("down")
+check("darker", get("sys/backlight/acpi/brightness") == "98")
+light("0")
+check("never out", get("sys/backlight/acpi/brightness") == "2")
+light("100")
+light("up")
+check("no more than there is", get("sys/backlight/acpi/brightness") == "200")
+light("keys", "up")
+check("the keys", get("sys/leds/x::kbd_backlight/brightness") == "1")
+light("keys", "toggle")
+check("the keys go out", get("sys/leds/x::kbd_backlight/brightness") == "0")
+check("not a number", "Not up" in light("101") and "Not up" in light("x") and "Usage" in light("a", "b") and "doesn't go out" in light("toggle"))
+
 # ---- music and view, if they were built ----
 if os.path.exists(os.path.join(APPS, "music")):
     import wave

@@ -146,10 +146,29 @@ later = publish(store_name("later-2"), {"bin": {"later": ("file", b"2", True)}},
 # program that needs nothing else.
 try:
     busybox = read("/usr/bin/busybox" if os.path.exists("/usr/bin/busybox") else "/bin/busybox")
-    tools = {name: ("link", "busybox") for name in "echo sh ls cat grep ps sleep uname mount touch dmesg stty id tty env".split()}
+    tools = {name: ("link", "busybox") for name in "echo sh ls cat grep ps sleep uname mount touch dmesg stty id tty env mkdir cp chmod find head tail tr printf cat tar gzip xz readlink dirname wc ln mv rm test".split()}
     publish(store_name("busybox-1"), {"bin": {"busybox": ("file", busybox, True), **tools}})
 except OSError:
     pass
+
+# To build with: this computer's bash, which is started by its loader so that it finds its
+# libraries, and everything else from busybox.
+if os.path.exists("/bin/bash"):
+    bash = store_name("bash-5.3")
+    with open(work + "/bash.c", "w") as f:
+        f.write('#include <stdlib.h>\n#include <string.h>\n#include <unistd.h>\nint main(int n, char **w) { char **a = calloc(n + 8, sizeof *a); int i = 0;\n'
+                'a[i++] = "ld.so"; a[i++] = "--library-path"; a[i++] = LIB; a[i++] = "--argv0"; a[i++] = w[0]; a[i++] = BASH;\n'
+                'memcpy(a + i, w + 1, n * sizeof *a); execv(LD, a); return 126; }\n')
+    run("cc", "-o", work + "/bash", work + "/bash.c", '-DLIB="/nix/store/%s/lib:/nix/store/%s/lib"' % (bash, glibc), '-DBASH="/nix/store/%s/lib/bash"' % bash,
+        '-DLD="/nix/store/%s/lib/ld.so"' % glibc, "-Wl,-rpath,/nix/store/%s/lib" % glibc, "-Wl,--dynamic-linker=/nix/store/%s/lib/ld.so" % glibc)
+    libs = dict(re.findall(r"(\S+) => (/\S+)", run("ldd", "/bin/bash").decode()))
+    libs.pop("libc.so.6", None)
+    publish(bash, {"bin": {"bash": ("file", read(work + "/bash"), True)},
+                   "lib": {"bash": ("file", read("/bin/bash"), True), **{n: ("file", read(p), True) for n, p in libs.items()}}}, needs=[glibc, bash])
+    # A library in two parts, of which the second says that it leads to the first.
+    parted = publish(store_name("parted-3"), {"lib": {"libparted.so": ("file", b"", False)}})
+    publish(store_name("parted-3-dev"), {"include": {"parted.h": ("file", b"", False)},
+            "nix-support": {"propagated-build-inputs": ("file", b" /nix/store/" + parted.encode() + b"\n", False)}}, needs=[parted])
 
 # What the kernel asks for its parts: here one that has none.
 publish(store_name("kmod-34"), {"bin": {"modprobe": ("file", b"#!/bin/sh\nexit 1\n", True)}})

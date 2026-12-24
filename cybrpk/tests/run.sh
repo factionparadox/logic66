@@ -271,6 +271,62 @@ refuses "asked for and not done" "Mondas can't do PrivateUsers" "'SERVICE' A; 'R
 refuses "not a setting at all" "Mondas can't do Memorymax" "'SERVICE' A; 'RUN' \"/bin/x\"; 'SETTING' \"Memorymax\" := \"5\"; 'END'"
 refuses "a bad amount"  "Not an amount: lots"           "'SERVICE' A; 'RUN' \"/bin/x\"; 'SETTING' \"MemoryMax\" := \"lots\"; 'END'"
 
+# Packages, built here from their source.
+if grep -q -e "-bash-5.3" "$CYBRPK_ROOT/names" && grep -q busybox "$CYBRPK_ROOT/names"; then
+export CYBRPK_TOOLS="bash busybox"
+at="$work/my machine"
+mkdir -p "$at/tool/.git" "$work/pack/thing-1"; echo 'echo "I am $0, $1"' > "$at/tool/tool.sh"; echo one > "$at/tool/.git/x"
+echo "inside" > "$work/pack/thing-1/file"; tar -C "$work/pack" -cf "$work/thing.tar" thing-1
+sum=$(sha256sum < "$work/thing.tar" | cut -c1-64)
+tool="'PACKAGE' TOOL; 'VERSION' \"1.2\"; 'SOURCE' \"tool\"; 'BUILD' \"mkdir -p \$OUT/bin; { echo '#!/usr/bin/env bash'; cat tool.sh; } > \$OUT/bin/tool\", \"chmod +x \$OUT/bin/tool\"; 'END'"
+describe "'CONTAINS' TOOL; $tool"
+says "a package"        0 "Build.     tool-1.2"         "$cybrpk" switch yes
+says "it runs"          0 "bin/tool, me"                "$cybrpk" try tool me
+says "its script knows bash" 0 "#!/nix/store/"          head -1 "$root/current/bin/../../../$(readlink "$root/current/bin/tool" | cut -c2-)"
+says "built once"       0 "already matches"             "$cybrpk" switch
+says "locked"           0 "for:bash "                   cat "$lock"
+echo two > "$at/tool/.git/x"
+says "git's own files don't count" 0 "already matches"  "$cybrpk" switch
+echo "# more" >> "$at/tool/tool.sh"
+says "but the source does" 0 "Change.    tool-1.2, made anew" "$cybrpk" switch yes
+thing() { echo "'PACKAGE' THING; 'VERSION' \"1\"; 'SOURCE' \"file://$work/thing.tar\" $1; 'NEEDS' TOOL, PARTED; 'WITH' \"COLOUR=blue\"; 'BUILD' \"cp file \$OUT\", \"$2\"; 'END'"; }
+describe "'CONTAINS' THING; $(thing "" "true") $tool"
+says "no checksum"      1 "'CHECKSUM' \"sha256:$sum\"" "$cybrpk" switch yes
+describe "'CONTAINS' THING; $(thing "'CHECKSUM' \"sha256:$(echo x | sha256sum | cut -c1-64)\"" "true") $tool"
+says "another checksum" 1 "Checksum. False. It is sha256:$sum" "$cybrpk" switch yes
+describe "'CONTAINS' THING; $(thing "'CHECKSUM' \"sha256:$sum\"" "tool \$COLOUR > \$OUT/said; echo \$LIBRARY_PATH \$C_INCLUDE_PATH > \$OUT/paths; ls / > \$OUT/root; ls /nix/store > \$OUT/store; ls /sys/class/net \$HOME > \$OUT/net 2>&1 || true") $tool"
+says "one that needs another" 0 "Built.     thing-1"    "$cybrpk" switch yes
+unit=$(echo "$root"/nix/store/*-thing-1)
+holds "unpacked"        "$unit/file"                    "inside"
+holds "it had the other" "$unit/said"                   "bin/tool, blue"
+holds "and both parts of a library" "$unit/paths"       "-parted-3/lib /nix/store/"
+says "nothing of this computer" 0 "bin build dev nix proc tmp" sh -c 'echo $(cat "$0")' "$unit/root"
+if grep -q hello "$unit/store"; then cp "$unit/store" "$work/out"; fail "nor of the store"; else pass; fi
+says "it needs what it names" 0 "needs "                sh -c 'cat "$0"/made/*-thing-1' "$root"
+"$cybrpk" clear yes > /dev/null
+says "that is kept"     0 "bin/tool, x"                 sh -c 'for t in "$0"/nix/store/*-tool-1.2; do bash "$t/bin/tool" x; done' "$root"
+if ls "$root/nix/store" | grep -q -e -busybox-; then ls "$root/nix/store" > "$work/out"; fail "what it was built with goes"; else pass; fi
+says "and isn't missed" 0 "already matches"             "$cybrpk" switch
+describe "'CONTAINS' THING, BUSYBOX; $(thing "'CHECKSUM' \"sha256:$sum\"" "echo again > \$OUT/again") $tool"
+says "wanted in two ways" 0 "Built.     thing-1"        "$cybrpk" switch yes
+describe "'CONTAINS' HELLO; $(thing "'CHECKSUM' \"sha256:$sum\"" "echo so; exit 3") $tool"
+says "not asked for"    0 "Units.     1"                "$cybrpk" switch yes
+says "one by itself"    1 "it ended with 3. All of what it said is in" "$cybrpk" build thing
+says "what it said"     0 "+ echo so; exit 3"           cat "$root/logs/thing"
+says "not a package"    1 "Isn't a 'PACKAGE'"           "$cybrpk" build hello
+refuses "round and round" "in a circle: one, two"       "'CONTAINS' ONE; 'PACKAGE' ONE; 'VERSION' \"1\"; 'SOURCE' \"tool\"; 'NEEDS' TWO; 'END' 'PACKAGE' TWO; 'VERSION' \"1\"; 'SOURCE' \"tool\"; 'NEEDS' ONE; 'END'"
+refuses "a bad version" "Not a version: new"            "'PACKAGE' ONE; 'VERSION' \"new\"; 'SOURCE' \"tool\"; 'END'"
+refuses "a bad checksum" "Not a SHA-256 checksum: md5"  "'PACKAGE' ONE; 'VERSION' \"1\"; 'SOURCE' \"https://x/y\" 'CHECKSUM' \"md5\"; 'END'"
+refuses "no source"     "nowhere. Not found"            "'CONTAINS' ONE; 'PACKAGE' ONE; 'VERSION' \"1\"; 'SOURCE' \"nowhere\"; 'END'"
+refuses "nothing to go by" "wasn't built: it ended with 1" "'CONTAINS' ONE; 'PACKAGE' ONE; 'VERSION' \"1\"; 'SOURCE' \"tool\"; 'END'"
+refuses "nothing made"  "nothing was put in \$OUT"      "'CONTAINS' ONE; 'PACKAGE' ONE; 'VERSION' \"1\"; 'SOURCE' \"tool\"; 'BUILD' \"true\"; 'END'"
+refuses "needs what isn't" "nowhere. Unknown"           "'CONTAINS' ONE; 'PACKAGE' ONE; 'VERSION' \"1\"; 'SOURCE' \"tool\"; 'NEEDS' NOWHERE; 'END'"
+refuses "two of a name" "one is a package already"      "'PACKAGE' ONE; 'VERSION' \"1\"; 'SOURCE' \"tool\"; 'END'" "'PACKAGE' ONE; 'VERSION' \"2\"; 'SOURCE' \"tool\"; 'END'"
+unset CYBRPK_TOOLS
+else
+    echo "Passed over: building packages (needs bash and busybox)"
+fi
+
 # Facts go to init as they are; the places of units are settled here.
 { echo "'USE' \"mondas/facts.l66\"; 'RULE' LOW := BATTERY_LEVEL < 5 * 4;"
   echo "'SYSTEM' TEST; 'SERVICE' A; 'RUN' \"/bin/x\", PLACE_OF(\"nss-cacert\") + \"/y\"; 'WHILE' LOW; 'END'"

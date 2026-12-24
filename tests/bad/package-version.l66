@@ -1,0 +1,3 @@
+-- 2|A 'PACKAGE' needs a 'VERSION' and a 'SOURCE'
+'PACKAGE' A; 'SOURCE' "x"; 'END'
+'SYSTEM' T; 'BEGIN' 'END' 'END'

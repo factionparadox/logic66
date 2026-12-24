@@ -155,6 +155,31 @@ Its 32 letters stand for everything it was made from, so changing any of that an
 
 `mondas-mesa` is made in the same way, from this computer's Mesa: the graphics drivers that Mondas WC draws with. Programs from nixpkgs use the Mesa of nixpkgs, which suits their libraries. Both are only for graphics that Mesa drives, such as Intel's and AMD's, and not NVIDIA's own driver.
 
+## Packages
+
+A `'PACKAGE'` in the system's file is built here, from its source: LANGUAGE.md, section 6, has how it is written. `switch` builds whatever the system asks for and hasn't got. `cybrpk build NAME` builds one and changes nothing else, and then `cybrpk try NAME` runs it.
+
+**It is shut off while it is built.** There is no network, nothing of yours, and no unit but those it asked for and the usual tools: nixpkgs' own compiler, make, and what goes with them. So it can't come to depend on something by accident. The first build fetches those tools, which is a few hundred megabytes.
+
+What it finds:
+
+| | |
+|---|---|
+| `$OUT` | The folder to put it in. It is there, and empty |
+| `$SOURCE_1`, `$SOURCE_2` and so on | Each source, as it came. The first is unpacked already, and that is where the steps begin |
+| `$NAME`, `$VERSION`, `$CORES` | Its name, its version, and how many things to do at once |
+| `PATH`, `PKG_CONFIG_PATH` and their like | All that it needs, with the parts that nixpkgs keeps for building with |
+
+**Without a `'BUILD'`** it goes by what is in the source: `meson.build`, `CMakeLists.txt`, `configure`, a `Makefile`, or programs in LOGIC 66. The first two have to be able to find meson and ninja, or cmake, in `'NEEDS'`.
+
+**Afterwards** what is only for finding faults is taken out, scripts are told where their programs are, and what the package leads to is looked up in it. Only that is needed from then on, so the compiler doesn't come along.
+
+**When it is built again.** Its 32 letters stand for its source, its steps, and the exact unit behind everything it was built with, which the lock holds still. Change any of those and `switch` makes a new one. `cybrpk update` moves the tools as well, so everything is built again after it.
+
+If a build fails, `switch` changes nothing. It shows the end of what was said, and says where the rest is.
+
+`cybrpk clear` removes the tools once nothing needs them, and the next build fetches them again.
+
 ## What it needs
 
 `curl`, `openssl` (version 3), `xz`, `zstd`, and `sha256sum`. Systems and `cybrpk try` also need `bwrap`, from the bubblewrap package, and `l66`, which is looked for beside cybrpk, in the folder above it, and then along `PATH`.
@@ -180,6 +205,9 @@ The system file and its lock are in `~/mondas`. Everything else is in `~/cybrpk`
 | `nix/store` | The units |
 | `systems` | Every system, by number: its units, its settings files, and a link to each program |
 | `home` | People's files, in a machine started by `cybrpk vm` |
+| `made` | What each package was built from, and what it needs |
+| `sources` | What was downloaded to build from |
+| `logs` | What was said the last time each package was built |
 | `current` | A link to the system in use |
 | `complete` | Which units have everything they need |
 | `units` | Which store name each fetched name led to |
@@ -203,6 +231,7 @@ Units from nixpkgs expect to live in `/nix/store`. `cybrpk try` uses `bwrap` to 
 | `CYBRPK_SOUND` | How `cybrpk vm` plays sound, in QEMU's words; `none` for not at all |
 | `CYBRPK_CACHE` | `https://cache.nixos.org` |
 | `CYBRPK_NAMES` | `https://channels.nixos.org/nixos-unstable/store-paths.xz` |
+| `CYBRPK_TOOLS` | The units that every package is built with: a compiler and the usual commands |
 | `CYBRPK_KEY` | The public key of `cache.nixos.org` |
 
 ## Tests
@@ -214,7 +243,8 @@ With `CYBRPK_TEST_KERNEL` and `CYBRPK_TEST_MODULES` naming a kernel and its modu
 ## Still to come
 
 - Graphics drivers for programs run in the shell.
-- Building units from recipes, and changing how they are built.
+- Changing how a unit from nixpkgs is built.
+- Packages that fetch parts of themselves while they are built, as those in Rust and Go do.
 - Removing systems and units that are no longer wanted.
 - Users, choosing a system when the machine starts, and a kernel of its own.
 - Starting from a real disk.

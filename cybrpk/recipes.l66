@@ -1,0 +1,424 @@
+-- Packages: units that are built here from their source, as a 'PACKAGE' in the description
+-- says.
+--
+--   made/NAME      what a unit was built from, and what it needs, in place of a signed page
+--   sources        what was downloaded to build from
+--   logs/NAME      all that was said the last time a package was built
+--
+-- A package is built where there is nothing but what it asks for: no files of the person's,
+-- no network, and no other unit. Its 32 letters stand for everything that went into it, so it
+-- is built once, and again only when some of that changes.
+
+'USE' "own.l66";
+
+'RECORD' RECIPE;
+  NAME    : 'TEXT';
+  VERSION : 'TEXT';
+  SOURCES : 'LIST' 'OF' 'TEXT';
+  SUMS    : 'LIST' 'OF' 'TEXT'; -- the checksum given for each of those, or ""
+  NEEDS   : 'LIST' 'OF' 'TEXT';
+  STEPS   : 'LIST' 'OF' 'TEXT';
+  AROUND  : 'LIST' 'OF' 'TEXT';
+  WHERE   : 'TEXT';             -- such as "system.l66, line 12"
+'END'
+
+-- A recipe once it is known exactly what goes into it.
+'RECORD' PLAN;
+  OF_IT      : RECIPE;
+  STORE_NAME : 'TEXT';
+  INPUTS     : 'LIST' 'OF' 'TEXT';      -- the units it asks for, in their order
+  TOOLS      : 'LIST' 'OF' 'TEXT';      -- and those that everything is built with
+  SUMS       : 'LIST' 'OF' 'TEXT';      -- of each source, in hexadecimal
+  BUILT_FROM : 'TEXT';                  -- all of that, as the letters stand for it
+'END'
+
+'FACT' RECIPES := 'TABLE' 'OF' RECIPE;
+'FACT' PLANS := 'TABLE' 'OF' PLAN;
+'FACT' ORDER_OF_PLANS := 'LIST' 'OF' 'TEXT';    -- what needs another comes after it
+'FACT' BEING_PLANNED := 'LIST' 'OF' 'TEXT';
+-- Units that are only for building with, and what each name stands for: they are in the lock
+-- as "for:NAME", or "for:NAME=dev" for the files that others are built with.
+'FACT' FOR_BUILDING := 'TABLE' 'OF' 'TEXT';
+'FACT' BUILDING_BEFORE := 'TABLE' 'OF' 'TEXT';  -- what the lock had
+
+-- What there is to build anything with: the same as nixpkgs itself uses.
+'LET' USUAL_TOOLS := "bash coreutils findutils diffutils gnused gnugrep gawk gnutar gzip bzip2 xz gnumake patch file patchelf binutils-wrapper gcc-wrapper";
+'FUNCTION' TOOL_NAMES : 'LIST' 'OF' 'TEXT';
+'BEGIN' 'ANSWER' SPLIT(SETTING_OR("CYBRPK_TOOLS", USUAL_TOOLS), " "); 'END'
+
+-- ---- Reading a recipe ----
+
+-- PARTS is a line of a description: "package", the file, the line, the name, and then pairs.
+'FUNCTION' RECIPE_FROM(PARTS : 'LIST' 'OF' 'TEXT') : RECIPE;
+'BEGIN'
+  'LET' R := RECIPE(NAME := PARTS[4], VERSION := "", SOURCES := 'LIST' 'OF' 'TEXT', SUMS := 'LIST' 'OF' 'TEXT', NEEDS := 'LIST' 'OF' 'TEXT', STEPS := 'LIST' 'OF' 'TEXT',
+                  AROUND := 'LIST' 'OF' 'TEXT', WHERE := PARTS[2] + ", line " + PARTS[3]);
+  'FOR' I := 1 'TO' (COUNT(PARTS) - 4) / 2 'DO' 'BEGIN'
+    'LET' WORTH := UNMARKED(PARTS[2 * I + 4]);
+    'CASE' PARTS[2 * I + 3]
+      'OF' "VERSION"  'THEN' R.VERSION := WORTH;
+      'OF' "SOURCE"   'THEN' 'BEGIN' 'ADD' WORTH 'TO' R.SOURCES; 'ADD' "" 'TO' R.SUMS; 'END'
+      'OF' "CHECKSUM" 'THEN' R.SUMS[COUNT(R.SUMS)] := SUM_IN_HEX(WORTH, R.WHERE);
+      'OF' "NEEDS"    'THEN' 'ADD' WORTH 'TO' R.NEEDS;
+      'OF' "BUILD"    'THEN' 'ADD' WORTH 'TO' R.STEPS;
+      'OF' "WITH"     'THEN' 'IF' WORTH <> "" 'THEN' 'ADD' WORTH 'TO' R.AROUND;
+    'END'
+  'END'
+  'IF' 'NOT' IS_UNIT_NAME(R.NAME) 'OR' IS_STORE_NAME(R.NAME) 'THEN' 'REFUSE' R.WHERE + ". Not a package's name: " + R.NAME;
+  'IF' R.NAME 'IN' OWN_UNITS 'THEN' 'REFUSE' R.WHERE + ". " + R.NAME + " is one of Mondas's own";
+  -- With a version that begins with a digit, others can tell it from the name.
+  'IF' 'NOT' IS_UNIT_NAME(R.NAME + "-" + R.VERSION) 'OR' 'NOT' IS_VERSION("-" + R.VERSION) 'THEN' 'REFUSE' R.WHERE + ". Not a version: " + R.VERSION;
+  -- A place in the store that is written into a step is needed for that step.
+  'FOR' 'EACH' WORDS 'IN' R.STEPS + R.AROUND 'DO' 'FOR' 'EACH' PIECE 'IN' SPLIT(WORDS, CHARACTER(1)) 'DO'
+    'IF' STARTS(PIECE, "unit ") 'THEN' 'ADD' SLICE(PIECE, 6, LENGTH(PIECE) - 5) 'TO' R.NEEDS;
+  'FOR' 'EACH' N 'IN' R.NEEDS 'DO' 'IF' 'NOT' IS_UNIT_NAME(N) 'THEN' 'REFUSE' R.WHERE + ". Not a unit's name: " + N;
+  'FOR' 'EACH' A 'IN' R.AROUND 'DO' 'IF' FIND(A, "=", 1) < 2 'THEN' 'REFUSE' R.WHERE + ". Not NAME=value: " + A;
+  'ANSWER' R;
+'END'
+
+-- A checksum in any of the ways that people write a SHA-256: 64 hexadecimal digits, the 52
+-- letters that nixpkgs used, or the base 64 that it uses now, after "sha256-".
+'FUNCTION' SUM_IN_HEX(SAID : 'TEXT', WHERE : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' BARE := 'IF' STARTS(SAID, "sha256:") 'OR' STARTS(SAID, "sha256-") 'THEN' SLICE(SAID, 8, LENGTH(SAID) - 7) 'ELSE' SAID;
+  'IF' LENGTH(BARE) = 64 'THEN' 'BEGIN'
+    BARE := SMALL_LETTERS(BARE);
+    'LET' GOOD := 'TRUE';
+    'FOR' I := 1 'TO' 64 'DO' GOOD := GOOD 'AND' FIND(HEX_ALPHABET(), SLICE(BARE, I, 1), 1) > 0;
+    'IF' GOOD 'THEN' 'ANSWER' BARE;
+  'END'
+  'IF' LENGTH(BARE) = 52 'THEN' 'IF' IS_NIX32(BARE, 52) 'THEN' 'ANSWER' HEX_OF_NIX32(BARE);
+  'IF' LENGTH(BARE) = 44 'AND' STARTS(SAID, "sha256-") 'THEN' 'BEGIN'
+    'LET' B := BYTES_OF("");
+    'ATTEMPT' B := BYTES_OF_BASE64(BARE) 'REFUSED' WHY 'DO' B := BYTES_OF("");
+    'LET' HEX := "";
+    'FOR' I := 1 'TO' LENGTH(B) 'DO' HEX := HEX + SLICE(HEX_ALPHABET(), BYTE_AT(B, I) / 16 + 1, 1) + SLICE(HEX_ALPHABET(), BYTE_AT(B, I) 'MOD' 16 + 1, 1);
+    'IF' LENGTH(HEX) = 64 'THEN' 'ANSWER' HEX;
+  'END'
+  'REFUSE' WHERE + ". Not a SHA-256 checksum: " + SAID;
+'END'
+
+-- ---- Sources ----
+
+'FUNCTION' IS_FAR(SOURCE : 'TEXT') : 'TRUTH';
+'BEGIN' 'ANSWER' FIND(SOURCE, "://", 1) > 1; 'END'
+
+-- Where one that is on this computer is. Those are found from the system's file.
+'FUNCTION' NEAR_SOURCE(SOURCE : 'TEXT') : 'TEXT';
+'BEGIN'
+  'IF' STARTS(SOURCE, "/") 'THEN' 'ANSWER' SOURCE;
+  'IF' STARTS(SOURCE, "~/") 'THEN' 'ANSWER' SETTING("HOME") + SLICE(SOURCE, 2, LENGTH(SOURCE) - 1);
+  'ANSWER' FOLDER_PART(SYSTEM_FILE()) + "/" + SOURCE;
+'END'
+
+-- What it is called once it is there to build from.
+'FUNCTION' SOURCE_NAME(SOURCE : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' PARTS := SPLIT(SPLIT(SPLIT(SOURCE, "?")[1], "#")[1], "/");
+  'LET' NAME := PARTS[COUNT(PARTS)];
+  'ANSWER' 'IF' IS_UNIT_NAME(NAME) 'THEN' NAME 'ELSE' "source";
+'END'
+
+'PROCEDURE' MUST_BE_SAFE(P : PLACES, SOURCE : 'TEXT', WHERE : 'TEXT');
+'BEGIN'
+  'FOR' 'EACH' S 'IN' ["https://", "http://", "file://"] 'DO' 'IF' STARTS(SOURCE, S) 'THEN' 'LEAVE';
+  'REFUSE' WHERE + ". Can't download " + SOURCE;
+'END'
+
+'FUNCTION' SUM_OF_FILE(FILE : 'TEXT') : 'TEXT';
+'BEGIN' 'ANSWER' SLICE(OUTPUT_OF(["sh", "-c", "sha256sum < \"$1\"", "cybrpk", FILE]), 1, 64); 'END'
+
+-- The checksum of a source: the one that was given, or for something on this computer, the
+-- one that it has now. What a folder's files are called and which can be run counts too,
+-- and what git keeps for itself doesn't.
+'FUNCTION' SOURCE_SUM(P : PLACES, R : RECIPE, I : 'NUMBER') : 'TEXT';
+'BEGIN'
+  'LET' S := R.SOURCES[I];
+  'IF' IS_FAR(S) 'THEN' 'BEGIN'
+    MUST_BE_SAFE(P, S, R.WHERE);
+    'IF' R.SUMS[I] <> "" 'THEN' 'ANSWER' R.SUMS[I];
+    -- Someone has to say what it should be. Fetch it once, so that they can see what it is.
+    READING("Fetching", S);
+    DOWNLOAD(S, P.ROOT + "/work/source");
+    'LET' SUM := SUM_OF_FILE(P.ROOT + "/work/source");
+    CLEAR(P.ROOT + "/work/source");
+    'REFUSE' R.WHERE + ". " + SOURCE_NAME(S) + " needs a checksum. If what is there now is right, put this after it: 'CHECKSUM' \"sha256:" + SUM + "\"";
+  'END'
+  'LET' HERE := NEAR_SOURCE(S);
+  'IF' 'NOT' EXISTS(HERE) 'THEN' 'REFUSE' R.WHERE + ". " + HERE + ". Not found";
+  'IF' R.SUMS[I] <> "" 'THEN' 'REFUSE' R.WHERE + ". Only a download takes a 'CHECKSUM'";
+  'IF' ABOUT(HERE)[1] <> 2 'THEN' 'ANSWER' SUM_OF_FILE(HERE);
+  'ANSWER' SLICE(OUTPUT_OF(["sh", "-c",
+    "cd \"$1\" && { find . -name .git -prune -o -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum; find . -name .git -prune -o \\( -type l -o -type f -perm -100 \\) -printf '%P %y %l\\n' | LC_ALL=C sort; } | sha256sum",
+    "cybrpk", HERE]), 1, 64);
+'END'
+
+-- Put a source where it is to be built from. A download is kept, and proved each time.
+'PROCEDURE' BRING_SOURCE(P : PLACES, SOURCE : 'TEXT', SUM : 'TEXT', TO_HERE : 'TEXT');
+'BEGIN'
+  'IF' 'NOT' IS_FAR(SOURCE) 'THEN' 'BEGIN' MUST(["cp", "-r", "--no-preserve=ownership", "--", NEAR_SOURCE(SOURCE), TO_HERE], SOURCE + ". Can't be copied"); 'LEAVE'; 'END'
+  'LET' KEPT := P.ROOT + "/sources/" + SUM;
+  'IF' 'NOT' EXISTS(KEPT) 'THEN' 'BEGIN'
+    READING("Fetching", SOURCE);
+    'LET' NEW := P.ROOT + "/work/source";
+    DOWNLOAD(SOURCE, NEW);
+    'LET' FOUND := SUM_OF_FILE(NEW);
+    'IF' FOUND <> SUM 'THEN' 'BEGIN'
+      CLEAR(NEW);
+      'REFUSE' SOURCE + ". Checksum. False. It is sha256:" + FOUND;
+    'END'
+    MOVE(NEW, KEPT);
+  'END'
+  'IF' SUM_OF_FILE(KEPT) <> SUM 'THEN' 'BEGIN' CLEAR(KEPT); 'REFUSE' SOURCE + ". What was kept of it is damaged; run this again to fetch it anew"; 'END'
+  MUST(["cp", "--", KEPT, TO_HERE], SOURCE + ". Can't be copied");
+'END'
+
+-- ---- Planning ----
+
+-- The unit that a name stands for, to build with. The lock holds these still too.
+'FUNCTION' SETTLED_FOR(P : PLACES, NAME : 'TEXT') : 'TEXT';
+'BEGIN'
+  'IF' 'NOT' (NAME 'IN' FOR_BUILDING) 'THEN' FOR_BUILDING[NAME] := 'IF' NAME 'IN' BUILDING_BEFORE 'THEN' BUILDING_BEFORE[NAME] 'ELSE' SETTLE(P, NAME).STORE_NAME;
+  'ANSWER' FOR_BUILDING[NAME];
+'END'
+
+-- The part of a unit that others are built with, or "" if it isn't in parts. It leads to
+-- the rest by itself.
+'FUNCTION' DEV_PART(P : PLACES, NAME : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' KEY := NAME + "=dev";
+  'IF' FIND(NAME, "=", 1) > 0 'THEN' 'ANSWER' "";
+  'IF' 'NOT' (KEY 'IN' FOR_BUILDING) 'THEN' 'BEGIN'
+    'IF' KEY 'IN' BUILDING_BEFORE 'THEN' FOR_BUILDING[KEY] := BUILDING_BEFORE[KEY]
+    'ELSE' 'BEGIN'
+      'IF' 'NOT' EXISTS(P.ROOT + "/names") 'THEN' GET_NAMES(P);
+      'LET' WHOLE := PLAIN_NAME(SETTLED_FOR(P, NAME));
+      'FOR' 'EACH' PART 'IN' ["-bin", "-lib"] 'DO' 'IF' ENDS(WHOLE, PART) 'THEN' WHOLE := SLICE(WHOLE, 1, LENGTH(WHOLE) - 4);
+      'LET' FOUND := MATCHES(P, WHOLE + "-dev");
+      FOR_BUILDING[KEY] := 'IF' COUNT(FOUND) = 0 'THEN' "none" 'ELSE' CHOOSE(P, FOUND, WHOLE + "-dev", "out").STORE_NAME;
+    'END'
+  'END'
+  'ANSWER' 'IF' FOR_BUILDING[KEY] = "none" 'THEN' "" 'ELSE' FOR_BUILDING[KEY];
+'END'
+
+-- 32 letters that stand for some text.
+'FUNCTION' LETTERS_FOR(P : PLACES, WHOLE : 'TEXT') : 'TEXT';
+'BEGIN'
+  WRITE_FILE(P.ROOT + "/work/recipe", WHOLE);
+  'ANSWER' LETTERS_OF(SUM_OF_FILE(P.ROOT + "/work/recipe"));
+'END'
+
+-- Work out what NAME is to be built from, and everything of ours that it needs first.
+'FUNCTION' PLANNED(P : PLACES, NAME : 'TEXT') : 'TEXT';
+'BEGIN'
+  'IF' NAME 'IN' PLANS 'THEN' 'ANSWER' PLANS[NAME].STORE_NAME;
+  'LET' R := RECIPES[NAME];
+  'IF' NAME 'IN' BEING_PLANNED 'THEN' 'REFUSE' R.WHERE + ". These need each other, in a circle: " + JOINED(BEING_PLANNED, ", ");
+  'ADD' NAME 'TO' BEING_PLANNED;
+  'LET' SUMS := 'LIST' 'OF' 'TEXT';
+  'LET' NEEDS := R.NEEDS;
+  'FOR' I := 1 'TO' COUNT(R.SOURCES) 'DO' 'BEGIN'
+    'ADD' SOURCE_SUM(P, R, I) 'TO' SUMS;
+    -- A program in LOGIC 66 needs its compiler, which nobody should have to say.
+    'IF' ENDS(R.SOURCES[I], ".l66") 'AND' 'NOT' ("l66" 'IN' NEEDS) 'THEN' 'ADD' "l66" 'TO' NEEDS;
+  'END'
+  'LET' INPUTS := 'LIST' 'OF' 'TEXT';
+  'FOR' 'EACH' GIVEN_NAME 'IN' NEEDS 'DO' 'BEGIN'
+    'LET' N := 'IF' GIVEN_NAME = "l66" 'THEN' "mondas-cybrpk" 'ELSE' GIVEN_NAME;
+    'LET' FOUND := 'LIST' 'OF' 'TEXT';
+    'IF' N 'IN' RECIPES 'THEN' FOUND := [PLANNED(P, N)]
+    'ELSE' 'IF' N 'IN' OWN_UNITS 'THEN' FOUND := [MADE_HERE(P, N)]
+    'ELSE' 'ATTEMPT' FOUND := [SETTLED_FOR(P, N), DEV_PART(P, N)] 'REFUSED' WHY 'DO' 'REFUSE' R.WHERE + ". " + WHY;
+    -- The place of a unit in a step becomes the place that it has.
+    'LET' MARK := CHARACTER(1) + "unit " + N + CHARACTER(1);
+    'FOR' I := 1 'TO' COUNT(R.STEPS) 'DO' R.STEPS[I] := JOINED(SPLIT(R.STEPS[I], MARK), "/nix/store/" + FOUND[1]);
+    'FOR' I := 1 'TO' COUNT(R.AROUND) 'DO' R.AROUND[I] := JOINED(SPLIT(R.AROUND[I], MARK), "/nix/store/" + FOUND[1]);
+    'FOR' 'EACH' F 'IN' FOUND 'DO' 'IF' F <> "" 'AND' 'NOT' (F 'IN' INPUTS) 'THEN' 'ADD' F 'TO' INPUTS;
+  'END'
+  'LET' TOOLS := 'LIST' 'OF' 'TEXT';
+  'IF' SEARCHES_ALOUD 'THEN' 'FOR' 'EACH' T 'IN' TOOL_NAMES() 'DO' 'IF' SEARCHES_ALOUD 'AND' 'NOT' (T 'IN' FOR_BUILDING) 'AND' 'NOT' (T 'IN' BUILDING_BEFORE) 'THEN' 'BEGIN'
+    READING("Search", "a compiler, and what goes with it");
+    SEARCHES_ALOUD := 'FALSE';                  -- there are seventeen of them
+  'END'
+  'FOR' 'EACH' T 'IN' TOOL_NAMES() 'DO' 'ADD' SETTLED_FOR(P, T) 'TO' TOOLS;
+  SEARCHES_ALOUD := 'TRUE';
+  -- How it is done counts as well, since that is in the script.
+  'LET' WHOLE := JOINED(["package " + NAME, "version " + R.VERSION, "sources " + JOINED(SUMS, " ")] + R.SOURCES + ["inputs " + JOINED(INPUTS, " "), "tools " + JOINED(TOOLS, " ")]
+                      + R.STEPS + ["around"] + R.AROUND, "\n") + "\n";
+  'LET' STORE_NAME := LETTERS_FOR(P, WHOLE + SCRIPT) + "-" + NAME + "-" + R.VERSION;
+  PLANS[NAME] := PLAN(OF_IT := R, STORE_NAME := STORE_NAME, INPUTS := INPUTS, TOOLS := TOOLS, SUMS := SUMS, BUILT_FROM := WHOLE);
+  'ADD' NAME 'TO' ORDER_OF_PLANS;
+  'TAKE' COUNT(BEING_PLANNED) 'FROM' BEING_PLANNED;
+  'ANSWER' STORE_NAME;
+'END'
+
+'FUNCTION' IS_BUILT(P : PLACES, STORE_NAME : 'TEXT') : 'TRUTH';
+'BEGIN' 'ANSWER' STORED(P, STORE_NAME) 'AND' EXISTS(P.ROOT + "/made/" + STORE_NAME); 'END'
+
+-- The plans that have still to be carried out to have WANTED. One that only something else
+-- was built with isn't needed again if that is there.
+'FUNCTION' TO_BUILD(P : PLACES, WANTED : 'LIST' 'OF' 'TEXT') : 'LIST' 'OF' PLAN;
+'BEGIN'
+  'LET' NEEDED := 'LIST' 'OF' 'TEXT';           -- by their store names
+  'FOR' 'EACH' N 'IN' WANTED 'DO' 'ADD' PLANS[N].STORE_NAME 'TO' NEEDED;
+  -- Backwards, since whatever needs one comes after it.
+  'FOR' K := 0 'TO' COUNT(ORDER_OF_PLANS) - 1 'DO' 'BEGIN'
+    'LET' B := PLANS[ORDER_OF_PLANS[COUNT(ORDER_OF_PLANS) - K]];
+    'IF' B.STORE_NAME 'IN' NEEDED 'AND' 'NOT' IS_BUILT(P, B.STORE_NAME) 'THEN' NEEDED := NEEDED + B.INPUTS;
+  'END'
+  'LET' OUT := 'LIST' 'OF' PLAN;
+  'FOR' 'EACH' N 'IN' ORDER_OF_PLANS 'DO' 'IF' PLANS[N].STORE_NAME 'IN' NEEDED 'AND' 'NOT' IS_BUILT(P, PLANS[N].STORE_NAME) 'THEN' 'ADD' PLANS[N] 'TO' OUT;
+  'ANSWER' OUT;
+'END'
+-- And what has to be fetched for those.
+'FUNCTION' UNITS_TO_BUILD_WITH(P : PLACES, ALL : 'LIST' 'OF' PLAN) : 'LIST' 'OF' UNIT;
+'BEGIN'
+  'LET' OUR_OWN := 'TABLE' 'OF' 'TRUTH';
+  'FOR' 'EACH' N 'IN' PLANS 'DO' OUR_OWN[PLANS[N].STORE_NAME] := 'TRUE';
+  'LET' OUT := 'LIST' 'OF' UNIT;
+  'FOR' 'EACH' B 'IN' ALL 'DO' 'FOR' 'EACH' S 'IN' B.INPUTS + B.TOOLS 'DO'
+    'IF' 'NOT' (S 'IN' OUR_OWN) 'AND' 'NOT' IS_OWN(S) 'AND' 'NOT' COMPLETE(P, S) 'THEN' 'BEGIN' OUR_OWN[S] := 'TRUE'; 'ADD' LOOK_UP(P, S) 'TO' OUT; 'END'
+  'ANSWER' OUT;
+'END'
+
+-- ---- What each unit needs ----
+
+-- The units that one made here leads to: look for their names inside it.
+'FUNCTION' NAMED_IN(P : PLACES, STORE_NAME : 'TEXT') : 'LIST' 'OF' 'TEXT';
+'BEGIN' 'ANSWER' NAMED_UNDER(P, P.ROOT + "/nix/store/" + STORE_NAME, STORE_NAME); 'END'
+'FUNCTION' NAMED_UNDER(P : PLACES, FOLDER : 'TEXT', STORE_NAME : 'TEXT') : 'LIST' 'OF' 'TEXT';
+'BEGIN'
+  'LET' FOUND := 'LIST' 'OF' 'TEXT';
+  -- What links lead to counts as well as what is in files.
+  'LET' SAID := OUTPUT_OF(["sh", "-c", "{ grep -aohrE '/nix/store/[0-9a-z]{32}-[-+._?=0-9A-Za-z]+' -- \"$1\"; find \"$1\" -type l -printf '%l\\n' | grep -oE '/nix/store/[0-9a-z]{32}-[-+._?=0-9A-Za-z]+'; } | sort -u || :",
+                         "cybrpk", FOLDER]);
+  'FOR' 'EACH' LINE 'IN' SPLIT(SAID, "\n") 'DO' 'IF' LENGTH(LINE) > 11 'THEN' 'BEGIN'
+    'LET' NAME := SLICE(LINE, 12, LENGTH(LINE) - 11);
+    'IF' IS_STORE_NAME(NAME) 'AND' NAME <> STORE_NAME 'AND' STORED(P, NAME) 'THEN' 'ADD' NAME 'TO' FOUND;
+  'END'
+  'ANSWER' FOUND;
+'END'
+
+'FUNCTION' IS_OWN(STORE_NAME : 'TEXT') : 'TRUTH';
+'BEGIN'
+  'FOR' 'EACH' O 'IN' OWN_UNITS 'DO' 'IF' STARTS(PLAIN_NAME(STORE_NAME), O + "-") 'THEN' 'ANSWER' 'TRUE';
+  'ANSWER' 'FALSE';
+'END'
+
+'FUNCTION' NEEDS_OF(P : PLACES, STORE_NAME : 'TEXT') : 'LIST' 'OF' 'TEXT';
+'BEGIN'
+  'LET' MADE := P.ROOT + "/made/" + STORE_NAME;
+  'IF' EXISTS(MADE) 'THEN' 'BEGIN'
+    'LET' OUT := 'LIST' 'OF' 'TEXT';
+    'FOR' 'EACH' LINE 'IN' SPLIT(READ_FILE(MADE), "\n") 'DO' 'IF' STARTS(LINE, "needs ") 'THEN' 'ADD' SLICE(LINE, 7, LENGTH(LINE) - 6) 'TO' OUT;
+    'ANSWER' OUT;
+  'END'
+  'ANSWER' 'IF' IS_OWN(STORE_NAME) 'THEN' NAMED_IN(P, STORE_NAME) 'ELSE' LOOK_UP(P, STORE_NAME).NEEDS;
+'END'
+
+-- These units, everything they need, and everything that needs.
+'FUNCTION' WITH_ALL_NEEDS(P : PLACES, UNITS : 'LIST' 'OF' 'TEXT', KNOWN : 'TABLE' 'OF' 'TRUTH') : 'TABLE' 'OF' 'TRUTH';
+'BEGIN'
+  'LET' AT := 1;
+  'WHILE' AT <= COUNT(UNITS) 'DO' 'BEGIN'
+    'IF' 'NOT' (UNITS[AT] 'IN' KNOWN) 'THEN' 'BEGIN'
+      KNOWN[UNITS[AT]] := 'TRUE';
+      'FOR' 'EACH' N 'IN' NEEDS_OF(P, UNITS[AT]) 'DO' 'IF' 'NOT' (N 'IN' KNOWN) 'THEN' 'ADD' N 'TO' UNITS;
+    'END'
+    AT := AT + 1;
+  'END'
+  'ANSWER' KNOWN;
+'END'
+
+-- ---- Building ----
+
+'LET' SCRIPT := 'FILE' "build.sh";
+
+-- Carry out one plan. What it needs is in the store by now.
+'PROCEDURE' BUILD_ONE(P : PLACES, B : PLAN);
+'BEGIN'
+  'LET' R := B.OF_IT;
+  READING("Building", R.NAME + "-" + R.VERSION);
+  'LET' BEGUN := NUMBER_OF(TRIM(OUTPUT_OF(["date", "+%s"])));
+  'LET' ROOM := P.ROOT + "/work/building";
+  'LET' MADE := P.ROOT + "/work/made";
+  CLEAR(ROOM);
+  CLEAR(MADE);
+  'FOR' 'EACH' F 'IN' [MADE, ROOM, ROOM + "/sources", ROOM + "/steps", ROOM + "/home", ROOM + "/tmp"] 'DO' MAKE_FOLDER(F);
+  WRITE_FILE(ROOM + "/build.sh", SCRIPT);
+  'LET' AROUND := 'LIST' 'OF' 'TEXT';
+  'LET' LIST_OF_SOURCES := "";
+  'FOR' I := 1 'TO' COUNT(R.SOURCES) 'DO' 'BEGIN'
+    'LET' FILE := TEXT_OF(I) + "/" + SOURCE_NAME(R.SOURCES[I]);
+    MAKE_FOLDER(ROOM + "/sources/" + TEXT_OF(I));
+    BRING_SOURCE(P, R.SOURCES[I], B.SUMS[I], ROOM + "/sources/" + FILE);
+    AROUND := AROUND + ["SOURCE_" + TEXT_OF(I) + "=/build/sources/" + FILE];
+  'END'
+  -- One more digit than there can be steps, so that they stay in order.
+  'FOR' I := 1 'TO' COUNT(R.STEPS) 'DO' WRITE_FILE(ROOM + "/steps/" + SLICE(TEXT_OF(1000 + I), 2, 3), R.STEPS[I] + "\n");
+  'LET' PLACES_OF := "";
+  'FOR' 'EACH' S 'IN' B.INPUTS 'DO' PLACES_OF := PLACES_OF + " /nix/store/" + S;
+  'LET' TOOLS_AT := "";
+  'LET' SHELL := "";
+  'FOR' 'EACH' S 'IN' B.TOOLS 'DO' 'BEGIN'
+    TOOLS_AT := TOOLS_AT + " /nix/store/" + S;
+    'IF' SHELL = "" 'AND' EXISTS(P.ROOT + "/nix/store/" + S + "/bin/bash") 'THEN' SHELL := "/nix/store/" + S + "/bin/bash";
+  'END'
+  'IF' SHELL = "" 'THEN' 'REFUSE' R.NAME + ". There is no bash to build it with";
+  AROUND := AROUND + ["OUT=/nix/store/" + B.STORE_NAME, "out=/nix/store/" + B.STORE_NAME, "NAME=" + R.NAME, "VERSION=" + R.VERSION, "INPUTS=" + TRIM(PLACES_OF), "TOOLS=" + TRIM(TOOLS_AT),
+                    "HOME=/build/home", "TMPDIR=/build/tmp", "CORES=" + TRIM(OUTPUT_OF(["nproc"])), "NIX_STORE=/nix/store", "SHELL=" + SHELL, "CONFIG_SHELL=" + SHELL,
+                    "LC_ALL=C", "TZ=UTC", "SOURCE_DATE_EPOCH=315532801", "TERM=dumb"] + R.AROUND;
+
+  -- Nothing else of this computer is there, and nothing else of the store.
+  'LET' LINE := ["bwrap", "--unshare-all", "--die-with-parent", "--clearenv", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"];
+  'LET' ALL := WITH_ALL_NEEDS(P, B.INPUTS + B.TOOLS, 'TABLE' 'OF' 'TRUTH');
+  'FOR' 'EACH' S 'IN' ALL 'DO' LINE := LINE + ["--ro-bind", P.ROOT + "/nix/store/" + S, "/nix/store/" + S];
+  LINE := LINE + ["--bind", MADE, "/nix/store/" + B.STORE_NAME, "--bind", ROOM, "/build", "--symlink", SHELL, "/bin/sh", "--symlink", SHELL, "/bin/bash", "--chdir", "/build"];
+  'FOR' 'EACH' A 'IN' AROUND 'DO' 'BEGIN' 'LET' E := FIND(A, "=", 1); LINE := LINE + ["--setenv", SLICE(A, 1, E - 1), SLICE(A, E + 1, LENGTH(A) - E)]; 'END'
+  'LET' LOG := P.ROOT + "/logs/" + R.NAME;
+  'LET' CODE := COMMAND(["sh", "-c", "exec \"$@\" > \"$0\" 2>&1 < /dev/null", LOG] + LINE + ["--", SHELL, "/build/build.sh"]);
+  'IF' CODE <> 0 'THEN' 'BEGIN'
+    PRINT("");
+    SAY(OUTPUT_OF(["tail", "-n", "25", "--", LOG]));
+    PRINT("");
+    CLEAR(MADE);
+    -- What is there to look at stays, until something else is built.
+    'REFUSE' R.WHERE + ". " + R.NAME + " wasn't built: it ended with " + TEXT_OF(CODE) + ". All of what it said is in " + LOG + ", and it stopped in " + ROOM;
+  'END'
+  CLEAR(ROOM);
+  'IF' COUNT(NAMES_IN(MADE)) = 0 'THEN' 'REFUSE' R.WHERE + ". " + R.NAME + " was built, but nothing was put in $OUT";
+  'LET' RECORD_OF := "";
+  'FOR' 'EACH' N 'IN' NAMED_UNDER(P, MADE, B.STORE_NAME) 'DO' RECORD_OF := RECORD_OF + "needs " + N + "\n";
+  -- The record first: with only that, it isn't there yet.
+  WRITE_FILE(P.ROOT + "/made/" + B.STORE_NAME, RECORD_OF + "\n" + B.BUILT_FROM);
+  CLEAR(P.ROOT + "/nix/store/" + B.STORE_NAME);
+  MOVE(MADE, P.ROOT + "/nix/store/" + B.STORE_NAME);
+  MARK_COMPLETE(P, B.STORE_NAME);
+  'LET' TOOK := NUMBER_OF(TRIM(OUTPUT_OF(["date", "+%s"]))) - BEGUN;
+  READING("Built", PLAIN_NAME(B.STORE_NAME) + ", in " + ('IF' TOOK >= 60 'THEN' TEXT_OF(TOOK / 60) + " min " 'ELSE' "") + TEXT_OF(TOOK 'MOD' 60) + " s");
+'END'
+
+-- ---- By itself ----
+
+-- Build a package of the description without changing the system, for "cybrpk try" or to see
+-- whether it can be done.
+'PROCEDURE' BUILD_PACKAGE(P : PLACES, NAME : 'TEXT');
+'BEGIN'
+  HEADING("BUILD");
+  READING("File", SYSTEM_FILE());
+  'LET' SAID := READ_SYSTEM(P);
+  READ_LOCK(LOCK_FILE());
+  'IF' 'NOT' (NAME 'IN' RECIPES) 'THEN' 'REFUSE' NAME + ". Isn't a 'PACKAGE' in " + SYSTEM_FILE();
+  'LET' STORE_NAME := PLANNED(P, NAME);
+  'LET' ALL := TO_BUILD(P, [NAME]);
+  'LET' FIRST := UNITS_TO_BUILD_WITH(P, ALL);
+  'LET' MISSING := WHAT_IS_MISSING(P, FIRST);
+  SHOW_DOWNLOAD(MISSING);
+  PRINT("");
+  GET_UNITS(P, MISSING);
+  'FOR' 'EACH' U 'IN' FIRST 'DO' MARK_COMPLETE(P, U.STORE_NAME);
+  'FOR' 'EACH' B 'IN' ALL 'DO' BUILD_ONE(P, B);
+  WRITE_FILE(P.ROOT + "/units/" + NAME, STORE_NAME + "\n");
+  READING("Stored", P.ROOT + "/nix/store/" + STORE_NAME);
+  ANALYSIS(('IF' COUNT(ALL) = 0 'THEN' "It was built already" 'ELSE' "Built") + "; cybrpk try " + NAME + " runs it");
+'END'

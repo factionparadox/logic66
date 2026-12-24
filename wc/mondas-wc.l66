@@ -1070,8 +1070,11 @@
   'IF' IN_MONDAS 'AND' K = "XF86PowerOff" 'THEN' 'BEGIN' START_PROGRAM(["mondas", "off"]); 'ANSWER' 'TRUE'; 'END'
   'IF' IN_MONDAS 'AND' K 'IN' ["XF86Sleep", "XF86Suspend"] 'THEN' 'BEGIN' SLEEP(); 'ANSWER' 'TRUE'; 'END'
   'CASE' K
-    'OF' "XF86MonBrightnessUp"   'THEN' START_PROGRAM(["brightnessctl", "--quiet", "set", "5%+"]);
-    'OF' "XF86MonBrightnessDown" 'THEN' START_PROGRAM(["brightnessctl", "--quiet", "set", "5%-"]);
+    'OF' "XF86MonBrightnessUp"   'THEN' START_PROGRAM(["light", "up"]);
+    'OF' "XF86MonBrightnessDown" 'THEN' START_PROGRAM(["light", "down"]);
+    'OF' "XF86KbdBrightnessUp"   'THEN' START_PROGRAM(["light", "keys", "up"]);
+    'OF' "XF86KbdBrightnessDown" 'THEN' START_PROGRAM(["light", "keys", "down"]);
+    'OF' "XF86KbdLightOnOff"     'THEN' START_PROGRAM(["light", "keys", "toggle"]);
     'OF' "XF86AudioRaiseVolume"  'THEN' SOUND(["set-volume", "--limit", "1.0", "@DEFAULT_AUDIO_SINK@", "5%+"]);
     'OF' "XF86AudioLowerVolume"  'THEN' SOUND(["set-volume", "@DEFAULT_AUDIO_SINK@", "5%-"]);
     'OF' "XF86AudioMute"         'THEN' SOUND(["set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"]);

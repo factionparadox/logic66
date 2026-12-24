@@ -84,7 +84,7 @@ At the end of a window's name are its controls, drawn as a circuit diagram would
 
 They are three characters of Mondas Anchor, U+E660 to U+E662, and each is as wide as two letters.
 
-The brightness keys need `brightnessctl`, and the volume keys `wpctl`. The keys for music go to whatever plays, by way of [player](../apps/README.md#player).
+The brightness keys use [light](../apps/README.md#light), and the volume keys `wpctl`. The keys for music go to whatever plays, by way of [player](../apps/README.md#player).
 
 On a fine screen everything is enlarged to suit. `enlarge` sets it by hand. With several screens, the board is on the first, and the others are blank.
 

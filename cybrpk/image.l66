@@ -106,7 +106,7 @@
 'PROCEDURE' LAY_OUT(P : PLACES, K : KERNEL, N : 'NUMBER', TREE : 'TEXT');
 'BEGIN'
   CLEAR(TREE);
-  'FOR' 'EACH' FOLDER 'IN' ["", "/nix", "/nix/store", "/systems", "/units", "/complete", "/work", "/home", "/kernel"] 'DO'
+  'FOR' 'EACH' FOLDER 'IN' ["", "/nix", "/nix/store", "/systems", "/units", "/complete", "/made", "/work", "/home", "/kernel"] 'DO'
     MAKE_FOLDER(TREE + FOLDER);
   -- What this system needs of the store, and no more.
   'LET' USED := WITH_SYSTEM(P, N, 'TABLE' 'OF' 'TRUTH');
@@ -116,6 +116,7 @@
     'IF' NAME 'IN' USED 'THEN' 'BEGIN'
       'ADD' P.ROOT + "/nix/store/" + NAME 'TO' LINKED;
       'IF' COMPLETE(P, NAME) 'THEN' WRITE_FILE(TREE + "/complete/" + NAME, "");
+      'IF' EXISTS(P.ROOT + "/made/" + NAME) 'THEN' COPY_TO(P.ROOT + "/made/" + NAME, TREE + "/made/" + NAME);
       'IF' EXISTS(P.ROOT + "/units/" + NAME) 'THEN' COPY_TO(P.ROOT + "/units/" + NAME, TREE + "/units/" + NAME);
     'END'
     'IF' COUNT(LINKED) = 300 'THEN' 'BEGIN' LINK_ALL(LINKED, TREE + "/nix/store"); LINKED := []; 'END'
@@ -142,7 +143,9 @@
     'LET' FROM_HERE := FOLDER_PART(SYSTEM_FILE());
     'FOR' 'EACH' GIVEN_NAME 'IN' NAMES_IN(FROM_HERE) 'DO' 'BEGIN'
       'LET' NAME := TEXT_OF(GIVEN_NAME);
-      'IF' ENDS(NAME, ".l66") 'OR' ENDS(NAME, ".lock") 'THEN' COPY_TO(FROM_HERE + "/" + NAME, ITS + "/" + NAME);
+      -- What isn't part of the description may be what a package is built from.
+      'IF' 'NOT' STARTS(NAME, ".") 'AND' 'NOT' ENDS(NAME, ".img") 'THEN'
+        MUST(["cp", "-r", "--no-preserve=ownership", "--", FROM_HERE + "/" + NAME, ITS + "/" + NAME], NAME + ". Can't be copied");
     'END'
   'END'
 'END'

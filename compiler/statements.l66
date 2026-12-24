@@ -484,6 +484,41 @@
   'IF' FROM_PLACE >= 0 'THEN' LET_GO(FROM_PLACE);
 'END'
 
+-- 'PACKAGE': its name, and pairs of a word and what goes with it. All of it is worked out
+-- first here too.
+'PROCEDURE' GEN_PACKAGE(N : NODE);
+'BEGIN'
+  NEEDS_SYSTEM(N.LINE, "PACKAGE");
+  'LET' W := 'LIST' 'OF' 'TEXT';
+  'LET' P := 'LIST' 'OF' 'NUMBER';
+  'LET' K := 'LIST' 'OF' 'NUMBER';
+  'LET' C := N.C;
+  'WHILE' C > 0 'DO' 'BEGIN'
+    'LET' H := NODES[C];
+    'FOR' 'EACH' V 'IN' H.LIST_OF_IT 'DO' 'BEGIN'
+      'IF' H.S = "NEEDS" 'THEN' SETTLE_UNIT(V);
+      'LET' KV := GEN_VALUE(V);
+      'IF' KV <> K_TEXT 'AND' ('NOT' (H.S 'IN' ["NEEDS", "BUILD", "WITH"]) 'OR' ITEM_OF(KV) <> K_TEXT) 'THEN'
+        'REFUSE' WRONG(H.LINE, "'" + H.S + "' takes text" + ('IF' H.S 'IN' ["NEEDS", "BUILD", "WITH"] 'THEN' " or a list of text" 'ELSE' "") + ", but this is " + SAYS(KV));
+      'ADD' H.S 'TO' W;
+      'ADD' KV 'TO' K;
+      'ADD' KEEP(KV) 'TO' P;
+    'END'
+    C := H.C;
+  'END'
+  NOTE(N.LINE);
+  'LET' NAME := TEXT_LITERAL(N.S);
+  EMIT("\tleaq rt_package_is(%rip), %rax\n\tcall rt_tell_where\n\tleaq " + NAME + "(%rip), %rax\n\tcall rt_tell_safely\n");
+  'FOR' I := 1 'TO' COUNT(W) 'DO' 'BEGIN'
+    'LET' T := TEXT_LITERAL(W[I]);
+    'IF' K[I] = K_TEXT 'THEN' EMIT("\tleaq " + T + "(%rip), %rax\n\tcall rt_tell_part\n\tmovq " + AT_PLACE(P[I]) + ", %rax\n\tcall rt_tell_part\n")
+    'ELSE' EMIT("\tleaq " + T + "(%rip), %rcx\n\tmovq " + AT_PLACE(P[I]) + ", %rax\n\tcall rt_tell_pairs\n");
+  'END'
+  EMIT("\tleaq rt_newline(%rip), %rax\n\tcall rt_tell\n");
+  'LET' I := COUNT(P);
+  'WHILE' I > 0 'DO' 'BEGIN' LET_GO(P[I]); I := I - 1; 'END'
+'END'
+
 -- ---- Statements ----
 
 -- Text that grows at its end:   PLACE := PLACE + a + b;   Everything that is added is worked
@@ -544,6 +579,7 @@
     'OF' NK.S_CONTAINS 'THEN' GEN_CONTAINS(N);
     'OF' NK.S_FILE 'THEN' GEN_FILE_GIVEN(N);
     'OF' NK.S_SERVICE 'THEN' GEN_SERVICE(N);
+    'OF' NK.S_PACKAGE 'THEN' GEN_PACKAGE(N);
     'OF' NK.S_DO 'THEN' 'IF' GEN_CALL(N.A) <> K_NONE 'THEN' 'REFUSE' WRONG(N.LINE, "The answer from " + ('IF' NODES[N.A].S = "" 'THEN' "this" 'ELSE' NODES[N.A].S) + " is not used");
     'OF' NK.S_IF 'THEN' 'BEGIN'
       'LET' L := NEW_LABELS(2);
@@ -922,6 +958,7 @@
   'LET' ENDED := GEN_STATEMENT(R.BODY);
   'IF' R.ANSWERS <> K_NONE 'AND' 'NOT' ENDED 'THEN' 'REFUSE' WRONG(R.LINE, R.NAME + " can reach its end without an 'ANSWER'");
   'IF' R.IS_SYSTEM 'THEN' 'BEGIN'
+    'FOR' 'EACH' O 'IN' ROUTINES 'DO' 'IF' STARTS(O.NAME, PACKAGE_MARK) 'THEN' EMIT("\tcall u_" + O.NAME + "\n");
     GEN_MODULES();                                              -- once the system has had its say
     EMIT("\tcall u_telling\n");
     SRC := R.SRC_OF;

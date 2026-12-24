@@ -648,17 +648,17 @@ Compiling and running the file prints its description, one unit or file on each 
 
 **Descriptions are sealed.** cybrpk runs a description with no files, network, settings, keyboard or other programs. The same description therefore always means the same thing. Exact versions are kept beside it, in a lock: see `cybrpk/README.md`.
 
-### Still to come
+### Packages
 
-**Planned.** Packages built from recipes:
+A **package** is a unit that is built from its source, when nixpkgs hasn't got it, or not the way it is wanted:
 
 ```
 'PACKAGE' EXAMPLE;
   'VERSION'  "1.0";
   'SOURCE'   "https://example.org/example-1.0.tar.xz"
              'CHECKSUM' "sha256:...";
-  'NEEDS'    WAYLAND, PIXMAN;
-  'BUILD'    "meson setup out --prefix=$OUT", "ninja -C out install";
+  'NEEDS'    ZLIB, "pkg-config-wrapper";
+  'BUILD'    "./configure --prefix=$OUT", "make -j$CORES", "make install";
 'END'
 
 'SYSTEM' MONDAS;
@@ -666,7 +666,21 @@ Compiling and running the file prints its description, one unit or file on each 
 'END'
 ```
 
-Every download needs a checksum, or it is rejected.
+From then on `EXAMPLE` is that unit, wherever a unit can be named, even if nixpkgs has one called the same. A package can be outside everything else, or anywhere that `'CONTAINS'` can be. One that nothing asks for isn't built.
+
+| Clause | What it says |
+|---|---|
+| `'VERSION'` text | Its version, which begins with a digit |
+| `'SOURCE'` text | Where the source is: an address, or a file or folder on this computer, found from the system's file. The first is what is built. Any others are there as well |
+| `'CHECKSUM'` text | What a download has to be, right after its `'SOURCE'`. It is a SHA-256, in any of the usual ways of writing one |
+| `'NEEDS'` unit, ... | Units that it is built with, or that it uses when it runs. Other packages can be among them |
+| `'BUILD'` text, ... | The steps, one after another, in one shell. Without any, the usual ones for its sort of source are taken |
+| `'WITH'` `"NAME=value"`, ... | Adds to the surroundings that it is built in |
+
+- **Every download needs a checksum**, or it is rejected. `cybrpk` then says what the checksum of the download is.
+- **Only `'VERSION'` and `'SOURCE'` have to be there.** A program in LOGIC 66 needs nothing more: `'SOURCE' "hello.l66"`.
+
+`cybrpk/README.md` says what a package finds around it while it is built.
 
 ## 7. Reports
 
@@ -713,11 +727,11 @@ Building the tool needs a C compiler and `make`. `make` builds it and cybrpk, an
 |---|---|---|
 | 1 | A compiler written in C: sections 1 to 3, 5, 7 and 8 | Done |
 | 2 | Facts, rules and events: section 4 | Done |
-| 3 | Packages and systems: section 6, with cybrpk written in LOGIC 66 | `'SYSTEM'`, `'CONTAINS'`, settings for programs, services and modules work, and cybrpk builds systems from them: see `cybrpk/README.md` |
+| 3 | Packages and systems: section 6, with cybrpk written in LOGIC 66 | Done: see `cybrpk/README.md` |
 | 4 | The compiler rewritten in LOGIC 66, compiled by stage 1: `compiler/` | Done |
 | 5 | That compiler compiles itself twice, and the two results match byte for byte | Done: `tests/stages.sh` checks it |
 
-`l66` is the compiler in LOGIC 66. `make` uses the one in C, `stage1/l66.c`, once, to make the first copy of it, so that LOGIC 66 can always be started from nothing but a C compiler. Both make the very same program from the same words.
+`l66` is the compiler in LOGIC 66. `make` uses the one in C, `stage1/l66.c`, once, to make the first copy of it, so that LOGIC 66 can always be started from nothing but a C compiler. Both make the very same program from the same words. The one in C stays as it is, so it doesn't know words that came later, such as `'PACKAGE'`.
 
 ## 10. Left out on purpose
 

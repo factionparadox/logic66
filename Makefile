@@ -11,7 +11,7 @@ CC     ?= cc
 CFLAGS ?= -O2 -Wall -Wextra
 
 # Programs that fill a terminal, and those that only print.
-APPS = files edit link shav readout talon tool sound guide player
+APPS = files edit link shav readout talon tool sound guide player light
 # What looks after devices and seats.
 KEEPERS = keepers/seats keepers/devices keepers/enclose keepers/envoy keepers/scribe
 # These use libraries, so they are made with the desktop.
@@ -28,7 +28,7 @@ l66-1: stage1/l66.c stage1/runtime.s
 l66: l66-1 $(wildcard compiler/*.l66) lib/text.l66 stage1/runtime.s
 	./l66-1 build compiler/l66.l66 $@
 
-cybrpk/cybrpk: l66 $(wildcard cybrpk/*.l66) $(wildcard lib/*.l66)
+cybrpk/cybrpk: cybrpk/build.sh l66 $(wildcard cybrpk/*.l66) $(wildcard lib/*.l66)
 	./l66 build cybrpk/cybrpk.l66
 
 init/init: l66 $(wildcard init/*.l66) $(wildcard lib/*.l66)
@@ -45,6 +45,8 @@ apps/view: apps/view.h
 
 # These use C as well, and take all they need of it with them.
 apps/talon: apps/talon.l66 apps/logic.l66 apps/commands.l66 apps/processes.l66 apps/widths.l66 apps/talon.h l66 $(wildcard lib/*.l66)
+	./l66 build $< $@ -static
+apps/light: apps/light.l66 lib/bus.h l66 $(wildcard lib/*.l66)
 	./l66 build $< $@ -static
 apps/player: apps/player.l66 lib/bus.h l66 $(wildcard lib/*.l66)
 	./l66 build $< $@ -static

@@ -1,0 +1,3 @@
+contains	packages.l66	26	example
+package	packages.l66	18	hello-66	VERSION	0	SOURCE	hello.l66
+package	packages.l66	6	example	VERSION	1.0	SOURCE	https://example.org/example-1.0.tar.xz	CHECKSUM	sha256:00	SOURCE	fix.patch	NEEDS	meson	zlib	NEEDS	libpng	NEEDS	gtk+3	BUILD	meson setup out --prefix=$OUT	BUILD	ninja -C out install	BUILD	echo "done"\tit	WITH	A=b c

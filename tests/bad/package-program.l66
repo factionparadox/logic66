@@ -1,0 +1,4 @@
+-- 2|'PACKAGE'
+'PACKAGE' A; 'VERSION' "1"; 'SOURCE' "x"; 'END'
+'PROGRAM' T;
+'BEGIN' PRINT("x"); 'END'

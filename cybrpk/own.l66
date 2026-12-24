@@ -16,7 +16,7 @@
 'USE' "names.l66";
 
 -- The programs in apps that go with the compositor, besides Krail.
-'LET' APPS_OF_IT := ["files", "edit", "link", "shav", "readout", "talon", "tool", "sound", "guide", "player"];
+'LET' APPS_OF_IT := ["files", "edit", "link", "shav", "readout", "talon", "tool", "sound", "guide", "player", "light"];
 -- And those that use libraries, so they are linked again, as Krail is.
 'LET' LINKED_APPS := ["apps/krail", "apps/music", "apps/view", "net/tunnel"];
 -- What looks after devices and seats, if a system asks for Mondas's own.
@@ -61,6 +61,10 @@
 'BEGIN'
   'LET' SUM := OUTPUT_OF(["sh", "-c",
     "find -L \"$@\" -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum", "cybrpk"] + FILES);
+  'ANSWER' LETTERS_OF(SUM);
+'END'
+'FUNCTION' LETTERS_OF(SUM : 'TEXT') : 'TEXT';
+'BEGIN'
   'LET' LETTERS := "";
   -- Two hexadecimal digits for each letter, of which five bits are used.
   'FOR' I := 0 'TO' 31 'DO' 'BEGIN'

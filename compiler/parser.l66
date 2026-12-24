@@ -428,6 +428,12 @@
 'FUNCTION' PARSE_CONTAINS : 'NUMBER';
 'BEGIN'
   'LET' N := NEW_NODE(NK.S_CONTAINS, PASS());
+  'LET' PARTS := PARSE_UNITS();
+  NODES[N].LIST_OF_IT := PARTS;
+  'ANSWER' N;
+'END'
+'FUNCTION' PARSE_UNITS : 'LIST' 'OF' 'NUMBER';
+'BEGIN'
   'LET' PARTS := 'LIST' 'OF' 'NUMBER';
   'LET' MORE := 'TRUE';
   'WHILE' MORE 'DO' 'BEGIN'
@@ -441,7 +447,48 @@
     'ELSE' 'ADD' PARSE_VALUE() 'TO' PARTS;
     MORE := TAKE_SIGN(",");
   'END'
-  NODES[N].LIST_OF_IT := PARTS;
+  'ANSWER' PARTS;
+'END'
+
+-- 'PACKAGE' NAME; and what there is to say of it, in any order: a program that is built from
+-- its source. Each clause is a node like this one, the first in C and the next in its own C.
+'FUNCTION' PARSE_PACKAGE : 'NUMBER';
+'BEGIN'
+  'LET' N := NEW_NODE(NK.S_PACKAGE, PASS());
+  'LET' T := NOW();
+  'IF' T.KIND <> TK.NAMED 'AND' T.KIND <> TK.WORDS 'THEN' 'REFUSE' WRONG(BLAME(), "Expected a name for the package but found " + SHOWN(T));
+  SKIP();
+  NODES[N].S := 'IF' T.KIND = TK.NAMED 'THEN' UNIT_NAME(T.S) 'ELSE' T.S;
+  EXPECT_SIGN(";");
+  'LET' LAST := N;
+  'LET' HAS_SOURCE := 'FALSE';
+  'LET' HAS_VERSION := 'FALSE';
+  'WHILE' 'NOT' TAKE_KEY("END") 'DO' 'BEGIN'
+    'LET' LINE := NOW_LINE();
+    'IF' IS_LAST() 'THEN' 'REFUSE' WRONG(NODES[N].LINE, "This 'PACKAGE' has no 'END'");
+    'LET' WHAT := "";
+    'FOR' 'EACH' W 'IN' ["VERSION", "SOURCE", "NEEDS", "BUILD", "WITH"] 'DO' 'IF' WHAT = "" 'THEN' 'IF' TAKE_WORD(W) 'THEN' WHAT := W;
+    'IF' WHAT = "" 'THEN' 'REFUSE' WRONG(BLAME(), "Expected 'VERSION', 'SOURCE', 'NEEDS', 'BUILD', 'WITH' or 'END' but found " + FOUND_IT());
+    'IF' WHAT = "VERSION" 'AND' HAS_VERSION 'THEN' 'REFUSE' WRONG(LINE, "'VERSION' is here twice");
+    HAS_VERSION := HAS_VERSION 'OR' WHAT = "VERSION";
+    HAS_SOURCE := HAS_SOURCE 'OR' WHAT = "SOURCE";
+    'LET' C := NEW_NODE(NK.S_PACKAGE, LINE);
+    NODES[C].S := WHAT;
+    'LET' PARTS := 'IF' WHAT = "NEEDS" 'THEN' PARSE_UNITS() 'ELSE' 'IF' WHAT = "BUILD" 'OR' WHAT = "WITH" 'THEN' PARSE_VALUES() 'ELSE' [PARSE_VALUE()];
+    NODES[C].LIST_OF_IT := PARTS;
+    NODES[LAST].C := C;
+    LAST := C;
+    'IF' WHAT = "SOURCE" 'THEN' 'IF' TAKE_WORD("CHECKSUM") 'THEN' 'BEGIN'
+      C := NEW_NODE(NK.S_PACKAGE, LINE);
+      NODES[C].S := "CHECKSUM";
+      'LET' SUM := [PARSE_VALUE()];
+      NODES[C].LIST_OF_IT := SUM;
+      NODES[LAST].C := C;
+      LAST := C;
+    'END'
+    EXPECT_SIGN(";");
+  'END'
+  'IF' 'NOT' HAS_VERSION 'OR' 'NOT' HAS_SOURCE 'THEN' 'REFUSE' WRONG(NODES[N].LINE, "A 'PACKAGE' needs a 'VERSION' and a 'SOURCE'");
   'ANSWER' N;
 'END'
 
@@ -701,6 +748,7 @@
   'IF' SOFT_CONTAINS() 'OR' IS_KEY("CONTAINS") 'THEN' 'ANSWER' PARSE_CONTAINS();
   'IF' IS_KEY("PROGRAM") 'THEN' 'BEGIN' N := PARSE_SETTINGS(); SEMI := 'FALSE'; 'ANSWER' N; 'END'
   'IF' IS_KEY("ASSIMILATE") 'THEN' 'ANSWER' PARSE_ASSIMILATE();
+  'IF' IS_KEY("PACKAGE") 'THEN' 'BEGIN' N := PARSE_PACKAGE(); SEMI := 'FALSE'; 'ANSWER' N; 'END'
   'IF' SOFT("SERVICE") 'OR' IS_KEY("SERVICE") 'THEN' 'BEGIN' N := PARSE_SERVICE(); SEMI := 'FALSE'; 'ANSWER' N; 'END'
   'IF' IS_KEY("FILE") 'THEN' 'ANSWER' PARSE_FILE_GIVEN();
   'IF' FILES_OF > 0 'THEN' 'IF' SOFT("FILE") 'THEN' 'ANSWER' PARSE_FILE_GIVEN();
@@ -1089,9 +1137,25 @@
     'ELSE' 'IF' IS_KEY("SWITCH") 'THEN' PARSE_SWITCH()
     'ELSE' 'IF' IS_KEY("EXTERNAL") 'THEN' 'BEGIN' PARSE_EXTERNAL(); MAY_BE(";"); 'END'
     'ELSE' 'IF' IS_KEY("FACT") 'OR' IS_KEY("RULE") 'THEN' PARSE_FACTS()
+    'ELSE' 'IF' IS_KEY("PACKAGE") 'THEN' PARSE_PACKAGE_OUTSIDE()
     'ELSE' 'IF' IS_KEY("WHEN") 'THEN' 'ADD' EVENT_OF(IT := PARSE_WHEN('TRUE'), SRC_OF := SRC) 'TO' EVENTS
     'ELSE' PARSE_ROUTINE();
   'END'
+'END'
+
+-- Outside everything else, a package is a routine that the system calls. No name that is
+-- written in a program has a dot in it, so it can't be taken for another.
+'LET' PACKAGE_MARK := "package.";
+'PROCEDURE' PARSE_PACKAGE_OUTSIDE;
+'BEGIN'
+  'LET' R := NEW_ROUTINE(NOW_LINE());
+  'LET' P := PARSE_PACKAGE();
+  MAY_BE(";");
+  'LET' BLOCK := NEW_NODE(NK.S_BLOCK, R.LINE);
+  NODES[BLOCK].LIST_OF_IT := [P];
+  R.BODY := BLOCK;
+  R.NAME := PACKAGE_MARK + TEXT_OF(COUNT(ROUTINES) + 1);
+  ADD_ROUTINE(R);
 'END'
 
 'PROCEDURE' PARSE_ROUTINE;
@@ -1102,7 +1166,7 @@
   R.IS_PROGRAM := IS_KEY("PROGRAM") 'OR' R.IS_SYSTEM;
   R.IS_MODULE := IS_KEY("MODULE");
   'IF' 'NOT' (R.IS_FUNCTION 'OR' R.IS_PROGRAM 'OR' R.IS_MODULE 'OR' IS_KEY("PROCEDURE")) 'THEN' 'REFUSE' WRONG(NOW_LINE(),
-    "Expected 'PROGRAM', 'SYSTEM', 'MODULE', 'FACT', 'RULE', 'WHEN', 'PROCEDURE', 'FUNCTION', 'RECORD', 'SWITCH', 'EXTERNAL', 'LET' or 'USE' but found " + FOUND_IT());
+    "Expected 'PROGRAM', 'SYSTEM', 'MODULE', 'PACKAGE', 'FACT', 'RULE', 'WHEN', 'PROCEDURE', 'FUNCTION', 'RECORD', 'SWITCH', 'EXTERNAL', 'LET' or 'USE' but found " + FOUND_IT());
   SKIP();
   R.NAME := DEFINE_NAME();
   'IF' R.IS_PROGRAM 'THEN' 'BEGIN'

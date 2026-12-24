@@ -1,0 +1,28 @@
+-- Programs built from their source.
+'LET' MIRROR := "https://example.org/";
+'LET' LIBRARIES := ["zlib", "libpng"];
+'LET' SOURCE := "a name like any other";
+
+'PACKAGE' EXAMPLE;
+  'VERSION' "1.0";
+  'SOURCE'  MIRROR + "example-1.0.tar.xz" 'CHECKSUM' "sha256:00";
+  'SOURCE'  "fix.patch";
+  'NEEDS'   MESON, LIBRARIES, "gtk+3";
+  'BUILD'   "meson setup out --prefix=$OUT", "ninja -C out install";
+  'BUILD'   "echo \"done\"	it";
+  'WITH'    "A=b c";
+'END'
+
+'PROCEDURE' MINE(NAME : 'TEXT');
+'BEGIN'
+  'PACKAGE' "hello-66";
+    'VERSION' "0";
+    'SOURCE' NAME + ".l66";
+  'END'
+  PRINT(SOURCE);
+'END'
+
+'SYSTEM' TEST;
+  'CONTAINS' EXAMPLE;
+  MINE("hello");
+'END'

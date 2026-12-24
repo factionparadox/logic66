@@ -22,6 +22,7 @@
   PRINT("cybrpk image FILE [GIB]  make a disk that starts a computer, with that much free");
   PRINT("");
   PRINT("cybrpk shell [NAME ...]  open a shell with the system's programs, and these units");
+  PRINT("cybrpk build NAME        build a 'PACKAGE' of the system file, and change nothing else");
   PRINT("cybrpk fetch NAME        get a unit and everything it needs from nixpkgs");
   PRINT("cybrpk try NAME ...      run something shut off from your files and the network");
   PRINT("cybrpk names             get the newest list of names");
@@ -47,6 +48,7 @@
     'OF' "systems" 'THEN' 'IF' ALONE 'THEN' LIST_SYSTEMS(FIND_PLACES()) 'ELSE' KNOWN := 'FALSE';
     'OF' "clear"   'THEN' 'IF' ALONE 'OR' SURE 'THEN' CLEAR_STORE(FIND_PLACES(), 'FALSE', SURE)
       'ELSE' 'IF' REST = ["old"] 'OR' REST = ["old", "yes"] 'THEN' CLEAR_STORE(FIND_PLACES(), 'TRUE', COUNT(REST) = 2) 'ELSE' KNOWN := 'FALSE';
+    'OF' "build"   'THEN' 'IF' COUNT(REST) = 1 'THEN' BUILD_PACKAGE(FIND_PLACES(), REST[1]) 'ELSE' KNOWN := 'FALSE';
     'OF' "fetch"   'THEN' 'IF' COUNT(REST) = 1 'THEN' FETCH(FIND_PLACES(), REST[1]) 'ELSE' KNOWN := 'FALSE';
     'OF' "try"     'THEN' 'IF' ALONE 'THEN' KNOWN := 'FALSE' 'ELSE' TRY(FIND_PLACES(), REST[1], SLICE(REST, 2, COUNT(REST) - 1));
     'OF' "names"   'THEN' 'IF' ALONE 'THEN' 'BEGIN'

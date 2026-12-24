@@ -91,6 +91,7 @@
 	TEXT rt_service_is, "service\t"
 	TEXT rt_while_is, "while\t"
 	TEXT rt_how_is, "how\t"
+	TEXT rt_package_is, "package\t"
 	TEXT rt_c_nothing, ". Gave nothing"
 	TEXT rt_c_text, ". Gave text that is not UTF-8"
 	TEXT rt_c_refused, "C. Refused, without a proper reason"

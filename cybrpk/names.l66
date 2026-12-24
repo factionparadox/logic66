@@ -113,10 +113,12 @@
 -- UNITS and everything they need, and everything those need. Each page is
 -- proved before what it says is followed. Units that are known to be complete
 -- are not followed any further.
-'FUNCTION' EVERYTHING(P : PLACES, UNITS : 'LIST' 'OF' UNIT) : 'LIST' 'OF' UNIT;
+'FUNCTION' EVERYTHING(P : PLACES, WANTED : 'LIST' 'OF' UNIT) : 'LIST' 'OF' UNIT;
 'BEGIN'
   'LET' KNOWN := 'TABLE' 'OF' 'TRUTH';
-  'FOR' 'EACH' U 'IN' UNITS 'DO' KNOWN[U.STORE_NAME] := 'TRUE';
+  -- One can be wanted twice, as for a system and to build something with.
+  'LET' UNITS := 'LIST' 'OF' UNIT;
+  'FOR' 'EACH' U 'IN' WANTED 'DO' 'IF' 'NOT' (U.STORE_NAME 'IN' KNOWN) 'THEN' 'BEGIN' KNOWN[U.STORE_NAME] := 'TRUE'; 'ADD' U 'TO' UNITS; 'END'
   'LET' AT := 1;
   'WHILE' AT <= COUNT(UNITS) 'DO' 'BEGIN'
     'IF' 'NOT' COMPLETE(P, UNITS[AT].STORE_NAME) 'THEN' 'FOR' 'EACH' NAME 'IN' UNITS[AT].NEEDS 'DO'
@@ -276,10 +278,11 @@
 -- The unit that WANTED stands for, proved. It may end with "=" and which part of it to
 -- have: "tzdata=out" is where the times of each place are, and not the programs that
 -- come with them.
+'FACT' SEARCHES_ALOUD := 'TRUE';
 'FUNCTION' SETTLE(P : PLACES, WANTED : 'TEXT') : UNIT;
 'BEGIN'
   'IF' 'NOT' IS_STORE_NAME(WANTED) 'AND' 'NOT' EXISTS(P.ROOT + "/names") 'THEN' GET_NAMES(P);
-  READING("Search", WANTED);
+  'IF' SEARCHES_ALOUD 'THEN' READING("Search", WANTED);
   'LET' PARTS := 'IF' IS_STORE_NAME(WANTED) 'THEN' [WANTED] 'ELSE' SPLIT(WANTED, "=");
   'LET' PART := 'IF' COUNT(PARTS) = 2 'THEN' PARTS[2] 'ELSE' "";
   'LET' FOUND := MATCHES(P, 'IF' COUNT(PARTS) = 2 'THEN' PARTS[1] 'ELSE' WANTED);

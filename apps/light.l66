@@ -1,0 +1,111 @@
+-- LIGHT: how bright the screen is, and the keys.
+--
+-- Usage: light                  how bright each is
+--        light up, down         a step
+--        light NUMBER           so many hundredths of the most
+--        light keys up, down, toggle or NUMBER   the same for the light under the keys
+--
+-- The compositor uses this for the keyboard's own keys. The screen never goes out
+-- altogether, since nobody could then see to turn it up again.
+
+'USE' "../lib/machine.l66";
+'USE' "../lib/report.l66";
+'USE' "../lib/bus.l66";
+
+'RECORD' LAMP;
+  SORT : 'TEXT';                -- "backlight" or "leds", as the kernel has them
+  NAME : 'TEXT';
+  MOST : 'NUMBER';
+  NOW  : 'NUMBER';
+'END'
+
+'FUNCTION' PLACE_OF_LAMP(L : LAMP) : 'TEXT';
+'BEGIN' 'ANSWER' SETTING_HERE("LIGHT_FROM", "/sys/class") + "/" + L.SORT + "/" + L.NAME + "/"; 'END'
+'FUNCTION' SETTING_HERE(NAME : 'TEXT', OTHERWISE_IT_IS : 'TEXT') : 'TEXT';
+'BEGIN' 'ATTEMPT' 'ANSWER' SETTING(NAME) 'REFUSED' WHY 'DO' 'ANSWER' OTHERWISE_IT_IS; 'END'
+
+-- The light of the screen, or of the keys. Some machines have several ways to the same one;
+-- the kernel says which it trusts most.
+'FUNCTION' FIND_LAMP(KEYS_TOO : 'TRUTH') : 'LIST' 'OF' LAMP;
+'BEGIN'
+  'LET' SORT := 'IF' KEYS_TOO 'THEN' "leds" 'ELSE' "backlight";
+  'LET' FOLDER := SETTING_HERE("LIGHT_FROM", "/sys/class") + "/" + SORT;
+  'LET' FOUND := 'LIST' 'OF' LAMP;
+  'IF' 'NOT' EXISTS(FOLDER) 'THEN' 'ANSWER' FOUND;
+  'LET' NAMES := 'LIST' 'OF' 'TEXT';
+  'FOR' 'EACH' N 'IN' NAMES_IN(FOLDER) 'DO' 'IF' 'NOT' KEYS_TOO 'OR' FIND(TEXT_OF(N), "kbd", 1) > 0 'THEN' 'ADD' TEXT_OF(N) 'TO' NAMES;
+  'LET' BEST := 0;
+  'FOR' 'EACH' N 'IN' SORTED(NAMES) 'DO' 'BEGIN'
+    'LET' L := LAMP(SORT := SORT, NAME := N, MOST := 0, NOW := 0);
+    L.MOST := NUMBER_IN(SAID_BY(PLACE_OF_LAMP(L) + "max_brightness"), 0);
+    L.NOW := NUMBER_IN(SAID_BY(PLACE_OF_LAMP(L) + "brightness"), 0);
+    'LET' TRUST := 'CASE' TRIM(SAID_BY(PLACE_OF_LAMP(L) + "type")) 'OF' "firmware" 'THEN' 3 'OF' "platform" 'THEN' 2 'OTHERWISE' 1 'END';
+    'IF' L.MOST > 0 'AND' TRUST > BEST 'THEN' 'BEGIN' FOUND := [L]; BEST := TRUST; 'END'
+  'END'
+  'ANSWER' FOUND;
+'END'
+
+'FUNCTION' HUNDREDTHS(L : LAMP) : 'NUMBER';
+'BEGIN' 'ANSWER' (L.NOW * 100 + L.MOST / 2) / L.MOST; 'END'
+
+-- In Mondas the person may write there. Elsewhere it is systemd-logind that may, for
+-- whoever is at the screen.
+'PROCEDURE' TURN(L : LAMP, AMOUNT : 'NUMBER');
+'BEGIN'
+  'LET' LEAST := 'IF' L.SORT = "backlight" 'THEN' ('IF' L.MOST >= 100 'THEN' L.MOST / 100 'ELSE' 1) 'ELSE' 0;
+  'IF' AMOUNT < LEAST 'THEN' AMOUNT := LEAST;
+  'IF' AMOUNT > L.MOST 'THEN' AMOUNT := L.MOST;
+  'ATTEMPT' WRITE_FILE(PLACE_OF_LAMP(L) + "brightness", TEXT_OF(AMOUNT))
+  'REFUSED' WHY 'DO' 'BEGIN'
+    'ATTEMPT' 'BEGIN'
+      BUS_PATIENCE := 2000;
+      BUS_JOIN(SYSTEM_BUS_PLACE);
+      BUS_CALL("org.freedesktop.login1", "/org/freedesktop/login1/session/auto", "org.freedesktop.login1.Session", "SetBrightness", "ssu",
+               PUT_NUMBER(PUT_TEXT(PUT_TEXT(NONE_YET(), L.SORT), L.NAME), AMOUNT));
+    'END'
+    'REFUSED' OTHER 'DO' 'REFUSE' L.NAME + ". It isn't yours to change: " + WHY;
+  'END'
+'END'
+
+-- Eyes tell small amounts of light apart better than large ones, so a step is smaller the
+-- darker it is: about a tenth of what there is, but never nothing.
+'FUNCTION' A_STEP(L : LAMP, UP : 'TRUTH') : 'NUMBER';
+'BEGIN'
+  -- The keys seldom have more than a few.
+  'IF' L.MOST <= 20 'THEN' 'ANSWER' L.NOW + ('IF' UP 'THEN' 1 'ELSE' -1);
+  'LET' STEP := L.NOW / 8;
+  'IF' STEP < L.MOST / 100 'THEN' STEP := L.MOST / 100;
+  'IF' STEP < 1 'THEN' STEP := 1;
+  'ANSWER' 'IF' UP 'THEN' L.NOW + STEP 'ELSE' L.NOW - STEP;
+'END'
+
+'PROGRAM' LIGHT;
+'BEGIN'
+  'LET' W := ARGUMENTS();
+  'LET' KEYS_TOO := COUNT(W) > 0 'AND' W = ["keys"] + SLICE(W, 2, 'IF' COUNT(W) > 0 'THEN' COUNT(W) - 1 'ELSE' 0);
+  'IF' COUNT(W) = 0 'THEN' 'BEGIN'
+    HEADING("LIGHT");
+    'LET' ANY := 'FALSE';
+    'FOR' 'EACH' K 'IN' ['FALSE', 'TRUE'] 'DO' 'FOR' 'EACH' L 'IN' FIND_LAMP(K) 'DO' 'BEGIN'
+      READING('IF' K 'THEN' "Keys" 'ELSE' "Screen", TEXT_OF(HUNDREDTHS(L)) + " of 100, by " + L.NAME);
+      ANY := 'TRUE';
+    'END'
+    'IF' 'NOT' ANY 'THEN' ANALYSIS("Nothing here has a light that can be set") 'ELSE' PRINT("");
+    STOP(0);
+  'END'
+  'LET' ORDER := W[COUNT(W)];
+  'IF' COUNT(W) <> ('IF' KEYS_TOO 'THEN' 2 'ELSE' 1) 'THEN' 'REFUSE' "Usage. light [keys] [up, down, toggle or a number up to 100]";
+  'LET' LAMPS := FIND_LAMP(KEYS_TOO);
+  'IF' COUNT(LAMPS) = 0 'THEN' 'REFUSE' ('IF' KEYS_TOO 'THEN' "The keys here have" 'ELSE' "The screen here has") + " no light that can be set";
+  'LET' L := LAMPS[1];
+  'CASE' ORDER
+    'OF' "up"     'THEN' TURN(L, A_STEP(L, 'TRUE'));
+    'OF' "down"   'THEN' TURN(L, A_STEP(L, 'FALSE'));
+    'OF' "toggle" 'THEN' 'IF' KEYS_TOO 'THEN' TURN(L, 'IF' L.NOW > 0 'THEN' 0 'ELSE' L.MOST) 'ELSE' 'REFUSE' "The screen doesn't go out: light down";
+    'OTHERWISE' 'BEGIN'
+      'LET' N := NUMBER_IN(ORDER, -1);
+      'IF' N < 0 'OR' N > 100 'OR' TEXT_OF(N) <> ORDER 'THEN' 'REFUSE' ORDER + ". Not up, down, toggle or a number up to 100";
+      TURN(L, (L.MOST * N + 50) / 100);
+    'END'
+  'END'
+'END'
