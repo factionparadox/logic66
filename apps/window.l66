@@ -6,8 +6,8 @@
   NOTHING,
   SIZED,          -- there is room for COLUMNS_NOW by LINES_THERE cells, all of them blank
   KEY,            -- KEY_NAME went down, with HELD, and writes KEY_WRITES
-  SAID,           -- the program inside has written WHAT_IT_SAID
-  ENDED,          -- it is over, with the code HOW_MUCH
+  SAID,           -- the program WHICH_ONE has written WHAT_IT_SAID
+  ENDED,          -- and that one is over, with the code HOW_MUCH
   FOCUSED,        -- the window has the keys
   UNFOCUSED,      -- and hasn't
   PRESSED,        -- BUTTON went down at AT_COLUMN and AT_LINE
@@ -19,7 +19,7 @@
   CLOSE_ASKED,
   TIME_UP;        -- the time asked for with TELL_IN is over
 
-'EXTERNAL' "wayland-client", "xkbcommon", "freetype2", "fontconfig";
+'EXTERNAL' "wayland-client", "xkbcommon", "freetype2", "fontconfig", "libpng", "zlib";
   'HEADER' "window.h";
 
   -- Beginning.
@@ -51,11 +51,40 @@
   'PROCEDURE' WANT_DRAWING;
   'PROCEDURE' LETTER_SIZE(N : 'NUMBER');
 
-  -- The program inside.
-  'FUNCTION' START_INSIDE(WORDS : 'TEXT', FOLDER : 'TEXT') : 'TRUTH';
+  'FUNCTION' ONE_ACROSS : 'NUMBER' 'AS' "(cell_wide)";          -- a cell, in the screen's dots
+  'FUNCTION' ONE_DOWN : 'NUMBER' 'AS' "(cell_high)";
+
+  -- Pictures, by numbers that are given here. PICTURE_MAKE says whether it was one. FORMAT
+  -- is 24 or 32 bits for each dot, or 100 for a PNG.
+  'FUNCTION' PICTURE_MAKE(ID : 'NUMBER', FORMAT : 'NUMBER', W : 'NUMBER', H : 'NUMBER', DATA : 'BYTES') : 'TRUTH' 'AS' "made_plain";
+  'FUNCTION' PICTURE_UNPACK(ID : 'NUMBER', FORMAT : 'NUMBER', W : 'NUMBER', H : 'NUMBER', DATA : 'BYTES') : 'TRUTH' 'AS' "made_packed";
+  'FUNCTION' UNCODED(DATA : 'BYTES') : 'BYTES';                 -- out of base 64
+  'FUNCTION' PICTURE_WIDE(ID : 'NUMBER') : 'NUMBER';
+  'FUNCTION' PICTURE_HIGH(ID : 'NUMBER') : 'NUMBER';
+  'PROCEDURE' PICTURE_FORGET(ID : 'NUMBER');
+  'FUNCTION' PICTURES_SIZE : 'NUMBER';                          -- bytes that they all take
+  'PROCEDURE' SIXEL_BEGIN;
+  'PROCEDURE' SIXEL_PUT(X : 'NUMBER', Y : 'NUMBER', BITS : 'NUMBER', MANY : 'NUMBER', COLOUR : 'NUMBER');
+  'FUNCTION' SIXEL_MAKE(ID : 'NUMBER') : 'TRUTH';
+  -- Showing them, each time that every cell is put: from and to so far down the window, a
+  -- part of one, and where that goes. WAY is 0 for behind the letters, 1 for over them, and
+  -- 2 for only in cells that are PICTURED.
+  'PROCEDURE' BEGIN_PICTURES(DOWN_FROM : 'NUMBER', DOWN_TO : 'NUMBER');
+  'PROCEDURE' PICTURE_PART(X : 'NUMBER', Y : 'NUMBER', W : 'NUMBER', H : 'NUMBER');
+  'PROCEDURE' SHOW_PART(ID : 'NUMBER', X : 'NUMBER', Y : 'NUMBER', W : 'NUMBER', H : 'NUMBER', WAY : 'NUMBER');
+  'PROCEDURE' COLOURS_TRUE(ON : 'TRUTH');                       -- as they are, or in shades of blue
+
+  -- The programs inside, by number. Everything after SPEAK_TO is about that one.
+  'FUNCTION' START_INSIDE(WORDS : 'TEXT', FOLDER : 'TEXT', ACROSS : 'NUMBER', DOWN : 'NUMBER') : 'NUMBER';      -- -1 if it can't be
+  'PROCEDURE' SPEAK_TO(WHICH : 'NUMBER');
+  'FUNCTION' WHICH_ONE : 'NUMBER' 'AS' "now.inside";
+  'FUNCTION' IS_BUSY : 'TRUTH';                                 -- is the shell running something?
+  'FUNCTION' RUNS_NOW : 'TEXT';                                 -- what that is
+  'FUNCTION' FOLDER_NOW : 'TEXT';
+  'PROCEDURE' END_INSIDE;
   'FUNCTION' WHAT_IT_SAID : 'BYTES';
   'PROCEDURE' SAY_INSIDE(DATA : 'BYTES');
-  'PROCEDURE' SIZE_TOLD;                                        -- let it know of another size
+  'PROCEDURE' SIZE_TOLD(ACROSS : 'NUMBER', DOWN : 'NUMBER');                                        -- let it know of another size
 
   -- Copying and pasting. SELECTED is for what is only selected, which the middle button pastes.
   'PROCEDURE' COPY_TEXT(WORDS : 'TEXT', SELECTED : 'TRUTH');

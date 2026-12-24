@@ -146,7 +146,7 @@
   'LET' MESA := MADE_MESA(P);
   'LET' HERE := MONDAS_FOLDER();
   'LET' BUILT := HERE + "/wc/mondas-wc";
-  'LET' WINDOW := HERE + "/apps/terminal";
+  'LET' WINDOW := HERE + "/apps/krail";
   'FOR' 'EACH' FILE 'IN' [BUILT, WINDOW, HERE + "/apps/files", HERE + "/apps/edit", HERE + "/apps/link", HERE + "/l66"] 'DO'
     'IF' 'NOT' EXISTS(FILE) 'THEN' 'REFUSE' FILE + ". Not found; make desktop builds it";
   'LET' KEYS_OF_IT := "/usr/share/X11/xkb";             -- what every keyboard says
@@ -172,9 +172,9 @@
   MUST([HERE + "/l66", "build", BUILT + ".l66", ASIDE + "/wc/mondas-wc", "-Wl,--dynamic-linker=" + ITS + "/ld.so",
         "-Wl,--disable-new-dtags", "-Wl,-rpath," + ITS + ":/nix/store/" + MESA + "/lib"], NAME + ". Can't be built");
   -- The terminal has a window of its own, so it needs some of them too.
-  MUST([HERE + "/l66", "build", WINDOW + ".l66", ASIDE + "/apps/terminal", "-Wl,--dynamic-linker=" + ITS + "/ld.so",
-        "-Wl,--disable-new-dtags", "-Wl,-rpath," + ITS], "terminal. Can't be built");
-  MAKE_LINK(ASIDE + "/bin/terminal", "../apps/terminal");
+  MUST([HERE + "/l66", "build", WINDOW + ".l66", ASIDE + "/apps/krail", "-Wl,--dynamic-linker=" + ITS + "/ld.so",
+        "-Wl,--disable-new-dtags", "-Wl,-rpath," + ITS], "krail. Can't be built");
+  MAKE_LINK(ASIDE + "/bin/krail", "../apps/krail");
   COPY_TO(HERE + "/wc/share", ASIDE + "/wc/share");
   COPY_TO(HERE + "/logo", ASIDE + "/share/mondas");
   COPY_TO(KEYS_OF_IT, ASIDE + "/share/X11/xkb");

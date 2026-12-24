@@ -1,10 +1,12 @@
-# Terminal, files, edit and link
+# Krail, files, edit and link
 
-Programs written in LOGIC 66. In Mondas WC, tap Alt and then T, E, I or N. `make` builds the last three, which work in any terminal. `make wc` or `make desktop` builds the terminal, which works on any Wayland desktop.
+Programs written in LOGIC 66. In Mondas WC, tap Alt and then T, E, I or N. `make` builds the last three, which work in any terminal. `make wc` or `make desktop` builds Krail, the terminal, which works on any Wayland desktop.
 
-## Terminal
+## Krail
 
-`apps/terminal [--name=NAME] [--title=TITLE] [--folder=FOLDER] [program [words]]`
+It has the name of the Cyberman who does the explaining in *The Tenth Planet*.
+
+`apps/krail [--name=NAME] [--title=TITLE] [--folder=FOLDER] [program [words]]`
 
 Without a program it runs your shell. If a program was given and ends with a fault, its window stays until Enter, so that what it said can be read.
 
@@ -16,16 +18,25 @@ Without a program it runs your shell. If a program was given and ends with a fau
 | Ctrl Shift F | Finds something in all of that. Up and Down go to the one before and the one after |
 | Ctrl Shift K | Forgets what is behind |
 | Ctrl =, Ctrl -, Ctrl 0 | Larger letters, smaller, or as they were |
+| Ctrl Shift T, Ctrl Shift W | Opens a tab, in the same folder, and closes one. It asks first if something is running there |
+| Ctrl Tab, Ctrl Shift Tab | The next tab, and the one before |
+| Ctrl Shift 1 to 8, Ctrl Shift 9 | That tab, and the last one |
+| Ctrl Shift Page Up, Ctrl Shift Page Down | Moves the tab along |
+| Ctrl Shift P | Shows pictures in their own colours, or in blue again |
+| Ctrl Shift L | Shows `->` as two marks, or as an arrow again |
 
 - Drag to select. Pressing twice takes a word, and three times a whole line, however many it was cut into. The right button takes the selection on to where it is pressed.
 - Ctrl and a click open an address.
 - With Shift held, the pointer is the terminal's even in a program that uses it.
 - When the window changes width, long lines are joined up and cut again. Nothing is lost at the edge.
 - There is one hue. The 16 colours that go by a number are shades of blue, and any other colour is as bright as it would have been.
-- Programs are told that it is `xterm-256color`. It has no pictures, and none can read the clipboard through it, though they can put something on it.
+- The names of the tabs are over the page when there is more than one. A name is what the program there calls itself, or else what is running, and `Bell` if it rang while it wasn't looked at. A click goes to one, and the middle button closes it.
+- Pictures can come as sixels or by kitty's orders, as files, through shared memory or in the text itself. They are shown in blue, as bright as they were. Those by kitty's orders that move, and those that take the place of letters, are refused. Pictures are forgotten, the oldest first, when they all take more than 256 MB.
+- Marks that belong together are drawn as one: `->` `<-` `=>` `==` `!=` `<=` `>=` `:=` `::` `|>` `<|` `||` and `-->` `<--` `<->` `==>` `<==` `<=>` `===` `!==` `...` `::=`. It is only how they look, and not while the mark for typing is on them or they are selected.
+- Programs are told that it is `xterm-256color`. None can read the clipboard through it, though they can put something on it.
 - What is pasted can only ever be typed. Anything in it that would do more is taken out.
 
-`cells.l66` is the page: what each thing that a program sends does to it, with nothing about windows, so it can be tested by itself. `terminal.l66` is the keys, the pointer, looking back, finding and copying. `window.h` is the C it needs for Wayland, the keyboard and the fonts, and `shapes.h` draws lines and boxes so that they meet. `widths.l66` says which characters take two places.
+`cells.l66` is the page: what each thing that a program sends does to it, with nothing about windows, so it can be tested by itself. `pictures.l66` is what becomes of pictures and where they go. `krail.l66` is the keys, tabs, the pointer, looking back, finding and copying. `window.h` is the C it needs for Wayland, the keyboard and the fonts, `shapes.h` draws lines and boxes so that they meet, and `pictures.h` keeps the dots of pictures and makes them the size they are shown at. `widths.l66` says which characters take two places.
 
 ## Files
 

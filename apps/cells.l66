@@ -37,6 +37,7 @@
 'LET' MARK_LINE := MARK_BLOCK * 2;      -- a line below,
 'LET' MARK_BAR := MARK_LINE * 2;        -- a bar at the left,
 'LET' MARK_FRAME := MARK_BAR * 2;       -- or a frame, when another window has the keys
+'LET' PICTURED := MARK_FRAME * 2;       -- a picture was drawn here, and nothing has been written since
 
 -- Characters past the last there is stand for one with marks on it: see MARKED.
 'LET' LAST_CHARACTER := 0x10FFFF;
@@ -117,6 +118,32 @@
 'FACT' FOR_CLIPBOARD := 'LIST' 'OF' 'TEXT';     -- what it wants copied
 'FACT' RUNG := 0;                               -- how often the bell went
 
+-- Pictures. What one looks like is kept elsewhere, by a number. This is only where it is.
+'RECORD' PLACE;
+  PICTURE : 'NUMBER';
+  NAMED   : 'NUMBER';           -- what the program calls it, or 0 if it doesn't
+  WHICH   : 'NUMBER';           -- and which of several places for the same one, or 0
+  LINE    : 'NUMBER';           -- counted from the first line there ever was
+  COLUMN  : 'NUMBER';
+  LINES   : 'NUMBER';           -- how many cells it takes
+  COLUMNS : 'NUMBER';
+  SOURCE  : 'LIST' 'OF' 'NUMBER';       -- the part of it: how far across and down, how wide and high
+  DOTS    : 'LIST' 'OF' 'NUMBER';       -- on the screen: how far into the first cell, how wide and high
+  CELL_WAS : 'LIST' 'OF' 'NUMBER';      -- the size of a cell then, so that it can grow with the letters
+  DEPTH   : 'NUMBER';           -- below 0 it is behind the letters
+  IN_CELLS : 'TRUTH';           -- it is only where cells say PICTURED, so writing rubs it out
+  OTHER   : 'TRUTH';            -- it is on the other page
+'END'
+'FACT' PLACED := 'LIST' 'OF' PLACE;
+'FACT' LET_GO := 'LIST' 'OF' 'NUMBER';          -- pictures without a name that are nowhere any more
+'FACT' CELL_ACROSS := 9;                        -- a cell in the screen's dots, for programs that draw
+'FACT' CELL_DOWN := 23;
+-- Something has come that has a picture in it, or is about one. Reading stops there until
+-- it has been seen to, since where the next letter goes depends on it.
+'FACT' PICTURE_KIND := "";                      -- "sixel" or "kitty"
+'FACT' PICTURE_WORDS := BYTES_OF("");
+'FACT' NOT_READ := BYTES_OF("");                -- what came after it
+
 -- Characters with marks on them, such as an accent that comes by itself. A cell has room
 -- for one character, so it holds the place in this list instead.
 'FACT' MARKED := 'LIST' 'OF' 'TEXT';
@@ -174,6 +201,7 @@
   NEW_LINE_RETURNS := 'FALSE';
   PAUSED := 'FALSE';
   TITLE := "";
+  TAKE_AWAY_ALL();
 'END'
 
 -- DECSTR: how things are done goes back to how it began, and what is written stays.
@@ -292,7 +320,9 @@
 'BEGIN'
   'LET' NEW_ONE := EMPTY_LINE(EMPTY);
   'FOR' I := 1 'TO' LEAST(MANY, BOTTOM - TOP + 1) 'DO' 'BEGIN'
-    'IF' TOP = 1 'AND' 'NOT' ON_OTHER 'THEN' REMEMBER(LINES_NOW[1]);
+    'LET' KEEPS := TOP = 1 'AND' 'NOT' ON_OTHER 'AND' 'NOT' FORGETS;
+    'IF' COUNT(PLACED) > 0 'THEN' MOVE_PLACED(-1, KEEPS);
+    'IF' KEEPS 'THEN' REMEMBER(LINES_NOW[1]);
     'TAKE' TOP 'FROM' LINES_NOW;
     'IF' BOTTOM = HIGH 'THEN' 'ADD' NEW_ONE 'TO' LINES_NOW 'ELSE' PUT_LINE_AT(BOTTOM, NEW_ONE);
   'END'
@@ -303,8 +333,53 @@
 'BEGIN'
   'LET' NEW_ONE := EMPTY_LINE(EMPTY);
   'FOR' I := 1 'TO' LEAST(MANY, BOTTOM - TOP + 1) 'DO' 'BEGIN'
+    'IF' COUNT(PLACED) > 0 'THEN' MOVE_PLACED(1, 'FALSE');
     'TAKE' BOTTOM 'FROM' LINES_NOW;
     PUT_LINE_AT(TOP, NEW_ONE);
+  'END'
+'END'
+
+'FACT' FORGETS := 'FALSE';                      -- lines are being taken out, and not scrolled away
+
+-- Take the pictures along when lines move by STEP between TOP and BOTTOM. If the first
+-- line is KEPT, everything there keeps its number, and it is what's below that gets a new one.
+'PROCEDURE' MOVE_PLACED(STEP : 'NUMBER', KEPT : 'TRUTH');
+'BEGIN'
+  'LET' FIRST := PAGE_BEGINS();
+  'LET' I := 1;
+  'WHILE' I <= COUNT(PLACED) 'DO' 'BEGIN'
+    'LET' AT := PLACED[I].LINE - FIRST + 1;
+    'LET' GONE := 'FALSE';
+    'IF' PLACED[I].OTHER = ON_OTHER 'THEN'
+      'IF' KEPT 'THEN' 'BEGIN' 'IF' AT > BOTTOM 'THEN' PLACED[I].LINE := PLACED[I].LINE + 1; 'END'
+      'ELSE' 'IF' AT <= BOTTOM 'AND' (AT >= TOP 'OR' TOP = 1) 'THEN' 'BEGIN'
+        PLACED[I].LINE := PLACED[I].LINE + STEP;
+        -- Out of the top of the page it goes line by line. Anywhere else it is gone.
+        GONE := AT + STEP > BOTTOM 'OR' ('IF' TOP = 1 'THEN' AT + STEP + PLACED[I].LINES <= 1 'ELSE' AT + STEP < TOP 'AND' 'NOT' PLACED[I].IN_CELLS);
+      'END'
+    'IF' GONE 'THEN' TAKE_AWAY(I) 'ELSE' I := I + 1;
+  'END'
+'END'
+
+-- Take a picture away from one of its places.
+'PROCEDURE' TAKE_AWAY(I : 'NUMBER');
+'BEGIN'
+  'LET' WAS := PLACED[I];
+  'TAKE' I 'FROM' PLACED;
+  'IF' WAS.NAMED = 0 'THEN' 'ADD' WAS.PICTURE 'TO' LET_GO;
+'END'
+
+'PROCEDURE' TAKE_AWAY_ALL;
+'BEGIN' 'WHILE' COUNT(PLACED) > 0 'DO' TAKE_AWAY(COUNT(PLACED)); 'END'
+
+-- And from every place on the page, or every one that is behind it.
+'PROCEDURE' TAKE_AWAY_SEEN(IN_PAST : 'TRUTH');
+'BEGIN'
+  'LET' I := 1;
+  'WHILE' I <= COUNT(PLACED) 'DO' 'BEGIN'
+    'LET' P := PLACED[I];
+    'LET' IS_SEEN := P.LINE + P.LINES > PAGE_BEGINS();
+    'IF' P.OTHER = ON_OTHER 'AND' IS_SEEN <> IN_PAST 'THEN' TAKE_AWAY(I) 'ELSE' I := I + 1;
   'END'
 'END'
 
@@ -458,6 +533,8 @@
     LINES_NOW := EMPTY_PAGE(EMPTY);
   'END'
   'ELSE' 'BEGIN'
+    'LET' I := 1;
+    'WHILE' I <= COUNT(PLACED) 'DO' 'IF' PLACED[I].OTHER 'THEN' TAKE_AWAY(I) 'ELSE' I := I + 1;
     LINES_NOW := MAIN_LINES;
     MAIN_LINES := 'LIST' 'OF' 'LIST' 'OF' 'NUMBER';
   'END'
@@ -466,7 +543,7 @@
 -- ---- Reading what comes ----
 
 -- Where in an order it is. They come in pieces, cut anywhere.
-'SWITCH' READING_IT := LETTERS_NOW, AFTER_ESCAPE, ONE_MORE, AN_ORDER, WORDS_NOW, PASSED_OVER;
+'SWITCH' READING_IT := LETTERS_NOW, AFTER_ESCAPE, ONE_MORE, AN_ORDER, WORDS_NOW, DEVICE_WORDS, PROGRAM_WORDS, PASSED_OVER;
 'FACT' STAGE := READING_IT.LETTERS_NOW;
 'FACT' BEFORE_LAST := "";                       -- marks that come between Escape and the last letter
 'FACT' NUMBERS := 'LIST' 'OF' 'NUMBER';         -- what an order has with it, -1 for one left out
@@ -482,8 +559,19 @@
 -- Everything a program has written since last time.
 'PROCEDURE' FEED(GOT : 'BYTES');
 'BEGIN'
-  'FOR' I := 1 'TO' LENGTH(GOT) 'DO' 'BEGIN'
+  'LET' SIZE := LENGTH(GOT);
+  'LET' I := 0;
+  'WHILE' I < SIZE 'DO' 'BEGIN'
+    I := I + 1;
     'LET' B := BYTE_AT(GOT, I);
+    -- Words can be long, and a picture very long. Take as much at once as has no end in it.
+    'IF' B >= 32 'AND' 'NOT' WAS_ESCAPE 'AND' (STAGE = READING_IT.DEVICE_WORDS 'OR' STAGE = READING_IT.PROGRAM_WORDS 'OR' STAGE = READING_IT.WORDS_NOW) 'THEN' 'BEGIN'
+      'LET' FIRST := I;
+      'WHILE' B >= 32 'AND' I < SIZE 'DO' 'BEGIN' I := I + 1; B := BYTE_AT(GOT, I); 'END'
+      'IF' B < 32 'THEN' I := I - 1;
+      TAKE_WORDS(SLICE(GOT, FIRST, I - FIRST + 1));
+      B := -1;
+    'END'
     'IF' BYTES_LEFT > 0 'AND' STAGE = READING_IT.LETTERS_NOW 'THEN' 'BEGIN'
       'IF' B >= 128 'AND' B < 192 'THEN' 'BEGIN' REST_OF_CHARACTER(B); B := -1; 'END'
       'ELSE' 'BEGIN' BYTES_LEFT := 0; PUT(0xFFFD); 'END'        -- cut short, and this is something else
@@ -492,7 +580,10 @@
       'IF' B < 127 'THEN' PUT(B)
       'ELSE' 'IF' B > 127 'THEN' BEGIN_CHARACTER(B);
     'END'
-    'ELSE' 'IF' B >= 0 'THEN' TAKE_BYTE(B);
+    'ELSE' 'IF' B >= 0 'THEN' 'BEGIN'
+      TAKE_BYTE(B);
+      'IF' PICTURE_KIND <> "" 'THEN' 'BEGIN' NOT_READ := SLICE(GOT, I + 1, SIZE - I); 'LEAVE'; 'END'
+    'END'
   'END'
 'END'
 
@@ -517,7 +608,7 @@
 -- A byte that isn't, or isn't only, a letter.
 'PROCEDURE' TAKE_BYTE(B : 'NUMBER');
 'BEGIN'
-  'IF' STAGE = READING_IT.WORDS_NOW 'OR' STAGE = READING_IT.PASSED_OVER 'THEN' 'BEGIN' TAKE_WORD_BYTE(B); 'LEAVE'; 'END'
+  'IF' STAGE = READING_IT.WORDS_NOW 'OR' STAGE = READING_IT.DEVICE_WORDS 'OR' STAGE = READING_IT.PROGRAM_WORDS 'OR' STAGE = READING_IT.PASSED_OVER 'THEN' 'BEGIN' TAKE_WORD_BYTE(B); 'LEAVE'; 'END'
   -- These act wherever they come, even in the middle of an order.
   'IF' B = 27 'THEN' 'BEGIN' STAGE := READING_IT.AFTER_ESCAPE; BEFORE_LAST := ""; 'LEAVE'; 'END'
   'IF' B = 24 'OR' B = 26 'THEN' 'BEGIN' STAGE := READING_IT.LETTERS_NOW; 'LEAVE'; 'END'
@@ -576,7 +667,13 @@
       WORDS_BEFORE := 'LIST' 'OF' 'BYTES';
       WAS_ESCAPE := 'FALSE';
     'END'
-    'OF' "P", "X", "^", "_" 'THEN' 'BEGIN' STAGE := READING_IT.PASSED_OVER; WAS_ESCAPE := 'FALSE'; 'END'   -- DCS, SOS, PM and APC
+    'OF' "P", "_" 'THEN' 'BEGIN'                                -- DCS and APC
+      STAGE := 'IF' B = 80 'THEN' READING_IT.DEVICE_WORDS 'ELSE' READING_IT.PROGRAM_WORDS;
+      WORDS_SO_FAR := BYTES_OF("");
+      WORDS_BEFORE := 'LIST' 'OF' 'BYTES';
+      WAS_ESCAPE := 'FALSE';
+    'END'
+    'OF' "X", "^" 'THEN' 'BEGIN' STAGE := READING_IT.PASSED_OVER; WAS_ESCAPE := 'FALSE'; 'END'             -- SOS and PM
     'OF' "(", ")", "*", "+", "#", "%", " " 'THEN' 'BEGIN' STAGE := READING_IT.ONE_MORE; BEFORE_LAST := CHARACTER(B); 'END'
     'OF' "7" 'THEN' KEPT_PLACE := HERE();                       -- DECSC
     'OF' "8" 'THEN' BACK_TO(KEPT_PLACE);                        -- DECRC
@@ -693,6 +790,8 @@
     'OF' "s" 'THEN' KEPT_PLACE := HERE();                                       -- SCOSC
     'OF' "u" 'THEN' BACK_TO(KEPT_PLACE);                                        -- SCORC
     'OF' "t" 'THEN' 'CASE' NUMBER_AT(1, 0)                                      -- XTWINOPS, the harmless ones
+      'OF' 14 'THEN' REPLY("[4;" + TEXT_OF(HIGH * CELL_DOWN) + ";" + TEXT_OF(WIDE * CELL_ACROSS) + "t");
+      'OF' 16 'THEN' REPLY("[6;" + TEXT_OF(CELL_DOWN) + ";" + TEXT_OF(CELL_ACROSS) + "t");
       'OF' 18 'THEN' REPLY("[8;" + TEXT_OF(HIGH) + ";" + TEXT_OF(WIDE) + "t");
       'OF' 22 'THEN' 'IF' COUNT(TITLES_BEFORE) < 20 'THEN' 'ADD' TITLE 'TO' TITLES_BEFORE;
       'OF' 23 'THEN' 'IF' COUNT(TITLES_BEFORE) > 0 'THEN' 'BEGIN'
@@ -706,10 +805,9 @@
 -- DL doesn't remember what it takes out, even from the top of the page.
 'PROCEDURE' TAKE_LINES_OUT(MANY : 'NUMBER');
 'BEGIN'
-  'LET' WAS := ON_OTHER;
-  ON_OTHER := 'TRUE';
+  FORGETS := 'TRUE';
   SCROLL_UP(MANY);
-  ON_OTHER := WAS;
+  FORGETS := 'FALSE';
 'END'
 
 'PROCEDURE' PUT_AGAIN;
@@ -726,9 +824,9 @@
       'FOR' L := 1 'TO' LINE - 1 'DO' CLEAR_CELLS(L, 1, WIDE);
       CLEAR_CELLS(LINE, 1, COLUMN);
     'END'
-    'OF' 2 'THEN' 'FOR' L := 1 'TO' HIGH 'DO' CLEAR_CELLS(L, 1, WIDE);
+    'OF' 2 'THEN' 'BEGIN' 'FOR' L := 1 'TO' HIGH 'DO' CLEAR_CELLS(L, 1, WIDE); TAKE_AWAY_SEEN('FALSE'); 'END'
     -- The past, which "clear" asks for too.
-    'OF' 3 'THEN' 'BEGIN' FORGOTTEN := FORGOTTEN + COUNT(PAST); PAST := 'LIST' 'OF' 'LIST' 'OF' 'NUMBER'; 'END'
+    'OF' 3 'THEN' 'BEGIN' TAKE_AWAY_SEEN('TRUE'); FORGOTTEN := FORGOTTEN + COUNT(PAST); PAST := 'LIST' 'OF' 'LIST' 'OF' 'NUMBER'; 'END'
   'END'
 'END'
 
@@ -740,10 +838,14 @@
     'OF' "?h", "?l" 'THEN' 'FOR' 'EACH' M 'IN' NUMBERS 'DO' ASKED_FOR(M, LAST = "h");           -- DECSET and DECRST
     'OF' "?$p" 'THEN' REPLY("[?" + TEXT_OF(NUMBER_AT(1, 0)) + ";" + TEXT_OF(HOW_IT_IS(NUMBER_AT(1, 0))) + "$y");  -- DECRQM
     'OF' "?n" 'THEN' 'IF' NUMBER_AT(1, 0) = 6 'THEN' REPLY("[?" + TEXT_OF(LINE) + ";" + TEXT_OF(COLUMN) + "R");
+    'OF' "?S" 'THEN' 'CASE' NUMBER_AT(1, 0)                             -- XTSMGRAPHICS: what sixels can be
+      'OF' 1 'THEN' REPLY("[?1;0;1024S");
+      'OF' 2 'THEN' REPLY("[?2;0;" + TEXT_OF(WIDE * CELL_ACROSS) + ";" + TEXT_OF(HIGH * CELL_DOWN) + "S");
+    'END'
     'OF' "?J" 'THEN' CLEAR_PAGE(NUMBER_AT(1, 0));
     'OF' "?K" 'THEN' 'BEGIN' MARK_FIRST := 0; OBEY_IT("K"); 'END'
     'OF' ">c" 'THEN' 'IF' NUMBER_AT(1, 0) = 0 'THEN' REPLY("[>1;66;0c");                        -- DA2
-    'OF' ">q" 'THEN' REPLY("P>|Mondas terminal" + CHARACTER(27) + "\\");                        -- XTVERSION
+    'OF' ">q" 'THEN' REPLY("P>|Krail 1" + CHARACTER(27) + "\\");                        -- XTVERSION
     'OF' "!p" 'THEN' SOFT_RESET();                                                              -- DECSTR
     'OF' " q" 'THEN' MARK_SHAPE := 'IF' NUMBER_AT(1, 0) > 6 'THEN' 0 'ELSE' NUMBER_AT(1, 0);    -- DECSCUSR
   'END'
@@ -796,9 +898,9 @@
 'PROCEDURE' REPLY(WORDS : 'TEXT');
 'BEGIN' REPLIES := REPLIES + BYTES_OF(CHARACTER(27) + WORDS); 'END'
 
--- A VT220 with colour, which is what most programs hope for.
+-- A VT220 with sixels and colour, which is what most programs hope for.
 'PROCEDURE' SAY_WHAT_IT_IS;
-'BEGIN' REPLY("[?62;22c"); 'END'
+'BEGIN' REPLY("[?62;4;22c"); 'END'
 
 -- ---- Colour ----
 
@@ -901,23 +1003,41 @@
   'IF' B = 27 'THEN' 'BEGIN' WAS_ESCAPE := 'TRUE'; 'LEAVE'; 'END'
   'IF' B = 7 'AND' STAGE = READING_IT.WORDS_NOW 'THEN' 'BEGIN' WORDS_DONE(); 'LEAVE'; 'END'
   'IF' B = 24 'OR' B = 26 'THEN' 'BEGIN' STAGE := READING_IT.LETTERS_NOW; WAS_ESCAPE := 'FALSE'; 'LEAVE'; 'END'
-  'IF' STAGE <> READING_IT.WORDS_NOW 'OR' COUNT(WORDS_BEFORE) >= 4000 'THEN' 'LEAVE';     -- 4 MB is enough
-  WORDS_SO_FAR := WORDS_SO_FAR + BYTE(B);
+  -- Anything else that small is only there to break up long lines.
+'END'
+
+-- Some of the words. They are kept in pieces, since adding to something long is slow.
+'PROCEDURE' TAKE_WORDS(MORE : 'BYTES');
+'BEGIN'
+  -- There is an end to it: about 64 MB for a picture, and 16 for anything else. A piece is
+  -- what came at once, which is 4 KB at most.
+  'IF' COUNT(WORDS_BEFORE) >= ('IF' STAGE = READING_IT.WORDS_NOW 'THEN' 4000 'ELSE' 16000) 'THEN' 'LEAVE';
+  WORDS_SO_FAR := WORDS_SO_FAR + MORE;
   'IF' LENGTH(WORDS_SO_FAR) >= 1024 'THEN' 'BEGIN' 'ADD' WORDS_SO_FAR 'TO' WORDS_BEFORE; WORDS_SO_FAR := BYTES_OF(""); 'END'
 'END'
 
 'PROCEDURE' WORDS_DONE;
 'BEGIN'
-  'LET' MEANT := STAGE = READING_IT.WORDS_NOW;
+  'LET' WAS := STAGE;
   STAGE := READING_IT.LETTERS_NOW;
   WAS_ESCAPE := 'FALSE';
   'LET' WORDS := BYTES_OF("");
   'FOR' 'EACH' PIECE 'IN' WORDS_BEFORE 'DO' WORDS := WORDS + PIECE;
   WORDS := WORDS + WORDS_SO_FAR;
+  -- A picture in sixels has a q after its numbers, and one as kitty sends it a G first.
+  'IF' WAS = READING_IT.DEVICE_WORDS 'THEN' 'BEGIN'
+    'LET' I := 1;
+    'WHILE' I <= LENGTH(WORDS) 'AND' BYTE_AT(WORDS, LEAST(I, LENGTH(WORDS))) >= 48 'AND' BYTE_AT(WORDS, LEAST(I, LENGTH(WORDS))) <= 59 'DO' I := I + 1;
+    'IF' I <= LENGTH(WORDS) 'THEN' 'IF' BYTE_AT(WORDS, I) = 113 'THEN' 'BEGIN' PICTURE_KIND := "sixel"; PICTURE_WORDS := SLICE(WORDS, I + 1, LENGTH(WORDS) - I); 'END'
+  'END'
+  'IF' WAS = READING_IT.PROGRAM_WORDS 'AND' LENGTH(WORDS) > 1 'THEN' 'IF' BYTE_AT(WORDS, 1) = 71 'THEN' 'BEGIN'
+    PICTURE_KIND := "kitty";
+    PICTURE_WORDS := SLICE(WORDS, 2, LENGTH(WORDS) - 1);
+  'END'
   WORDS_SO_FAR := BYTES_OF("");
   WORDS_BEFORE := 'LIST' 'OF' 'BYTES';
   -- What isn't text means nothing.
-  'IF' MEANT 'THEN' 'ATTEMPT' OBEY_WORDS(TEXT_OF(WORDS)) 'REFUSED' WHY 'DO' 'BEGIN' 'END'
+  'IF' WAS = READING_IT.WORDS_NOW 'THEN' 'ATTEMPT' OBEY_WORDS(TEXT_OF(WORDS)) 'REFUSED' WHY 'DO' 'BEGIN' 'END'
 'END'
 
 -- OSC: a number, ; and the rest.
@@ -971,6 +1091,7 @@
 'PROCEDURE' RESIZE(ACROSS : 'NUMBER', DOWN : 'NUMBER');
 'BEGIN'
   'IF' ACROSS = WIDE 'AND' DOWN = HIGH 'THEN' 'LEAVE';
+  'LET' PAGE_WAS := PAGE_BEGINS();
   'IF' ON_OTHER 'THEN' 'BEGIN'
     -- The other page's program will draw it all again. The main one is under it.
     'LET' OTHER := LINES_NOW;
@@ -995,6 +1116,8 @@
   HIGH := DOWN;
   TOP := 1;
   BOTTOM := HIGH;
+  -- The other page has no past, so its lines are only counted from another place.
+  'FOR' I := 1 'TO' COUNT(PLACED) 'DO' 'IF' PLACED[I].OTHER 'THEN' PLACED[I].LINE := PLACED[I].LINE + PAGE_BEGINS() - PAGE_WAS;
 'END'
 
 -- Exactly so wide: cut short, or filled out with blanks.
@@ -1024,6 +1147,7 @@
   'FOR' I := 1 'TO' LAST 'DO' 'ADD' LINES_NOW[I] 'TO' ALL_OF;
 
   'LET' DONE := 'LIST' 'OF' 'LIST' 'OF' 'NUMBER';
+  'LET' NEW_LINES := 'LIST' 'OF' 'NUMBER';      -- where each line begins now, if there are pictures to take along
   'LET' NEW_LINE := 1;
   'LET' NEW_COLUMN := 1;
   'LET' WHOLE := 'LIST' 'OF' 'NUMBER';
@@ -1031,10 +1155,12 @@
     'LET' L := ALL_OF[I];
     'LET' MARK_HERE := I = MARK_IN;
     'LET' MARK_PLACE := COUNT(WHOLE) + MARK_AT;
+    'IF' COUNT(PLACED) > 0 'THEN' 'BEGIN' 'ADD' COUNT(DONE) + 1 + COUNT(WHOLE) / ACROSS 'TO' NEW_LINES; 'END'
     'LET' MORE := 'FALSE';
     'IF' COUNT(L) > 0 'THEN' MORE := IS_A(L[COUNT(L)], GOES_ON) 'AND' I < COUNT(ALL_OF);
-    -- Most lines fit both before and after, and need nothing done.
-    'IF' 'NOT' MORE 'AND' COUNT(WHOLE) = 0 'AND' COUNT(L) <= ACROSS 'THEN' 'BEGIN'
+    -- Most lines fit both before and after, and need nothing done. One that ends in a
+    -- picture is only hidden past the edge, since a picture can't be cut and joined.
+    'IF' 'NOT' MORE 'AND' COUNT(WHOLE) = 0 'AND' (COUNT(L) <= ACROSS 'OR' ENDS_IN_PICTURE(L)) 'THEN' 'BEGIN'
       'IF' MARK_HERE 'THEN' 'BEGIN' NEW_LINE := COUNT(DONE) + 1; NEW_COLUMN := MARK_PLACE; 'END'
       'ADD' L 'TO' DONE;
     'END'
@@ -1080,6 +1206,18 @@
     'ADD' FILLED_LINE('IF' I <= COUNT(DONE) 'THEN' DONE[I] 'ELSE' 'LIST' 'OF' 'NUMBER', ACROSS) 'TO' LINES_NOW;
   LINE := NEW_LINE - FIRST + 1;
   COLUMN := NEW_COLUMN;
+  'FOR' I := 1 'TO' COUNT(PLACED) 'DO' 'IF' 'NOT' PLACED[I].OTHER 'THEN' 'BEGIN'
+    'LET' WAS := PLACED[I].LINE - FORGOTTEN;
+    'IF' WAS >= 1 'AND' COUNT(NEW_LINES) > 0 'THEN'
+      PLACED[I].LINE := FORGOTTEN + ('IF' WAS <= COUNT(NEW_LINES) 'THEN' NEW_LINES[WAS] 'ELSE' NEW_LINES[COUNT(NEW_LINES)] + WAS - COUNT(NEW_LINES));
+  'END'
+'END'
+
+'FUNCTION' ENDS_IN_PICTURE(L : 'LIST' 'OF' 'NUMBER') : 'TRUTH';
+'BEGIN'
+  'LET' SEEN := TRIMMED(L);
+  'IF' COUNT(SEEN) = 0 'THEN' 'ANSWER' 'FALSE';
+  'ANSWER' IS_A(SEEN[COUNT(SEEN)], PICTURED);
 'END'
 'FACT' MARKED_PLACE := 0;                       -- where the mark is in a line that is being put together
 
@@ -1136,4 +1274,137 @@
 'BEGIN'
   'IF' COUNT(L) = 0 'THEN' 'ANSWER' 'FALSE';
   'ANSWER' IS_A(L[COUNT(L)], GOES_ON);
+'END'
+
+-- ---- Several at once ----
+
+-- Everything above is about one page. A terminal with several puts one aside whole and
+-- takes up another. Nothing is copied by that: they only change hands.
+'RECORD' WHOLE_PAGE;
+  K_WIDE            : 'NUMBER';
+  K_HIGH            : 'NUMBER';
+  K_LINES_NOW       : 'LIST' 'OF' 'LIST' 'OF' 'NUMBER';
+  K_PAST            : 'LIST' 'OF' 'LIST' 'OF' 'NUMBER';
+  K_FORGOTTEN       : 'NUMBER';
+  K_LINE            : 'NUMBER';
+  K_COLUMN          : 'NUMBER';
+  K_FULL_LINE       : 'TRUTH';
+  K_LOOK            : 'NUMBER';
+  K_LETTER_COLOUR   : 'NUMBER';
+  K_BEHIND          : 'NUMBER';
+  K_WAYS            : 'NUMBER';
+  K_EMPTY           : 'NUMBER';
+  K_TOP             : 'NUMBER';
+  K_BOTTOM          : 'NUMBER';
+  K_TABS            : 'TABLE' 'OF' 'TRUTH';
+  K_TABS_ARE_OURS   : 'TRUTH';
+  K_KEPT_PLACE      : ASIDE;
+  K_ON_OTHER        : 'TRUTH';
+  K_MAIN_LINES      : 'LIST' 'OF' 'LIST' 'OF' 'NUMBER';
+  K_MAIN_PLACE      : ASIDE;
+  K_DRAWS_LINES     : 'LIST' 'OF' 'TRUTH';
+  K_SET_IN_USE      : 'NUMBER';
+  K_WRAPS           : 'TRUTH';
+  K_INSERTS         : 'TRUTH';
+  K_WITHIN_MARGINS  : 'TRUTH';
+  K_NEW_LINE_RETURNS: 'TRUTH';
+  K_MARK_SHOWN      : 'TRUTH';
+  K_MARK_SHAPE      : 'NUMBER';
+  K_ARROWS_ASKED    : 'TRUTH';
+  K_PASTE_MARKED    : 'TRUTH';
+  K_FOCUS_TOLD      : 'TRUTH';
+  K_POINTER_TOLD    : 'NUMBER';
+  K_POINTER_LONG    : 'TRUTH';
+  K_WHEEL_IS_ARROWS : 'TRUTH';
+  K_PAUSED          : 'TRUTH';
+  K_TITLE           : 'TEXT';
+  K_TITLES_BEFORE   : 'LIST' 'OF' 'TEXT';
+  K_RUNG            : 'NUMBER';
+  K_PLACED          : 'LIST' 'OF' PLACE;
+  K_LAST_PUT        : 'NUMBER';
+  K_STAGE           : READING_IT;
+  K_BEFORE_LAST     : 'TEXT';
+  K_NUMBERS         : 'LIST' 'OF' 'NUMBER';
+  K_JOINS           : 'LIST' 'OF' 'TRUTH';
+  K_MARK_FIRST      : 'NUMBER';
+  K_WORDS_SO_FAR    : 'BYTES';
+  K_WORDS_BEFORE    : 'LIST' 'OF' 'BYTES';
+  K_WAS_ESCAPE      : 'TRUTH';
+  K_CHARACTER_SO_FAR: 'NUMBER';
+  K_BYTES_LEFT      : 'NUMBER';
+  K_LEAST_IT_CAN_BE : 'NUMBER';
+'END'
+
+'FUNCTION' PAGE_PUT_ASIDE : WHOLE_PAGE;
+'BEGIN'
+  'ANSWER' WHOLE_PAGE(
+    K_WIDE := WIDE, K_HIGH := HIGH, K_LINES_NOW := LINES_NOW, K_PAST := PAST,
+    K_FORGOTTEN := FORGOTTEN, K_LINE := LINE, K_COLUMN := COLUMN, K_FULL_LINE := FULL_LINE,
+    K_LOOK := LOOK, K_LETTER_COLOUR := LETTER_COLOUR, K_BEHIND := BEHIND, K_WAYS := WAYS,
+    K_EMPTY := EMPTY, K_TOP := TOP, K_BOTTOM := BOTTOM, K_TABS := TABS,
+    K_TABS_ARE_OURS := TABS_ARE_OURS, K_KEPT_PLACE := KEPT_PLACE, K_ON_OTHER := ON_OTHER, K_MAIN_LINES := MAIN_LINES,
+    K_MAIN_PLACE := MAIN_PLACE, K_DRAWS_LINES := DRAWS_LINES, K_SET_IN_USE := SET_IN_USE, K_WRAPS := WRAPS,
+    K_INSERTS := INSERTS, K_WITHIN_MARGINS := WITHIN_MARGINS, K_NEW_LINE_RETURNS := NEW_LINE_RETURNS, K_MARK_SHOWN := MARK_SHOWN,
+    K_MARK_SHAPE := MARK_SHAPE, K_ARROWS_ASKED := ARROWS_ASKED, K_PASTE_MARKED := PASTE_MARKED, K_FOCUS_TOLD := FOCUS_TOLD,
+    K_POINTER_TOLD := POINTER_TOLD, K_POINTER_LONG := POINTER_LONG, K_WHEEL_IS_ARROWS := WHEEL_IS_ARROWS, K_PAUSED := PAUSED,
+    K_TITLE := TITLE, K_TITLES_BEFORE := TITLES_BEFORE, K_RUNG := RUNG, K_PLACED := PLACED,
+    K_LAST_PUT := LAST_PUT, K_STAGE := STAGE, K_BEFORE_LAST := BEFORE_LAST, K_NUMBERS := NUMBERS,
+    K_JOINS := JOINS, K_MARK_FIRST := MARK_FIRST, K_WORDS_SO_FAR := WORDS_SO_FAR, K_WORDS_BEFORE := WORDS_BEFORE,
+    K_WAS_ESCAPE := WAS_ESCAPE, K_CHARACTER_SO_FAR := CHARACTER_SO_FAR, K_BYTES_LEFT := BYTES_LEFT, K_LEAST_IT_CAN_BE := LEAST_IT_CAN_BE);
+'END'
+
+'PROCEDURE' TAKE_UP(P : WHOLE_PAGE);
+'BEGIN'
+  WIDE := P.K_WIDE;
+  HIGH := P.K_HIGH;
+  LINES_NOW := P.K_LINES_NOW;
+  PAST := P.K_PAST;
+  FORGOTTEN := P.K_FORGOTTEN;
+  LINE := P.K_LINE;
+  COLUMN := P.K_COLUMN;
+  FULL_LINE := P.K_FULL_LINE;
+  LOOK := P.K_LOOK;
+  LETTER_COLOUR := P.K_LETTER_COLOUR;
+  BEHIND := P.K_BEHIND;
+  WAYS := P.K_WAYS;
+  EMPTY := P.K_EMPTY;
+  TOP := P.K_TOP;
+  BOTTOM := P.K_BOTTOM;
+  TABS := P.K_TABS;
+  TABS_ARE_OURS := P.K_TABS_ARE_OURS;
+  KEPT_PLACE := P.K_KEPT_PLACE;
+  ON_OTHER := P.K_ON_OTHER;
+  MAIN_LINES := P.K_MAIN_LINES;
+  MAIN_PLACE := P.K_MAIN_PLACE;
+  DRAWS_LINES := P.K_DRAWS_LINES;
+  SET_IN_USE := P.K_SET_IN_USE;
+  WRAPS := P.K_WRAPS;
+  INSERTS := P.K_INSERTS;
+  WITHIN_MARGINS := P.K_WITHIN_MARGINS;
+  NEW_LINE_RETURNS := P.K_NEW_LINE_RETURNS;
+  MARK_SHOWN := P.K_MARK_SHOWN;
+  MARK_SHAPE := P.K_MARK_SHAPE;
+  ARROWS_ASKED := P.K_ARROWS_ASKED;
+  PASTE_MARKED := P.K_PASTE_MARKED;
+  FOCUS_TOLD := P.K_FOCUS_TOLD;
+  POINTER_TOLD := P.K_POINTER_TOLD;
+  POINTER_LONG := P.K_POINTER_LONG;
+  WHEEL_IS_ARROWS := P.K_WHEEL_IS_ARROWS;
+  PAUSED := P.K_PAUSED;
+  TITLE := P.K_TITLE;
+  TITLES_BEFORE := P.K_TITLES_BEFORE;
+  RUNG := P.K_RUNG;
+  PLACED := P.K_PLACED;
+  LAST_PUT := P.K_LAST_PUT;
+  STAGE := P.K_STAGE;
+  BEFORE_LAST := P.K_BEFORE_LAST;
+  NUMBERS := P.K_NUMBERS;
+  JOINS := P.K_JOINS;
+  MARK_FIRST := P.K_MARK_FIRST;
+  WORDS_SO_FAR := P.K_WORDS_SO_FAR;
+  WORDS_BEFORE := P.K_WORDS_BEFORE;
+  WAS_ESCAPE := P.K_WAS_ESCAPE;
+  CHARACTER_SO_FAR := P.K_CHARACTER_SO_FAR;
+  BYTES_LEFT := P.K_BYTES_LEFT;
+  LEAST_IT_CAN_BE := P.K_LEAST_IT_CAN_BE;
 'END'

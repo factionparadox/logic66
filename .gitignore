@@ -16,5 +16,6 @@ tidy-?.l66
 /boot/*.o
 /boot/start.efi
 __pycache__/
+/apps/krail
 /apps/terminal
 /apps/made/

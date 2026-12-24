@@ -217,6 +217,14 @@ t.press(F10)
 t.wait(b"nothing", 0.3)
 check("link off", t.ended)
 
+# Pictures in Krail are a program of their own to test, as they need no window for that.
+import subprocess
+if os.path.exists(os.path.join(APPS, "krail")):
+    built = path("pictures")
+    subprocess.run([os.path.join(APPS, "../l66"), "build", os.path.join(APPS, "tests/pictures.l66"), built], check=True)
+    said = subprocess.run([built], capture_output=True, text=True).stdout
+    check("pictures. " + said.strip(), said == "Pictures. As they should be\n")
+
 shutil.rmtree(ROOT)
-print(f"files, edit and link. Passed. {passed}   Failed. {failed}")
+print(f"files, edit, link and pictures. Passed. {passed}   Failed. {failed}")
 raise SystemExit(failed > 0)

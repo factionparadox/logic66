@@ -1,0 +1,123 @@
+-- What becomes of pictures: sixels, and those by orders. run.py builds this and reads it,
+-- if there is what it takes to build Krail. No window is opened.
+'USE' "../pictures.l66";
+
+'LET' ESC := CHARACTER(27);
+'FACT' WRONG := 0;
+
+'PROCEDURE' CHECK(NAME : 'TEXT', IS_SO : 'TRUTH');
+'BEGIN' 'IF' 'NOT' IS_SO 'THEN' 'BEGIN' PRINT("Failed. " + NAME); WRONG := WRONG + 1; 'END' 'END'
+
+'PROCEDURE' SENT(WORDS : 'TEXT');
+'BEGIN' FEED_WITH_PICTURES(BYTES_OF(WORDS)); 'END'
+
+'PROCEDURE' ORDER_IT(WORDS : 'TEXT');
+'BEGIN' SENT(ESC + "_G" + WORDS + ESC + "\\"); 'END'
+
+'FUNCTION' SAID_BACK : 'TEXT';
+'BEGIN' 'LET' T := TEXT_OF(REPLIES); REPLIES := BYTES_OF(""); 'ANSWER' JOINED(SPLIT(T, ESC), ""); 'END'
+
+'PROGRAM' TEST;
+'BEGIN'
+  CELL_ACROSS := 10;
+  CELL_DOWN := 20;
+  BEGIN_PAGE(40, 10);
+
+  -- A sixel 25 wide and 42 high takes 3 cells by 3, and typing goes on from its last line.
+  SENT("ab" + ESC + "Pq#1;2;100;0;0#1" + "!25~-!25~-!25~-!25~-!25~-!25~-!25~" + ESC + "\\");
+  'LET' P := PLACED[1];
+  CHECK("sixel size", PICTURE_WIDE(P.PICTURE) = 25 'AND' PICTURE_HIGH(P.PICTURE) = 42 'AND' P.COLUMNS = 3 'AND' P.LINES = 3);
+  CHECK("sixel place", P.LINE = PAGE_BEGINS() 'AND' P.COLUMN = 3 'AND' LINE = 3 'AND' COLUMN = 3);
+  CHECK("sixel cells", IS_A(LINES_NOW[2][4], PICTURED) 'AND' 'NOT' IS_A(LINES_NOW[2][6], PICTURED));
+  SENT("x");
+  CHECK("written over", 'NOT' IS_A(LINES_NOW[3][3], PICTURED) 'AND' IS_A(LINES_NOW[3][4], PICTURED));
+  -- One over it takes its place, as in a film.
+  SENT(ESC + "[1;3H" + ESC + "Pq" + "!25~-!25~-!25~-!25~-!25~-!25~-!25~" + ESC + "\\");
+  CHECK("one over another", COUNT(PLACED) = 1 'AND' PICTURE_WIDE(P.PICTURE) = 0);
+  -- Off the bottom, the page moves up for it.
+  SENT(ESC + "[10;1H" + ESC + "Pq!10~-!10~-!10~-!10~" + ESC + "\\");
+  CHECK("page moves up", PLACED[2].LINE = PAGE_BEGINS() + 8 'AND' LINE = 10);
+  SENT(ESC + "[2J" + ESC + "[3J" + ESC + "Pq" + ESC + "\\" + ESC + "Pq!99999999999~#5;2;1;1!!-\\"  + ESC + "\\");
+  CHECK("nothing left", COUNT(PLACED) <= 1);
+  TAKE_AWAY_ALL(); LET_THEM_GO();
+  CHECK("all let go", PICTURES_SIZE() = 0);
+  CHECK("wheel", FROM_WHEEL(120, 50, 100) = 0xFF0000 'AND' FROM_WHEEL(0, 50, 100) = 0x0000FF 'AND' FROM_WHEEL(0, 100, 0) = 0xFFFFFF);
+
+  -- By orders: 2 by 1 in plain colours, whole and in pieces.
+  SENT(ESC + "[H"); REPLIES := BYTES_OF("");
+  ORDER_IT("a=q,i=31,s=1,v=1,f=24;AAAA");
+  CHECK("asked whether it can", SAID_BACK() = "_Gi=31;OK\\" 'AND' PICTURES_SIZE() = 0);
+  ORDER_IT("a=t,i=7,f=24,s=2,v=1;/wAAAP8A");
+  CHECK("kept", SAID_BACK() = "_Gi=7;OK\\" 'AND' COUNT(PLACED) = 0 'AND' PICTURES_SIZE() = 8);
+  ORDER_IT("a=p,i=7,p=1,c=4,r=2");
+  CHECK("put", SAID_BACK() = "_Gi=7,p=1;OK\\" 'AND' PLACED[1].COLUMNS = 4 'AND' PLACED[1].LINES = 2 'AND' LINE = 2 'AND' COLUMN = 5);
+  ORDER_IT("a=p,i=7,p=1,c=2,r=2,C=1,q=1");
+  CHECK("moved", SAID_BACK() = "" 'AND' COUNT(PLACED) = 1 'AND' PLACED[1].COLUMN = 5 'AND' COLUMN = 5);
+  ORDER_IT("a=T,i=8,f=24,s=2,v=1,C=1,z=-3,m=1;/wAA"); ORDER_IT("m=0;AP8A");
+  CHECK("in pieces", SAID_BACK() = "_Gi=8;OK\\" 'AND' COUNT(PLACED) = 2 'AND' PLACED[2].DEPTH = -3);
+  ORDER_IT("a=d,d=i,i=7");
+  CHECK("taken off but kept", COUNT(PLACED) = 1 'AND' PICTURES_SIZE() = 16);
+  ORDER_IT("a=d,d=I,i=7");
+  CHECK("forgotten", PICTURES_SIZE() = 8);
+  ORDER_IT("a=d,d=A");
+  CHECK("all taken off", COUNT(PLACED) = 0 'AND' PICTURES_SIZE() = 0);
+
+  -- What isn't right is refused, and nothing is kept of it.
+  ORDER_IT("a=t,i=1,f=24,s=9000,v=9000;/wAAAP8A");
+  CHECK("too little of it", FIND(SAID_BACK(), "EBADPNG", 1) > 0);
+  ORDER_IT("a=t,i=1,f=100;/wAAAP8A"); CHECK("not a PNG", FIND(SAID_BACK(), "EBADPNG", 1) > 0);
+  ORDER_IT("a=t,i=1,f=24,s=2,v=1,o=z;/wAAAP8A"); CHECK("not packed", FIND(SAID_BACK(), "EBADPNG", 1) > 0);
+  ORDER_IT("a=t,i=1,f=24,s=99999999999999999999,v=-4;%%%%"); ORDER_IT("a=p,i=55"); ORDER_IT(""); ORDER_IT(",,,=;;;"); ORDER_IT("a=t,i=x");
+  CHECK("no such picture", FIND(SAID_BACK(), "ENOENT", 1) > 0);
+
+  -- By the name of a file. Only an ordinary one, and only what was made for this is removed.
+  'LET' MINE := "/tmp/l66-picture-test-" + TEXT_OF(LENGTH(PROGRAM_PLACE())) + "-mine";
+  'LET' THEIRS := MINE + "-tty-graphics-protocol";
+  WRITE_FILE(MINE, FROM_BASE_64("/wAAAP8A"));
+  WRITE_FILE(THEIRS, FROM_BASE_64("/wAAAP8A"));
+  ORDER_IT("a=t,t=t,i=1,f=24,s=2,v=1;" + CODED_NAME(MINE));
+  CHECK("a file that stays", SAID_BACK() = "_Gi=1;OK\\" 'AND' EXISTS(MINE));
+  ORDER_IT("a=t,t=t,i=2,f=24,s=2,v=1;" + CODED_NAME(THEIRS));
+  CHECK("a file that goes", SAID_BACK() = "_Gi=2;OK\\" 'AND' 'NOT' EXISTS(THEIRS));
+  REMOVE(MINE);
+  ORDER_IT("a=t,t=f,i=3,f=24,s=2,v=1;" + CODED_NAME("/dev/zero")); CHECK("not from a device", FIND(SAID_BACK(), "EBADF", 1) > 0);
+  ORDER_IT("a=t,t=s,i=3,f=24,s=2,v=1;" + CODED_NAME("/../etc/passwd")); CHECK("not out of that folder", FIND(SAID_BACK(), "EBADF", 1) > 0);
+  ORDER_IT("a=t,t=f,i=3,f=24,s=2,v=1;" + CODED_NAME("/nowhere")); CHECK("no file", FIND(SAID_BACK(), "EBADF", 1) > 0);
+  NO_PICTURES();
+  CHECK("over", PICTURES_SIZE() = 0);
+
+  -- Anything at all, many times: it may show nonsense, but it has to go on.
+  'LET' SEED := 66;
+  'FOR' I := 1 'TO' 3000 'DO' 'BEGIN'
+    'LET' W := "";
+    'FOR' J := 1 'TO' 40 'DO' 'BEGIN'
+      SEED := (SEED * 1103515245 + 12345) 'MOD' 2147483648;
+      W := W + ('IF' I 'MOD' 2 = 0 'THEN' SLICE("~~~A!#;\"$--?059", SEED / 65536 'MOD' 15 + 1, 1) 'ELSE' ["a=T", "a=p", "a=d", ",", ",", ",", "i=1", "i=2", "f=24", "f=32", "s=2", "v=1", "c=3",
+        "r=2", "x=1", "y=9", "w=1", "h=1", "z=-1", "d=A", "d=c", "m=1", "m=0", "p=1", ";", "AAAA", "/wAA", "X=5", "C=1", "a=t"][SEED / 65536 'MOD' 30 + 1]);
+    'END'
+    'IF' I 'MOD' 2 = 0 'THEN' SENT(ESC + "Pq" + W + ESC + "\\") 'ELSE' ORDER_IT(W);
+    'IF' I 'MOD' 50 = 0 'THEN' RESIZE(I 'MOD' 37 + 2, I 'MOD' 11 + 1);
+  'END'
+  NO_PICTURES();
+  CHECK("over again", PICTURES_SIZE() = 0);
+  PRINT('IF' WRONG = 0 'THEN' "Pictures. As they should be" 'ELSE' "Pictures. Wrong. " + TEXT_OF(WRONG));
+'END'
+
+-- The other way from FROM_BASE_64, for a few letters.
+'FUNCTION' CODED_NAME(NAME : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' LETTERS_OF_IT := "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  'LET' OUT := "";
+  'LET' I := 1;
+  'WHILE' I <= LENGTH(NAME) 'DO' 'BEGIN'
+    'LET' N := 0;
+    'FOR' K := 0 'TO' 2 'DO' N := N * 256 + ('IF' I + K <= LENGTH(NAME) 'THEN' BYTE_AT(NAME, LEAST(I + K, LENGTH(NAME))) 'ELSE' 0);
+    'LET' MANY := LEAST(LENGTH(NAME) - I + 1, 3);
+    'FOR' 'EACH' PART 'IN' [262144, 4096, 64, 1] 'DO' 'BEGIN'
+      'IF' MANY >= 0 'THEN' OUT := OUT + SLICE(LETTERS_OF_IT, N / PART 'MOD' 64 + 1, 1) 'ELSE' OUT := OUT + "=";
+      MANY := MANY - 1;
+    'END'
+    I := I + 3;
+  'END'
+  'ANSWER' OUT;
+'END'

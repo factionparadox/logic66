@@ -139,6 +139,49 @@ def controls():
     return {"\ue660": held, "\ue661": whole, "\ue662": cut}
 
 
+def ligatures():
+    """Marks that are typed as two or three characters and mean one thing, each drawn over as
+    many cells. apps/krail.l66 has the same list, and puts them in place of what was typed.
+
+    They are made of what Anchor's own marks are made of: bars as thick as its strokes, and
+    the head that its arrows have here."""
+    H = STEM / 2
+    bar = lambda x0, x1, y=700: box(x0, y - H, x1, y + H)
+    head = lambda tip, way=1: line(STEM, (tip - way * 330, 1010), (tip - way * 20, 700), (tip - way * 330, 390))
+    two = lambda x0, x1: joined(bar(x0, x1, 880), bar(x0, x1, 520))
+    three = lambda x0, x1: joined(bar(x0, x1, 1000), bar(x0, x1, 700), bar(x0, x1, 400))
+    slash = lambda x: line(STEM, (x - 230, 230), (x + 230, 1170))
+    # The bars of a double arrow stop inside its head.
+    def double(x0, x1, left, right):
+        whole = two(x0 + (190 if left else 0), x1 - (190 if right else 0))
+        for on, tip, way in ((left, x0, -1), (right, x1, 1)):
+            if on:
+                whole = joined(whole, line(STEM, (tip - way * 420, 1180), (tip - way * 20, 700), (tip - way * 420, 220)))
+        return whole
+    dot = lambda x, y: box(x - 85, y - 85, x + 85, y + 85)
+    pair = {
+        "->": joined(bar(100, 1650), head(1720)), "<-": joined(bar(150, 1700), head(80, -1)),
+        "=>": double(100, 1720, False, True),
+        "==": two(120, 1680), "!=": joined(two(120, 1680), slash(900)),
+        "<=": joined(line(STEM, (1500, 1240), (330, 830), (1500, 420)), bar(330, 1500, 160)),
+        ">=": joined(line(STEM, (300, 1240), (1470, 830), (300, 420)), bar(300, 1470, 160)),
+        ":=": joined(dot(350, 880), dot(350, 520), two(640, 1680)),
+        "::": joined(dot(620, 880), dot(620, 520), dot(1180, 880), dot(1180, 520)),
+        "|>": op(shape((330, 130), (330, 1270), (1520, 700)), shape((480, 370), (480, 1030), (1170, 700)), PathOp.DIFFERENCE),
+        "<|": op(shape((1470, 130), (1470, 1270), (280, 700)), shape((1320, 370), (1320, 1030), (630, 700)), PathOp.DIFFERENCE),
+        "||": joined(box(595, -100, 745, 1500), box(1055, -100, 1205, 1500)),
+    }
+    triple = {
+        "-->": joined(bar(100, 2550), head(2620)), "<--": joined(bar(150, 2600), head(80, -1)),
+        "<->": joined(bar(150, 2550), head(80, -1), head(2620)),
+        "==>": double(100, 2620, False, True), "<==": double(80, 2600, True, False), "<=>": double(80, 2620, True, True),
+        "===": three(120, 2580), "!==": joined(three(120, 2580), slash(1350)),
+        "...": joined(dot(500, 85), dot(1350, 85), dot(2200, 85)),
+        "::=": joined(dot(450, 880), dot(450, 520), dot(1000, 880), dot(1000, 520), two(1400, 2580)),
+    }
+    return pair, triple
+
+
 # The chip is laid out as a terminal would show it: 32 letters across, and 12 lines.
 CELL, LINE = 56, 134
 
@@ -204,6 +247,13 @@ def make(style, across, along):
     for ch, like in SAME.items():
         names[ord(ch)] = names[ord(like)]
     font.setGlyphOrder(order + [n for n in paths if n not in order])
+
+    # Two and three cells wide, from these numbers on, in the order they are in.
+    for first, some in zip((0xF8D0, 0xF8E8), ligatures()):
+        for i, p in enumerate(some.values()):
+            names[first + i] = "uni%04X" % (first + i)
+            paths[names[first + i]] = p
+    font.setGlyphOrder(font.getGlyphOrder() + [n for n in paths if n not in font.getGlyphOrder()])
 
     # These have thinner lines, so they get less of the beam's width.
     ready = {}

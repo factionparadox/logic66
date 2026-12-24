@@ -1,0 +1,419 @@
+-- Pictures that programs send, and where they go.
+--
+-- There are two ways to send one. Sixels are from 1983: letters that each stand for six
+-- dots, one above another. The other is from the terminal kitty: the picture as a file
+-- or as plain colours, with orders about where it goes. Programs find out which they can
+-- use by asking, and cells.l66 answers.
+
+'USE' "cells.l66";
+'USE' "window.l66";
+
+'FACT' LAST_PICTURE := 0;                       -- the number of the last one made
+'FACT' CALLED := 'TABLE' 'OF' 'NUMBER';         -- ours for each that the program has a name for
+'FACT' SO_FAR := 'TABLE' 'OF' 'TEXT';           -- what was said about one that comes in pieces
+'FACT' PIECES := 'LIST' 'OF' 'BYTES';           -- and the pieces
+'LET' MOST_KEPT := 268_435_456;                 -- 256 MB of dots, for all of them
+
+-- Feed what a program wrote, and see to any pictures in it on the way.
+'PROCEDURE' FEED_WITH_PICTURES(GOT : 'BYTES');
+'BEGIN'
+  FEED(GOT);
+  'WHILE' PICTURE_KIND <> "" 'DO' 'BEGIN'
+    'LET' KIND := PICTURE_KIND;
+    'LET' WORDS := PICTURE_WORDS;
+    'LET' REST := NOT_READ;
+    PICTURE_KIND := "";
+    PICTURE_WORDS := BYTES_OF("");
+    NOT_READ := BYTES_OF("");
+    'IF' KIND = "sixel" 'THEN' SIXELS(WORDS) 'ELSE' BY_ORDERS(WORDS);
+    FEED(REST);
+  'END'
+  LET_THEM_GO();
+'END'
+
+-- Forget those that are nowhere now and that nobody can ask for again. If all of them
+-- still take too much, the oldest go too.
+'PROCEDURE' LET_THEM_GO;
+'BEGIN'
+  'IF' COUNT(PLACED) > 200 'THEN' 'WHILE' COUNT(PLACED) > 200 'DO' TAKE_AWAY(1);
+  'WHILE' COUNT(PLACED) > 0 'AND' PICTURES_SIZE() > MOST_KEPT 'DO' 'BEGIN'
+    PICTURE_FORGET(PLACED[1].PICTURE);
+    TAKE_AWAY(1);
+  'END'
+  -- One with a name can be asked for again, but there's no saying whether it will be.
+  'WHILE' COUNT(CALLED) > 0 'AND' PICTURES_SIZE() > MOST_KEPT 'DO' 'BEGIN'
+    'LET' OLDEST := "";
+    'FOR' 'EACH' NAME 'IN' CALLED 'DO' 'IF' OLDEST = "" 'THEN' OLDEST := NAME 'ELSE' 'IF' CALLED[NAME] < CALLED[OLDEST] 'THEN' OLDEST := NAME;
+    FORGET_CALLED(NUMBER_OF(OLDEST));
+  'END'
+  'FOR' 'EACH' P 'IN' LET_GO 'DO' 'BEGIN'
+    'LET' STILL := 'FALSE';
+    'FOR' 'EACH' Q 'IN' PLACED 'DO' 'IF' Q.PICTURE = P 'THEN' STILL := 'TRUE';
+    'IF' 'NOT' STILL 'THEN' PICTURE_FORGET(P);
+  'END'
+  LET_GO := 'LIST' 'OF' 'NUMBER';
+'END'
+
+-- Whatever had these is over: forget them all.
+'PROCEDURE' NO_PICTURES;
+'BEGIN'
+  TAKE_AWAY_ALL();
+  'FOR' 'EACH' NAME 'IN' CALLED 'DO' PICTURE_FORGET(CALLED[NAME]);
+  CALLED := 'TABLE' 'OF' 'NUMBER';
+  PIECES := 'LIST' 'OF' 'BYTES';
+  LET_THEM_GO();
+'END'
+
+'FUNCTION' NEW_PICTURE : 'NUMBER';
+'BEGIN' LAST_PICTURE := LAST_PICTURE + 1; 'ANSWER' LAST_PICTURE; 'END'
+
+-- How many cells so many dots reach into.
+'FUNCTION' CELLS_OF(DOTS : 'NUMBER', EACH_ONE : 'NUMBER') : 'NUMBER';
+'BEGIN' 'ANSWER' MOST((DOTS + EACH_ONE - 1) / EACH_ONE, 1); 'END'
+
+-- ---- Sixels ----
+
+-- The colours that there are before a picture gives its own, as the VT340 had them.
+'LET' FIRST_SIXEL_COLOURS := [0x000000, 0x3333CC, 0xCC2121, 0x33CC33, 0xCC33CC, 0x33CCCC, 0xCCCC33, 0x878787,
+  0x424242, 0x545499, 0x994242, 0x549954, 0x995499, 0x549999, 0x999954, 0xCCCCCC];
+
+-- Draw one, and put it where the next letter would have gone. That goes to its last line.
+'PROCEDURE' SIXELS(WORDS : 'BYTES');
+'BEGIN'
+  'LET' COLOURS := 'LIST' 'OF' 'NUMBER';
+  'FOR' I := 0 'TO' 1023 'DO' 'ADD' FIRST_SIXEL_COLOURS[I 'MOD' 16 + 1] 'TO' COLOURS;
+  'LET' X := 0;
+  'LET' Y := 0;
+  'LET' COLOUR := COLOURS[1];
+  'LET' MANY := 1;
+  'LET' SIZE := LENGTH(WORDS);
+  'LET' I := 1;
+  SIXEL_BEGIN();
+  'WHILE' I <= SIZE 'DO' 'BEGIN'
+    'LET' B := BYTE_AT(WORDS, I);
+    I := I + 1;
+    'IF' B >= 63 'AND' B <= 126 'THEN' 'BEGIN'                  -- six dots
+      -- The same again and again is one long stroke.
+      'IF' MANY = 1 'THEN' 'WHILE' I <= SIZE 'AND' BYTE_AT(WORDS, LEAST(I, SIZE)) = B 'DO' 'BEGIN' I := I + 1; MANY := MANY + 1; 'END'
+      'IF' B > 63 'THEN' SIXEL_PUT(X, Y, B - 63, MANY, COLOUR);
+      X := X + MANY;
+      MANY := 1;
+    'END'
+    'ELSE' 'IF' B = 36 'THEN' X := 0                            -- $, over the same six again
+    'ELSE' 'IF' B = 45 'THEN' 'BEGIN' X := 0; Y := Y + 6; 'END' -- -, on to the next six
+    'ELSE' 'IF' B = 33 'OR' B = 35 'OR' B = 34 'THEN' 'BEGIN'   -- !, # and ", with numbers after them
+      'LET' N := 'LIST' 'OF' 'NUMBER';
+      'ADD' 0 'TO' N;
+      'LET' MORE := 'TRUE';
+      'WHILE' MORE 'AND' I <= SIZE 'DO' 'BEGIN'
+        'LET' D := BYTE_AT(WORDS, I);
+        'IF' D >= 48 'AND' D <= 57 'THEN' N[COUNT(N)] := LEAST(N[COUNT(N)] * 10 + D - 48, 99999)
+        'ELSE' 'IF' D = 59 'AND' COUNT(N) < 8 'THEN' 'ADD' 0 'TO' N
+        'ELSE' MORE := 'FALSE';
+        'IF' MORE 'THEN' I := I + 1;
+      'END'
+      'IF' B = 33 'THEN' MANY := KEPT_WITHIN(N[1], 1, 10000)
+      'ELSE' 'IF' B = 35 'THEN' 'BEGIN'
+        'LET' WHICH := N[1] 'MOD' 1024 + 1;
+        'IF' COUNT(N) >= 5 'THEN' COLOURS[WHICH] := 'IF' N[2] = 1 'THEN' FROM_WHEEL(N[3], N[4], N[5]) 'ELSE' OF_HUNDRED(N[3]) * 65536 + OF_HUNDRED(N[4]) * 256 + OF_HUNDRED(N[5]);
+        COLOUR := COLOURS[WHICH];
+      'END'
+    'END'
+  'END'
+
+  'LET' ID := NEW_PICTURE();
+  'IF' 'NOT' SIXEL_MAKE(ID) 'THEN' 'LEAVE';
+  'LET' W := PICTURE_WIDE(ID);
+  'LET' H := PICTURE_HIGH(ID);
+  'LET' P := PLACE(PICTURE := ID, NAMED := 0, WHICH := 0, LINE := PAGE_BEGINS() + LINE - 1, COLUMN := COLUMN,
+    LINES := CELLS_OF(H, CELL_DOWN), COLUMNS := CELLS_OF(W, CELL_ACROSS), SOURCE := [0, 0, W, H], DOTS := [0, 0, W, H],
+    CELL_WAS := [CELL_ACROSS, CELL_DOWN], DEPTH := 0, IN_CELLS := 'TRUE', OTHER := ON_OTHER);
+  RUBBED_OUT(P);
+  'ADD' P 'TO' PLACED;
+  FULL_LINE := 'FALSE';
+  -- Its cells are marked line by line, since the page may have to move up for it.
+  'LET' LAST := LEAST(COLUMN + P.COLUMNS - 1, WIDE);
+  'LET' LOOK_WAS := EMPTY;
+  EMPTY := 32;
+  'FOR' N := 1 'TO' P.LINES 'DO' 'BEGIN'
+    'IF' N > 1 'THEN' DOWN_ONE();
+    CLEAR_CELLS(LINE, COLUMN, LAST);
+    'FOR' C := COLUMN 'TO' LAST 'DO' LINES_NOW[LINE][C] := 32 + PICTURED;
+  'END'
+  EMPTY := LOOK_WAS;
+'END'
+
+'FUNCTION' OF_HUNDRED(N : 'NUMBER') : 'NUMBER';
+'BEGIN' 'ANSWER' LEAST(N, 100) * 255 / 100; 'END'
+
+-- A colour given by where it is on a wheel, how light it is and how strong. DEC's wheel
+-- begins at blue.
+'FUNCTION' FROM_WHEEL(TURN : 'NUMBER', LIGHT : 'NUMBER', STRONG : 'NUMBER') : 'NUMBER';
+'BEGIN'
+  'LET' L := LEAST(LIGHT, 100) * 10;                            -- in thousandths from here on
+  'LET' S := LEAST(STRONG, 100) * 10;
+  'LET' SPREAD := (1000 - ('IF' 2 * L > 1000 'THEN' 2 * L - 1000 'ELSE' 1000 - 2 * L)) * S / 1000;
+  'LET' LOW := L - SPREAD / 2;
+  'LET' WHOLE := 0;
+  'FOR' 'EACH' AWAY 'IN' [120, 0, 240] 'DO' 'BEGIN'             -- red, green, blue
+    'LET' T := (TURN + 240 + AWAY) 'MOD' 360;
+    'LET' SHARE := 'IF' T < 60 'THEN' T * 1000 / 60 'ELSE' 'IF' T < 180 'THEN' 1000 'ELSE' 'IF' T < 240 'THEN' (240 - T) * 1000 / 60 'ELSE' 0;
+    WHOLE := WHOLE * 256 + KEPT_WITHIN((LOW + SPREAD * SHARE / 1000) * 255 / 1000, 0, 255);
+  'END'
+  'ANSWER' WHOLE;
+'END'
+
+-- Forget older sixels that this one covers, or that have been written over altogether. A
+-- program that draws a film sends a new one for each picture of it.
+'PROCEDURE' RUBBED_OUT(P : PLACE);
+'BEGIN'
+  'LET' I := 1;
+  'WHILE' I <= COUNT(PLACED) 'DO' 'BEGIN'
+    'LET' Q := PLACED[I];
+    'LET' GONE := 'FALSE';
+    'IF' Q.IN_CELLS 'AND' Q.OTHER = ON_OTHER 'THEN' 'BEGIN'
+      GONE := Q.LINE >= P.LINE 'AND' Q.COLUMN >= P.COLUMN 'AND' Q.LINE + Q.LINES <= P.LINE + P.LINES 'AND' Q.COLUMN + Q.COLUMNS <= P.COLUMN + P.COLUMNS;
+      'IF' 'NOT' GONE 'THEN' GONE := 'NOT' STILL_THERE(Q);
+    'END'
+    'IF' GONE 'THEN' TAKE_AWAY(I) 'ELSE' I := I + 1;
+  'END'
+'END'
+
+'FUNCTION' STILL_THERE(Q : PLACE) : 'TRUTH';
+'BEGIN'
+  'FOR' N := Q.LINE 'TO' Q.LINE + Q.LINES - 1 'DO' 'BEGIN'
+    'LET' L := LINE_NUMBERED(N);
+    'FOR' C := Q.COLUMN 'TO' LEAST(Q.COLUMN + Q.COLUMNS - 1, COUNT(L)) 'DO' 'IF' IS_A(L[C], PICTURED) 'THEN' 'ANSWER' 'TRUE';
+  'END'
+  'ANSWER' 'FALSE';
+'END'
+
+-- ---- By orders, as kitty has them ----
+
+-- What was given for a letter, as a number, or USUAL.
+'FUNCTION' GIVEN_AS(SAID : 'TABLE' 'OF' 'TEXT', KEY : 'TEXT', USUAL : 'NUMBER') : 'NUMBER';
+'BEGIN'
+  'IF' 'NOT' (KEY 'IN' SAID) 'THEN' 'ANSWER' USUAL;
+  'LET' N := USUAL;
+  'ATTEMPT' 'IF' LENGTH(SAID[KEY]) <= 11 'THEN' N := NUMBER_OF(SAID[KEY]) 'REFUSED' WHY 'DO' N := USUAL;
+  'ANSWER' N;
+'END'
+
+'FUNCTION' LETTER_AS(SAID : 'TABLE' 'OF' 'TEXT', KEY : 'TEXT', USUAL : 'TEXT') : 'TEXT';
+'BEGIN' 'ANSWER' 'IF' KEY 'IN' SAID 'THEN' SAID[KEY] 'ELSE' USUAL; 'END'
+
+-- Letters with = and what each is, commas between them, then ; and the picture or a piece
+-- of it in base 64.
+'PROCEDURE' BY_ORDERS(WORDS : 'BYTES');
+'BEGIN'
+  'LET' SPLIT_AT := 1;
+  'WHILE' SPLIT_AT <= LENGTH(WORDS) 'AND' BYTE_AT(WORDS, LEAST(SPLIT_AT, LENGTH(WORDS))) <> 59 'DO' SPLIT_AT := SPLIT_AT + 1;
+  'IF' SPLIT_AT > 1000 'THEN' 'LEAVE';
+  'LET' SAID := 'TABLE' 'OF' 'TEXT';
+  'LET' DATA := BYTES_OF("");
+  'LET' IS_TEXT := 'TRUE';
+  'ATTEMPT' 'BEGIN'
+    'FOR' 'EACH' PART 'IN' SPLIT(TEXT_OF(SLICE(WORDS, 1, SPLIT_AT - 1)), ",") 'DO'
+      'IF' LENGTH(PART) > 2 'THEN' 'IF' SLICE(PART, 2, 1) = "=" 'THEN' SAID[SLICE(PART, 1, 1)] := SLICE(PART, 3, LENGTH(PART) - 2);
+    'IF' SPLIT_AT < LENGTH(WORDS) 'THEN' DATA := UNCODED(SLICE(WORDS, SPLIT_AT + 1, LENGTH(WORDS) - SPLIT_AT));
+  'END'
+  'REFUSED' WHY 'DO' IS_TEXT := 'FALSE';
+  'IF' 'NOT' IS_TEXT 'THEN' 'LEAVE';
+
+  -- One in pieces says everything with the first, and only whether there's more with the rest.
+  'LET' MORE := GIVEN_AS(SAID, "m", 0) = 1;
+  'IF' COUNT(PIECES) > 0 'THEN' SAID := SO_FAR;
+  'IF' MORE 'OR' COUNT(PIECES) > 0 'THEN' 'BEGIN'
+    SO_FAR := SAID;
+    'IF' COUNT(PIECES) < 20000 'THEN' 'ADD' DATA 'TO' PIECES;
+    'IF' MORE 'THEN' 'LEAVE';
+    DATA := BYTES_OF("");
+    'FOR' 'EACH' PIECE 'IN' PIECES 'DO' DATA := DATA + PIECE;
+    PIECES := 'LIST' 'OF' 'BYTES';
+  'END'
+
+  'CASE' LETTER_AS(SAID, "a", "t")
+    'OF' "t", "T", "q" 'THEN' TAKE_IN(SAID, DATA);
+    'OF' "p" 'THEN' 'BEGIN'
+      'LET' NAME := TEXT_OF(GIVEN_AS(SAID, "i", 0));
+      'IF' NAME 'IN' CALLED 'THEN' 'BEGIN' PUT_PICTURE(SAID, CALLED[NAME], GIVEN_AS(SAID, "i", 0)); ANSWER_WITH(SAID, GIVEN_AS(SAID, "i", 0), "OK"); 'END'
+      'ELSE' ANSWER_WITH(SAID, GIVEN_AS(SAID, "i", 0), "ENOENT:No such picture");
+    'END'
+    'OF' "d" 'THEN' TAKE_OFF(SAID);
+    'OF' "f", "a", "c" 'THEN' ANSWER_WITH(SAID, GIVEN_AS(SAID, "i", 0), "EINVAL:Pictures here don't move");
+  'END'
+'END'
+
+-- Say how it went, if the program gave the picture a name and wants to know.
+'PROCEDURE' ANSWER_WITH(SAID : 'TABLE' 'OF' 'TEXT', NAME : 'NUMBER', HOW : 'TEXT');
+'BEGIN'
+  'LET' QUIET := GIVEN_AS(SAID, "q", 0);
+  'IF' NAME = 0 'OR' QUIET >= 2 'OR' (QUIET = 1 'AND' HOW = "OK") 'THEN' 'LEAVE';
+  'LET' NUMBERED_AS := GIVEN_AS(SAID, "I", 0);
+  'LET' WHICH := GIVEN_AS(SAID, "p", 0);
+  REPLY("_Gi=" + TEXT_OF(NAME) + ('IF' NUMBERED_AS > 0 'THEN' ",I=" + TEXT_OF(NUMBERED_AS) 'ELSE' "") + ('IF' WHICH > 0 'THEN' ",p=" + TEXT_OF(WHICH) 'ELSE' "")
+    + ";" + HOW + CHARACTER(27) + "\\");
+'END'
+
+-- A picture has come, or the name of a file with it in. Keep it, and show it if asked.
+'PROCEDURE' TAKE_IN(SAID : 'TABLE' 'OF' 'TEXT', GIVEN_DATA : 'BYTES');
+'BEGIN'
+  'LET' ACTION := LETTER_AS(SAID, "a", "t");
+  'LET' NAME := GIVEN_AS(SAID, "i", 0);
+  -- With a number in place of a name, it is for us to name it.
+  'IF' NAME = 0 'AND' GIVEN_AS(SAID, "I", 0) > 0 'THEN' NAME := 1_000_000_000 + LAST_PICTURE + 1;
+  'LET' DATA := GIVEN_DATA;
+  'LET' HOW := "OK";
+  'IF' LETTER_AS(SAID, "t", "d") <> "d" 'THEN'
+    'ATTEMPT' DATA := FROM_FILE(LETTER_AS(SAID, "t", "d"), TEXT_OF(GIVEN_DATA), GIVEN_AS(SAID, "O", 0), GIVEN_AS(SAID, "S", 0))
+    'REFUSED' WHY 'DO' HOW := "EBADF:" + WHY;
+  'LET' ID := NEW_PICTURE();
+  'IF' HOW = "OK" 'THEN' 'BEGIN'
+    'LET' FORMAT := GIVEN_AS(SAID, "f", 32);
+    'LET' W := GIVEN_AS(SAID, "s", 0);
+    'LET' H := GIVEN_AS(SAID, "v", 0);
+    'LET' GOOD := 'IF' LETTER_AS(SAID, "o", "") = "z" 'THEN' PICTURE_UNPACK(ID, FORMAT, W, H, DATA) 'ELSE' PICTURE_MAKE(ID, FORMAT, W, H, DATA);
+    'IF' 'NOT' GOOD 'THEN' HOW := "EBADPNG:That isn't a picture";
+  'END'
+  'IF' HOW <> "OK" 'OR' ACTION = "q" 'THEN' 'BEGIN'
+    PICTURE_FORGET(ID);
+    ANSWER_WITH(SAID, NAME, HOW);
+    'LEAVE';
+  'END'
+  'IF' NAME > 0 'THEN' 'BEGIN'
+    -- A new one by an old name takes its place everywhere, or its places if it moves.
+    'IF' TEXT_OF(NAME) 'IN' CALLED 'THEN' FORGET_CALLED(NAME);
+    CALLED[TEXT_OF(NAME)] := ID;
+  'END'
+  'IF' ACTION = "T" 'THEN' PUT_PICTURE(SAID, ID, NAME);
+  ANSWER_WITH(SAID, NAME, HOW);
+'END'
+
+-- What a file has in it, from some place on, and so much of it. T is for one that is to
+-- be removed, and S for memory that is shared.
+'FUNCTION' FROM_FILE(KIND : 'TEXT', NAME : 'TEXT', BEGINS : 'NUMBER', MANY : 'NUMBER') : 'BYTES';
+'BEGIN'
+  'LET' WHERE := 'IF' KIND = "s" 'THEN' "/dev/shm/" + ('IF' STARTS(NAME, "/") 'THEN' SLICE(NAME, 2, LENGTH(NAME) - 1) 'ELSE' NAME) 'ELSE' NAME;
+  'IF' KIND = "s" 'AND' FIND(SLICE(WHERE, 10, LENGTH(WHERE) - 9), "/", 1) > 0 'THEN' 'REFUSE' "Not a name for that";
+  -- Only an ordinary file, or reading one might never end.
+  'LET' FACTS_OF_IT := ABOUT(WHERE);
+  'IF' FACTS_OF_IT[1] <> 1 'OR' FACTS_OF_IT[2] > MOST_KEPT 'THEN' 'REFUSE' "Not a file, or too large";
+  'LET' DATA := READ_BYTES(WHERE);
+  'LET' FIRST := KEPT_WITHIN(BEGINS, 0, LENGTH(DATA));
+  'IF' FIRST > 0 'OR' MANY > 0 'THEN' DATA := SLICE(DATA, FIRST + 1, 'IF' MANY > 0 'THEN' LEAST(MANY, LENGTH(DATA) - FIRST) 'ELSE' LENGTH(DATA) - FIRST);
+  -- Any program can give any name, so only what was plainly made for this is removed.
+  'IF' KIND = "s" 'OR' (KIND = "t" 'AND' (STARTS(WHERE, "/tmp/") 'OR' STARTS(WHERE, "/dev/shm/")) 'AND' FIND(WHERE, "tty-graphics-protocol", 1) > 0 'AND' FIND(WHERE, "/..", 1) = 0) 'THEN' REMOVE(WHERE);
+  'ANSWER' DATA;
+'END'
+
+-- Show one where the next letter would go.
+'PROCEDURE' PUT_PICTURE(SAID : 'TABLE' 'OF' 'TEXT', ID : 'NUMBER', NAME : 'NUMBER');
+'BEGIN'
+  'LET' W := PICTURE_WIDE(ID);
+  'LET' H := PICTURE_HIGH(ID);
+  'LET' X := KEPT_WITHIN(GIVEN_AS(SAID, "x", 0), 0, MOST(W - 1, 0));
+  'LET' Y := KEPT_WITHIN(GIVEN_AS(SAID, "y", 0), 0, MOST(H - 1, 0));
+  'LET' PW := GIVEN_AS(SAID, "w", 0);
+  'LET' PH := GIVEN_AS(SAID, "h", 0);
+  PW := 'IF' PW < 1 'THEN' W - X 'ELSE' LEAST(PW, W - X);
+  PH := 'IF' PH < 1 'THEN' H - Y 'ELSE' LEAST(PH, H - Y);
+  'IF' PW < 1 'OR' PH < 1 'THEN' 'LEAVE';
+  -- So many cells, or its own size, or one of those and the other to match.
+  'LET' C := KEPT_WITHIN(GIVEN_AS(SAID, "c", 0), 0, 1000);
+  'LET' R := KEPT_WITHIN(GIVEN_AS(SAID, "r", 0), 0, 1000);
+  'LET' IN_X := KEPT_WITHIN(GIVEN_AS(SAID, "X", 0), 0, CELL_ACROSS - 1);
+  'LET' IN_Y := KEPT_WITHIN(GIVEN_AS(SAID, "Y", 0), 0, CELL_DOWN - 1);
+  'LET' DW := 'IF' C > 0 'THEN' C * CELL_ACROSS 'ELSE' 'IF' R > 0 'THEN' R * CELL_DOWN * PW / PH 'ELSE' PW;
+  'LET' DH := 'IF' R > 0 'THEN' R * CELL_DOWN 'ELSE' 'IF' C > 0 'THEN' C * CELL_ACROSS * PH / PW 'ELSE' PH;
+  'LET' WHICH := GIVEN_AS(SAID, "p", 0);
+  'LET' P := PLACE(PICTURE := ID, NAMED := NAME, WHICH := WHICH, LINE := PAGE_BEGINS() + LINE - 1, COLUMN := COLUMN,
+    LINES := CELLS_OF(DH + ('IF' R > 0 'THEN' 0 'ELSE' IN_Y), CELL_DOWN), COLUMNS := CELLS_OF(DW + ('IF' C > 0 'THEN' 0 'ELSE' IN_X), CELL_ACROSS),
+    SOURCE := [X, Y, PW, PH], DOTS := [IN_X, IN_Y, MOST(DW, 1), MOST(DH, 1)], CELL_WAS := [CELL_ACROSS, CELL_DOWN],
+    DEPTH := GIVEN_AS(SAID, "z", 0), IN_CELLS := 'FALSE', OTHER := ON_OTHER);
+  -- The same place by name is moved, and not put a second time.
+  'IF' NAME > 0 'AND' WHICH > 0 'THEN' TAKE_NAMED(NAME, WHICH);
+  'ADD' P 'TO' PLACED;
+  'IF' GIVEN_AS(SAID, "C", 0) = 1 'THEN' 'LEAVE';
+  FULL_LINE := 'FALSE';
+  'FOR' N := 2 'TO' P.LINES 'DO' DOWN_ONE();
+  COLUMN := LEAST(COLUMN + P.COLUMNS, WIDE);
+'END'
+
+'PROCEDURE' TAKE_NAMED(NAME : 'NUMBER', WHICH : 'NUMBER');
+'BEGIN'
+  'LET' I := 1;
+  'WHILE' I <= COUNT(PLACED) 'DO'
+    'IF' PLACED[I].NAMED = NAME 'AND' (WHICH = 0 'OR' PLACED[I].WHICH = WHICH) 'THEN' TAKE_AWAY(I) 'ELSE' I := I + 1;
+'END'
+
+'PROCEDURE' FORGET_CALLED(NAME : 'NUMBER');
+'BEGIN'
+  TAKE_NAMED(NAME, 0);
+  'IF' TEXT_OF(NAME) 'IN' CALLED 'THEN' 'BEGIN'
+    PICTURE_FORGET(CALLED[TEXT_OF(NAME)]);
+    'TAKE' TEXT_OF(NAME) 'FROM' CALLED;
+  'END'
+'END'
+
+-- Take some off the page. A capital says to forget them as well.
+'PROCEDURE' TAKE_OFF(SAID : 'TABLE' 'OF' 'TEXT');
+'BEGIN'
+  'LET' HOW := LETTER_AS(SAID, "d", "a");
+  'LET' SMALL := SMALL_LETTERS(HOW);
+  'LET' NAME := GIVEN_AS(SAID, "i", 0);
+  'LET' WHICH := GIVEN_AS(SAID, "p", 0);
+  'LET' AT_C := 'IF' SMALL = "c" 'THEN' COLUMN 'ELSE' GIVEN_AS(SAID, "x", 0);
+  'LET' AT_L := PAGE_BEGINS() - 1 + ('IF' SMALL = "c" 'THEN' LINE 'ELSE' GIVEN_AS(SAID, "y", 0));
+  'LET' NAMES := 'LIST' 'OF' 'NUMBER';
+  'LET' I := 1;
+  'WHILE' I <= COUNT(PLACED) 'DO' 'BEGIN'
+    'LET' P := PLACED[I];
+    'LET' ACROSS_IT := AT_C >= P.COLUMN 'AND' AT_C < P.COLUMN + P.COLUMNS;
+    'LET' DOWN_IT := AT_L >= P.LINE 'AND' AT_L < P.LINE + P.LINES;
+    'LET' THIS := 'CASE' SMALL
+      'OF' "a" 'THEN' P.LINE + P.LINES > PAGE_BEGINS()
+      'OF' "i" 'THEN' P.NAMED = NAME 'AND' (WHICH = 0 'OR' P.WHICH = WHICH)
+      'OF' "c", "p" 'THEN' ACROSS_IT 'AND' DOWN_IT
+      'OF' "q" 'THEN' ACROSS_IT 'AND' DOWN_IT 'AND' P.DEPTH = GIVEN_AS(SAID, "z", 0)
+      'OF' "x" 'THEN' ACROSS_IT
+      'OF' "y" 'THEN' DOWN_IT
+      'OF' "z" 'THEN' P.DEPTH = GIVEN_AS(SAID, "z", 0)
+      'OTHERWISE' 'FALSE'
+    'END';
+    'IF' THIS 'AND' 'NOT' P.IN_CELLS 'AND' P.OTHER = ON_OTHER 'THEN' 'BEGIN' 'ADD' P.NAMED 'TO' NAMES; TAKE_AWAY(I); 'END' 'ELSE' I := I + 1;
+  'END'
+  'IF' HOW = SMALL 'THEN' 'LEAVE';
+  'IF' SMALL = "i" 'AND' WHICH = 0 'THEN' 'ADD' NAME 'TO' NAMES;
+  'FOR' 'EACH' N 'IN' NAMES 'DO' 'IF' N > 0 'THEN' 'BEGIN'
+    'LET' STILL := 'FALSE';
+    'FOR' 'EACH' P 'IN' PLACED 'DO' 'IF' P.NAMED = N 'THEN' STILL := 'TRUE';
+    'IF' 'NOT' STILL 'THEN' FORGET_CALLED(N);
+  'END'
+'END'
+
+-- ---- Drawing them ----
+
+-- Say where each one is now, if any of it can be seen. FIRST is the number of the line at
+-- the top, OVER how many lines there are above that, and DOWN how many below it.
+'PROCEDURE' SHOW_PLACED(FIRST : 'NUMBER', OVER : 'NUMBER', DOWN : 'NUMBER');
+'BEGIN'
+  BEGIN_PICTURES(OVER * CELL_DOWN, (OVER + DOWN) * CELL_DOWN);
+  'IF' COUNT(PLACED) = 0 'THEN' 'LEAVE';
+  -- The deepest first, and those as deep as each other in the order they came.
+  'LET' DEPTHS := 'LIST' 'OF' 'NUMBER';
+  'FOR' 'EACH' P 'IN' PLACED 'DO' 'IF' 'NOT' (P.DEPTH 'IN' DEPTHS) 'THEN' 'ADD' P.DEPTH 'TO' DEPTHS;
+  'FOR' I := 2 'TO' COUNT(DEPTHS) 'DO' 'FOR' J := 2 'TO' COUNT(DEPTHS) 'DO' 'IF' DEPTHS[J] < DEPTHS[J - 1] 'THEN' 'BEGIN'
+    'LET' D := DEPTHS[J];
+    DEPTHS[J] := DEPTHS[J - 1];
+    DEPTHS[J - 1] := D;
+  'END'
+  'FOR' 'EACH' D 'IN' DEPTHS 'DO' 'FOR' 'EACH' P 'IN' PLACED 'DO'
+    'IF' P.DEPTH = D 'AND' P.OTHER = ON_OTHER 'AND' P.LINE < FIRST + DOWN 'AND' P.LINE + P.LINES > FIRST 'THEN' 'BEGIN'
+      PICTURE_PART(P.SOURCE[1], P.SOURCE[2], P.SOURCE[3], P.SOURCE[4]);
+      -- As large as the letters are now, if they have been made larger or smaller since.
+      SHOW_PART(P.PICTURE, (P.COLUMN - 1) * CELL_ACROSS + P.DOTS[1] * CELL_ACROSS / P.CELL_WAS[1],
+        (P.LINE - FIRST + OVER) * CELL_DOWN + P.DOTS[2] * CELL_DOWN / P.CELL_WAS[2],
+        MOST(P.DOTS[3] * CELL_ACROSS / P.CELL_WAS[1], 1), MOST(P.DOTS[4] * CELL_DOWN / P.CELL_WAS[2], 1),
+        'IF' P.IN_CELLS 'THEN' 2 'ELSE' 'IF' D < 0 'THEN' 0 'ELSE' 1);
+    'END'
+'END'

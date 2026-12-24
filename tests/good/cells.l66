@@ -106,4 +106,37 @@
   'LET' FIRST := LAST_KEPT() - HIGH;
   'FOR' I := 1 'TO' 1000 'DO' WRITTEN(TEXT_OF(I) + "~\n");
   PRINT(TEXT_OF(COUNT(PAST) >= 100 'AND' COUNT(PAST) <= 110) + " " + WORDS_BETWEEN(FIRST + 990, 1, FIRST + 991, 9));
+
+  -- Several pages at once. What is written on one doesn't reach another.
+  MOST_PAST := 10000;
+  BEGIN_PAGE(12, 3); WRITTEN(ESC + "[3J" + ESC + "[1mfirst");
+  'LET' ONE := PAGE_PUT_ASIDE();
+  BEGIN_PAGE(20, 4); WRITTEN(ESC + "[3J" + "second~\na~\nb~\nc~\nd");
+  'LET' TWO := PAGE_PUT_ASIDE();
+  TAKE_UP(ONE); WRITTEN(" page");
+  PRINT(TEXT_OF(WIDE) + " " + WORDS_IN(LINES_NOW[1], 1, WIDE) + " " + TEXT_OF(IS_A(LINES_NOW[1][8], BOLD)) + " " + TEXT_OF(COUNT(PAST)));
+  TAKE_UP(TWO);
+  PRINT(TEXT_OF(WIDE) + " " + WORDS_IN(LINES_NOW[4], 1, WIDE) + " " + TEXT_OF(COUNT(PAST)));
+
+  -- A picture stops the reading, and is given whole however it came.
+  BEGIN_PAGE(20, 5);
+  WRITTEN("a" + ESC + "P0;1q#0~~"); WRITTEN("--" + ESC + "\\bc");
+  PRINT(PICTURE_KIND + " " + TEXT_OF(PICTURE_WORDS) + " " + TEXT_OF(NOT_READ));
+  PICTURE_KIND := ""; WRITTEN(ESC + "_Ga=T,f=100;AAAA" + ESC + "\\d");
+  PRINT(PICTURE_KIND + " " + TEXT_OF(PICTURE_WORDS) + " " + TEXT_OF(NOT_READ));
+  PICTURE_KIND := ""; NOT_READ := BYTES_OF("");
+
+  -- And its place goes with the line it is on: up, into the past, and to where that line
+  -- is when it is cut at another width.
+  BEGIN_PAGE(20, 4); WRITTEN(ESC + "[3J" + "0123456789012345678~\nhere");
+  'ADD' PLACE(PICTURE := 1, NAMED := 0, WHICH := 0, LINE := PAGE_BEGINS() + 1, COLUMN := 5, LINES := 2, COLUMNS := 3, SOURCE := [0, 0, 1, 1],
+    DOTS := [0, 0, 1, 1], CELL_WAS := [9, 23], DEPTH := 0, IN_CELLS := 'FALSE', OTHER := 'FALSE') 'TO' PLACED;
+  WRITTEN("~\n1~\n2~\n3~\n4");
+  PRINT(WORDS_IN(LINE_NUMBERED(PLACED[1].LINE), 1, 4) + " " + TEXT_OF(PLACED[1].LINE < PAGE_BEGINS()));
+  RESIZE(7, 4);
+  PRINT(WORDS_IN(LINE_NUMBERED(PLACED[1].LINE), 1, 4));
+  WRITTEN(ESC + "[2J");
+  PRINT(TEXT_OF(COUNT(PLACED)));
+  WRITTEN(ESC + "[3J");
+  PRINT(TEXT_OF(COUNT(PLACED)) + " " + TEXT_OF(COUNT(LET_GO)));
 'END'

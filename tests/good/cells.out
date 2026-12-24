@@ -89,7 +89,7 @@ Not UTF-8
   [            ] [            ]
   [            ] [            ]
   1,8, past 0
- / [3;5R / [?62;22c / [?2026;2$y / [?5;0$y / ]11;rgb:0e0e/2323/5050 / \ / [8;4;12t
+ / [3;5R / [?62;4;22c / [?2026;2$y / [?5;0$y / ]11;rgb:0e0e/2323/5050 / \ / [8;4;12t
 LOGIC 66
 Narrower
   [中文中 ] [   >]
@@ -120,3 +120,11 @@ And back
 Wrong. 0
 True 990
 991
+12 first page True 0
+20 d 1
+sixel #0-- bc
+kitty a=T,f=100;AAAA d
+here True
+here
+0
+0 1

@@ -2,7 +2,7 @@
 #
 #   make          build l66, then cybrpk, init, files, edit and link with it
 #   make needs    install what the compositor is built with, on Debian and MX
-#   make wc       build the compositor, which needs wlroots 0.18, and the terminal
+#   make wc       build the compositor, which needs wlroots 0.18, and Krail, the terminal
 #   make desktop  build all of that, ready for cybrpk to put in a system
 #   make qt       build the look for Qt programs
 #   make test     build both and run every test
@@ -27,14 +27,14 @@ apps/%: apps/%.l66 l66 $(wildcard lib/*.l66)
 
 # Everything that Mondas WC is built with and uses, on Debian 13, MX 25 and the like.
 NEEDS = build-essential pkg-config libwlroots-0.18-dev libxcb1-dev libxcb-ewmh-dev libxcb-icccm4-dev \
-	libwayland-dev libwayland-bin wayland-protocols libxkbcommon-dev libfreetype-dev libfontconfig-dev libdrm-dev libinput-dev \
+	libwayland-dev libwayland-bin wayland-protocols libxkbcommon-dev libfreetype-dev libfontconfig-dev libpng-dev zlib1g-dev libdrm-dev libinput-dev \
 	libdbus-1-dev libcrypt-dev libegl-mesa0 libgl1-mesa-dri xkb-data xwayland foot grim \
 	mtools fdisk e2fsprogs kmod
 needs:
 	sudo apt-get install -y $(NEEDS)
 
 # Not part of `all`, since not everyone has wlroots.
-wc: wc/mondas-wc apps/terminal
+wc: wc/mondas-wc apps/krail
 
 desktop: have-needs all wc boot/start.efi
 
@@ -69,7 +69,7 @@ apps/made/%.h:
 	@from="$$(find "$$(pkg-config --variable=pkgdatadir wayland-protocols)" -name '$*.xml' -o -name '$*-unstable-v2.xml' -o -name '$*-v2.xml' | sort -r | head -1)"; \
 	wayland-scanner client-header "$$from" $@ && wayland-scanner private-code "$$from" apps/made/$*.c && echo '#include "$*.c"' >> $@
 
-apps/terminal: apps/terminal.l66 apps/cells.l66 apps/widths.l66 apps/window.l66 apps/window.h apps/shapes.h wc/tube.h l66 \
+apps/krail: apps/krail.l66 apps/cells.l66 apps/pictures.l66 apps/pictures.h apps/widths.l66 apps/window.l66 apps/window.h apps/shapes.h wc/tube.h l66 \
 		$(TALKS:%=apps/made/%.h) $(wildcard lib/*.l66)
 	./l66 build $<
 
@@ -90,6 +90,6 @@ test: all
 	cybrpk/tests/run.sh
 
 clean:
-	rm -f l66 cybrpk/cybrpk init/init apps/files apps/edit apps/link apps/terminal apps/made/*.[ch] wc/mondas-wc wc/*-protocol.h wc/share/qt?/styles/mondas.so boot/*.o boot/start.efi
+	rm -f l66 cybrpk/cybrpk init/init apps/files apps/edit apps/link apps/krail apps/made/*.[ch] wc/mondas-wc wc/*-protocol.h wc/share/qt?/styles/mondas.so boot/*.o boot/start.efi
 
 .PHONY: all needs wc desktop qt test clean have-needs

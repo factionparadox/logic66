@@ -589,10 +589,10 @@
 
 -- ---- Running programs ----
 
--- Our own terminal, in apps/terminal.l66. If it hasn't been built, foot will do.
+-- Our own terminal, in apps/krail.l66. If it hasn't been built, foot will do.
 'FUNCTION' TERMINAL : 'LIST' 'OF' 'TEXT';
 'BEGIN'
-  'LET' OURS := OWN_FOLDER() + "/../apps/terminal";
+  'LET' OURS := OWN_FOLDER() + "/../apps/krail";
   'ANSWER' 'IF' EXISTS(OURS) 'THEN' [OURS] 'ELSE' ["foot", "--log-level=error"];
 'END'
 

@@ -25,7 +25,7 @@ The board is a register: a line of columns, numbered from 1, that has no end. Th
 |---|---|---|
 | A number | `GO 14` | Goes to that column: 1 and then 4 goes to 14. If nothing holds it, the next window opens there |
 | Shift and a number | `MOVE 14` | Sends the active window there |
-| T | `TERMINAL` | Opens a terminal, in `apps/terminal.l66`. With a program after it, runs that in one |
+| T | `TERMINAL` | Opens Krail, the terminal, which is in `apps/krail.l66`. With a program after it, runs that in one |
 | Space | `RUN` | Asks what to run. Tab completes the name. With a program after it, runs that |
 | E | `FILES` | Opens the files, in `apps/files.l66` |
 | I | `EDIT` | Opens the editor, in `apps/edit.l66` |

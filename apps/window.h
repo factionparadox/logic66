@@ -43,6 +43,7 @@
 #include "made/xdg-decoration-unstable-v1.h"
 
 #include "../wc/tube.h"
+#include "pictures.h"
 #include "shapes.h"
 
 /* ---- What has happened ---- */
@@ -53,6 +54,7 @@ struct news {
     char name[64], typed[16];           /* a key, and what it writes         */
     long held;                          /* 1 for Shift, 2 Alt, 4 Ctrl, 8 Super */
     long column, line, button, number;
+    long inside;                        /* which of the programs inside      */
     char *data;                         /* what was pasted                   */
     long length;
 };
@@ -472,7 +474,7 @@ static void set_colour(long n, long rgb)
 /* A cell's number, as apps/cells.l66 has it. 21 bits are the character, 9 the letter's
    colour, 9 the one behind it, and then a bit for each way that it can look. */
 enum { IS_BOLD, IS_DIM, IS_SLANTED, IS_UNDERLINED, IS_SWAPPED, IS_STRUCK, IS_UNSEEN, GOES_ON, FIRST_HALF, SECOND_HALF, LEFT_OVER,
-       IS_CHOSEN, MARK_BLOCK, MARK_LINE, MARK_BAR, MARK_FRAME };
+       IS_CHOSEN, MARK_BLOCK, MARK_LINE, MARK_BAR, MARK_FRAME, PICTURED };
 #define IS(cell, way) ((cell) >> (39 + (way)) & 1)
 enum { PLAIN_LETTER = 600, CHOSEN_PAPER, CHOSEN_LETTER, MARK_PAPER, MARK_LETTER, BEHIND_BY_NUMBER = 700 };
 
@@ -517,11 +519,82 @@ static void colours_of(long cell, uint32_t *letter, uint32_t *paper)
         *letter = *paper;
 }
 
+/* Two or three marks that are drawn as one have numbers of their own: see fonts/make.py. */
+static int places_of(long cell)
+{
+    long c = cell & 0x1fffff;
+    return !IS(cell, FIRST_HALF) ? 1 : c >= 0xf8e8 && c <= 0xf8ff ? 3 : 2;
+}
+
+/* Draw the pictures that are in part of a line. BEHIND says which: those that are behind
+   the letters, or the others. */
+static void draw_pictures(int line, int from, int to, bool behind, uint32_t *dot, int stride)
+{
+    int top = line * cell_high, left = from * cell_wide, right = to * cell_wide;
+    const long *row = shown + line * columns;
+    for (int i = 0; i < showing_now; i++) {
+        const struct shown *s = &showing[i];
+        if ((s->way == 0) != behind || s->x >= right || s->x + s->w <= left || s->y >= top + cell_high || s->y + s->h <= top)
+            continue;
+        if (top < show_from || top >= show_to)
+            continue;
+        const uint32_t *is = sized_for(s);
+        if (!is)
+            continue;
+        int x0 = s->x > left ? s->x : left, x1 = s->x + s->w < right ? s->x + s->w : right;
+        int y0 = s->y > top ? s->y : top, y1 = s->y + s->h < top + cell_high ? s->y + s->h : top + cell_high;
+        for (int x = x0; x < x1;) {
+            int c = x / cell_wide, end = (c + 1) * cell_wide < x1 ? (c + 1) * cell_wide : x1;
+            long cell = row[c];
+            /* Behind letters it shows where nothing else has been given a colour. */
+            bool here = s->way == 2 ? IS(cell, PICTURED) : s->way == 1 || (!(cell >> 30 & 511) && !IS(cell, IS_SWAPPED) && !IS(cell, IS_CHOSEN) && !IS(cell, MARK_BLOCK));
+            for (int y = y0; here && y < y1; y++)
+                for (int k = x; k < end; k++) {
+                    uint32_t *d = dot + (size_t)(y - top) * (size_t)stride + (k - left);
+                    *d = picture_over(is[(size_t)(y - s->y) * (size_t)s->w + (size_t)(k - s->x)], *d, colours + 17);
+                }
+            x = end;
+        }
+    }
+}
+
+/* Pictures that are not where they were a moment ago, or not the same: draw the cells
+   again that they are in, and that they were in. */
+static void pictures_moved(void)
+{
+    for (int way = 0; way < 2; way++) {
+        const struct shown *a = way ? showed : showing, *b = way ? showing : showed;
+        int n = way ? showed_now : showing_now, m = way ? showing_now : showed_now;
+        for (int i = 0; i < n; i++) {
+            bool same = false;
+            for (int j = 0; j < m && !same; j++)
+                same = !memcmp(&a[i], &b[j], sizeof *a);
+            if (same)
+                continue;
+            for (int l = a[i].y < 0 ? 0 : a[i].y / cell_high; l < lines && l * cell_high < a[i].y + a[i].h; l++)
+                for (int c = a[i].x < 0 ? 0 : a[i].x / cell_wide; c < columns && c * cell_wide < a[i].x + a[i].w; c++)
+                    changed[l * columns + c] = true;
+        }
+    }
+    memcpy(showed, showing, sizeof showing);
+    showed_now = showing_now;
+    sizes_over();
+}
+
+static void colours_true(bool on)
+{
+    true_colours = on;
+    showed_now = 0;                     /* so that they are all drawn again */
+    for (int i = 0; shown && i < columns * lines; i++)
+        changed[i] = true;
+}
+
 /* Draw part of a line again. Letters shine a little way into the cells beside them, so
    those are looked at too. */
 static void draw_part(int line, int from, int to)
 {
     static uint8_t *ink, *glow;
+    static uint32_t *ground;            /* what is behind the letters, if that is a picture */
     static size_t room;
     const long *row = shown + line * columns;
     int across = (to - from) * cell_wide, stride = across;
@@ -530,10 +603,12 @@ static void draw_part(int line, int from, int to)
     if (size > room) {
         free(ink);
         free(glow);
+        free(ground);
         ink = malloc(size);
         glow = malloc(size);
+        ground = malloc(size * 4);
         room = size;
-        if (!ink || !glow) {
+        if (!ink || !glow || !ground) {
             l66_refuse("Memory. None left");
             return;
         }
@@ -544,7 +619,7 @@ static void draw_part(int line, int from, int to)
         long cell = row[c];
         if (cell < 0 || IS(cell, SECOND_HALF) || IS(cell, IS_UNSEEN))
             continue;
-        int places = IS(cell, FIRST_HALF) ? 2 : 1, x = (c - from) * cell_wide;
+        int places = places_of(cell), x = (c - from) * cell_wide;
         struct drawn *d = draw_character((uint32_t)(cell & 0x1fffff), (IS(cell, IS_BOLD) ? STRONG : 0) | (IS(cell, IS_SLANTED) ? SLOPING : 0), places);
         if (d) {
             int x0 = x - edge, skip = x0 < 0 ? -x0 : 0, end = x0 + d->wide > across ? across - x0 : d->wide;
@@ -576,6 +651,19 @@ static void draw_part(int line, int from, int to)
             fill(&p, x1 - t, 0, x1, cell_high, 255);
         }
     }
+    bool backed = false;
+    for (int i = 0; i < showing_now; i++)
+        backed |= showing[i].way == 0;
+    if (backed) {
+        for (int c = from; c < to; c++) {
+            uint32_t letter, paper;
+            colours_of(row[c], &letter, &paper);
+            for (int y = 0; y < cell_high; y++)
+                for (int x = 0; x < cell_wide; x++)
+                    ground[y * stride + (c - from) * cell_wide + x] = paper;
+        }
+        draw_pictures(line, from, to, true, ground, stride);
+    }
     for (int c = from; c < to; c++) {
         uint32_t letter, paper;
         colours_of(row[c], &letter, &paper);
@@ -586,6 +674,10 @@ static void draw_part(int line, int from, int to)
             const uint8_t *i = ink + y * stride + (c - from) * cell_wide, *g = glow + y * stride + (c - from) * cell_wide;
             for (int x = 0; x < cell_wide; x++) {
                 int a = i[x], b = g[x];
+                if (backed) {
+                    paper = ground[y * stride + (c - from) * cell_wide + x];
+                    pr = paper >> 16 & 255, pg = paper >> 8 & 255, pb = paper & 255;
+                }
                 if (!(a | b)) {
                     to_dot[x] = paper;
                     continue;
@@ -599,6 +691,8 @@ static void draw_part(int line, int from, int to)
             }
         }
     }
+    if (showing_now)
+        draw_pictures(line, from, to, false, canvas + (size_t)(pad_y + line * cell_high) * (size_t)dots_wide + pad_x + from * cell_wide, dots_wide);
     line_damaged[line] = true;
 }
 
@@ -618,6 +712,7 @@ static void show_picture(void)
     if (!s)
         return;                         /* still wanted, so it is asked for again */
     wants_drawing = false;
+    pictures_moved();
     bool any = all_damaged;
     for (int l = 0; l < lines; l++)
         for (int c = 0; c < columns; c++)
@@ -1157,29 +1252,58 @@ static void ask_to_paste(bool selected)
     pipe_new(end[0], false, NULL, 0);
 }
 
-/* ---- The program inside ---- */
+/* ---- The programs inside ----
 
-static int inside = -1, inside_ends = -1;       /* its terminal, and something to say when it ends */
-static pid_t inside_is;
+   Each has a terminal of its own, and goes by a number from 0. */
+
+struct inside {
+    bool used, let_go;                  /* let go of: nobody wants to know when it ends */
+    int line, ends;                     /* its terminal, and something to say when it ends */
+    pid_t is;
+    char *to_say;                       /* what it hasn't taken yet */
+    size_t from, now, room;
+};
+enum { MOST_INSIDE = 40 };
+static struct inside in[MOST_INSIDE];
+static struct inside nobody = {.line = -1, .ends = -1};
+static struct inside *spoken_to = &nobody;      /* the one that everything here is about */
 static char heard[65536];
 static long heard_now;
-static char *to_say;                            /* what it hasn't taken yet */
-static size_t to_say_from, to_say_now, to_say_room;
+
+static void speak_to(long which)
+{
+    spoken_to = which >= 0 && which < MOST_INSIDE ? &in[which] : &nobody;
+}
+
+static struct winsize size_of(long across, long down)
+{
+    return (struct winsize){(unsigned short)down, (unsigned short)across, (unsigned short)(across * cell_wide), (unsigned short)(down * cell_high)};
+}
 
 /* Start a program, given as words on lines of their own, or the person's shell if there
-   are none. FOLDER is where, or "" for here. */
-static bool start_inside(const char *words, const char *folder)
+   are none. FOLDER is where, or "" for here. Gives its number, or -1. */
+static long start_inside(const char *words, const char *folder, long across, long down)
 {
     char *copy = strdup(words), *word[256], *rest;
-    int n = 0;
-    for (char *w = copy ? strtok_r(copy, "\n", &rest) : NULL; w && n < 255; w = strtok_r(NULL, "\n", &rest))
+    int n = 0, which = 0;
+    while (which < MOST_INSIDE && in[which].used)
+        which++;
+    if (which == MOST_INSIDE || !copy) {
+        free(copy);
+        return -1;
+    }
+    struct inside *t = &in[which];
+    for (char *w = strtok_r(copy, "\n", &rest); w && n < 255; w = strtok_r(NULL, "\n", &rest))
         word[n++] = w;
     word[n] = NULL;
-    struct winsize size = {(unsigned short)lines, (unsigned short)columns, (unsigned short)(columns * cell_wide), (unsigned short)(lines * cell_high)};
-    inside_is = forkpty(&inside, NULL, NULL, &size);
-    if (inside_is < 0)
-        return false;
-    if (inside_is == 0) {
+    struct winsize size = size_of(across, down);
+    *t = (struct inside){.line = -1, .ends = -1};
+    t->is = forkpty(&t->line, NULL, NULL, &size);
+    if (t->is < 0) {
+        free(copy);
+        return -1;
+    }
+    if (t->is == 0) {
         sigset_t none;
         sigemptyset(&none);
         sigprocmask(SIG_SETMASK, &none, NULL);
@@ -1187,7 +1311,7 @@ static bool start_inside(const char *words, const char *folder)
             signal(s, SIG_DFL);
         setenv("TERM", "xterm-256color", 1);
         setenv("COLORTERM", "truecolor", 1);
-        setenv("TERM_PROGRAM", "mondas", 1);
+        setenv("TERM_PROGRAM", "krail", 1);
         unsetenv("COLUMNS");
         unsetenv("LINES");
         if (*folder && chdir(folder)) {
@@ -1207,69 +1331,127 @@ static bool start_inside(const char *words, const char *folder)
         _exit(127);
     }
     free(copy);
-    fcntl(inside, F_SETFD, FD_CLOEXEC);
-    fcntl(inside, F_SETFL, O_NONBLOCK);
-    inside_ends = (int)syscall(SYS_pidfd_open, inside_is, 0);
-    if (inside_ends >= 0)
-        fcntl(inside_ends, F_SETFD, FD_CLOEXEC);
-    return true;
+    t->used = true;
+    fcntl(t->line, F_SETFD, FD_CLOEXEC);
+    fcntl(t->line, F_SETFL, O_NONBLOCK);
+    t->ends = (int)syscall(SYS_pidfd_open, t->is, 0);
+    if (t->ends >= 0)
+        fcntl(t->ends, F_SETFD, FD_CLOEXEC);
+    return which;
 }
 
 static struct l66_bytes what_it_said(void) { return (struct l66_bytes){heard, heard_now}; }
 
-static void size_told(void)
+static void size_told(long across, long down)
 {
-    struct winsize size = {(unsigned short)lines, (unsigned short)columns, (unsigned short)(columns * cell_wide), (unsigned short)(lines * cell_high)};
-    if (inside >= 0)
-        ioctl(inside, TIOCSWINSZ, &size);
+    struct winsize size = size_of(across, down);
+    if (spoken_to->used && spoken_to->line >= 0)
+        ioctl(spoken_to->line, TIOCSWINSZ, &size);
 }
 
-static void say_more(void)
+static void say_more(struct inside *t)
 {
-    while (inside >= 0 && to_say_now > to_say_from) {
-        ssize_t n = write(inside, to_say + to_say_from, to_say_now - to_say_from);
+    while (t->line >= 0 && t->now > t->from) {
+        ssize_t n = write(t->line, t->to_say + t->from, t->now - t->from);
         if (n < 0)
             break;                      /* it has enough for now */
-        to_say_from += (size_t)n;
+        t->from += (size_t)n;
     }
-    if (to_say_from == to_say_now)
-        to_say_from = to_say_now = 0;
+    if (t->from == t->now)
+        t->from = t->now = 0;
 }
 
 /* Hand something to the program, as if it had been typed. */
 static void say_inside(const void *data, long length)
 {
-    if (inside < 0 || length <= 0)
+    struct inside *t = spoken_to;
+    if (!t->used || t->line < 0 || length <= 0)
         return;
-    if (to_say_now + (size_t)length > to_say_room) {
-        size_t room = (to_say_now + (size_t)length) * 2;
-        char *more = realloc(to_say, room);
+    if (t->now + (size_t)length > t->room) {
+        size_t room = (t->now + (size_t)length) * 2;
+        char *more = realloc(t->to_say, room);
         if (!more) {
             l66_refuse("Memory. None left");
             return;
         }
-        to_say = more;
-        to_say_room = room;
+        t->to_say = more;
+        t->room = room;
     }
-    memcpy(to_say + to_say_now, data, (size_t)length);
-    to_say_now += (size_t)length;
-    say_more();
+    memcpy(t->to_say + t->now, data, (size_t)length);
+    t->now += (size_t)length;
+    say_more(t);
 }
 
-/* Read what it has written. Gives whether there was anything. */
-static bool hear_inside(void)
+/* Read what one has written. Gives whether there was anything. */
+static bool hear_inside(struct inside *t)
 {
-    ssize_t n = inside >= 0 ? read(inside, heard, sizeof heard) : -1;
+    ssize_t n = t->line >= 0 ? read(t->line, heard, sizeof heard) : -1;
     if (n <= 0) {
-        if (inside >= 0 && !(n < 0 && (errno == EAGAIN || errno == EINTR))) {
-            close(inside);              /* nobody has the other end any more */
-            inside = -1;
+        if (t->line >= 0 && !(n < 0 && (errno == EAGAIN || errno == EINTR))) {
+            close(t->line);             /* nobody has the other end any more */
+            t->line = -1;
         }
         return false;
     }
     heard_now = n;
-    tell(l66_NEWS_SAID);
+    tell(l66_NEWS_SAID)->inside = t - in;
     return true;
+}
+
+/* The program that has the terminal now: the shell, or what it is running. */
+static pid_t in_front(void)
+{
+    pid_t p = spoken_to->used && spoken_to->line >= 0 ? tcgetpgrp(spoken_to->line) : -1;
+    return p > 0 ? p : spoken_to->is;   /* 0 if there's none, and that has no name */
+}
+static bool is_busy(void) { return spoken_to->used && in_front() != spoken_to->is; }
+
+/* What that is called, and the folder it is in. "" if that can't be known. */
+static const char *runs_now(void)
+{
+    static char name[64];
+    char path[64];
+    snprintf(path, sizeof path, "/proc/%d/comm", (int)in_front());
+    FILE *f = fopen(path, "re");
+    if (!f || !fgets(name, sizeof name, f))
+        *name = 0;
+    if (f)
+        fclose(f);
+    name[strcspn(name, "\n")] = 0;
+    for (char *c = name; *c; c++)
+        if ((unsigned char)*c < 32 || (unsigned char)*c > 126)
+            *c = '?';
+    return name;
+}
+static const char *folder_now(void)
+{
+    static char folder[4096];
+    char path[64];
+    snprintf(path, sizeof path, "/proc/%d/cwd", (int)in_front());
+    ssize_t n = readlink(path, folder, sizeof folder - 1);
+    folder[n > 0 ? n : 0] = 0;
+    for (char *c = folder; *c; c++)
+        if ((unsigned char)*c > 126)    /* it may not be UTF-8 */
+            return "";
+    return folder;
+}
+
+/* Let go of one, as when its window is closed. It is told, and nothing more is heard. */
+static void end_inside(void)
+{
+    struct inside *t = spoken_to;
+    if (!t->used)
+        return;
+    if (t->line >= 0)
+        close(t->line);
+    t->line = -1;
+    t->let_go = true;
+    t->from = t->now = 0;
+    if (t->ends < 0) {
+        kill(t->is, SIGHUP);
+        waitpid(t->is, NULL, WNOHANG);
+        t->used = false;
+    }
 }
 
 /* ---- Beginning ---- */
@@ -1406,10 +1588,15 @@ static int tw_next(void)
             continue;
         }
         wl_display_flush(display);
-        struct pollfd on[64] = {{wl_display_get_fd(display), POLLIN, 0},
-                                {inside, (short)(POLLIN | (to_say_now > to_say_from ? POLLOUT : 0)), 0}, {inside_ends, POLLIN, 0}};
-        int n = 3;
-        for (struct pipe *p = pipes; p && n < 64; p = p->after)
+        /* One place for the desktop, two for each program, and the rest for pipes. */
+        struct pollfd on[1 + 2 * MOST_INSIDE + 32] = {{wl_display_get_fd(display), POLLIN, 0}};
+        const int most = (int)(sizeof on / sizeof *on);
+        for (int i = 0; i < MOST_INSIDE; i++) {
+            on[1 + 2 * i] = (struct pollfd){in[i].used ? in[i].line : -1, (short)(POLLIN | (in[i].now > in[i].from ? POLLOUT : 0)), 0};
+            on[2 + 2 * i] = (struct pollfd){in[i].used ? in[i].ends : -1, POLLIN, 0};
+        }
+        int n = 1 + 2 * MOST_INSIDE;
+        for (struct pipe *p = pipes; p && n < most; p = p->after)
             on[n++] = (struct pollfd){p->fd, p->out ? POLLOUT : POLLIN, 0};
         int got = poll(on, (nfds_t)n, (int)wait);
         if (got > 0 && on[0].revents) {
@@ -1427,22 +1614,39 @@ static int tw_next(void)
         }
         if (got <= 0)
             continue;
-        if (on[1].revents & POLLOUT)
-            say_more();
-        if (on[1].revents & (POLLIN | POLLHUP | POLLERR))
-            if (hear_inside())
+        /* Begin with another each time, so that a busy one doesn't keep the rest waiting. */
+        static int turn;
+        bool said = false;
+        turn = (turn + 1) % MOST_INSIDE;
+        for (int k = 0; k < MOST_INSIDE && !said; k++) {
+            int i = (turn + k) % MOST_INSIDE;
+            struct inside *t = &in[i];
+            if (on[1 + 2 * i].revents & POLLOUT)
+                say_more(t);
+            if (on[1 + 2 * i].revents & (POLLIN | POLLHUP | POLLERR))
+                said = hear_inside(t);
+            if (said || !on[2 + 2 * i].revents)
                 continue;
-        if (on[2].revents) {            /* it has ended, and all it wrote has been read */
+            if ((said = hear_inside(t)))        /* it has ended, but not all it wrote has been read */
+                continue;
             int code = 0;
-            if (hear_inside())
-                continue;
-            waitpid(inside_is, &code, 0);
-            close(inside_ends);
-            inside_ends = -1;
-            tell(l66_NEWS_ENDED)->number = WIFEXITED(code) ? WEXITSTATUS(code) : 128 + WTERMSIG(code);
+            waitpid(t->is, &code, 0);
+            close(t->ends);
+            if (t->line >= 0)
+                close(t->line);
+            free(t->to_say);
+            bool wanted = !t->let_go;
+            *t = (struct inside){.line = -1, .ends = -1};
+            if (wanted) {
+                struct news *e = tell(l66_NEWS_ENDED);
+                e->number = WIFEXITED(code) ? WEXITSTATUS(code) : 128 + WTERMSIG(code);
+                e->inside = i;
+            }
         }
-        n = 3;
-        for (struct pipe **p = &pipes; *p && n < 64; n++) {
+        if (said)
+            continue;
+        n = 1 + 2 * MOST_INSIDE;
+        for (struct pipe **p = &pipes; *p && n < most; n++) {
             struct pipe *one = *p;
             if (on[n].fd == one->fd && on[n].revents && pipe_go(one)) {
                 *p = one->after;

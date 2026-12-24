@@ -1,11 +1,15 @@
--- TERMINAL: a window for programs that write lines, as most of those here do.
+-- KRAIL: a window for programs that write lines, as most of those here do.
 --
--- Usage: terminal [--name=NAME] [--title=TITLE] [--folder=FOLDER] [program [words]]
+-- It has the name of the one who did the explaining when they first came to Earth.
+--
+-- Usage: krail [--name=NAME] [--title=TITLE] [--folder=FOLDER] [program [words]]
 --
 -- Without a program it runs the person's shell. What programs send is dealt with in
--- cells.l66. This is the rest: keys, the pointer, looking back, finding and copying.
+-- cells.l66, and the pictures they send in pictures.l66. This is the rest: keys, tabs, the
+-- pointer, looking back, finding, copying and drawing.
 
 'USE' "cells.l66";
+'USE' "pictures.l66";
 'USE' "window.l66";
 
 -- ---- What can be changed ----
@@ -26,6 +30,14 @@
 'LET' USUAL_SIZE := 20;                 -- of the letters
 'LET' LEAST_SIZE := 8;
 'LET' MOST_SIZE := 72;
+'LET' MOST_TABS := 32;
+
+-- Marks that are drawn as one where they stand together. The letters stay as they are:
+-- it is only how they look. Those in fonts/make.py are in the same order.
+'LET' TWO_AS_ONE := ["->", "<-", "=>", "==", "!=", "<=", ">=", ":=", "::", "|>", "<|", "||"];
+'LET' THREE_AS_ONE := ["-->", "<--", "<->", "==>", "<==", "<=>", "===", "!==", "...", "::="];
+'LET' FIRST_OF_TWO := 0xF8D0;
+'LET' FIRST_OF_THREE := 0xF8E8;
 
 -- ---- What is known ----
 
@@ -51,6 +63,9 @@
 'FACT' HAS_MOVED := 'FALSE';
 'FACT' PULLS := 0;                      -- the pointer is above the page, -1, or below it, 1
 'FACT' LAST_PRESS_LINE, LAST_PRESS_COLUMN, PRESSES_THERE : 'NUMBER';    -- two at one place are for a word
+'FACT' ASKING := 'FALSE';               -- whether to close a tab with something running in it
+'FACT' JOINS_MARKS := 'TRUE';           -- -> is one arrow
+'FACT' AS_THEY_ARE := 'FALSE';          -- pictures have their own colours, and not ours
 'FACT' BUTTON_TOLD := 0;                -- the one that the program knows is down
 
 'FACT' FINDING := 'FALSE';              -- the last line asks what to look for
@@ -61,6 +76,198 @@
 
 'LET' SAY_NOTHING := BYTES_OF("");
 'LET' ESCAPE := BYTE(27);
+
+-- ---- Tabs ----
+
+-- One program, its page, and what is known about both. Those of the tab that is seen are
+-- the facts above and in cells.l66. This is where the rest are meanwhile.
+'RECORD' TAB;
+  INSIDE  : 'NUMBER';                   -- the number of its program, or -1 when it is over
+  PAGE    : WHOLE_PAGE;
+  BACK    : 'NUMBER';                   -- and these are as the facts are
+  STAYS   : 'TRUTH';
+  OVER_IT : 'TRUTH';
+  NAMED   : 'TEXT';
+  RANG    : 'TRUTH';
+  RUNG    : 'NUMBER';
+  NAMES   : 'TABLE' 'OF' 'NUMBER';      -- of its pictures
+  SAID    : 'TABLE' 'OF' 'TEXT';
+  PIECES  : 'LIST' 'OF' 'BYTES';
+'END'
+'FACT' OPEN_TABS := 'LIST' 'OF' TAB;
+'FACT' SEEN := 1;                       -- which of them is the one with its page here
+'FACT' FRESH := 'LIST' 'OF' WHOLE_PAGE; -- one page that nothing has been written on
+
+-- How many lines the names of the tabs take. With one, there's nothing to choose.
+'FUNCTION' LINES_OVER : 'NUMBER';
+'BEGIN' 'ANSWER' 'IF' COUNT(OPEN_TABS) > 1 'AND' LINES_THERE() > 2 'THEN' 1 'ELSE' 0; 'END'
+
+-- Put the page that is here back with its tab, and bring another. Nothing is left behind
+-- in the tab, or every change to the page would mean a copy.
+'PROCEDURE' BRING(WHICH : 'NUMBER');
+'BEGIN'
+  'IF' WHICH = SEEN 'THEN' 'LEAVE';
+  PUT_BACK();
+  TAKE_OUT(WHICH);
+'END'
+
+'PROCEDURE' PUT_BACK;
+'BEGIN'
+  'LET' N := SEEN;
+  OPEN_TABS[N].PAGE := PAGE_PUT_ASIDE();
+  OPEN_TABS[N].BACK := LOOKING_AT;
+  OPEN_TABS[N].STAYS := STAYS_AFTER;
+  OPEN_TABS[N].OVER_IT := IS_OVER;
+  OPEN_TABS[N].NAMED := OWN_TITLE;
+  OPEN_TABS[N].RANG := BELL_WAITS;
+  OPEN_TABS[N].RUNG := RUNG_BEFORE;
+  OPEN_TABS[N].NAMES := CALLED;
+  OPEN_TABS[N].SAID := SO_FAR;
+  OPEN_TABS[N].PIECES := PIECES;
+'END'
+
+'PROCEDURE' TAKE_OUT(WHICH : 'NUMBER');
+'BEGIN'
+  SEEN := WHICH;
+  TAKE_UP(OPEN_TABS[WHICH].PAGE);
+  OPEN_TABS[WHICH].PAGE := FRESH[1];
+  LOOKING_AT := OPEN_TABS[WHICH].BACK;
+  STAYS_AFTER := OPEN_TABS[WHICH].STAYS;
+  IS_OVER := OPEN_TABS[WHICH].OVER_IT;
+  OWN_TITLE := OPEN_TABS[WHICH].NAMED;
+  BELL_WAITS := OPEN_TABS[WHICH].RANG;
+  RUNG_BEFORE := OPEN_TABS[WHICH].RUNG;
+  CALLED := OPEN_TABS[WHICH].NAMES;
+  SO_FAR := OPEN_TABS[WHICH].SAID;
+  PIECES := OPEN_TABS[WHICH].PIECES;
+  OPEN_TABS[WHICH].PIECES := 'LIST' 'OF' 'BYTES';
+  SPEAK_TO(OPEN_TABS[WHICH].INSIDE);
+'END'
+
+-- What was going on with the last tab isn't about the next.
+'PROCEDURE' NOTHING_CHOSEN;
+'BEGIN'
+  CHOOSING := BY.NOTHING;
+  BUTTON_DOWN := 'FALSE';
+  BUTTON_TOLD := 0;
+  LAST_PRESS_LINE := 0;
+  FINDING := 'FALSE';
+  FOUND_AT := 0;
+  ASKING := 'FALSE';
+'END'
+
+-- See another one. Programs that ask are told that they aren't looked at, or are.
+'PROCEDURE' LOOK_AT(WHICH : 'NUMBER');
+'BEGIN'
+  'IF' WHICH = SEEN 'OR' WHICH < 1 'OR' WHICH > COUNT(OPEN_TABS) 'THEN' 'LEAVE';
+  'IF' FOCUS_TOLD 'AND' HAS_KEYS 'THEN' SAY_INSIDE(ESCAPE + BYTES_OF("[O"));
+  NOTHING_CHOSEN();
+  BRING(WHICH);
+  PAUSED := 'FALSE';
+  BELL_WAITS := 'FALSE';
+  'IF' FOCUS_TOLD 'AND' HAS_KEYS 'THEN' SAY_INSIDE(ESCAPE + BYTES_OF("[I"));
+'END'
+
+-- Open one after the one that is seen, in the same folder. WORDS_GIVEN are what to run.
+'PROCEDURE' OPEN_TAB(WORDS_GIVEN : 'TEXT', FOLDER : 'TEXT');
+'BEGIN'
+  'IF' COUNT(OPEN_TABS) >= MOST_TABS 'THEN' 'LEAVE';
+  'LET' ONE := 'IF' COUNT(OPEN_TABS) = 0 'OR' LINES_THERE() < 3 'THEN' 0 'ELSE' 1;
+  'LET' INSIDE := START_INSIDE(WORDS_GIVEN, FOLDER, COLUMNS_NOW(), LINES_THERE() - ONE);
+  'IF' INSIDE < 0 'THEN' 'BEGIN'
+    'IF' COUNT(OPEN_TABS) = 0 'THEN' 'REFUSE' "Terminal. None left";
+    'LEAVE';
+  'END'
+  NOTHING_CHOSEN();
+  'IF' COUNT(OPEN_TABS) > 0 'THEN' 'BEGIN'
+    'IF' FOCUS_TOLD 'AND' HAS_KEYS 'THEN' SAY_INSIDE(ESCAPE + BYTES_OF("[O"));
+    PUT_BACK();
+  'END'
+  'LET' T := TAB(INSIDE := INSIDE, PAGE := FRESH[1], BACK := 0, STAYS := WORDS_GIVEN <> "", OVER_IT := 'FALSE', NAMED := OWN_TITLE,
+    RANG := 'FALSE', RUNG := 0, NAMES := 'TABLE' 'OF' 'NUMBER', SAID := 'TABLE' 'OF' 'TEXT', PIECES := 'LIST' 'OF' 'BYTES');
+  -- Those after it move along by one.
+  'LET' AT := 'IF' COUNT(OPEN_TABS) = 0 'THEN' 1 'ELSE' SEEN + 1;
+  'ADD' T 'TO' OPEN_TABS;
+  'LET' I := COUNT(OPEN_TABS);
+  'WHILE' I > AT 'DO' 'BEGIN' OPEN_TABS[I] := OPEN_TABS[I - 1]; I := I - 1; 'END'
+  OPEN_TABS[AT] := T;
+  TAKE_OUT(AT);
+  BEGIN_PAGE(COLUMNS_NOW(), LINES_THERE() - LINES_OVER());
+  ALL_SIZED();
+'END'
+
+-- Close the one that is seen. The last to be closed takes the window with it.
+'PROCEDURE' CLOSE_TAB;
+'BEGIN'
+  END_INSIDE();
+  NO_PICTURES();
+  NOTHING_CHOSEN();
+  'IF' COUNT(OPEN_TABS) = 1 'THEN' 'BEGIN' OPEN := 'FALSE'; 'LEAVE'; 'END'
+  'LET' WAS := SEEN;
+  'TAKE' WAS 'FROM' OPEN_TABS;
+  TAKE_OUT(LEAST(WAS, COUNT(OPEN_TABS)));
+  PAUSED := 'FALSE';
+  BELL_WAITS := 'FALSE';
+  ALL_SIZED();
+  'IF' FOCUS_TOLD 'AND' HAS_KEYS 'THEN' SAY_INSIDE(ESCAPE + BYTES_OF("[I"));
+'END'
+
+-- Close it, unless something would be lost by that. Then ask first.
+'PROCEDURE' MAY_CLOSE;
+'BEGIN' 'IF' IS_BUSY() 'AND' 'NOT' IS_OVER 'THEN' 'BEGIN' FINDING := 'FALSE'; ASKING := 'TRUE'; 'END' 'ELSE' CLOSE_TAB(); 'END'
+
+-- Move the one that is seen before or after another.
+'PROCEDURE' MOVE_TAB(BY_HOW_MANY : 'NUMBER');
+'BEGIN'
+  'LET' TO_THERE := SEEN + BY_HOW_MANY;
+  'IF' TO_THERE < 1 'OR' TO_THERE > COUNT(OPEN_TABS) 'THEN' 'LEAVE';
+  'LET' OTHER := OPEN_TABS[TO_THERE];
+  OPEN_TABS[TO_THERE] := OPEN_TABS[SEEN];
+  OPEN_TABS[SEEN] := OTHER;
+  SEEN := TO_THERE;
+'END'
+
+-- The window has another size, or there are names over the page now, or no more.
+'PROCEDURE' ALL_SIZED;
+'BEGIN'
+  'LET' WAS := SEEN;
+  CELL_ACROSS := ONE_ACROSS();
+  CELL_DOWN := ONE_DOWN();
+  'FOR' I := 1 'TO' COUNT(OPEN_TABS) 'DO' 'BEGIN'
+    BRING(I);
+    'LET' DOWN := LINES_THERE() - LINES_OVER();
+    'IF' WIDE <> COLUMNS_NOW() 'OR' HIGH <> DOWN 'THEN' 'BEGIN'
+      RESIZE(COLUMNS_NOW(), DOWN);
+      LOOKING_AT := LEAST(LOOKING_AT, COUNT(PAST));
+    'END'
+    SIZE_TOLD(WIDE, HIGH);              -- the letters may be larger, even if there are as many
+  'END'
+  BRING(WAS);
+'END'
+
+-- What a tab is called: what its program says, or else what is running there.
+'FUNCTION' TAB_NAME(I : 'NUMBER') : 'TEXT';
+'BEGIN'
+  'LET' SAYS := 'IF' I = SEEN 'THEN' TITLE 'ELSE' OPEN_TABS[I].PAGE.K_TITLE;
+  'IF' SAYS <> "" 'THEN' 'ANSWER' SAYS;
+  SPEAK_TO(OPEN_TABS[I].INSIDE);
+  SAYS := RUNS_NOW();
+  SPEAK_TO(OPEN_TABS[SEEN].INSIDE);
+  'ANSWER' 'IF' SAYS = "" 'THEN' OWN_TITLE 'ELSE' SAYS;
+'END'
+
+-- How many places each name has, and which one is at a place.
+'FUNCTION' NAME_WIDE : 'NUMBER';
+'BEGIN' 'ANSWER' KEPT_WITHIN(WIDE / COUNT(OPEN_TABS), 1, 32); 'END'
+
+-- ---- Where the pointer is ----
+
+'FUNCTION' LINE_THERE : 'NUMBER';
+'BEGIN' 'ANSWER' KEPT_WITHIN(AT_LINE() - LINES_OVER(), 1, HIGH); 'END'
+
+-- Is it on the names of the tabs?
+'FUNCTION' ON_NAMES : 'TRUTH';
+'BEGIN' 'ANSWER' AT_LINE() <= LINES_OVER() 'AND' OUTSIDE() = 0; 'END'
 
 -- ---- Keys ----
 
@@ -123,8 +330,21 @@
   'LET' SHIFT := HAS(HOLDING, 1);
   'LET' CTRL := HAS(HOLDING, 4);
   'IF' HAS(HOLDING, 2) 'OR' HAS(HOLDING, 8) 'THEN' 'ANSWER' 'FALSE';
+  'IF' CTRL 'AND' (NAME = "Tab" 'OR' NAME = "ISO_Left_Tab") 'THEN' 'BEGIN'
+    'LET' HOW_MANY_OPEN := COUNT(OPEN_TABS);
+    LOOK_AT((SEEN - 1 + ('IF' SHIFT 'THEN' HOW_MANY_OPEN - 1 'ELSE' 1)) 'MOD' HOW_MANY_OPEN + 1);
+    'ANSWER' 'TRUE';
+  'END'
   'IF' SHIFT 'AND' CTRL 'THEN' 'BEGIN'
     'CASE' NAME
+      'OF' "t" 'THEN' OPEN_TAB("", FOLDER_NOW());
+      'OF' "w" 'THEN' MAY_CLOSE();
+      'OF' "1", "2", "3", "4", "5", "6", "7", "8" 'THEN' LOOK_AT(NUMBER_OF(NAME));
+      'OF' "9" 'THEN' LOOK_AT(COUNT(OPEN_TABS));
+      'OF' "Prior" 'THEN' MOVE_TAB(-1);
+      'OF' "Next" 'THEN' MOVE_TAB(1);
+      'OF' "l" 'THEN' JOINS_MARKS := 'NOT' JOINS_MARKS;
+      'OF' "p" 'THEN' 'BEGIN' AS_THEY_ARE := 'NOT' AS_THEY_ARE; COLOURS_TRUE(AS_THEY_ARE); 'END'
       'OF' "c" 'THEN' 'IF' CHOOSING <> BY.NOTHING 'THEN' COPY_TEXT(CHOSEN_WORDS(), 'FALSE');
       'OF' "v" 'THEN' ASK_TO_PASTE('FALSE');
       'OF' "f" 'THEN' 'BEGIN' FINDING := 'TRUE'; WANTED := ""; FOUND_AT := 0; 'END'
@@ -173,9 +393,14 @@
   'LET' NAME := KEY_NAME();
   'LET' HOLDING := HELD();
   BELL_WAITS := 'FALSE';
+  'IF' ASKING 'THEN' 'BEGIN'
+    'IF' NAME = "y" 'OR' KEY_WRITES() = "y" 'OR' KEY_WRITES() = "Y" 'THEN' CLOSE_TAB()
+    'ELSE' 'IF' KEY_WRITES() <> "" 'OR' NAME = "Escape" 'THEN' ASKING := 'FALSE';
+    'LEAVE';
+  'END'
   'IF' IS_OVER 'THEN' 'BEGIN'
-    'IF' NAME 'IN' ["Return", "KP_Enter", "Escape", "space"] 'THEN' OPEN := 'FALSE';
-    'IF' IS_OURS(NAME, HOLDING) 'THEN' 'LEAVE';
+    'IF' NAME 'IN' ["Return", "KP_Enter", "Escape", "space"] 'THEN' CLOSE_TAB()
+    'ELSE' 'IF' IS_OURS(NAME, HOLDING) 'THEN' 'LEAVE';
     'LEAVE';
   'END'
   'IF' FINDING 'THEN' 'BEGIN' LOOK_FOR(NAME, KEY_WRITES(), HOLDING); 'LEAVE'; 'END'
@@ -331,9 +556,9 @@
   'LET' H := HELD();
   'LET' N := WHAT + ('IF' IS_MOVE 'THEN' 32 'ELSE' 0) + ('IF' HAS(H, 1) 'THEN' 4 'ELSE' 0) + ('IF' HAS(H, 2) 'THEN' 8 'ELSE' 0) + ('IF' HAS(H, 4) 'THEN' 16 'ELSE' 0);
   'IF' POINTER_LONG 'THEN'
-    SAY_INSIDE(ESCAPE + BYTES_OF("[<" + TEXT_OF(N) + ";" + TEXT_OF(AT_COLUMN()) + ";" + TEXT_OF(AT_LINE()) + ('IF' IS_UP 'THEN' "m" 'ELSE' "M")))
-  'ELSE' 'IF' AT_COLUMN() < 224 'AND' AT_LINE() < 224 'THEN'
-    SAY_INSIDE(ESCAPE + BYTES_OF("[M") + BYTE(32 + ('IF' IS_UP 'THEN' N - WHAT + 3 'ELSE' N)) + BYTE(32 + AT_COLUMN()) + BYTE(32 + AT_LINE()));
+    SAY_INSIDE(ESCAPE + BYTES_OF("[<" + TEXT_OF(N) + ";" + TEXT_OF(AT_COLUMN()) + ";" + TEXT_OF(LINE_THERE()) + ('IF' IS_UP 'THEN' "m" 'ELSE' "M")))
+  'ELSE' 'IF' AT_COLUMN() < 224 'AND' LINE_THERE() < 224 'THEN'
+    SAY_INSIDE(ESCAPE + BYTES_OF("[M") + BYTE(32 + ('IF' IS_UP 'THEN' N - WHAT + 3 'ELSE' N)) + BYTE(32 + AT_COLUMN()) + BYTE(32 + LINE_THERE()));
 'END'
 
 -- Is the pointer the program's just now? With Shift it is always ours.
@@ -342,13 +567,21 @@
 
 'PROCEDURE' BUTTON_PRESSED;
 'BEGIN'
+  'IF' ON_NAMES() 'THEN' 'BEGIN'
+    'LET' WHICH := (AT_COLUMN() - 1) / NAME_WIDE() + 1;
+    'IF' WHICH <= COUNT(OPEN_TABS) 'THEN' 'BEGIN'
+      'IF' BUTTON() = 1 'OR' BUTTON() = 2 'THEN' LOOK_AT(WHICH);
+      'IF' BUTTON() = 2 'THEN' MAY_CLOSE();
+    'END'
+    'LEAVE';
+  'END'
   'IF' IS_PROGRAMS() 'THEN' 'BEGIN'
     BUTTON_TOLD := BUTTON();
     TELL_POINTER(BUTTON() - 1, 'FALSE', 'FALSE');
     'LEAVE';
   'END'
   'IF' BUTTON() = 2 'THEN' 'BEGIN' ASK_TO_PASTE('TRUE'); 'LEAVE'; 'END'
-  'LET' L := PAGE_BEGINS() - LOOKING_AT + AT_LINE() - 1;
+  'LET' L := PAGE_BEGINS() - LOOKING_AT + LINE_THERE() - 1;
   'LET' C := AT_COLUMN();
   -- The right button takes what is selected on to here.
   'IF' BUTTON() = 3 'THEN' 'BEGIN'
@@ -371,14 +604,14 @@
 'PROCEDURE' MOVED;
 'BEGIN'
   'IF' BUTTON_DOWN 'THEN' 'BEGIN'
-    TO_LINE := PAGE_BEGINS() - LOOKING_AT + AT_LINE() - 1;
+    TO_LINE := PAGE_BEGINS() - LOOKING_AT + LINE_THERE() - 1;
     TO_COLUMN := AT_COLUMN();
     'IF' TO_LINE <> FROM_LINE 'OR' TO_COLUMN <> FROM_COLUMN 'THEN' 'BEGIN'
       HAS_MOVED := 'TRUE';
       LAST_PRESS_LINE := 0;
       'IF' CHOOSING = BY.NOTHING 'THEN' CHOOSING := BY.CHARACTERS;
     'END'
-    PULLS := OUTSIDE();
+    PULLS := 'IF' ON_NAMES() 'THEN' -1 'ELSE' OUTSIDE();
     'IF' PULLS <> 0 'THEN' TELL_IN(60);
     'LEAVE';
   'END'
@@ -461,6 +694,7 @@
 -- What goes over the last line, or "": a question, or where this is.
 'FUNCTION' STRIP : 'TEXT';
 'BEGIN'
+  'IF' ASKING 'THEN' 'ANSWER' "Close this. " + RUNS_NOW() + " is running   Y. Yes   N. No";
   'IF' FINDING 'THEN' 'ANSWER' "Find. " + WANTED + "|" + ('IF' WANTED = "" 'THEN' "" 'ELSE' 'IF' FOUND_AT = 0 'THEN' "   None" 'ELSE' "   Up. Earlier   Down. Later   Escape. Back");
   'IF' LOOKING_AT > 0 'THEN' 'ANSWER' "Back. " + TEXT_OF(LOOKING_AT) + " of " + TEXT_OF(COUNT(PAST)) + "   Shift End. Now";
   'ANSWER' "";
@@ -473,19 +707,23 @@
   'LET' BLANK_CELL := 32;
   'LET' WORDS_OVER := STRIP();
   'LET' LAST := 'IF' WORDS_OVER = "" 'THEN' HIGH 'ELSE' HIGH - 1;
+  'LET' OVER := LINES_OVER();
+  'IF' OVER > 0 'THEN' DRAW_NAMES();
   'FOR' I := 1 'TO' LAST 'DO' 'BEGIN'
     'LET' N := FIRST + I - 1;
     'LET' L := LINE_NUMBERED(N);
     'LET' SIZE := COUNT(L);
-    'FOR' C := 1 'TO' WIDE 'DO' PUT_CELL(C, I, 'IF' C <= SIZE 'THEN' L[C] 'ELSE' BLANK_CELL);
+    'FOR' C := 1 'TO' WIDE 'DO' PUT_CELL(C, I + OVER, 'IF' C <= SIZE 'THEN' L[C] 'ELSE' BLANK_CELL);
     'IF' E[1] > 0 'AND' N >= E[1] 'AND' N <= E[3] 'THEN' 'BEGIN'
       -- Not on past where the line ends, but at least one place, to show that it is in it.
       'LET' HAS_WORDS := MOST(COUNT(TRIMMED(L)), 1);
       'FOR' C := 'IF' N = E[1] 'THEN' E[2] 'ELSE' 1 'TO' LEAST('IF' N = E[3] 'THEN' E[4] 'ELSE' WIDE, HAS_WORDS) 'DO'
-        PUT_CELL(C, I, ('IF' C <= SIZE 'THEN' L[C] 'ELSE' BLANK_CELL) + CHOSEN_CELL);
+        PUT_CELL(C, I + OVER, ('IF' C <= SIZE 'THEN' L[C] 'ELSE' BLANK_CELL) + CHOSEN_CELL);
     'END'
+    'ELSE' 'IF' JOINS_MARKS 'AND' 'NOT' (FINDING 'AND' N = FOUND_AT) 'THEN'
+      JOIN_MARKS(L, I + OVER, 'IF' MARK_SHOWN 'AND' I = LINE + LOOKING_AT 'THEN' COLUMN 'ELSE' 0);
     'IF' FINDING 'AND' N = FOUND_AT 'THEN'
-      'FOR' C := FOUND_COLUMN 'TO' LEAST(FOUND_COLUMN + FOUND_WIDE - 1, SIZE) 'DO' PUT_CELL(C, I, L[C] + CHOSEN_CELL);
+      'FOR' C := FOUND_COLUMN 'TO' LEAST(FOUND_COLUMN + FOUND_WIDE - 1, SIZE) 'DO' PUT_CELL(C, I + OVER, L[C] + CHOSEN_CELL);
   'END'
 
   -- The mark for typing, if the line it is on can be seen.
@@ -494,29 +732,85 @@
     'LET' C := COLUMN;
     'IF' C > 1 'THEN' 'IF' IS_A(LINES_NOW[LINE][C], SECOND_HALF) 'THEN' C := C - 1;
     'LET' SHAPE := 'IF' 'NOT' HAS_KEYS 'THEN' MARK_FRAME 'ELSE' 'IF' MARK_SHAPE <= 2 'THEN' MARK_BLOCK 'ELSE' 'IF' MARK_SHAPE <= 4 'THEN' MARK_LINE 'ELSE' MARK_BAR;
-    PUT_CELL(C, AT, LINES_NOW[LINE][C] + SHAPE);
-    'IF' SHAPE = MARK_BLOCK 'AND' IS_A(LINES_NOW[LINE][C], FIRST_HALF) 'THEN' PUT_CELL(C + 1, AT, LINES_NOW[LINE][C + 1] + SHAPE);
+    PUT_CELL(C, AT + OVER, LINES_NOW[LINE][C] + SHAPE);
+    'IF' SHAPE = MARK_BLOCK 'AND' IS_A(LINES_NOW[LINE][C], FIRST_HALF) 'THEN' PUT_CELL(C + 1, AT + OVER, LINES_NOW[LINE][C + 1] + SHAPE);
   'END'
 
-  'IF' WORDS_OVER <> "" 'THEN' PUT_WORDS(WORDS_OVER);
+  'IF' WORDS_OVER <> "" 'THEN' PUT_WORDS(WORDS_OVER, 1, HIGH + OVER, WIDE, SWAPPED);
+  SHOW_PLACED(FIRST, OVER, LAST);
   SHOW_PICTURE();
 'END'
 
--- Some words over the last line, with the colours the other way round.
-'PROCEDURE' PUT_WORDS(WORDS_OF_IT : 'TEXT');
+-- The names of the tabs, over the page. The one that is seen has the colours the other
+-- way round.
+'PROCEDURE' DRAW_NAMES;
 'BEGIN'
+  'LET' EACH_WIDE := NAME_WIDE();
+  'FOR' C := 1 'TO' WIDE 'DO' PUT_CELL(C, 1, 32);
+  'FOR' I := 1 'TO' COUNT(OPEN_TABS) 'DO' 'BEGIN'
+    'LET' RANG := 'IF' I = SEEN 'THEN' BELL_WAITS 'ELSE' OPEN_TABS[I].RANG;
+    'LET' BEGINS := (I - 1) * EACH_WIDE + 1;
+    'IF' BEGINS <= WIDE 'THEN'
+      PUT_WORDS(" " + TEXT_OF(I) + ". " + ('IF' RANG 'THEN' "Bell. " 'ELSE' "") + TAB_NAME(I), BEGINS, 1, LEAST(BEGINS + EACH_WIDE - 1, WIDE), 'IF' I = SEEN 'THEN' SWAPPED 'ELSE' 0);
+  'END'
+'END'
+
+-- Where two or three marks on a line are drawn as one, put that instead. Only if there
+-- are no more marks beside them, so that a row of = is a row of =, and not while the mark
+-- for typing is on them.
+'PROCEDURE' JOIN_MARKS(L : 'LIST' 'OF' 'NUMBER', AT : 'NUMBER', MARK_AT : 'NUMBER');
+'BEGIN'
+  'LET' SIZE := COUNT(L);
   'LET' C := 1;
+  'WHILE' C <= SIZE 'DO' 'BEGIN'
+    'LET' ONE := L[C] 'MOD' INK;
+    'IF' ONE > 126 'OR' ONE < 33 'THEN' C := C + 1
+    'ELSE' 'IF' 'NOT' IS_JOINING(ONE) 'THEN' C := C + 1
+    'ELSE' 'BEGIN'
+      'LET' BEGINS := C;
+      'LET' LOOK_OF_IT := L[C] - ONE;
+      'LET' SAME := 'TRUE';
+      'LET' WRITTEN := "";
+      'WHILE' C <= SIZE 'AND' IS_JOINING(L[LEAST(C, SIZE)] 'MOD' INK) 'DO' 'BEGIN'
+        'IF' C - BEGINS < 4 'THEN' WRITTEN := WRITTEN + CHARACTER(L[C] 'MOD' INK);
+        'IF' L[C] - L[C] 'MOD' INK <> LOOK_OF_IT 'THEN' SAME := 'FALSE';
+        C := C + 1;
+      'END'
+      'LET' MANY := C - BEGINS;
+      'IF' SAME 'AND' (MANY = 2 'OR' MANY = 3) 'AND' (MARK_AT < BEGINS 'OR' MARK_AT >= C) 'THEN' 'BEGIN'
+        'LET' WHICH := 0;
+        'LET' N := 0;
+        'FOR' 'EACH' W 'IN' 'IF' MANY = 2 'THEN' TWO_AS_ONE 'ELSE' THREE_AS_ONE 'DO' 'BEGIN' N := N + 1; 'IF' W = WRITTEN 'THEN' WHICH := N; 'END'
+        'IF' WHICH > 0 'THEN' 'BEGIN'
+          PUT_CELL(BEGINS, AT, LOOK_OF_IT + ('IF' MANY = 2 'THEN' FIRST_OF_TWO 'ELSE' FIRST_OF_THREE) + WHICH - 1 + FIRST_HALF);
+          'FOR' K := 1 'TO' MANY - 1 'DO' PUT_CELL(BEGINS + K, AT, LOOK_OF_IT + 32 + SECOND_HALF);
+        'END'
+      'END'
+    'END'
+  'END'
+'END'
+
+-- ! & * + - . / : < = > ? \ | ~
+'FUNCTION' IS_JOINING(ONE : 'NUMBER') : 'TRUTH';
+'BEGIN'
+  'ANSWER' (ONE >= 60 'AND' ONE <= 63) 'OR' (ONE >= 45 'AND' ONE <= 47) 'OR' ONE = 58 'OR' ONE = 33 'OR' ONE = 124 'OR' ONE = 38 'OR' ONE = 42 'OR' ONE = 43 'OR' ONE = 92 'OR' ONE = 126;
+'END'
+
+-- Some words on a line, from one place to another, and nothing in what is left of it.
+'PROCEDURE' PUT_WORDS(WORDS_OF_IT : 'TEXT', BEGINS : 'NUMBER', AT : 'NUMBER', LAST : 'NUMBER', LOOKS : 'NUMBER');
+'BEGIN'
+  'LET' C := BEGINS;
   'LET' I := 1;
-  'WHILE' I <= LENGTH(WORDS_OF_IT) 'AND' C <= WIDE 'DO' 'BEGIN'
+  'WHILE' I <= LENGTH(WORDS_OF_IT) 'AND' C <= LAST 'DO' 'BEGIN'
     'LET' B := BYTE_AT(WORDS_OF_IT, I);
     'LET' SIZE := 'IF' B < 128 'THEN' 1 'ELSE' 'IF' B < 224 'THEN' 2 'ELSE' 'IF' B < 240 'THEN' 3 'ELSE' 4;
     'LET' LETTER_IS := 'CASE' SIZE 'OF' 1 'THEN' B 'OF' 2 'THEN' B - 192 'OF' 3 'THEN' B - 224 'OTHERWISE' B - 240 'END';
     'FOR' K := 1 'TO' SIZE - 1 'DO' LETTER_IS := LETTER_IS * 64 + BYTE_AT(WORDS_OF_IT, I + K) - 128;
-    PUT_CELL(C, HIGH, LETTER_IS + SWAPPED);
+    PUT_CELL(C, AT, LETTER_IS + LOOKS);
     I := I + SIZE;
     C := C + 1;
   'END'
-  'WHILE' C <= WIDE 'DO' 'BEGIN' PUT_CELL(C, HIGH, 32 + SWAPPED); C := C + 1; 'END'
+  'WHILE' C <= LAST 'DO' 'BEGIN' PUT_CELL(C, AT, 32 + LOOKS); C := C + 1; 'END'
 'END'
 
 -- What the window is called: what the program says, or else its own name.
@@ -532,10 +826,46 @@
 
 'FACT' MARKED_TOLD := 0;                -- how many characters with marks the window knows of
 
-'PROCEDURE' HEAR(GOT : 'BYTES');
+-- Which tab has the program with this number, or 0.
+'FUNCTION' TAB_OF(INSIDE : 'NUMBER') : 'NUMBER';
+'BEGIN'
+  'FOR' I := 1 'TO' COUNT(OPEN_TABS) 'DO' 'IF' OPEN_TABS[I].INSIDE = INSIDE 'THEN' 'ANSWER' I;
+  'ANSWER' 0;
+'END'
+
+-- One of them has written something. If it isn't the one that is seen, its page is brought
+-- for that and put back. Says whether to draw.
+'FUNCTION' HEAR_FROM(INSIDE : 'NUMBER') : 'TRUTH';
+'BEGIN'
+  'LET' WAS := SEEN;
+  'LET' I := TAB_OF(INSIDE);
+  'IF' I = 0 'THEN' 'ANSWER' 'FALSE';
+  'LET' NAME_WAS := 'IF' I = WAS 'THEN' "" 'ELSE' TAB_NAME(I);
+  'LET' RANG_WAS := OPEN_TABS[I].RANG;
+  BRING(I);
+  HEAR(WHAT_IT_SAID(), I = WAS);
+  BRING(WAS);
+  'IF' I = WAS 'THEN' 'ANSWER' 'NOT' PAUSED;
+  'ANSWER' NAME_WAS <> TAB_NAME(I) 'OR' OPEN_TABS[I].RANG <> RANG_WAS;
+'END'
+
+'PROCEDURE' ENDED_ONE(INSIDE : 'NUMBER', CODE : 'NUMBER');
+'BEGIN'
+  'LET' WAS := SEEN;
+  'LET' I := TAB_OF(INSIDE);
+  'IF' I = 0 'THEN' 'LEAVE';
+  'IF' I = WAS 'THEN' 'BEGIN' IT_ENDED(CODE); 'LEAVE'; 'END'
+  'LET' MANY := COUNT(OPEN_TABS);
+  BRING(I);
+  IT_ENDED(CODE);
+  -- If it went, those after it have moved.
+  BRING('IF' COUNT(OPEN_TABS) < MANY 'AND' I < WAS 'THEN' WAS - 1 'ELSE' WAS);
+'END'
+
+'PROCEDURE' HEAR(GOT : 'BYTES', IS_SEEN : 'TRUTH');
 'BEGIN'
   'LET' LINES_BEFORE := FORGOTTEN + COUNT(PAST);
-  FEED(GOT);
+  FEED_WITH_PICTURES(GOT);
   -- Whoever is looking back goes on seeing the same.
   'IF' LOOKING_AT > 0 'THEN' LOOKING_AT := LEAST(LOOKING_AT + FORGOTTEN + COUNT(PAST) - LINES_BEFORE, COUNT(PAST));
   'IF' LENGTH(REPLIES) > 0 'THEN' 'BEGIN' SAY_INSIDE(REPLIES); REPLIES := SAY_NOTHING; 'END'
@@ -545,17 +875,19 @@
   'END'
   'FOR' 'EACH' T 'IN' FOR_CLIPBOARD 'DO' COPY_TEXT(T, 'FALSE');
   FOR_CLIPBOARD := 'LIST' 'OF' 'TEXT';
-  'IF' RUNG <> RUNG_BEFORE 'THEN' 'BEGIN' RUNG_BEFORE := RUNG; BELL_WAITS := 'NOT' HAS_KEYS; 'END'
+  'IF' RUNG <> RUNG_BEFORE 'THEN' 'BEGIN' RUNG_BEFORE := RUNG; BELL_WAITS := 'NOT' (HAS_KEYS 'AND' IS_SEEN); 'END'
   -- A program that is in the middle of drawing is given a moment to finish, but no more:
   -- it could have stopped there.
-  'IF' PAUSED 'THEN' TELL_IN(150);
+  'IF' PAUSED 'AND' IS_SEEN 'THEN' TELL_IN(150);
 'END'
 
 -- It has ended. If it was all this was for, and it went wrong or was over at once, leave
 -- what it said to be read.
 'PROCEDURE' IT_ENDED(CODE : 'NUMBER');
 'BEGIN'
-  'IF' 'NOT' STAYS_AFTER 'OR' CODE = 0 'THEN' 'BEGIN' OPEN := 'FALSE'; 'LEAVE'; 'END'
+  OPEN_TABS[SEEN].INSIDE := -1;
+  SPEAK_TO(-1);
+  'IF' 'NOT' STAYS_AFTER 'OR' CODE = 0 'THEN' 'BEGIN' CLOSE_TAB(); 'LEAVE'; 'END'
   IS_OVER := 'TRUE';
   'IF' ON_OTHER 'THEN' TURN_PAGE('FALSE');
   SOFT_RESET();
@@ -573,11 +905,11 @@
   'ANSWER' JOINED(PARTS, "/");
 'END'
 
-'PROGRAM' TERMINAL;
+'PROGRAM' KRAIL;
 'BEGIN'
-  'LET' NAME := "terminal";
+  'LET' NAME := "krail";
   'LET' FOLDER := "";
-  OWN_TITLE := "Terminal";
+  OWN_TITLE := "Krail";
   'LET' WORDS_GIVEN := ARGUMENTS();
   'LET' MORE := 'TRUE';
   'WHILE' MORE 'AND' COUNT(WORDS_GIVEN) > 0 'DO' 'BEGIN'
@@ -586,21 +918,20 @@
     'ELSE' 'IF' STARTS(W, "--title=") 'THEN' OWN_TITLE := SLICE(W, 9, LENGTH(W) - 8)
     'ELSE' 'IF' STARTS(W, "--folder=") 'THEN' FOLDER := SLICE(W, 10, LENGTH(W) - 9)
     'ELSE' 'BEGIN'
-      'IF' STARTS(W, "-") 'AND' W <> "--" 'THEN' 'REFUSE' W + ". Unknown. terminal [--name=NAME] [--title=TITLE] [--folder=FOLDER] [program [words]]";
+      'IF' STARTS(W, "-") 'AND' W <> "--" 'THEN' 'REFUSE' W + ". Unknown. krail [--name=NAME] [--title=TITLE] [--folder=FOLDER] [program [words]]";
       MORE := 'FALSE';
     'END'
     'IF' MORE 'OR' W = "--" 'THEN' 'TAKE' 1 'FROM' WORDS_GIVEN;
   'END'
   'FOR' 'EACH' W 'IN' WORDS_GIVEN 'DO' 'IF' FIND(W, "\n", 1) > 0 'THEN' 'REFUSE' "Words. One has two lines in it";
-  STAYS_AFTER := COUNT(WORDS_GIVEN) > 0;
 
   SET_COLOURS();
   'LET' FONTS := OWN_FOLDER() + "/../fonts/MondasAnchor-";
   'IF' 'NOT' USE_FONTS(FONTS + "Regular.ttf", FONTS + "Bold.ttf") 'THEN' 'REFUSE' "Font. " + FONTS + "Regular.ttf can't be used";
   'IF' 'NOT' OPEN_WINDOW(NAME, OWN_TITLE) 'THEN' 'REFUSE' "Display. None that speaks Wayland is here";
   TITLE_SHOWN := OWN_TITLE;
-  BEGIN_PAGE(COLUMNS_NOW(), LINES_THERE());
-  'IF' 'NOT' START_INSIDE(JOINED(WORDS_GIVEN, "\n"), FOLDER) 'THEN' 'REFUSE' "Terminal. None left";
+  'ADD' PAGE_PUT_ASIDE() 'TO' FRESH;
+  OPEN_TAB(JOINED(WORDS_GIVEN, "\n"), FOLDER);
 
   'WHILE' OPEN 'DO' 'BEGIN'
     'LET' DRAWS := 'TRUE';
@@ -609,13 +940,11 @@
         CHOOSING := BY.NOTHING;
         BUTTON_DOWN := 'FALSE';
         FOUND_AT := 0;
-        RESIZE(COLUMNS_NOW(), LINES_THERE());
-        LOOKING_AT := LEAST(LOOKING_AT, COUNT(PAST));
-        SIZE_TOLD();
+        ALL_SIZED();
       'END'
       'OF' NEWS.KEY 'THEN' KEY_PRESSED();
-      'OF' NEWS.SAID 'THEN' 'BEGIN' HEAR(WHAT_IT_SAID()); DRAWS := 'NOT' PAUSED; 'END'
-      'OF' NEWS.ENDED 'THEN' IT_ENDED(HOW_MUCH());
+      'OF' NEWS.SAID 'THEN' DRAWS := HEAR_FROM(WHICH_ONE());
+      'OF' NEWS.ENDED 'THEN' ENDED_ONE(WHICH_ONE(), HOW_MUCH());
       'OF' NEWS.FOCUSED 'THEN' 'BEGIN'
         HAS_KEYS := 'TRUE';
         BELL_WAITS := 'FALSE';
