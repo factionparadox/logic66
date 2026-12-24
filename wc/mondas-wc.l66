@@ -589,27 +589,11 @@
 
 -- ---- Running programs ----
 
--- What foot calls the part of its settings with the colours in. Version 1.26 gave it
--- another name, and 1.28 forgot the old one.
-'FACT' COLOURS_CALLED := "";
-
-'PROCEDURE' ASK_FOOT;
-'BEGIN'
-  COLOURS_CALLED := "colors";
-  'ATTEMPT' 'BEGIN'
-    -- "foot version: 1.28.0 ..."
-    'LET' PARTS := SPLIT(SPLIT(OUTPUT_OF(["foot", "--version"]), " ")[3], ".");
-    'IF' NUMBER_OF(PARTS[1]) > 1 'OR' NUMBER_OF(PARTS[2]) >= 26 'THEN' COLOURS_CALLED := "colors-dark";
-  'END'
-  'REFUSED' WHY 'DO' COLOURS_CALLED := "colors";
-'END'
-
+-- Our own terminal, in apps/terminal.l66. If it hasn't been built, foot will do.
 'FUNCTION' TERMINAL : 'LIST' 'OF' 'TEXT';
 'BEGIN'
-  'IF' COLOURS_CALLED = "" 'THEN' ASK_FOOT();
-  'ANSWER' ["foot", "--log-level=error", "--font=Mondas Anchor:pixelsize=" + TEXT_OF(NAME_SIZE + 2),
-    "--override=" + COLOURS_CALLED + ".background=0e2350", "--override=" + COLOURS_CALLED + ".foreground=a0ceff"]
-    + SHADES();
+  'LET' OURS := OWN_FOLDER() + "/../apps/terminal";
+  'ANSWER' 'IF' EXISTS(OURS) 'THEN' [OURS] 'ELSE' ["foot", "--log-level=error"];
 'END'
 
 -- The same, with one of our own programs in it, beginning in the user's folder.
@@ -617,21 +601,9 @@
 'BEGIN'
   'LET' HOME := "/";
   'ATTEMPT' HOME := SETTING("HOME") 'REFUSED' WHY 'DO' HOME := "/";
-  'ANSWER' TERMINAL() + ["--app-id=" + NAME, "--title=" + TITLE, "--working-directory=" + HOME, OWN_FOLDER() + "/../apps/" + NAME];
-'END'
-
--- Every colour a program in the terminal can ask for, as a shade of blue. The
--- brighter eight follow the first.
-'FUNCTION' SHADES : 'LIST' 'OF' 'TEXT';
-'BEGIN'
-  'LET' WORDS := 'LIST' 'OF' 'TEXT';
-  'LET' FIRST := ["16306a", "7fa9ff", "8cc4ff", "b8dcff", "6f9ce6", "7898e0", "74b4f0", "a0ceff"];
-  'LET' BRIGHTER := ["3a5fae", "a8c6ff", "b4dcff", "dcf0ff", "7ea8ee", "9cb8ff", "9cd0ff", "e4f2ff"];
-  'FOR' I := 1 'TO' 8 'DO' 'BEGIN'
-    'ADD' "--override=" + COLOURS_CALLED + ".regular" + TEXT_OF(I - 1) + "=" + FIRST[I] 'TO' WORDS;
-    'ADD' "--override=" + COLOURS_CALLED + ".bright" + TEXT_OF(I - 1) + "=" + BRIGHTER[I] 'TO' WORDS;
-  'END'
-  'ANSWER' WORDS;
+  'LET' FIRST := TERMINAL();
+  'ANSWER' FIRST + ('IF' FIRST[1] = "foot" 'THEN' ["--app-id=" + NAME, "--title=" + TITLE, "--working-directory=" + HOME]
+    'ELSE' ["--name=" + NAME, "--title=" + TITLE, "--folder=" + HOME]) + [OWN_FOLDER() + "/../apps/" + NAME];
 'END'
 
 'PROCEDURE' START_PROGRAM(WORDS : 'LIST' 'OF' 'TEXT');

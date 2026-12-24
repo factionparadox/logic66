@@ -437,7 +437,7 @@ A library written in C is declared, and then used like any procedure:
 | truth | `long`, 0 or 1 | yes | yes |
 | switch | `long`, counting positions from 0. C can write `l66_LAMP_RED` | yes | yes, and refuses if there is no such position |
 | text | `const char *` | yes, but refuses if it holds a zero byte | copied, and refuses if it is null or not UTF-8 |
-| bytes `B` | `const void *B, long B_length` | yes | no |
+| bytes `B` | `const void *B, long B_length` | yes | copied, from a `struct l66_bytes`, which has `data` and `length` |
 | handle | a pointer | yes | yes, and refuses if it is null |
 | procedure | `void *` | if it takes and answers only plain values | no |
 

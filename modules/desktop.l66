@@ -38,7 +38,7 @@
   'OPTION' SOURCE_GRAPHICS := "mondas-mesa";
   -- The compositor, and the words it takes.
   'OPTION' RUNS := ["mondas-wc"];
-  -- The unit that holds the terminal it opens.
+  -- A spare terminal, for if Mondas's own ever fails: the order for it is RUN foot.
   'OPTION' TERMINAL := "foot";
   -- What its keys use: pictures of the screen, brightness, and pausing what plays.
   'OPTION' HELPERS := ["grim", "brightnessctl", "playerctl", "wl-clipboard"];

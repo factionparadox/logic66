@@ -1,0 +1,122 @@
+Wrapped
+  [abcdefghijkl] [           >]
+  [mnopq       ] [ bbu        ]
+  [            ] [            ]
+  [            ] [            ]
+  2,6, past 0
+Scrolled
+  [   two      ] [            ]
+  [three       ] [            ]
+  [four        ] [            ]
+  [five        ] [            ]
+  4,5, past 1
+Exactly full
+  [abcdefghijkl] [            ]
+  [            ] [            ]
+  [            ] [            ]
+  [            ] [            ]
+  1,12 full, past 0
+Then down
+  [abcdefghijkl] [            ]
+  [            ] [            ]
+  [            ] [            ]
+  [            ] [            ]
+  2,12, past 0
+One that doesn't fit
+  [0123456789Z ] [           >]
+  [中文        ] [          ]
+  [            ] [            ]
+  [            ] [            ]
+  2,5, past 0
+Written over by halves
+  [ x文中y     ] [          ]
+  [            ] [            ]
+  [            ] [            ]
+  [            ] [            ]
+  1,8, past 0
+An accent by itself
+  [éx          ] [            ]
+  [            ] [            ]
+  [            ] [            ]
+  [            ] [            ]
+  1,3, past 0
+Colours
+  [red         ] [pppppppppppp]
+  [  xy        ] [  sp        ]
+  [            ] [            ]
+  [            ] [            ]
+  2,5, past 0
+Not to be taken for something else
+  [abcde       ] [ u          ]
+  [            ] [            ]
+  [            ] [            ]
+  [            ] [            ]
+  1,6, past 0
+Lines
+  [┌─┐lqk      ] [            ]
+  [            ] [            ]
+  [            ] [            ]
+  [            ] [            ]
+  1,7, past 0
+Only some scroll
+  [1           ] [            ]
+  [y           ] [            ]
+  [            ] [            ]
+  [4           ] [            ]
+  2,2, past 0
+There and back
+  [main!       ] [            ]
+  [            ] [            ]
+  [            ] [            ]
+  [            ] [            ]
+  1,6, past 0
+Tabs
+  [a       b  c] [            ]
+  [    x       ] [            ]
+  [            ] [            ]
+  [            ] [            ]
+  2,6, past 0
+In and out
+  [  abbbb     ] [            ]
+  [adef        ] [            ]
+  [            ] [            ]
+  [            ] [            ]
+  2,2, past 0
+Cut anywhere. True
+Not UTF-8
+  [��a�b��     ] [            ]
+  [            ] [            ]
+  [            ] [            ]
+  [            ] [            ]
+  1,8, past 0
+ / [3;5R / [?62;22c / [?2026;2$y / [?5;0$y / ]11;rgb:0e0e/2323/5050 / \ / [8;4;12t
+LOGIC 66
+Narrower
+  [中文中 ] [   >]
+  [文中文 ] [   >]
+  [中文   ] [     ]
+  3,5, past 5
+True
+Wider
+  [a long line that goes round   ] [                              ]
+  [short                         ] [                              ]
+  [中文中文中文中文              ] [                      ]
+  [                              ] [                              ]
+  [                              ] [                              ]
+  3,17, past 0
+True
+While on the other
+  [            ] [            ]
+  [            ] [            ]
+  [            ] [            ]
+  [            ] [            ]
+  3,12, past 2
+And back
+  [und         ] [            ]
+  [short       ] [            ]
+  [中文中文中文] [      ]
+  [中文        ] [          ]
+  4,5, past 2
+Wrong. 0
+True 990
+991

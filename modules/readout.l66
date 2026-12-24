@@ -24,9 +24,9 @@
       'FILE' "config.jsonc" := "{\n"
         + "  \"logo\": { \"type\": "
         + ('IF' LOGO 'THEN' "\"file-raw\", \"source\": \"/system/config/fastfetch/mondas.txt\", "
-                          + "\"padding\": { \"right\": 3 }"
+                          + "\"padding\": { \"right\": 2 }"
            'ELSE' "\"none\"") + " },\n"
-        + "  \"display\": { \"separator\": " + READOUT_QUOTED(SEPARATOR) + " },\n"
+        + "  \"display\": { \"separator\": " + READOUT_QUOTED(SEPARATOR) + ", \"disableLinewrap\": true },\n"
         + "  \"modules\": [" + SHOWN + "]\n}\n";
       'IF' LOGO 'THEN' 'FILE' "mondas.txt" := JOINED(CHIP_LINES(CHIP_BITS(8, 0), "", READOUT_DIM(), READOUT_DIM_OFF()), "\n") + "\n";
     'END'

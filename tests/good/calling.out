@@ -12,6 +12,9 @@ Text. Holds a zero byte
 BAD_TEXT. Gave text that is not UTF-8
 No such file or directory 201
 GREENLAMP_AT. Gave a position that LAMP hasn't got
+300 45 0 0
+NO_BYTES. Gave nothing
+N. Too big for C's short
 20True0
 0
 still well

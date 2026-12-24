@@ -25,7 +25,7 @@ The board is a register: a line of columns, numbered from 1, that has no end. Th
 |---|---|---|
 | A number | `GO 14` | Goes to that column: 1 and then 4 goes to 14. If nothing holds it, the next window opens there |
 | Shift and a number | `MOVE 14` | Sends the active window there |
-| T | `TERMINAL` | Opens a terminal (`foot`). With a program after it, runs that in one |
+| T | `TERMINAL` | Opens a terminal, in `apps/terminal.l66`. With a program after it, runs that in one |
 | Space | `RUN` | Asks what to run. Tab completes the name. With a program after it, runs that |
 | E | `FILES` | Opens the files, in `apps/files.l66` |
 | I | `EDIT` | Opens the editor, in `apps/edit.l66` |
@@ -100,4 +100,4 @@ The Qt part has to be built, with `make qt`. It needs `qt6-base-dev` for Qt 6 an
 - `board.l66` holds these rules, and nothing about drawing.
 - `orders.l66` has every order, and the key each is on to begin with.
 - `mondas-wc.l66` is the compositor: what is known, what follows from it, and what each key does. Colours, the terminal and the order key are at the top.
-- `wlroots.l66` declares what is used from C, and `wlroots.h` is the C that has to sit beside wlroots. `lettering.h` draws the text.
+- `wlroots.l66` declares what is used from C, and `wlroots.h` is the C that has to sit beside wlroots. `lettering.h` draws the text, with the light that `tube.h` gives it.

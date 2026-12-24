@@ -1,4 +1,4 @@
--- 3|C can't give bytes
+-- 3|C can't give a list of numbers
 'EXTERNAL';
-  'FUNCTION' ALL_OF : 'BYTES';
+  'FUNCTION' ALL_OF : 'LIST' 'OF' 'NUMBER';
 'END'

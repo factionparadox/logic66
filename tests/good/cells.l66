@@ -1,0 +1,109 @@
+-- What a terminal makes of what programs send it.
+'USE' "../../apps/cells.l66";
+
+'LET' ESC := CHARACTER(27);
+
+-- A ~ is a carriage return here, since the language has no other way to write one.
+'PROCEDURE' WRITTEN(WORDS : 'TEXT');
+'BEGIN' FEED(BYTES_OF(JOINED(SPLIT(WORDS, "~"), CHARACTER(13)))); 'END'
+
+-- The page, with a mark for each cell that isn't plain, and where the next letter goes.
+'PROCEDURE' SHOW(NAME : 'TEXT');
+'BEGIN'
+  PRINT(NAME);
+  'FOR' I := 1 'TO' HIGH 'DO' 'BEGIN'
+    'LET' L := LINES_NOW[I];
+    'IF' COUNT(L) <> WIDE 'THEN' PRINT("  A line of " + TEXT_OF(COUNT(L)));
+    'LET' WORDS := "";
+    'LET' WAY_OF := "";
+    'FOR' 'EACH' C 'IN' L 'DO' 'IF' 'NOT' IS_A(C, SECOND_HALF) 'THEN' 'BEGIN'
+      WORDS := WORDS + LETTERS_IN(C 'MOD' LETTER);
+      WAY_OF := WAY_OF + ('IF' IS_A(C, SWAPPED) 'THEN' "s" 'ELSE' 'IF' IS_A(C, BOLD) 'THEN' "b" 'ELSE' 'IF' IS_A(C, UNDERLINED) 'THEN' "u"
+        'ELSE' 'IF' C / INK 'MOD' SHADES > 0 'THEN' "c" 'ELSE' 'IF' C / PAPER 'MOD' SHADES > 0 'THEN' "p" 'ELSE' 'IF' IS_A(C, GOES_ON) 'THEN' ">" 'ELSE' " ");
+    'END'
+    PRINT("  [" + WORDS + "] [" + WAY_OF + "]");
+  'END'
+  PRINT("  " + TEXT_OF(LINE) + "," + TEXT_OF(COLUMN) + ('IF' FULL_LINE 'THEN' " full" 'ELSE' "") + ", past " + TEXT_OF(COUNT(PAST)));
+'END'
+
+'PROCEDURE' AFRESH(WORDS : 'TEXT');
+'BEGIN' BEGIN_PAGE(12, 4); WRITTEN(ESC + "[3J" + WORDS); 'END'
+
+-- Everything there is, as it was written.
+'FUNCTION' ALL_WORDS : 'TEXT';
+'BEGIN' 'ANSWER' TRIM(WORDS_BETWEEN(1, 1, LAST_KEPT(), 100000)); 'END'
+
+'PROGRAM' CELLS;
+'BEGIN'
+  AFRESH("abcdefghijklm" + ESC + "[1mno" + ESC + "[0;4mp" + ESC + "[24mq");      SHOW("Wrapped");
+  AFRESH("one\ntwo~\nthree~\nfour~\nfive");                                    SHOW("Scrolled");
+  AFRESH("abcdefghijkl");                                                        SHOW("Exactly full");
+  WRITTEN("\n");                                                                    SHOW("Then down");
+  AFRESH("0123456789Z中文");                                                      SHOW("One that doesn't fit");
+  AFRESH("中文中文" + ESC + "[1;2Hx" + ESC + "[1;7Hy");                             SHOW("Written over by halves");
+  AFRESH("e" + "́" + "x");                                                       SHOW("An accent by itself");
+  AFRESH(ESC + "[41mred" + ESC + "[K" + ESC + "[2;3H" + ESC + "[38;5;200;7mx" + ESC + "[m" + ESC + "[48:2::1:2:3my");  SHOW("Colours");
+  AFRESH("a" + ESC + "[4:3mb" + ESC + "[4:0mc" + ESC + "[>4;1md" + ESC + "[?25le");  SHOW("Not to be taken for something else");
+  AFRESH(ESC + "(0lqk" + ESC + "(Blqk");                                          SHOW("Lines");
+  AFRESH("1~\n2~\n3~\n4" + ESC + "[2;3r" + ESC + "[3;1H\n\nx" + ESC + "[2;1H" + ESC + "My"); SHOW("Only some scroll");
+  AFRESH("main" + ESC + "[?1049h" + ESC + "[Hother" + ESC + "[?1049l!");           SHOW("There and back");
+  AFRESH("a\tb\tc" + ESC + "[2;1H" + ESC + "[3g" + ESC + "[2;5H" + ESC + "H~\tx");  SHOW("Tabs");
+  AFRESH("ab" + ESC + "[3b" + ESC + "[1;1H" + ESC + "[2@" + ESC + "[2;1Habcdef" + ESC + "[2;2H" + ESC + "[2P");  SHOW("In and out");
+
+  -- The same, cut anywhere, comes to the same.
+  'LET' MIXED := BYTES_OF("при" + ESC + "[1;31mвет" + ESC + "]2;имя" + ESC + "\\中" + ESC + "[2;4H" + ESC + "Pskip this" + ESC + "\\end");
+  BEGIN_PAGE(12, 4); FEED(MIXED);
+  'LET' WHOLE := LINES_NOW;
+  'LET' SAME := 'TRUE';
+  'FOR' CUT := 1 'TO' LENGTH(MIXED) - 1 'DO' 'BEGIN'
+    BEGIN_PAGE(12, 4);
+    FEED(SLICE(MIXED, 1, CUT));
+    FEED(SLICE(MIXED, CUT + 1, LENGTH(MIXED) - CUT));
+    'IF' LINES_NOW <> WHOLE 'OR' TITLE <> "имя" 'THEN' SAME := 'FALSE';
+  'END'
+  PRINT("Cut anywhere. " + TEXT_OF(SAME));
+  BEGIN_PAGE(12, 4); FEED(BYTE(255) + BYTE(0xD0) + BYTES_OF("a") + BYTE(0xE2) + BYTE(0x82) + BYTES_OF("b") + BYTE(0xC0) + BYTE(0x80)); SHOW("Not UTF-8");
+
+  -- What is sent back.
+  BEGIN_PAGE(12, 4); REPLIES := BYTES_OF("");
+  WRITTEN(ESC + "[3;5H" + ESC + "[6n" + ESC + "[c" + ESC + "[?2026$p" + ESC + "[?5$p" + ESC + "]11;?" + CHARACTER(7) + ESC + "[18t");
+  PRINT(JOINED(SPLIT(TEXT_OF(REPLIES), ESC), " / "));
+  WRITTEN(ESC + "]52;c;TE9HSUMgNjY=" + CHARACTER(7) + ESC + "]52;c;?" + CHARACTER(7));
+  PRINT(JOINED(FOR_CLIPBOARD, "|"));
+
+  -- Another size, and back. Nothing written is lost, and lines are cut anew.
+  AFRESH("a long line that goes round~\nshort~\n中文中文中文中文");
+  'LET' SAID := ALL_WORDS();
+  RESIZE(7, 3);   SHOW("Narrower");   PRINT(TEXT_OF(ALL_WORDS() = SAID));
+  RESIZE(30, 5);  SHOW("Wider");      PRINT(TEXT_OF(ALL_WORDS() = SAID));
+  WRITTEN(ESC + "[?1049hOTHER"); RESIZE(12, 4); SHOW("While on the other"); WRITTEN(ESC + "[?1049l"); SHOW("And back");
+
+  -- Any number of times.
+  'LET' SEED := 66;
+  'LET' WRONG := 0;
+  'FOR' I := 1 'TO' 300 'DO' 'BEGIN'
+    BEGIN_PAGE(20, 5);
+    WRITTEN(ESC + "[3J");
+    'FOR' J := 1 'TO' 8 'DO' 'BEGIN'
+      SEED := (SEED * 1103515245 + 12345) 'MOD' 2147483648;
+      'FOR' K := 0 'TO' SEED / 65536 'MOD' 9 'DO' WRITTEN('IF' SEED / 1024 'MOD' 3 = 0 'THEN' "日本" 'ELSE' "word" + TEXT_OF(K) + "  x");
+      WRITTEN('IF' J < 8 'THEN' "~\n" 'ELSE' "end");
+    'END'
+    SAID := ALL_WORDS();
+    'FOR' J := 1 'TO' 5 'DO' 'BEGIN'
+      SEED := (SEED * 1103515245 + 12345) 'MOD' 2147483648;
+      RESIZE(SEED / 65536 'MOD' 40 + 2, SEED / 1024 'MOD' 12 + 1);
+      'IF' ALL_WORDS() <> SAID 'OR' COUNT(LINES_NOW) <> HIGH 'THEN' WRONG := WRONG + 1;
+      -- And the mark is still after what was written last.
+      'IF' 'NOT' ENDS(WORDS_BETWEEN(1, 1, PAGE_BEGINS() + LINE - 1, MOST(COLUMN - 1, 1)), "end") 'AND' COLUMN < WIDE 'AND' COLUMN > 1 'THEN' WRONG := WRONG + 1;
+    'END'
+  'END'
+  PRINT("Wrong. " + TEXT_OF(WRONG));
+
+  -- What is kept has an end, and lines keep their numbers.
+  MOST_PAST := 100;
+  BEGIN_PAGE(12, 4); WRITTEN(ESC + "[3J");
+  'LET' FIRST := LAST_KEPT() - HIGH;
+  'FOR' I := 1 'TO' 1000 'DO' WRITTEN(TEXT_OF(I) + "~\n");
+  PRINT(TEXT_OF(COUNT(PAST) >= 100 'AND' COUNT(PAST) <= 110) + " " + WORDS_BETWEEN(FIRST + 990, 1, FIRST + 991, 9));
+'END'

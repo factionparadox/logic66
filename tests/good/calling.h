@@ -26,6 +26,15 @@ static long best(long n, void *is_better)
     return b;
 }
 
+/* So many bytes, each one more than the last. */
+static struct l66_bytes some_bytes(long n)
+{
+    static unsigned char b[300];
+    for (int i = 0; i < 300; i++)
+        b[i] = (unsigned char)i;
+    return (struct l66_bytes){n ? b : NULL, n};
+}
+
 static long sum_of(const void *data, long length)
 {
     const unsigned char *b = data;

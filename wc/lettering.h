@@ -6,6 +6,7 @@
 #ifndef MONDAS_LETTERING_H
 #define MONDAS_LETTERING_H
 
+#include "tube.h"
 #include <drm_fourcc.h>
 #include <ft2build.h>
 #include FT_FREETYPE_H
@@ -57,31 +58,6 @@ static bool use_font(const char *file)
     return !FT_Init_FreeType(&library) && !FT_New_Face(library, file, 0, &face);
 }
 
-/* The next character of some UTF-8, or 0 at the end. Whatever isn't UTF-8 is
-   given as U+FFFD, one byte at a time. */
-static uint32_t next_character(const char **at)
-{
-    const unsigned char *s = (const unsigned char *)*at;
-    int more = *s < 0x80 ? 0 : (*s & 0xe0) == 0xc0 ? 1 : (*s & 0xf0) == 0xe0 ? 2 : (*s & 0xf8) == 0xf0 ? 3 : -1;
-    uint32_t c = more <= 0 ? *s : *s & (0x3f >> more);
-
-    if (!*s)
-        return 0;
-    for (int i = 1; i <= more; i++) {
-        if ((s[i] & 0xc0) != 0x80) {
-            more = -1;
-            break;
-        }
-        c = c << 6 | (s[i] & 0x3f);
-    }
-    if (more == -1 || c > 0x10ffff || (c >= 0xd800 && c < 0xe000) || (more && c < (uint32_t[]){0, 0x80, 0x800, 0x10000}[more])) {
-        ++*at;
-        return 0xfffd;
-    }
-    *at += more + 1;
-    return c;
-}
-
 /* The generator had no such marks, so use the nearest it did have. */
 static uint32_t nearest(uint32_t c)
 {
@@ -93,32 +69,6 @@ static uint32_t nearest(uint32_t c)
     case 0x00a0: return ' ';
     }
     return FT_Get_Char_Index(face, c) ? c : '?';
-}
-
-/* Average each point with those within `r` of it, along one line. */
-static void blur_line(uint8_t *a, uint8_t *copy, int n, int step, int r)
-{
-    int sum = 0;
-    for (int i = 0; i < n; i++)
-        copy[i] = a[i * step];
-    for (int i = 0; i < r && i < n; i++)
-        sum += copy[i];
-    for (int i = 0; i < n; i++) {
-        sum += i + r < n ? copy[i + r] : 0;
-        a[i * step] = (uint8_t)(sum / (2 * r + 1));
-        sum -= i - r >= 0 ? copy[i - r] : 0;
-    }
-}
-
-/* Blur a whole picture, both ways, as often as asked. */
-static void blur(uint8_t *a, uint8_t *copy, int wide, int high, int r, int times)
-{
-    while (r > 0 && times--) {
-        for (int y = 0; y < high; y++)
-            blur_line(a + y * wide, copy, wide, 1, r);
-        for (int x = 0; x < wide; x++)
-            blur_line(a + x, copy, high, wide, r);
-    }
 }
 
 static struct label *label_new(struct wlr_scene_tree *in, long size)
@@ -226,16 +176,12 @@ static void label_write(struct label *l, const char *words, long colour, int roo
     }
 
     /* The beam is as wide for a large mark as for a heading. */
-    int beam = dots < (int)(48 * scale) ? dots : (int)(48 * scale);
-    blur(ink, line, wide, high, beam / 48, 1);          /* the spot isn't a sharp one */
-    memcpy(glow, ink, size);
-    blur(glow, line, wide, high, beam / 12 + 1, 3);     /* and it lights the glass    */
+    light(ink, glow, line, wide, high, dots < (int)(48 * scale) ? dots : (int)(48 * scale));
     int red = (int)(colour >> 16 & 255), green = (int)(colour >> 8 & 255), blue = (int)(colour & 255);
     for (size_t i = 0; i < size; i++) {
-        int a = ink[i], lit = glow[i] * green / 128;                    /* dim letters bloom less */
-        int g = (lit > 255 ? 255 : lit) * (255 - a) / 255 * 7 / 8;
-        uint32_t A = (uint32_t)(a + g), R = (uint32_t)((red * a + 0x16 * g) / 255),
-                 G = (uint32_t)((green * a + 0x52 * g) / 255), B = (uint32_t)((blue * a + 0xd2 * g) / 255);
+        int a = ink[i], g = bloom(a, glow[i], green);
+        uint32_t A = (uint32_t)(a + g), R = (uint32_t)((red * a + GLASS_RED * g) / 255),
+                 G = (uint32_t)((green * a + GLASS_GREEN * g) / 255), B = (uint32_t)((blue * a + GLASS_BLUE * g) / 255);
         p->pixel[i] = A << 24 | R << 16 | G << 8 | B;
     }
     free(ink);

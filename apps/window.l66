@@ -1,0 +1,64 @@
+-- A window for one program, as LOGIC 66 sees it. Everything the terminal takes from C is
+-- here and in window.h.
+
+-- What can happen. What it is about comes from the functions named beside it.
+'SWITCH' NEWS :=
+  NOTHING,
+  SIZED,          -- there is room for COLUMNS_NOW by LINES_THERE cells, all of them blank
+  KEY,            -- KEY_NAME went down, with HELD, and writes KEY_WRITES
+  SAID,           -- the program inside has written WHAT_IT_SAID
+  ENDED,          -- it is over, with the code HOW_MUCH
+  FOCUSED,        -- the window has the keys
+  UNFOCUSED,      -- and hasn't
+  PRESSED,        -- BUTTON went down at AT_COLUMN and AT_LINE
+  RELEASED,
+  POINTER_MOVED,  -- to another cell. OUTSIDE is -1 above them all, and 1 below
+  WHEEL,          -- turned by HOW_MUCH lines, down if that is above 0
+  PASTED,         -- what was asked for with ASK_TO_PASTE: WHAT_WAS_PASTED
+  DRAW,           -- it is time to put every cell, and then SHOW_PICTURE
+  CLOSE_ASKED,
+  TIME_UP;        -- the time asked for with TELL_IN is over
+
+'EXTERNAL' "wayland-client", "xkbcommon", "freetype2", "fontconfig";
+  'HEADER' "window.h";
+
+  -- Beginning.
+  'FUNCTION' USE_FONTS(PLAIN : 'TEXT', BOLD_ONE : 'TEXT') : 'TRUTH';
+  'FUNCTION' OPEN_WINDOW(NAME : 'TEXT', TITLE_OF_IT : 'TEXT') : 'TRUTH';
+  'PROCEDURE' TITLE_WINDOW(TITLE_OF_IT : 'TEXT');
+  'FUNCTION' NEXT : NEWS 'AS' "tw_next";
+  -- Have TIME_UP happen, once, after so many thousandths of a second. 0 takes that back.
+  'PROCEDURE' TELL_IN(THOUSANDTHS : 'NUMBER');
+
+  -- What it is about.
+  'FUNCTION' KEY_NAME : 'TEXT' 'AS' "now.name";
+  'FUNCTION' KEY_WRITES : 'TEXT' 'AS' "now.typed";
+  'FUNCTION' HELD : 'NUMBER' 'AS' "now.held";                   -- 1 for Shift, 2 Alt, 4 Ctrl, 8 Super, added up
+  'FUNCTION' BUTTON : 'NUMBER' 'AS' "now.button";               -- 1 left, 2 middle, 3 right
+  'FUNCTION' AT_COLUMN : 'NUMBER' 'AS' "now.column";
+  'FUNCTION' AT_LINE : 'NUMBER' 'AS' "now.line";
+  'FUNCTION' OUTSIDE : 'NUMBER' 'AS' "now.number";
+  'FUNCTION' HOW_MUCH : 'NUMBER' 'AS' "now.number";
+
+  -- Drawing. Every cell is put each time, and only those that differ are drawn. A colour
+  -- goes by the number that a cell has for it, and those in window.h have some of their own.
+  'FUNCTION' COLUMNS_NOW : 'NUMBER' 'AS' "(columns)";
+  'FUNCTION' LINES_THERE : 'NUMBER' 'AS' "(lines)";
+  'PROCEDURE' SET_COLOUR(N : 'NUMBER', COLOUR : 'NUMBER');
+  'PROCEDURE' MARKED_AS(C : 'NUMBER', WORDS : 'TEXT');          -- what a character with marks on it is made of
+  'PROCEDURE' PUT_CELL(AT_C : 'NUMBER', AT_L : 'NUMBER', CELL : 'NUMBER');
+  'PROCEDURE' SHOW_PICTURE;
+  'PROCEDURE' WANT_DRAWING;
+  'PROCEDURE' LETTER_SIZE(N : 'NUMBER');
+
+  -- The program inside.
+  'FUNCTION' START_INSIDE(WORDS : 'TEXT', FOLDER : 'TEXT') : 'TRUTH';
+  'FUNCTION' WHAT_IT_SAID : 'BYTES';
+  'PROCEDURE' SAY_INSIDE(DATA : 'BYTES');
+  'PROCEDURE' SIZE_TOLD;                                        -- let it know of another size
+
+  -- Copying and pasting. SELECTED is for what is only selected, which the middle button pastes.
+  'PROCEDURE' COPY_TEXT(WORDS : 'TEXT', SELECTED : 'TRUTH');
+  'PROCEDURE' ASK_TO_PASTE(SELECTED : 'TRUTH');
+  'FUNCTION' WHAT_WAS_PASTED : 'BYTES';
+'END'

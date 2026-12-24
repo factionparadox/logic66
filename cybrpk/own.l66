@@ -146,11 +146,14 @@
   'LET' MESA := MADE_MESA(P);
   'LET' HERE := MONDAS_FOLDER();
   'LET' BUILT := HERE + "/wc/mondas-wc";
-  'FOR' 'EACH' FILE 'IN' [BUILT, HERE + "/apps/files", HERE + "/apps/edit", HERE + "/apps/link", HERE + "/l66"] 'DO'
+  'LET' WINDOW := HERE + "/apps/terminal";
+  'FOR' 'EACH' FILE 'IN' [BUILT, WINDOW, HERE + "/apps/files", HERE + "/apps/edit", HERE + "/apps/link", HERE + "/l66"] 'DO'
     'IF' 'NOT' EXISTS(FILE) 'THEN' 'REFUSE' FILE + ". Not found; make desktop builds it";
   'LET' KEYS_OF_IT := "/usr/share/X11/xkb";             -- what every keyboard says
   'IF' 'NOT' EXISTS(KEYS_OF_IT) 'THEN' 'REFUSE' KEYS_OF_IT + ". Not found; it is in the package xkb-data";
   'LET' LIBRARIES := LIBRARIES_OF(BUILT);
+  'LET' MORE := LIBRARIES_OF(WINDOW);
+  'FOR' 'EACH' L 'IN' MORE 'DO' LIBRARIES[L] := MORE[L];
   'LET' MADE_FROM := [BUILT, HERE + "/wc/share", HERE + "/apps", HERE + "/fonts", KEYS_OF_IT, HERE + "/logo", PROGRAM_PLACE(),
                     P.ROOT + "/nix/store/" + MESA + "/share/egl.json"];
   'FOR' 'EACH' L 'IN' LIBRARIES 'DO' 'ADD' LIBRARIES[L] 'TO' MADE_FROM;
@@ -168,6 +171,10 @@
   'LET' ITS := "/nix/store/" + STORE_NAME + "/lib";
   MUST([HERE + "/l66", "build", BUILT + ".l66", ASIDE + "/wc/mondas-wc", "-Wl,--dynamic-linker=" + ITS + "/ld.so",
         "-Wl,--disable-new-dtags", "-Wl,-rpath," + ITS + ":/nix/store/" + MESA + "/lib"], NAME + ". Can't be built");
+  -- The terminal has a window of its own, so it needs some of them too.
+  MUST([HERE + "/l66", "build", WINDOW + ".l66", ASIDE + "/apps/terminal", "-Wl,--dynamic-linker=" + ITS + "/ld.so",
+        "-Wl,--disable-new-dtags", "-Wl,-rpath," + ITS], "terminal. Can't be built");
+  MAKE_LINK(ASIDE + "/bin/terminal", "../apps/terminal");
   COPY_TO(HERE + "/wc/share", ASIDE + "/wc/share");
   COPY_TO(HERE + "/logo", ASIDE + "/share/mondas");
   COPY_TO(KEYS_OF_IT, ASIDE + "/share/X11/xkb");

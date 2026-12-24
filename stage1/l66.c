@@ -4148,15 +4148,16 @@ static char *glue_text;
 /* Is this a kind that C can be given, or can give? */
 static int fits_c(int k, int giving)
 {
-    if (k == K_TRUTH || k == K_NUMBER || k == K_TEXT || kind[k].handle)
+    if (k == K_TRUTH || k == K_NUMBER || k == K_TEXT || k == K_BYTES || kind[k].handle)
         return 1;
-    return kind[k].sw || (!giving && (k == K_BYTES || kind[k].routine));
+    return kind[k].sw || (!giving && kind[k].routine);
 }
 
 static void gen_external(Routine *r)
 {
     static const char *reg[] = {"%rdi", "%rsi", "%rdx", "%rcx", "%r8", "%r9"};
     int bare = isalpha((unsigned char)*r->c) || *r->c == '_', used = 0;
+    const char *none = r->answers == K_BYTES ? "(struct l66_bytes){0, 0}" : "0";
     const char *base = strrchr(r->src->name, '/');
 
     here = r;
@@ -4166,7 +4167,8 @@ static void gen_external(Routine *r)
         bare &= isalnum((unsigned char)r->c[i]) || r->c[i] == '_';
 
     /* In C. */
-    fprintf(glue, "#line %d \"%s\"\nlong x_%s(", r->line, base ? base + 1 : r->src->name, r->name);
+    fprintf(glue, "#line %d \"%s\"\n%s x_%s(", r->line, base ? base + 1 : r->src->name,
+            r->answers == K_BYTES ? "struct l66_bytes" : "long", r->name);
     for (int i = 0; i < r->nargs; i++) {
         int k = r->arg_kind[i];
         const char *a = r->arg[i];
@@ -4196,8 +4198,8 @@ static void gen_external(Routine *r)
     fprintf(glue, "%s) {\n", r->nargs ? "" : "void");
     for (int i = 0; i < r->nargs; i++)          /* a number must fit */
         if (r->c_type[i])
-            fprintf(glue, "%s %s = (%s)%s_given; if ((long)%s != %s_given) { l66_refuse(\"%s. Too big for C's %s\"); return 0; }\n",
-                    r->c_type[i], r->arg[i], r->c_type[i], r->arg[i], r->arg[i], r->arg[i], r->arg[i], r->c_type[i]);
+            fprintf(glue, "%s %s = (%s)%s_given; if ((long)%s != %s_given) { l66_refuse(\"%s. Too big for C's %s\"); return %s; }\n",
+                    r->c_type[i], r->arg[i], r->c_type[i], r->arg[i], r->arg[i], r->arg[i], r->arg[i], r->c_type[i], none);
     fprintf(glue, "#line %d\n", r->line);
     if (r->answers && !fits_c(r->answers, 1))
         reject(r->line, "C can't give %s", kind[r->answers].say);
@@ -4207,6 +4209,8 @@ static void gen_external(Routine *r)
         fprintf(glue, "%s *l66_answer = (", kind[r->answers].handle->c_type);
     else if (r->answers == K_TEXT)
         fputs("const char *l66_answer = (", glue);
+    else if (r->answers == K_BYTES)
+        fputs("struct l66_bytes l66_answer = (", glue);
     else
         fputs(r->answers == K_TRUTH ? "long l66_answer = (" : "long l66_answer = (long)(", glue);
     fputs(r->c, glue);
@@ -4221,7 +4225,7 @@ static void gen_external(Routine *r)
         fprintf(glue, "if (l66_answer < 0 || l66_answer >= %d) { l66_refuse(\"%s. Gave a position that %s hasn't got\"); return 0; }\n",
                 kind[r->answers].sw->npositions, r->name, kind[r->answers].sw->name);
     fprintf(glue, "return %s;\n}\n",
-            r->answers ? "(long)l66_answer" : "0");
+            r->answers == K_BYTES ? "l66_answer" : r->answers ? "(long)l66_answer" : "0");
 
     /* In assembly. Held values belong to this routine, so C only borrows them. */
     open_frame(r->name);
@@ -4243,9 +4247,9 @@ static void gen_external(Routine *r)
         used += 1 + (k == K_BYTES);
     }
     emit("\tandq $-16, %%rsp\n\tcall x_%s\n\tcall rt_after_c\n", r->name);
-    if (r->answers == K_TEXT || kind[r->answers].handle)
+    if (r->answers == K_TEXT || r->answers == K_BYTES || kind[r->answers].handle)
         emit("\tleaq T%d(%%rip), %%rcx\n\tcall %s\n", text_literal(r->name, strlen(r->name)),
-             r->answers == K_TEXT ? "rt_text_given" : "rt_something");
+             r->answers == K_TEXT ? "rt_text_given" : r->answers == K_BYTES ? "rt_bytes_given" : "rt_something");
     emit("\tcall rt_leave\n\tleave\n\tret\n");
     close_frame(r->name);
 }
@@ -4257,7 +4261,9 @@ static void begin_glue(void)
           "/* Call a procedure or function that LOGIC 66 handed over. */\n"
           "long l66_call(void *code, long count, const long *given);\n"
           "/* Refuse. This comes back: what called C refuses once C has finished. */\n"
-          "void l66_refuse(const char *why);\n", glue);
+          "void l66_refuse(const char *why);\n"
+          "/* What a function that answers with bytes gives back. They are copied at once. */\n"
+          "struct l66_bytes { const void *data; long length; };\n", glue);
     for (int i = 0; i < nswitches; i++) {       /* so that C can name positions too */
         fputs("enum {", glue);
         for (int j = 0; j < switches[i]->npositions; j++)
@@ -4525,6 +4531,9 @@ static int make_with_c(const char *dir, char *o, char *out)
         add_word(&link, &n, l[i]);
     for (int i = 0; i < nlinker_words; i++)
         add_word(&link, &n, linker_words[i]);
+    /* C's own functions for fractions are in a library apart, though they need no asking. */
+    add_word(&link, &n, "-Wl,--as-needed");
+    add_word(&link, &n, "-lm");
     ok = ok && run_program(link) == 0;
     unlink(c);
     unlink(co);

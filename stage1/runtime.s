@@ -3564,6 +3564,30 @@ rt_something:
 	call rt_join
 	jmp rt_refuse
 
+# %rax is where C has some bytes, and %rdx how many. They become our own. None at all
+# may be anywhere, even nowhere.
+rt_bytes_given:
+	testq %rdx, %rdx
+	js 2f
+	je 1f
+	testq %rax, %rax
+	je 2f
+1:	pushq %rbx
+	pushq %r12
+	movq %rax, %rbx
+	movq %rdx, %r12
+	movq %rdx, %rax
+	call rt_new_text
+	movq %rbx, %rsi
+	leaq 8(%rax), %rdi
+	movq %r12, %rcx
+	rep movsb
+	popq %r12
+	popq %rbx
+	ret
+2:	xorl %eax, %eax
+	jmp rt_something
+
 # The same for text, which becomes our own.
 rt_text_given:
 	pushq %rcx
