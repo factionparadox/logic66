@@ -17,4 +17,10 @@
  . . . [ . 3 3 3*2*2 ] 5 5 4 4 4   two carried past three
  . . . . 3 3 3 2 [ 2*4*4*4 5 5 ]   four carried past five
  . . . . . . . . [ . + . . . . ]   all gone
+ . . . . . . . . [ . + . . . . . . . ]   nine are seen
+ . . . . . . . . [ . 6 6 6 6 6*7*7*7 ]   six and seven open
+ . . . . . . . . . 6 6 6 . . [*7*7*7 ]   three are seen
+ . . . . . . . . . 6 6 6 . . [*7*7*7 ]   none can't be
+ [ + . . . . . ]   six again
+Column 1000000, shown from 999997
 Always sound

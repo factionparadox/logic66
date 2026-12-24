@@ -15,7 +15,7 @@ wc/mondas-wc
 
 Started from a text console it has the whole screen, and its key is Super. Ctrl Alt F1 and so on still change to other consoles. Started from another desktop it opens in a window there, and its key is Alt. That window has no bar or buttons of the other desktop's round it. On Xfce, hold Alt and drag to move it, or drag with the right button to change its size. The keys below are written with Alt.
 
-The board is a register: a line of columns, numbered from 1, that has no end. The screen shows six at a time. A window holds up to six of them next to each other, and its first column is its address. It keeps that until it is told to move, whatever else opens or closes.
+The board is a register: a line of columns, numbered from 1, that has no end. The screen shows six at a time to begin with, and as many as 24 if there is room: that is only how closely you look, not how many there are. A window holds up to a screenful of them next to each other, and its first column is its address. It keeps that until it is told to move, whatever else opens or closes.
 
 | Keys | What they do |
 |---|---|
@@ -32,6 +32,7 @@ The board is a register: a line of columns, numbered from 1, that has no end. Th
 | Alt Home, Alt End | Goes to the beginning, or to the last window |
 | Alt Shift Left, Alt Shift Right | Moves the active window a column, or past the window in the way |
 | Alt =, Alt - | Gives the active window a column more, or fewer |
+| Alt Shift =, Alt Shift - | Shows a column more on the screen, or fewer |
 | Alt Down | Suspends the active window |
 | Alt Up | Brings back the one suspended last, to its old address |
 | Alt W | Gives the active window the whole screen, and takes it back |
@@ -40,7 +41,7 @@ The board is a register: a line of columns, numbered from 1, that has no end. Th
 | Alt Shift Q | Ends the compositor |
 | Print | Keeps a picture of the screen in `~/Pictures`, with `grim` |
 
-A new window opens at the column that was gone to, or in the most room there is on the screen, up to three columns. If there is less than two, it gets the next free three further along. A program can also have an address of its own.
+A new window opens at the column that was gone to, or in the most room there is on the screen, up to half a screen. If there is less than two columns, it gets the next free half screen further along. A program can also have an address of its own.
 
 ## Settings
 
@@ -48,6 +49,7 @@ A new window opens at the column that was gone to, or in the most room there is 
 
 ```
 address firefox 7      the column that a program's windows open at
+see 6                  how many columns the screen shows to begin with
 blank 10               minutes with nothing touched before the screen goes off, or 0
 ```
 

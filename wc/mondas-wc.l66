@@ -25,6 +25,8 @@
 'LET' TEXT_SIZE := 22;
 'LET' NAME_SIZE := 18;
 'LET' PAGE_SIZE := 28;              -- on the empty board
+'LET' MOST_SEEN := 24;              -- the most columns on the screen at once; the board has no end
+'LET' NARROWEST := 60;              -- and how narrow one can be
 'LET' MARK_SIZE := 366;             -- the mark of Mondas, which is as wide as 7/8 of this
 'LET' MOMENT_LENGTH := 90;          -- thousandths of a second between its changes, as it settles
 'LET' BIT_SIZE := 22;               -- and the digits on it
@@ -109,7 +111,7 @@
   'ELSE' 'IF' GOING <> "" 'THEN' "Column. " + GOING
   'ELSE' 'IF' POINTED > 0 'THEN' GLYPH_WORDS[POINTED] + ". " + MODIFIER + " " + GLYPH_KEYS[POINTED]
   'ELSE' 'IF' NOTICE <> "" 'THEN' "Notice. " + NOTICE
-  'ELSE' "Columns. " + TEXT_OF(BOARD_NOW.FROM_COLUMN) + "-" + TEXT_OF(BOARD_NOW.FROM_COLUMN + SEEN_AT_ONCE - 1)
+  'ELSE' "Columns. " + TEXT_OF(BOARD_NOW.FROM_COLUMN) + "-" + TEXT_OF(BOARD_NOW.FROM_COLUMN + BOARD_NOW.SEEN - 1) + " of infinity"
     + ELSEWHERE(BOARD_NOW) + SUSPENDED_WORDS(BOARD_NOW, WINDOWS, RENAMINGS);
 'RULE' RIGHT_WORDS := ('IF' LINK = "" 'THEN' "" 'ELSE' "Link. " + LINK + "   ") + ('IF' POWER = "" 'THEN' "" 'ELSE' "Power. " + POWER + "   ") + "Time. " + TIME;
 
@@ -140,7 +142,7 @@
   'LET' AFTER := 0;
   'FOR' 'EACH' P 'IN' B.PLACES 'DO' 'IF' P.FIRST > 0 'THEN' 'BEGIN'
     'IF' P.FIRST + P.WIDE <= B.FROM_COLUMN 'THEN' BEFORE := BEFORE + 1;
-    'IF' P.FIRST >= B.FROM_COLUMN + SEEN_AT_ONCE 'THEN' AFTER := AFTER + 1;
+    'IF' P.FIRST >= B.FROM_COLUMN + B.SEEN 'THEN' AFTER := AFTER + 1;
   'END'
   'ANSWER' ('IF' BEFORE > 0 'THEN' "   Before. " + TEXT_OF(BEFORE) 'ELSE' "") + ('IF' AFTER > 0 'THEN' "   After. " + TEXT_OF(AFTER) 'ELSE' "");
 'END'
@@ -213,7 +215,7 @@
     'LET' CLASS := SMALL_LETTERS(WINDOW_CLASS(W));
     BOARD_NOW := PLACED(BOARD_NOW, ID, 'IF' CLASS 'IN' ADDRESSES 'THEN' ADDRESSES[CLASS] 'ELSE' 0);
     -- Some programs can't be made narrow. Give them more, if there is any free.
-    'FOR' I := 1 'TO' SEEN_AT_ONCE 'DO'
+    'FOR' I := 1 'TO' BOARD_NOW.SEEN 'DO'
       'IF' BOARD_NOW.ACTIVE = ID 'AND' WIDE > 0 'THEN'
         'IF' WIDTH_OF(BOARD_NOW.PLACES[WHERE_IS(BOARD_NOW, ID)]) < LEAST_WIDTH(W) 'THEN' BOARD_NOW := WIDER(BOARD_NOW);
   'END'
@@ -253,7 +255,7 @@
 'BEGIN'
   -- Worked out from a column that is before all of them, so that it rounds one way.
   'LET' SO_FAR := C - BOARD_NOW.FROM_COLUMN;
-  'ANSWER' WIDE * (SO_FAR + SEEN_AT_ONCE * 100000) / SEEN_AT_ONCE - WIDE * 100000;
+  'ANSWER' WIDE * (SO_FAR + BOARD_NOW.SEEN * 100000) / BOARD_NOW.SEEN - WIDE * 100000;
 'END'
 
 -- How wide a place is, across the screen.
@@ -265,7 +267,7 @@
   BLOCKS["ground"] := NEW_BLOCK(S, GROUND);
   BLOCKS["bar"] := NEW_BLOCK(S, LINES);
   BLOCKS["heading"] := NEW_BLOCK(S, BRIGHT);
-  'FOR' C := 1 'TO' SEEN_AT_ONCE 'DO' 'BEGIN'
+  'FOR' C := 1 'TO' MOST_SEEN 'DO' 'BEGIN'
     BLOCKS["column " + TEXT_OF(C)] := NEW_BLOCK(S, LINES);
     LABELS["column " + TEXT_OF(C)] := NEW_LABEL(S, NAME_SIZE);
   'END'
@@ -311,16 +313,17 @@
 -- gone to is where the next window opens.
 'PROCEDURE' DRAW_COLUMNS(SHOWN : 'TRUTH', SHORT : 'TRUTH');
 'BEGIN'
-  'FOR' I := 1 'TO' SEEN_AT_ONCE 'DO' 'BEGIN'
+  'FOR' I := 1 'TO' MOST_SEEN 'DO' 'BEGIN'
+    'LET' HERE := SHOWN 'AND' I <= BOARD_NOW.SEEN;
     'LET' C := BOARD_NOW.FROM_COLUMN + I - 1;
     'LET' L := LABELS["column " + TEXT_OF(I)];
     'LET' IS_NEXT := C = BOARD_NOW.AT;
     PUT_LABEL(L, COLUMN_AT(C) + 10, BAR + (ABOVE - NAME_SIZE) / 2);
-    WRITE(L, 'IF' SHOWN 'THEN' TEXT_OF(C) + ('IF' IS_NEXT 'THEN' ". Next" 'ELSE' ". Free") 'ELSE' "",
-      'IF' IS_NEXT 'THEN' LIT 'ELSE' DIM, WIDE / SEEN_AT_ONCE - 20);
+    WRITE(L, 'IF' HERE 'THEN' TEXT_OF(C) + ('IF' IS_NEXT 'THEN' ". Next" 'ELSE' ". Free") 'ELSE' "",
+      'IF' IS_NEXT 'THEN' LIT 'ELSE' DIM, WIDE / BOARD_NOW.SEEN - 20);
     -- They stop short of any words.
     'IF' I > 1 'THEN' PUT_BLOCK(BLOCKS["column " + TEXT_OF(I)], COLUMN_AT(C) - 1, BAR, 2,
-      'IF' 'NOT' SHOWN 'THEN' 0 'ELSE' 'IF' SHORT 'THEN' ABOVE 'ELSE' HIGH - BAR);
+      'IF' 'NOT' HERE 'THEN' 0 'ELSE' 'IF' SHORT 'THEN' ABOVE 'ELSE' HIGH - BAR);
   'END'
 'END'
 
@@ -342,7 +345,8 @@
         "Edit.      " + MODIFIER + " E",
         "Link.      " + MODIFIER + " N",
         "Register.  " + MODIFIER + " G",
-        "Go to.     " + MODIFIER + " and a number",
+        "Go to.     " + MODIFIER + " and any number",
+        "See more.  " + MODIFIER + " Shift =",
         "End.       " + MODIFIER + " Shift Q",
         "",
         "Analysis.",
@@ -369,7 +373,8 @@
       WORDS := "Identify.  " + MARKS_FOR(TYPED) + "|" + ('IF' MESSAGE = "" 'THEN' "" 'ELSE' "\n\nAnalysis.\n           " + MESSAGE);
     'END'
   'END'
-  DRAW_COLUMNS(PAGE_NOW = PAGE.WINDOWS_OF_IT, HEAD_WORDS <> "");
+  -- With nothing on the board there is nothing to divide, unless a column was gone to.
+  DRAW_COLUMNS(PAGE_NOW = PAGE.WINDOWS_OF_IT 'AND' (COUNT(BOARD_NOW.PLACES) > 0 'OR' BOARD_NOW.AT > 0), HEAD_WORDS <> "");
   'LET' X := WIDE / 10;
   'LET' Y := HIGH / 6;
   'LET' H := LABELS["heading"];
@@ -728,6 +733,13 @@
 
 -- ---- Keys ----
 
+-- Have the screen show so many columns, as far as they can still be made out.
+'PROCEDURE' SEE(MANY : 'NUMBER');
+'BEGIN'
+  'IF' MANY > MOST_SEEN 'OR' (MANY > BOARD_NOW.SEEN 'AND' WIDE > 0 'AND' WIDE / MANY < NARROWEST) 'THEN' 'LEAVE';
+  BOARD_NOW := SEEING(BOARD_NOW, MANY);
+'END'
+
 -- Do what a key is for. Gives false if it isn't for anything.
 'FUNCTION' COMMANDED(K : 'TEXT', SHIFT : 'TRUTH') : 'TRUTH';
 'BEGIN'
@@ -743,13 +755,13 @@
     'OF' "n"      'THEN' START_PROGRAM(IN_TERMINAL("link", "Link"));
     'OF' "Left"   'THEN' BOARD_NOW := 'IF' SHIFT 'THEN' CARRIED(BOARD_NOW, -1) 'ELSE' BESIDE(BOARD_NOW, -1);
     'OF' "Right"  'THEN' BOARD_NOW := 'IF' SHIFT 'THEN' CARRIED(BOARD_NOW, 1) 'ELSE' BESIDE(BOARD_NOW, 1);
-    'OF' "equal"  'THEN' BOARD_NOW := WIDER(BOARD_NOW);
-    'OF' "minus"  'THEN' BOARD_NOW := NARROWER(BOARD_NOW);
+    'OF' "equal"  'THEN' 'IF' SHIFT 'THEN' SEE(BOARD_NOW.SEEN + 1) 'ELSE' BOARD_NOW := WIDER(BOARD_NOW);
+    'OF' "minus"  'THEN' 'IF' SHIFT 'THEN' SEE(BOARD_NOW.SEEN - 1) 'ELSE' BOARD_NOW := NARROWER(BOARD_NOW);
     'OF' "Down"   'THEN' BOARD_NOW := SUSPENDED(BOARD_NOW);
     'OF' "Up"     'THEN' BOARD_NOW := RESUMED(BOARD_NOW);
     'OF' "0", "1", "2", "3", "4", "5", "6", "7", "8", "9" 'THEN' GO_ON_TO(K, SHIFT);
-    'OF' "Prior"  'THEN' BOARD_NOW := MOVED_ALONG(BOARD_NOW, -SEEN_AT_ONCE);
-    'OF' "Next"   'THEN' BOARD_NOW := MOVED_ALONG(BOARD_NOW, SEEN_AT_ONCE);
+    'OF' "Prior"  'THEN' BOARD_NOW := MOVED_ALONG(BOARD_NOW, -BOARD_NOW.SEEN);
+    'OF' "Next"   'THEN' BOARD_NOW := MOVED_ALONG(BOARD_NOW, BOARD_NOW.SEEN);
     'OF' "Home"   'THEN' BOARD_NOW := GONE_TO(BOARD_NOW, 1);
     'OF' "End"    'THEN' BOARD_NOW := GONE_TO(BOARD_NOW, 'IF' LAST_HELD(BOARD_NOW) = 0 'THEN' 1 'ELSE' LAST_HELD(BOARD_NOW));
     'OF' "Tab", "g" 'THEN' 'IF' PAGE_NOW = PAGE.REGISTER 'THEN' PAGE_NOW := PAGE.WINDOWS_OF_IT 'ELSE' OPEN_REGISTER();
@@ -852,6 +864,7 @@
 -- What the system says of it, and then what the person does. Each line is one of
 --
 --   address firefox 7      the first column that a program's windows open at
+--   see 6                  how many columns the screen shows to begin with
 --   blank 10               minutes with nothing touched before the screen goes off
 'PROCEDURE' READ_SETTINGS;
 'BEGIN'
@@ -862,6 +875,7 @@
       'LET' WORDS := SPLIT(TRIM(LINE), " ");
       'ATTEMPT' 'BEGIN'
         'IF' WORDS[1] = "address" 'THEN' ADDRESSES[SMALL_LETTERS(WORDS[2])] := NUMBER_OF(WORDS[3])
+        'ELSE' 'IF' WORDS[1] = "see" 'THEN' SEE(NUMBER_OF(WORDS[2]))
         'ELSE' 'IF' WORDS[1] = "blank" 'THEN' MINUTES_TO_BLANK := NUMBER_OF(WORDS[2]);
       'END'
       'REFUSED' WHY 'DO' READING("Passed by", FILE_NAME + ". " + LINE);

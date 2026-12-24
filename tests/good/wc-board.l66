@@ -8,12 +8,12 @@
 'BEGIN'
   'LET' LINE := "";
   'LET' LAST := LAST_HELD(B);
-  'IF' LAST < B.FROM_COLUMN + SEEN_AT_ONCE - 1 'THEN' LAST := B.FROM_COLUMN + SEEN_AT_ONCE - 1;
+  'IF' LAST < B.FROM_COLUMN + B.SEEN - 1 'THEN' LAST := B.FROM_COLUMN + B.SEEN - 1;
   'FOR' C := 1 'TO' LAST 'DO'
     LINE := LINE + ('IF' C = B.FROM_COLUMN 'THEN' " [" 'ELSE' "")
       + ('IF' HOLDER(B, C) = 0 'THEN' ('IF' C = B.AT 'THEN' " +" 'ELSE' " .") 'ELSE'
       ('IF' HOLDER(B, C) = B.ACTIVE 'THEN' "*" 'ELSE' " ") + TEXT_OF(HOLDER(B, C)))
-      + ('IF' C = B.FROM_COLUMN + SEEN_AT_ONCE - 1 'THEN' " ]" 'ELSE' "");
+      + ('IF' C = B.FROM_COLUMN + B.SEEN - 1 'THEN' " ]" 'ELSE' "");
   'FOR' 'EACH' P 'IN' B.PLACES 'DO' 'IF' P.FIRST = 0 'THEN' LINE := LINE + " (" + TEXT_OF(P.ID) + ")";
   PRINT(LINE + "   " + WHAT);
 'END'
@@ -23,7 +23,7 @@
 'BEGIN'
   'FOR' 'EACH' P 'IN' B.PLACES 'DO' 'BEGIN'
     'IF' (P.FIRST = 0) <> (P.WIDE = 0) 'THEN' 'REFUSE' "Half suspended";
-    'IF' P.FIRST < 0 'OR' P.WIDE > SEEN_AT_ONCE 'THEN' 'REFUSE' "Over the edge";
+    'IF' P.FIRST < 0 'OR' P.WIDE > B.SEEN 'THEN' 'REFUSE' "Over the edge";
     'FOR' C := P.FIRST 'TO' P.FIRST + P.WIDE - 1 'DO' 'IF' HOLDER(B, C) <> P.ID 'THEN' 'REFUSE' "Two in one column";
   'END'
   'IF' B.FROM_COLUMN < 1 'THEN' 'REFUSE' "Before the beginning";
@@ -39,6 +39,10 @@
     'IF' NOW.PLACES[I].FIRST <> P.FIRST 'OR' NOW.PLACES[I].WIDE <> P.WIDE 'THEN' 'REFUSE' "Moved another";
   'END'
 'END'
+
+-- An address can be any number at all.
+'PROCEDURE' DRAW_FAR(B : BOARD);
+'BEGIN' PRINT("Column " + TEXT_OF(B.PLACES[1].FIRST) + ", shown from " + TEXT_OF(B.FROM_COLUMN)); 'END'
 
 'PROGRAM' WC_BOARD;
 'BEGIN'
@@ -62,6 +66,15 @@
   B := CARRIED(CHOSEN(B, 4), -1); DRAW("four carried past five", B);
   B := WITHOUT(WITHOUT(WITHOUT(WITHOUT(B, 2), 3), 5), 4); DRAW("all gone", B);
 
+  B := SEEING(B, 9);             DRAW("nine are seen", B);
+  B := PLACED(PLACED(B, 6, 0), 7, 0); DRAW("six and seven open", B);
+  B := SEEING(B, 3);             DRAW("three are seen", B);
+  B := SEEING(B, 0);             DRAW("none can't be", B);
+  B := SEEING(WITHOUT(WITHOUT(B, 6), 7), 6);
+  B := GONE_TO(B, 1);            DRAW("six again", B);
+  B := PLACED(B, 8, 1000000);    DRAW_FAR(B);
+  B := GONE_TO(WITHOUT(B, 8), 1);
+
   -- Many things in no sensible order.
   'LET' SEED := 66;
   'LET' LAST := 10;
@@ -69,7 +82,7 @@
     SEED := (SEED * 1103515245 + 12345) 'MOD' 2147483648;
     'LET' N := SEED / 65536;
     'LET' WAS := B;
-    'CASE' N 'MOD' 14
+    'CASE' N 'MOD' 15
       'OF' 0, 1 'THEN' 'IF' COUNT(B.PLACES) < 12 'THEN' 'BEGIN'
         LAST := LAST + 1;
         B := PLACED(B, LAST, 'IF' N / 14 'MOD' 3 = 0 'THEN' N / 42 'MOD' 30 + 1 'ELSE' 0);
@@ -80,6 +93,7 @@
         B := WITHOUT(B, ID);
         COMPARE(WAS, B, ID);
       'END'
+      'OF' 14 'THEN' B := SEEING(B, N / 15 'MOD' 12 + 1);
       'OF' 3 'THEN' 'BEGIN' B := SUSPENDED(B); COMPARE(WAS, B, WAS.ACTIVE); 'END'
       'OF' 4 'THEN' B := RESUMED(B);
       'OF' 5 'THEN' B := BESIDE(B, 1);

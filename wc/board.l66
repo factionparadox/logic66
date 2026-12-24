@@ -7,10 +7,9 @@
 -- others opening and closing never change it. A window can also be suspended, and
 -- then it holds none.
 
--- How many columns the screen shows. No window can be wider.
-'LET' SEEN_AT_ONCE := 6;
--- How many a new window gets, if there is room.
-'LET' USUAL_WIDTH := 3;
+-- How many columns the screen shows to begin with. It can be changed at any time, and
+-- is no limit on the board: only on how wide a window can be.
+'LET' SEEN_AT_FIRST := 6;
 
 'RECORD' PLACE;
   ID    : 'NUMBER';
@@ -23,11 +22,16 @@
   PLACES : 'LIST' 'OF' PLACE;
   ACTIVE : 'NUMBER';      -- the ID of the active window, or 0
   FROM_COLUMN : 'NUMBER'; -- the first column the screen shows
+  SEEN   : 'NUMBER';      -- how many it shows
   AT     : 'NUMBER';      -- a free column that was gone to, where the next window opens, or 0
 'END'
 
 'FUNCTION' EMPTY_BOARD : BOARD;
-'BEGIN' 'ANSWER' BOARD(PLACES := 'LIST' 'OF' PLACE, ACTIVE := 0, FROM_COLUMN := 1, AT := 0); 'END'
+'BEGIN' 'ANSWER' BOARD(PLACES := 'LIST' 'OF' PLACE, ACTIVE := 0, FROM_COLUMN := 1, SEEN := SEEN_AT_FIRST, AT := 0); 'END'
+
+-- How many columns a new window gets, if there is room: half of what the screen shows.
+'FUNCTION' USUAL_WIDTH(B : BOARD) : 'NUMBER';
+'BEGIN' 'ANSWER' (B.SEEN + 1) / 2; 'END'
 
 -- ---- Looking ----
 
@@ -83,7 +87,7 @@
 -- Move along as little as is needed for these columns to be on the screen.
 'FUNCTION' SHOWING(B : BOARD, FIRST : 'NUMBER', MANY : 'NUMBER') : BOARD;
 'BEGIN'
-  'IF' FIRST + MANY > B.FROM_COLUMN + SEEN_AT_ONCE 'THEN' B.FROM_COLUMN := FIRST + MANY - SEEN_AT_ONCE;
+  'IF' FIRST + MANY > B.FROM_COLUMN + B.SEEN 'THEN' B.FROM_COLUMN := FIRST + MANY - B.SEEN;
   'IF' FIRST < B.FROM_COLUMN 'THEN' B.FROM_COLUMN := FIRST;
   'ANSWER' B;
 'END'
@@ -105,6 +109,17 @@
   'ANSWER' B;
 'END'
 
+-- Have the screen show MANY columns. A window that is wider than that is made to fit;
+-- no other changes, and every address stays as it is.
+'FUNCTION' SEEING(B : BOARD, MANY : 'NUMBER') : BOARD;
+'BEGIN'
+  'IF' MANY < 1 'THEN' 'ANSWER' B;
+  B.SEEN := MANY;
+  'FOR' I := 1 'TO' COUNT(B.PLACES) 'DO' 'IF' B.PLACES[I].WIDE > MANY 'THEN' B.PLACES[I].WIDE := MANY;
+  'IF' B.AT > 0 'THEN' 'ANSWER' SHOWING(B, B.AT, 1);
+  'ANSWER' FOLLOWED(B);
+'END'
+
 -- ---- Changing ----
 
 'FUNCTION' CHOSEN(B : BOARD, ID : 'NUMBER') : BOARD;
@@ -122,7 +137,7 @@
   'IF' HOLDER(B, COLUMN) <> 0 'THEN' 'ANSWER' CHOSEN(B, HOLDER(B, COLUMN));
   B.ACTIVE := 0;
   B.AT := COLUMN;
-  'ANSWER' SHOWING(B, COLUMN, FREE_FROM(B, COLUMN, USUAL_WIDTH));
+  'ANSWER' SHOWING(B, COLUMN, FREE_FROM(B, COLUMN, USUAL_WIDTH(B)));
 'END'
 
 -- Give a window a place, and make it active. ADDRESS is the column it should have,
@@ -136,19 +151,21 @@
   'LET' WIDE := 0;
   'IF' FIRST > 0 'THEN' 'BEGIN'
     'WHILE' 'NOT' IS_FREE(B, FIRST) 'DO' FIRST := FIRST + 1;
-    WIDE := FREE_FROM(B, FIRST, USUAL_WIDTH);
+    WIDE := FREE_FROM(B, FIRST, USUAL_WIDTH(B));
   'END'
   'ELSE' 'BEGIN'
-    'FOR' C := B.FROM_COLUMN 'TO' B.FROM_COLUMN + SEEN_AT_ONCE - 2 'DO' 'BEGIN'
-      'LET' LEFT_OF_IT := B.FROM_COLUMN + SEEN_AT_ONCE - C;
-      'LET' ROOM := FREE_FROM(B, C, 'IF' LEFT_OF_IT < USUAL_WIDTH 'THEN' LEFT_OF_IT 'ELSE' USUAL_WIDTH);
-      'IF' ROOM >= 2 'AND' ROOM > WIDE 'THEN' 'BEGIN' WIDE := ROOM; FIRST := C; 'END'
+    -- One column is too little, unless that is all that a window ever gets.
+    'LET' LEAST := 'IF' USUAL_WIDTH(B) = 1 'THEN' 1 'ELSE' 2;
+    'FOR' C := B.FROM_COLUMN 'TO' B.FROM_COLUMN + B.SEEN - LEAST 'DO' 'BEGIN'
+      'LET' LEFT_OF_IT := B.FROM_COLUMN + B.SEEN - C;
+      'LET' ROOM := FREE_FROM(B, C, 'IF' LEFT_OF_IT < USUAL_WIDTH(B) 'THEN' LEFT_OF_IT 'ELSE' USUAL_WIDTH(B));
+      'IF' ROOM >= LEAST 'AND' ROOM > WIDE 'THEN' 'BEGIN' WIDE := ROOM; FIRST := C; 'END'
     'END'
     'IF' WIDE = 0 'THEN' 'BEGIN'
       FIRST := B.FROM_COLUMN;
       'IF' B.ACTIVE <> 0 'THEN' FIRST := B.PLACES[WHERE_IS(B, B.ACTIVE)].FIRST;
-      'WHILE' FREE_FROM(B, FIRST, USUAL_WIDTH) < USUAL_WIDTH 'DO' FIRST := FIRST + 1;
-      WIDE := USUAL_WIDTH;
+      'WHILE' FREE_FROM(B, FIRST, USUAL_WIDTH(B)) < USUAL_WIDTH(B) 'DO' FIRST := FIRST + 1;
+      WIDE := USUAL_WIDTH(B);
     'END'
   'END'
   'LET' I := WHERE_IS(B, ID);
@@ -181,7 +198,7 @@
     'LET' OTHER := NEAREST(B, WAS);
     'IF' OTHER <> 0 'THEN' 'BEGIN'
       'LET' P := B.PLACES[WHERE_IS(B, OTHER)];
-      'IF' P.FIRST < B.FROM_COLUMN + SEEN_AT_ONCE 'AND' P.FIRST + P.WIDE > B.FROM_COLUMN 'THEN' 'ANSWER' CHOSEN(B, OTHER);
+      'IF' P.FIRST < B.FROM_COLUMN + B.SEEN 'AND' P.FIRST + P.WIDE > B.FROM_COLUMN 'THEN' 'ANSWER' CHOSEN(B, OTHER);
     'END'
     B.AT := WAS;
   'END'
@@ -265,7 +282,7 @@
   'IF' B.ACTIVE = 0 'THEN' 'ANSWER' B;
   'LET' A := WHERE_IS(B, B.ACTIVE);
   'LET' P := B.PLACES[A];
-  'IF' P.WIDE >= SEEN_AT_ONCE 'THEN' 'ANSWER' B;
+  'IF' P.WIDE >= B.SEEN 'THEN' 'ANSWER' B;
   'IF' IS_FREE(B, P.FIRST + P.WIDE) 'THEN' P.WIDE := P.WIDE + 1
   'ELSE' 'IF' IS_FREE(B, P.FIRST - 1) 'THEN' 'BEGIN'
     P.FIRST := P.FIRST - 1;

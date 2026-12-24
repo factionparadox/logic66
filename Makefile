@@ -36,7 +36,13 @@ needs:
 # Not part of `all`, since not everyone has wlroots.
 wc: wc/mondas-wc
 
-desktop: all wc boot/start.efi
+desktop: have-needs all wc boot/start.efi
+
+# Say so at the start if something has to be installed first, and not halfway through.
+have-needs:
+	@missing=; for p in $(NEEDS); do dpkg-query -W -f '$${db:Status-Abbrev}' $$p 2>/dev/null | grep -q '^.i' || missing="$$missing $$p"; done; \
+	if [ -n "$$missing" ] && command -v dpkg >/dev/null; then \
+		echo; echo " REFUSED"; echo " -------"; echo; echo "    Missing.  $$missing"; echo "    Remedy.    make needs"; echo; exit 1; fi
 
 # What a computer's firmware runs. It isn't a program for Linux, so nothing of what C
 # usually brings along may be in it.
@@ -74,4 +80,4 @@ test: all
 clean:
 	rm -f l66 cybrpk/cybrpk init/init apps/files apps/edit apps/link wc/mondas-wc wc/*-protocol.h wc/share/qt?/styles/mondas.so boot/*.o boot/start.efi
 
-.PHONY: all needs wc desktop qt test clean
+.PHONY: all needs wc desktop qt test clean have-needs

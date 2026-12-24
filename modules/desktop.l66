@@ -20,6 +20,8 @@
   'OPTION' ADDRESSES := 'LIST' 'OF' 'TEXT';
   -- How many minutes with nothing touched before the screen goes off. 0 for never.
   'OPTION' BLANK_AFTER := 10;
+  -- How many columns the screen shows to begin with. The board itself has no end.
+  'OPTION' SEE := 6;
   -- The unit that the compositor is in. This one is made by cybrpk itself, from the
   -- folder it is in, and so are its drivers.
   'OPTION' SOURCE := "mondas-wc";
@@ -49,7 +51,7 @@
 
   'IF' ENABLE 'THEN' 'BEGIN'
     'CONTAINS' SOURCE, TERMINAL, HELPERS;
-    'LET' WC_SETTINGS := "blank " + TEXT_OF(BLANK_AFTER) + "\n";
+    'LET' WC_SETTINGS := "blank " + TEXT_OF(BLANK_AFTER) + "\nsee " + TEXT_OF(SEE) + "\n";
     'FOR' 'EACH' A 'IN' ADDRESSES 'DO' WC_SETTINGS := WC_SETTINGS + "address " + A + "\n";
     'LET' FOLDERS := "";
     'FOR' 'EACH' F 'IN' FONTS 'DO' FOLDERS := FOLDERS + "  <dir>" + PLACE_OF(F) + "/share/fonts</dir>\n";
