@@ -440,7 +440,7 @@ printf 'From: someone\nSubject: a change\n\n---\n run | 2 +-\n\ndiff --git a/a.c
 # What nixpkgs keeps of that, by hand: only the changes, in order, and not those to file.
 far=$(printf -- '--- a/run\n+++ b/run\n@@ -1,2 +1,3 @@\n #!/bin/sh\n echo ran\n+echo fetched\n--- /dev/null\n+++ b/a.c/new\n@@ -0,0 +1 @@\n+new\n' | sha256sum | cut -c1-64)
 cat > "$theirs/by-name/wi/windowed/package.nix" <<S
-{ stdenv, lib, fetchzip, fetchpatch, replaceVars, wrapGAppsHook3, setter_any }:
+{ stdenv, lib, fetchzip, fetchpatch, replaceVars, wrapGAppsHook3, copyDesktopItems, makeDesktopItem, installFonts, setter_any }:
 let extra = fetchzip { url = "file://$work/again.tar"; hash = "sha256-fa/99w43gaeNK4XTTHJvE8dCkg0fHYsAyZ6NzTDCK+s="; };
 in stdenv.mkDerivation (finalAttrs: {
   pname = "windowed"; version = "4";
@@ -449,15 +449,23 @@ in stdenv.mkDerivation (finalAttrs: {
     (fetchpatch { url = "file://$work/far.patch"; hash = "sha256:$far"; excludes = [ "file" ]; })
     (replaceVars ./filled.patch { setter = setter_any; nothing = null; })
   ];
-  nativeBuildInputs = [ wrapGAppsHook3 ];
+  nativeBuildInputs = [ wrapGAppsHook3 copyDesktopItems installFonts ];
   buildInputs = [ setter_any ];
+  desktopItems = [ (makeDesktopItem {
+    name = "windowed"; desktopName = "Windowed"; exec = "windowed %U"; icon = ./filled.patch; terminal = false;
+    categories = [ "Utility" "Game" ]; actions.new = { name = "New one"; exec = "windowed --new"; };
+  }) ];
+  postPatch = "mkdir faces; echo x > faces/A.ttf; pushd faces; export SAID_BEFORE='two words'";
   postUnpack = "echo \$sourceRoot > /build/tmp/root";
   buildPhase = "true";
   installPhase = ''
     mkdir -p \$out/bin \$out/share/glib-2.0/schemas
+    popd; echo "\$SAID_BEFORE" > \$out/said
+    runHook preInstall
     cp run \$out/bin/windowed; cp file \$src/run \$out; cp /build/tmp/root \$out/root
     cat "\${extra}/a b/deep/eight" > \$out/eight
     echo mine > \$out/share/glib-2.0/schemas/mine.xml
+    runHook postInstall
   '';
   preFixup = "gappsWrapperArgs+=(--set COLOUR blue)";
 })
@@ -474,6 +482,12 @@ holds "another source"  "$unit/eight"                   "12345678"
 holds "beside its source" "$unit/root"                  "tree-1"
 holds "its settings"    "$unit/share/gsettings-schemas/windowed-4/glib-2.0/schemas/mine.xml" "mine"
 holds "are found"       "$unit/bin/windowed"            "-windowed-4/share/gsettings-schemas/windowed-4"
+says "what it is called" 0 "[Desktop Entry] Actions=new Categories=Utility;Game Exec=windowed %U Icon=/nix/store/" sh -c 'echo $(cat "$0")' "$unit/share/applications/windowed.desktop"
+says "in nixpkgs' order" 0 "Name=Windowed Terminal=false Type=Application Version=1.5 [Desktop Action new] Exec=windowed --new Name=New one" sh -c 'echo $(cat "$0")' "$unit/share/applications/windowed.desktop"
+holds "with a file of theirs" "$unit/share/applications/windowed.desktop" "/share/lent/sources-"
+says "which is there"   0 "@setter@"                    sh -c 'cat "$0"/share/lent/sources-*/filled.patch' "$unit"
+says "its fonts"        0 "A.ttf"                       ls "$unit/share/fonts/truetype"
+holds "what was said before" "$unit/said"               "two words"
 holds "and those of others" "$unit/bin/windowed"        "-setter-2/share/gsettings-schemas/setter-2"
 holds "a way to keep them" "$unit/bin/windowed"         "-setter-2/lib/gio/modules"
 holds "what it says itself" "$unit/bin/windowed"        "export COLOUR=blue"
@@ -512,6 +526,78 @@ echo '{ python3Packages }: with python3Packages; toPythonApplication coil' > "$t
 rm "$lock"; describe "'CONTAINS' TWO;"
 says "one of the libraries" 1 "Its libraries: absent isn't there" "$cybrpk" build snake
 says "and all that is wrong" 0 "Its libraries: teller is 2, and it wants ==1" cat "$root/logs/snake"
+# Sources that take more than a download: from git, with another project inside, and changed after that. What
+# nixpkgs would say of each is worked out here by the archive that cache.py makes, and not by cybrpk.
+sum_of() { python3 - "$1" "$cache_py" <<'PY'
+import base64, hashlib, os, re, struct, sys
+words = open(sys.argv[2]).read()
+exec(words[words.index("def word("):words.index("def store_name(")])
+def look(p):
+    if os.path.islink(p): return ("link", os.readlink(p))
+    if os.path.isdir(p): return {n: look(p + "/" + n) for n in os.listdir(p) if n != ".git"}
+    return ("file", open(p, "rb").read(), bool(os.stat(p).st_mode & 0o100))
+print("sha256-" + base64.b64encode(hashlib.sha256(word("nix-archive-1") + nar(look(sys.argv[1]))).digest()).decode())
+PY
+}
+cache_py=tests/cache.py
+mkdir -p "$work/git/inner" "$work/git/outer" "$theirs/by-name/tw/twined" "$work/flat"
+quietly() { git -c user.name=x -c user.email=x@x -c protocol.file.allow=always -c init.defaultBranch=main "$@" > /dev/null 2>&1; }
+if command -v git > /dev/null; then
+    ( cd "$work/git/inner" && echo inner > inside && quietly init && quietly add . && quietly commit -m one
+      cd ../outer && printf 'made of @WHAT@\n' > outside && quietly init && quietly submodule add "file://$work/git/inner" part && quietly add . && quietly commit -m one && quietly tag v1 )
+    whole=$(sum_of "$work/git/outer")
+    cp -r "$work/git/outer" "$work/git/changed"; echo "made of 100% & more" > "$work/git/changed/outside"; git -C "$work/git/outer" rev-parse HEAD > "$work/git/changed/COMMIT"; altered=$(sum_of "$work/git/changed")
+    echo loose > "$work/flat/loose"; echo more > "$work/flat/more"; tar -C "$work/flat" -cf "$work/flat.tar" loose more
+    cat > "$theirs/by-name/tw/twined/package.nix" <<S
+{ stdenv, fetchgit, fetchzip }:
+let changed = fetchgit {
+      url = "file://$work/git/outer"; rev = "$(git -C "$work/git/outer" rev-parse HEAD)"; leaveDotGit = true; hash = "$altered";
+      postFetch = ''
+        cd \$out
+        git rev-parse HEAD > COMMIT
+        substituteInPlace outside --replace-fail "@WHAT@" "100% & more"
+        find . -name .git -print0 | xargs -0 rm -rf
+      '';
+    };
+    flat = fetchzip { url = "file://$work/flat.tar"; stripRoot = false; hash = "$(sum_of "$work/flat")"; };
+in stdenv.mkDerivation {
+  pname = "twined"; version = "1";
+  src = fetchgit { url = "file://$work/git/outer"; tag = "v1"; hash = "$whole"; };
+  installPhase = "mkdir \$out; cat outside part/inside > \$out/both; cat \${changed}/COMMIT \${changed}/outside > \$out/changed; cat \${flat}/loose > \$out/loose";
+}
+S
+    describe "'CONTAINS' TWINED; 'PACKAGE' TWINED 'FROM' TWINED; 'END'"
+    says "from git"     0 "Built.     twined-1"         "$cybrpk" switch yes
+    unit=$(echo "$root"/nix/store/*-twined-1)
+    says "with what is inside" 0 "made of @WHAT@ inner" sh -c 'echo $(cat "$0")' "$unit/both"
+    holds "changed after that" "$unit/changed"          "made of 100% & more"
+    holds "with what git knew" "$unit/changed"          "$(git -C "$work/git/outer" rev-parse HEAD)"
+    holds "an archive of loose files" "$unit/loose"     "loose"
+    says "it is kept"   0 "already matches"             "$cybrpk" switch
+    sed -i "s/tag = \"v1\"; hash = \"[^\"]*/tag = \"v1\"; hash = \"$(sum_of "$work/git/inner" | sed 's/[&/]/\\&/g')/" "$theirs/by-name/tw/twined/package.nix"; rm "$lock"
+    says "another commit" 1 "What it holds isn't what nixpkgs had" "$cybrpk" switch yes
+else echo "Passed over: sources from git, as it isn't here"
+fi
+# Several sources beside each other, one with a longer checksum, and then none at all.
+cat > "$theirs/by-name/tw/twined/package.nix" <<S
+{ stdenv, fetchurl, fetchzip }:
+stdenv.mkDerivation {
+  pname = "twined"; version = "2";
+  srcs = [
+    (fetchurl { url = "file://$work/snake.tar"; hash = "sha512-$(openssl dgst -sha512 -binary "$work/snake.tar" | openssl base64 -A)"; })
+    (fetchzip { name = "tree"; url = "file://$work/tree.tar"; hash = "sha256-fa/99w43gaeNK4XTTHJvE8dCkg0fHYsAyZ6NzTDCK+s="; })
+  ];
+  sourceRoot = "snake-3";
+  installPhase = "mkdir \$out; cat ../tree/file snake.py > \$out/both";
+}
+S
+rm -f "$lock"; describe "'CONTAINS' TWINED; 'PACKAGE' TWINED 'FROM' TWINED; 'END'"
+says "several sources"  0 "Built.     twined-2"         "$cybrpk" switch yes
+says "beside each other" 0 "inside import os, sys, teller" sh -c 'echo $(cat "$0")' "$root"/nix/store/*-twined-2/both
+echo '{ stdenv }: stdenv.mkDerivation { pname = "twined"; version = "3"; dontUnpack = true; installPhase = "mkdir $out; echo by itself > $out/said"; }' > "$theirs/by-name/tw/twined/package.nix"
+rm "$lock"
+says "no source"        0 "Built.     twined-3"         "$cybrpk" switch yes
+holds "it is made"      "$(echo "$root"/nix/store/*-twined-3)/said" "by itself"
 describe "'CONTAINS' NEWER; 'PACKAGE' NEWER 'FROM' MISSING; 'END'"
 says "from nothing"     1 "missing isn't a 'PACKAGE' here, and nixpkgs has no recipe called that" "$cybrpk" switch yes
 # Libraries that Rust and Go look for by themselves. This stands in for the network: it

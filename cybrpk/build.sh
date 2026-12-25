@@ -41,6 +41,8 @@ needs() { has "$1" || { echo "It is built with $1, which isn't here: add $2 to '
 # are written with come from nixpkgs too, and these do the same as far as is needed here.
 
 out=$OUT; dev=$OUT; bin=$OUT; lib=$OUT; man=$OUT; doc=$OUT; prefix=$OUT; src=$SOURCE_1
+# For nixpkgs, one that it knows by what it holds is a folder.
+case " ${TREES:-} " in *" 1 "*) src=/build/trees/1;; esac
 NIX_BUILD_TOP=/build outputs=out outputBin=out outputDev=out outputLib=out pname=$NAME version=$VERSION NIX_BUILD_CORES=$CORES
 export out dev bin lib man doc prefix src NIX_BUILD_TOP pname version NIX_BUILD_CORES
 theirs=
@@ -108,7 +110,63 @@ fill_in() {
     while [ $# -gt 0 ]; do substituteInPlace "$to" --replace-fail "@$1@" "$2"; shift 2; done
 }
 
-runHook() { hooked "$@"; [ "$1" != postBuild ] || relax_python; }
+# Some of nixpkgs' tools do their part before or after a step, whoever wrote that.
+runHook() {
+    hooked "$@"
+    case "$1" in
+        postBuild) relax_python;;
+        preInstall) [ -z "${installFonts:-}" ] || [ -n "${dontInstallFonts:-}" ] || install_fonts;;
+        postInstall) [ -z "${copyDesktopItems:-}" ] || [ -n "${dontCopyDesktopItems:-}" ] || copy_entries;;
+    esac
+}
+# Every font in the source, each sort in its folder. Those that are only for pages on the web are left.
+installFont() { find . -iname "*.$1" -exec install -m644 -D -t "$2" {} +; }
+install_fonts() {
+    local k
+    for k in ttf ttc; do installFont $k "$OUT/share/fonts/truetype"; done
+    for k in otf otc; do installFont $k "$OUT/share/fonts/opentype"; done
+    for k in pfa pfb pfm afm; do installFont $k "$OUT/share/fonts/type1"; done
+    for k in bdf pcf otb pcf.gz; do installFont $k "$OUT/share/fonts/misc"; done
+    for k in psf psfu; do installFont $k "$OUT/share/consolefonts"; done
+}
+# What the program is called in a list of programs, and how it is started: write_entry NUMBER FILE TEXT
+write_entry() { mkdir -p "/build/desktop/$1/share/applications"; printf '%s' "$3" > "/build/desktop/$1/share/applications/$2"; }
+copy_entries() {
+    local d f
+    for d in "${desktopItems[@]}"; do
+        if [ -f "$d" ]; then install -D -m 444 -t "$OUT/share/applications" "$d"; continue; fi
+        for f in "$d"/share/applications/*.desktop; do install -D -m 444 -t "$OUT/share/applications" "$f"; done
+    done
+}
+# In nixpkgs, a file that a recipe has beside it is in the store, and a program can go on using it from there. Here
+# those are gone once it is built, so whatever still leads to one takes that along.
+keep_lent() {
+    local again=1 f p to was lent='/build/(sources|trees|filled|desktop)/[0-9]+'
+    while [ -n "$again" ]; do
+        again=
+        # grep ends with 1 when there are none, which is well. With anything else, nothing was looked at.
+        grep -rIohE "$lent" "$OUT" > /build/lent || [ $? = 1 ]
+        find "$OUT" -type l -exec readlink {} \; > /build/links
+        grep -oE "^$lent" /build/links >> /build/lent || [ $? = 1 ]
+        while IFS= read -r p; do
+            to=$OUT/share/lent/${p#/build/}; to=${to%/*}-${to##*/}
+            [ -e "$to" ] || { mkdir -p "$OUT/share/lent"; cp -r "$p" "$to"; chmod -R u+w "$to"; again=1; }
+        done < /build/lent
+    done
+    [ -d "$OUT/share/lent" ] || return 0
+    grep -rIlE "$lent" "$OUT" > /build/lent || [ $? = 1 ]
+    while IFS= read -r f; do
+        was=$(stat -c %a "$f"); chmod u+w "$f"
+        sed -i -E "s^/build/(sources|trees|filled|desktop)/([0-9]+)^$OUT/share/lent/\\1-\\2^g" "$f"; chmod "$was" "$f"
+    done < /build/lent
+    find "$OUT" -type l > /build/links
+    while IFS= read -r f; do
+        p=$(readlink "$f")
+        case "$p" in /build/sources/*|/build/trees/*|/build/filled/*|/build/desktop/*)
+            ln -sfn "$(sed -E "s^/build/([a-z]+)/([0-9]+)^$OUT/share/lent/\\1-\\2^" <<< "$p")" "$f";;
+        esac
+    done < /build/links
+}
 hooked() { local step=$1; if declare -F "$step" > /dev/null; then "$step"; elif [ -n "${!step:-}" ]; then echo "+ $step"; eval "${!step}"; fi; }
 nixLog() { :; }; nixInfoLog() { :; }; nixWarnLog() { :; }; nixErrorLog() { echo "$*" >&2; }
 echoCmd() { :; }; stripDebugFlags=; moveToOutput() { :; }; addToSearchPath() { :; }; concatTo() { :; }
@@ -353,30 +411,7 @@ PY
 # Others that are built with it have to know what goes along with it.
 note_python() { local all; all=$(python_run | tr '\n' ' '); mkdir -p "$OUT/nix-support"; echo "$all$python" > "$OUT/nix-support/propagated-build-inputs"; }
 
-# In place of a text in a file, another. --replace-fail has to find it.
-substituteInPlace() {
-    local files=() f text from to how
-    while [ $# -gt 0 ] && [[ "$1" != --* ]]; do files+=("$1"); shift; done
-    for f in "${files[@]}"; do
-        [ -f "$f" ] || { echo "substituteInPlace: $f isn't there"; return 1; }
-        text=$(cat "$f"; echo x); text=${text%x}
-        set -- "$@" --end
-        while [ "$1" != --end ]; do
-            how=$1; shift
-            case "$how" in
-                --replace|--replace-fail|--replace-warn|--replace-quiet) from=$1 to=$2; set -- "${@:3}" "$how" "$from" "$to";;
-                --subst-var) from="@$1@" to=${!1}; set -- "${@:2}" "$how" "$1";;
-                --subst-var-by) from="@$1@" to=$2; set -- "${@:3}" "$how" "$1" "$2";;
-                *) echo "substituteInPlace: $how isn't known"; return 1;;
-            esac
-            if [[ "$text" == *"$from"* ]]; then text=${text//"$from"/"$to"}
-            elif [ "$how" = --replace-fail ]; then echo "substituteInPlace: $f has no $from"; return 1
-            fi
-        done
-        shift                               # --end
-        printf '%s' "$text" > "$f"
-    done
-}
+. /build/words.sh
 substitute() { local from=$1 to=$2; shift 2; [ "$from" = "$to" ] || cp --no-preserve=mode "$from" "$to"; substituteInPlace "$to" "$@"; }
 substituteAll() {
     local v words=()
@@ -479,12 +514,20 @@ for i in $TREES; do
       all=(*)
       if [ ${#all[@]} -eq 1 ] && [ -d "${all[0]}" ]; then mv "${all[0]}" "/build/trees/$i"; else mv "/build/trees/.$i" "/build/trees/$i"; fi )
 done
-[ ! -d /build/trees/1 ] || src=/build/trees/1
 ! declare -F fill_all > /dev/null || fill_all
+! declare -F write_entries > /dev/null || write_entries
 mkdir -p /build/source
 cd /build/source
 if [ -n "${dontUnpack:-}" ]; then :
 elif [ -n "${unpackPhase:-}" ]; then echo "+ unpackPhase"; eval "$unpackPhase"
+elif [ ${#srcs[@]} -gt 1 ]; then
+    # Several, each beside the others: which one is built is said by sourceRoot.
+    for i in "${!srcs[@]}"; do
+        f=${srcs[i]}
+        if [ -d "$f" ]; then mkdir -p "${srcs_names[i]}"; cp -r "$f/." "${srcs_names[i]}"
+        else case "$f" in *.zip) needs unzip UNZIP; unzip -q "$f";; *.tar|*.tar.*|*.tgz|*.tbz2|*.txz|*.tzst) tar -xf "$f" --no-same-owner;; *) cp "$f" .;; esac
+        fi
+    done
 elif [ -d "$SOURCE_1" ]; then
     cp -r "$SOURCE_1/." .
 else
@@ -499,7 +542,8 @@ else
 fi
 chmod -R u+w .
 # Its first folder is the source itself, by whatever name.
-if [ -n "${unpackPhase:-}" ]; then cd "${sourceRoot:-.}"
+if [ -n "${unpackPhase:-}" ] || [ ${#srcs[@]} -gt 1 ]; then runHook setSourceRoot; runHook postUnpack; cd "${sourceRoot:-.}"
+elif [ -n "${setSourceRoot:-}" ]; then cd /build/source; runHook setSourceRoot; runHook postUnpack; cd "$sourceRoot"
 elif [ -n "${postUnpack:-}" ]; then
     # That is run beside the source, by its name.
     top=$PWD; [ "$top" != /build/source ] || { mkdir -p /build/unpacked; ln -s /build/source /build/unpacked/source; top=/build/unpacked/source; }
@@ -522,6 +566,8 @@ for p in $PATCHES; do
 done
 [ -z "$theirs" ] || runHook postPatch
 pwd > /build/top
+# nixpkgs does all of it in one shell, so what the steps up to here have said to those after them goes along.
+[ -z "$theirs" ] || { export -p | sed 's/^declare -x/declare -gx/' > /build/said; dirs -l -p > /build/folders; }
 # What is to be built can be in a folder of it.
 cd "${FOLDER:-${cargoRoot:-${modRoot:-.}}}"
 pwd > /build/where
@@ -532,7 +578,6 @@ for i in /build/sources/*/Cargo.lock /build/sources/*/go.sum; do cp "$i" .; done
 [ ! -f go.sum ] || [ -f vendor/modules.txt ] || cp go.sum /build/go.sum
 exit
 fi
-[ ! -d /build/trees/1 ] || src=/build/trees/1
 cd "$(</build/where)"
 
 # ---- Libraries that were fetched ----
@@ -550,7 +595,7 @@ export CARGO_HOME="$HOME/.cargo" CARGO_NET_OFFLINE=true CARGO_BUILD_JOBS="$CORES
 # go looks for modules as it would on the network. It proves them by go.sum.
 export GOPROXY=off
 [ ! -f /build/modules/list ] || GOPROXY=file:///build/modules
-export GOSUMDB=off GOTOOLCHAIN=local GOPATH="$HOME/go" GOCACHE=/build/tmp/go GOTELEMETRY=off GOFLAGS="${GOFLAGS:--trimpath}" CGO_ENABLED="${CGO_ENABLED:-0}"
+export GOSUMDB=off GOTOOLCHAIN=local GOPATH=/build/go GOCACHE=/build/tmp/go GOTELEMETRY=off GOFLAGS="${GOFLAGS:--trimpath}" CGO_ENABLED="${CGO_ENABLED:-0}"
 
 # ---- Building ----
 
@@ -583,10 +628,16 @@ install_usual() {
 # What nixpkgs' own way of building does, in its order.
 build_theirs() {
     local flags=() tags_are= f p build=
+    . /build/said
     cd "$(</build/top)"
+    # Where it is, and before that the folders that it is to go back to, the farthest first.
+    mapfile -t flags < /build/folders
+    cd "${flags[-1]}"; for ((p = ${#flags[@]} - 2; p >= 0; p--)); do pushd "${flags[p]}" > /dev/null; done
+    flags=()
     export NIX_CFLAGS_COMPILE NIX_LDFLAGS
     [ -z "${autoreconf:-}" ] || autoreconf -fi
-    ! declare -F make_pythons > /dev/null || make_pythons
+    # These are in $OUT, but the steps that fill that may want to make it themselves.
+    ! declare -F make_pythons > /dev/null || { make_pythons; pythons=1; }
     releaseDir=$(</build/where)/target/release tmpDir=$releaseDir
     export releaseDir
     runHook preConfigure
@@ -623,15 +674,20 @@ build_theirs() {
             buildGoModule)
                 cd "$(</build/where)"
                 for f in "${tags[@]}"; do tags_are="$tags_are${tags_are:+,}$f"; done
-                mkdir -p /build/go
-                # Every program in it, unless it says which.
+                mkdir -p /build/go/bin
+                # Every program in it, unless it says which. Those that are only for whoever works on it are left out.
                 if [ ${#subPackages[@]} -eq 0 ]; then
-                    go list ${tags_are:+-tags "$tags_are"} -f '{{if eq .Name "main"}}{{.ImportPath}}{{end}}' ./... > /build/tmp/programs
-                    mapfile -t subPackages < <(grep . /build/tmp/programs)
+                    go list ${tags_are:+-tags "$tags_are"} -f '{{if eq .Name "main"}}{{.Dir}}{{end}}' ./... > /build/tmp/programs
+                    p='(/_|examples|Godeps|testdata'; for f in ${excludedPackages[*]}; do p="$p|$f"; done; p="$p)"
+                    while IFS= read -r f; do
+                        f=.${f#"$PWD"}
+                        [ "$f" = . ] || [[ ! $f =~ $p ]] || continue
+                        subPackages+=("$f")
+                    done < <(grep . /build/tmp/programs)
                 fi
                 for f in "${subPackages[@]}"; do
                     case "$f" in .|./*|*.*/*) ;; *) f=./$f;; esac
-                    go build ${tags_are:+-tags "$tags_are"} -ldflags="-buildid= ${ldflags[*]}" -o /build/go/ "$f"
+                    go build ${tags_are:+-tags "$tags_are"} -ldflags="-buildid= ${ldflags[*]}" -o /build/go/bin/ "$f"
                 done
                 cd "$(</build/top)";;
             buildPython*) if [ "$format" != other ]; then build_python; else build_usual; fi;;
@@ -639,6 +695,7 @@ build_theirs() {
         esac
         runHook postBuild
     fi
+    [ -z "${pythons:-}" ] || mv "$OUT" /build/pythons
     if [ -n "${installPhase:-}" ]; then echo "+ installPhase"; eval "$installPhase"
     elif [ -n "${dontInstall:-}" ]; then :
     else
@@ -650,12 +707,13 @@ build_theirs() {
                     [ -f "$f" ] && [ -x "$f" ] || continue
                     case "$f" in *.so) install -Dm755 -t "$OUT/lib" "$f";; *) installBin "$f";; esac
                 done;;
-            buildGoModule) installBin /build/go/*;;
+            buildGoModule) mkdir -p "$OUT/bin"; cp -r /build/go/bin/* "$OUT/bin/";;
             buildPython*) if [ "$format" != other ]; then install_python; else install_usual; fi;;
             *) install_usual;;
         esac
         runHook postInstall
     fi
+    [ -z "${pythons:-}" ] || { mkdir -p "$OUT/lib"; mv /build/pythons/lib/* "$OUT/lib/"; }
     for f in "${after_install[@]}"; do "$f"; done
     for f in "${before_fixup[@]}"; do "$f"; done
     if [ -n "${fixupPhase:-}" ]; then echo "+ fixupPhase"; eval "$fixupPhase"
@@ -677,6 +735,7 @@ if [ ${#steps[@]} -gt 0 ]; then
     done
 elif [ -n "$theirs" ]; then
     build_theirs
+    [ ! -e "$OUT" ] || keep_lent
     case "$made_by" in buildPython*) check_python;; esac
 elif [ -f meson.build ]; then
     needs meson MESON; needs ninja NINJA

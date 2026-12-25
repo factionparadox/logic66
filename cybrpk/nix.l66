@@ -697,6 +697,10 @@
 
 -- V as text. Inside other text a path or a thing is where that is: a thing goes in as cybrpk
 -- marks a unit that is to be put in later, and OF_ALL allows what toString does besides.
+-- The folder of what a recipe makes. It can make several, and only one of them is the program that it is for, so
+-- which of them is said: see WITH_MARKS.
+'FUNCTION' NIX_FOLDER_OF(V : NIX_VALUE_OF) : NIX_VALUE_OF;
+'BEGIN' 'ANSWER' NIX_WORDS_OF("\(CHARACTER(1))made \(GOT(V.SET["__which"]).T)\(CHARACTER(1))"); 'END'
 'FUNCTION' AS_TEXT(V : NIX_VALUE_OF, OF_ALL : 'TRUTH') : NIX_VALUE_OF;
 'BEGIN'
   'CASE' V.SORT
@@ -710,8 +714,9 @@
       'IF' "__toString" 'IN' V.SET 'THEN' 'ANSWER' UNKNOWN("a set that is text");
       'IF' "__fetch" 'IN' V.SET 'THEN' 'ANSWER' NIX_WORDS_OF("\(CHARACTER(1))source \(KNOWN_IS(V))\(CHARACTER(1))");
       'IF' "__text" 'IN' V.SET 'THEN' 'ANSWER' GOT(V.SET["__text"]);
+      'IF' "__desktop" 'IN' V.SET 'THEN' 'ANSWER' NIX_WORDS_OF("\(CHARACTER(1))desktop \(KNOWN_IS(V))\(CHARACTER(1))");
       'IF' "__fills" 'IN' V.SET 'THEN' 'ANSWER' NIX_WORDS_OF("\(CHARACTER(1))filled \(KNOWN_IS(V))\(CHARACTER(1))");
-      'IF' "__made" 'IN' V.SET 'THEN' 'ANSWER' NIX_WORDS_OF(CHARACTER(2));
+      'IF' "__made" 'IN' V.SET 'THEN' 'ANSWER' NIX_FOLDER_OF(V);
     'END'
     'OF' NIX_SORT.IS_LIST 'THEN' 'IF' OF_ALL 'THEN' 'BEGIN'
       'LET' OUT := "";
@@ -740,7 +745,7 @@
     'IF' "__made" 'IN' V.SET 'THEN' 'BEGIN'
       'IF' NAME = "finalPackage" 'THEN' 'ANSWER' V;
       -- Everything goes in one folder here, and not in several as nixpkgs has it.
-      'IF' NAME 'IN' ["out", "bin", "dev", "lib", "man", "doc", "data"] 'THEN' 'ANSWER' NIX_WORDS_OF(CHARACTER(2));
+      'IF' NAME 'IN' ["out", "bin", "dev", "lib", "man", "doc", "data"] 'THEN' 'ANSWER' NIX_FOLDER_OF(V);
     'END'
     'ANSWER' UNKNOWN("nothing here is called \(NAME)");
   'END'
@@ -890,7 +895,7 @@
   "placeholder" : 1, "stringLength" : 1, "substring" : 3, "isString" : 1, "isNull" : 1, "attrNames" : 1, "attrValues" : 1, "mapAttrsToList" : 2, "removeAttrs" : 2, "genAttrs" : 2, "recursiveUpdate" : 2, "warn" : 2, "throwIf" : 3, "throwIfNot" : 3, "trace" : 2, "baseNameOf" : 1,
   "assertMsg" : 2, "fix" : 1, "recurseIntoAttrs" : 1, "dontDistribute" : 1, "lowPrio" : 1, "hiPrio" : 1, "teams" : 0, "concat" : 2, "foldl'" : 3, "range" : 2, "reverseList" : 1, "pipe" : 2, "remove" : 2, "unique" : 1, "importJSON" : 1, "fakeHash" : 0, "cleanSource" : 1, "availableOn" : 2];
 'LET' NIX_FETCHES := ["fetchurl", "fetchzip", "fetchFromGitHub", "fetchFromGitLab", "fetchFromGitea", "fetchFromForgejo", "fetchFromCodeberg", "fetchFromSourcehut", "fetchFromBitbucket", "fetchFromSavannah", "fetchFromRepoOrCz", "fetchCrate",
-  "fetchgit", "fetchpatch", "fetchpatch2", "fetchPypi", "fetchgit", "fetchsvn", "fetchhg", "fetchCargoVendor", "fetchNpmDeps", "fetchTarball", "fetchDebianPatch", "requireFile"];
+  "fetchgit", "fetchFromGitiles", "fetchpatch", "fetchpatch2", "fetchPypi", "fetchgit", "fetchsvn", "fetchhg", "fetchCargoVendor", "fetchNpmDeps", "fetchTarball", "fetchDebianPatch", "requireFile"];
 -- What makes a package. The last part of the name says which way.
 'LET' NIX_MAKES := ["mkDerivation", "buildRustPackage", "buildGoModule", "buildGoLatestModule", "buildPythonApplication", "buildPythonPackage", "buildNpmPackage", "buildDotnetModule", "buildDunePackage", "buildPerlPackage", "buildRubyGem"];
 
@@ -909,6 +914,7 @@
   'IF' LAST 'IN' NIX_FETCHES 'OR' MAKER(LAST) <> "" 'THEN' 'ANSWER' 1;
   'IF' LAST 'IN' ["canExecute", "emulatorAvailable", "emulator"] 'THEN' 'ANSWER' 1;     -- of a platform: it is always this machine
   'IF' NAME 'IN' ["replaceVars", "pkgs.replaceVars"] 'THEN' 'ANSWER' 2;
+  'IF' LAST = "makeDesktopItem" 'THEN' 'ANSWER' 1;
   'IF' LAST 'IN' ["withPackages", "makePythonPath", "toPythonApplication", "toPythonModule", "pythonOlder", "pythonAtLeast"] 'AND' (STARTS(NAME, "python") 'OR' FIND(NAME, ".python", 1) > 0 'OR' STARTS(NAME, "toPython")) 'THEN' 'ANSWER' 1;
   'IF' LAST = "override" 'OR' LAST = "overrideAttrs" 'THEN' 'ANSWER' 1;         -- buildGoModule.override { ... }
   'ANSWER' 0;
@@ -981,11 +987,14 @@
     'IF' A.SORT <> NIX_SORT.IS_SET 'THEN' 'ANSWER' UNKNOWN(A.T);
     A.SET["__made"] := KNOWN_IS(NIX_WORDS_OF(MAKER(LAST)));
     A.SET["__maker"] := KNOWN_IS(NIX_WORDS_OF(NAME));
+    A.SET["__which"] := KNOWN_IS(NIX_WORDS_OF(TEXT_OF(WHOLE)));
     HEAP[WHOLE].IT := A;
     HEAP[WHOLE].STATE := 2;
     'ANSWER' A;
   'END'
   'LET' B := 'IF' COUNT(G) > 1 'THEN' GOT(G[2]) 'ELSE' NIX_NOTHING;
+  -- What a program is called, and how it is started, for a list of programs.
+  'IF' LAST = "makeDesktopItem" 'THEN' 'ANSWER' 'IF' A.SORT <> NIX_SORT.IS_SET 'THEN' UNKNOWN(A.T) 'ELSE' NIX_NOTHING 'WITH' (SORT := NIX_SORT.IS_SET, SET := ["__desktop" : G[1]]);
   -- Python, with some libraries: a place of its own, that has both.
   'IF' LAST = "withPackages" 'THEN' 'BEGIN'
     'LET' WHOSE := SLICE(NAME, 1, LENGTH(NAME) - LENGTH(".withPackages"));

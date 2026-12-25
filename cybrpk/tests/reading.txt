@@ -48,6 +48,8 @@ UPSTREAM(
   MORE := [],
   FILLED := [],
   GROUPS := [],
+  ENTRIES := [],
+  WHICH := "",
   MAKER := "stdenv.mkDerivation"
 )
 [
@@ -82,6 +84,7 @@ UPSTREAM(
 toPythonApplication python3Packages.requests 
 buildPythonApplication x wheel
 refused. It can't be worked out: a Python with libraries of its own
+x. another program that is made in the same recipe: inner. ls <OUT>/a
 {   Expected a name but found the end
 { a = 1; }   It isn't a program's
 x: y: z   It isn't a program's

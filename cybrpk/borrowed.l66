@@ -234,6 +234,7 @@
   SOFT    : 'LIST' 'OF' 'TEXT'; -- and those that it may be possible to do without
   SCRIPT  : 'TEXT';             -- the rest of it, for build.sh
   LOST    : 'TEXT';             -- why that can't be followed, or ""
+  NO_SOURCE_WHY : 'TEXT';       -- and why SOURCE is ""
 'END'
 
 -- Tools of nixpkgs that build.sh has functions for, or that make no difference to what comes of it.
@@ -335,6 +336,8 @@
 'BEGIN'
   'LET' PARTS := SPLIT(SPLIT(SPLIT(SOURCE, "?")[1], "#")[1], "/");
   'LET' NAME := PARTS[COUNT(PARTS)];
+  -- One that took more than a download is an archive that was made here.
+  'IF' FIND(SOURCE, "#tree", 1) > 0 'THEN' 'ANSWER' "\('IF' IS_UNIT_NAME(NAME) 'THEN' NAME 'ELSE' "source").tar";
   'ANSWER' 'IF' IS_UNIT_NAME(NAME) 'THEN' NAME 'ELSE' "source";
 'END'
 
@@ -397,6 +400,7 @@
       'LET' WHICH := NUMBER_OF(SLICE(PIECE, 8, LENGTH(PIECE) - 7));
       OUT := OUT + ('IF' WHICH = 0 'THEN' "'\"$src\"'" 'ELSE' LOAN_PLACE(LOAN_ADDRESS(WHICH)));
     'END'
+    'ELSE' 'IF' I 'MOD' 2 = 0 'AND' STARTS(PIECE, "desktop ") 'THEN' OUT := OUT + "/build/desktop/\(SLICE(PIECE, 9, LENGTH(PIECE) - 8))"
     'ELSE' 'IF' I 'MOD' 2 = 0 'AND' STARTS(PIECE, "with ") 'THEN' OUT := OUT + "'\"$OUT/lib/python-with-\(SLICE(PIECE, 6, LENGTH(PIECE) - 5))\"'"
     'ELSE' 'IF' I 'MOD' 2 = 0 'AND' STARTS(PIECE, "path ") 'THEN' OUT := OUT + "'\"$(python_path \(GROUP_MARKS(NUMBER_OF(SLICE(PIECE, 6, LENGTH(PIECE) - 5)))))\"'"
     'ELSE' 'IF' I 'MOD' 2 = 0 'AND' STARTS(PIECE, "filled ") 'THEN' OUT := OUT + FILLED_PLACE(NUMBER_OF(SLICE(PIECE, 8, LENGTH(PIECE) - 7)))
@@ -447,7 +451,7 @@
   'IF' KEPT = "" 'THEN' 'REFUSE' "\(NAME). \(FILE) isn't in nixpkgs";
   'LET' LONG := NIXPKGS_FILE(P, "pkgs/top-level/all-packages.nix");
   'IF' LONG <> "" 'THEN' READ_OTHER_NAMES(READ_FILE(LONG));
-  'LET' U := UPSTREAM(NAME := "", VERSION := "", MADE_BY := "", ADDRESSES := [], SUM := "", UNPACKED := 'FALSE', LISTS := 'TABLE' 'OF' 'LIST' 'OF' 'TEXT', SAYS := 'TABLE' 'OF' 'TEXT', AROUND := 'TABLE' 'OF' 'TEXT', LOST := 'TABLE' 'OF' 'TEXT', MORE := [], FILLED := [], GROUPS := [], MAKER := "");
+  'LET' U := UPSTREAM(NAME := "", VERSION := "", MADE_BY := "", ADDRESSES := [], SUM := "", UNPACKED := 'FALSE', LISTS := 'TABLE' 'OF' 'LIST' 'OF' 'TEXT', SAYS := 'TABLE' 'OF' 'TEXT', AROUND := 'TABLE' 'OF' 'TEXT', LOST := 'TABLE' 'OF' 'TEXT', MORE := [], FILLED := [], GROUPS := [], ENTRIES := [], WHICH := "", MAKER := "");
   -- Which Python is python3 there.
   'IF' "python3" 'IN' OTHER_NAMES 'THEN' 'IF' PYTHON_OF(OTHER_NAMES["python3"]) <> "" 'THEN' NIX_PYTHON := PYTHON_OF(OTHER_NAMES["python3"]);
   NIX_OWN := 'TABLE' 'OF' 'TRUTH';
@@ -467,13 +471,17 @@
     'IF' KEPT = "" 'THEN' 'REFUSE' "\(NAME). \(FILE) isn't in nixpkgs";
     'ATTEMPT' U := UPSTREAM_IN(READ_FILE(KEPT)) 'REFUSED' WHY 'DO' 'REFUSE' "\(NAME). nixpkgs' recipe can't be read. \(WHY)";
   'END'
-  'ANSWER' LOAN_FROM(U, SLICE(FILE, 1, LENGTH(FILE) - LENGTH(SPLIT(FILE, "/")[COUNT(SPLIT(FILE, "/"))]) - 1));
+  'LET' L := LOAN_FROM(U, SLICE(FILE, 1, LENGTH(FILE) - LENGTH(SPLIT(FILE, "/")[COUNT(SPLIT(FILE, "/"))]) - 1));
+  'IF' L.SOURCE = NO_SOURCE 'THEN' 'BEGIN' L.SOURCE := RECIPE_ADDRESS(P, FILE); L.SUM := BORROWED[FILE]; 'END'
+  'ANSWER' L;
 'END'
 
+-- What is said in place of a source if there is none. The recipe itself then goes there.
+'LET' NO_SOURCE := "none";
 -- FOLDER is where in nixpkgs the recipe is.
 'FUNCTION' LOAN_FROM(U : UPSTREAM, FOLDER : 'TEXT') : LOAN;
 'BEGIN'
-  'LET' L := LOAN(VERSION := U.VERSION, SOURCE := "", SUM := "", UNIT_IS := U.NAME, FILES := [], PATCHES := [], SUMS := 'TABLE' 'OF' 'TEXT', NEEDS := [], SOFT := [], SCRIPT := "", LOST := "");
+  'LET' L := LOAN(VERSION := U.VERSION, SOURCE := "", SUM := "", UNIT_IS := U.NAME, FILES := [], PATCHES := [], SUMS := 'TABLE' 'OF' 'TEXT', NEEDS := [], SOFT := [], SCRIPT := "", LOST := "", NO_SOURCE_WHY := 'IF' "src" 'IN' U.LOST 'THEN' U.LOST["src"] 'ELSE' "");
   LOAN_FILES := [];
   LOAN_SUMS := 'TABLE' 'OF' 'TEXT';
   LOAN_MORE := U.MORE;
@@ -484,11 +492,12 @@
     L.SOURCE := WITHOUT_MIRROR(U.ADDRESSES[1]);
     L.SUM := ('IF' U.UNPACKED 'THEN' "tree:" 'ELSE' "") + U.SUM;
   'END'
+  -- Some have none, and say so: they are put together from files of nixpkgs or from other programs.
+  'ELSE' 'IF' "src" 'IN' U.LOST 'THEN' 'IF' U.LOST["src"] = "it has none" 'AND' ("dontUnpack" 'IN' U.SAYS 'OR' "unpackPhase" 'IN' U.SAYS) 'THEN' L.SOURCE := NO_SOURCE;
   -- What can't be followed, all of it, so that nobody has to find out one thing at a time.
   'LET' LOST := 'LIST' 'OF' 'TEXT';
   'IF' 'NOT' (U.MADE_BY 'IN' ["mkDerivation", "buildRustPackage", "buildGoModule", "buildGoLatestModule", "buildPythonApplication", "buildPythonPackage"]) 'THEN' 'ADD' "it is made by \(U.MADE_BY)" 'TO' LOST;
   'FOR' 'EACH' K 'IN' U.LOST 'DO' 'IF' 'NOT' (K 'IN' ["version", "pname", "src", "buildInputs", "propagatedBuildInputs", "dependencies", "pythonImportsCheck"]) 'THEN' 'ADD' "\(K) depends on \(U.LOST[K])" 'TO' LOST;
-  'FOR' 'EACH' K 'IN' ["setSourceRoot"] 'DO' 'IF' K 'IN' U.SAYS 'THEN' 'ADD' "it has a \(K) of its own" 'TO' LOST;
 
   -- The first of these three among what it is built with is the one that sets it up.
   'LET' SETS_UP := "";
@@ -529,6 +538,7 @@
         'ADD' "gapps" 'TO' HOOKS;
       'END'
       'ELSE' 'IF' HOOK 'IN' ["wrapQtAppsHook", "wrapQtAppsNoGuiHook"] 'THEN' 'ADD' "qt" 'TO' HOOKS
+      'ELSE' 'IF' HOOK 'IN' ["copyDesktopItems", "installFonts"] 'THEN' 'ADD' HOOK 'TO' HOOKS
       'ELSE' 'IF' HOOK = "qmake" 'THEN' 'BEGIN' 'IF' SETS_UP = "" 'THEN' 'ADD' "qmake" 'TO' HOOKS; 'ADD' "qtbase" + ('IF' QT_OF(THEIRS) = 0 'THEN' "" 'ELSE' "@\(QT_OF(THEIRS))") 'TO' L.SOFT; 'END'
       -- For Rust with libraries in C: it reads what those say with clang.
       'ELSE' 'IF' HOOK = "bindgenHook" 'THEN' 'BEGIN' 'ADD' "bindgen" 'TO' HOOKS; L.NEEDS := L.NEEDS + ["clang=lib", "clang-wrapper"]; 'END'
@@ -576,6 +586,11 @@
         'IF' 'NOT' (WHOSE 'IN' LOAN_NEEDS) 'THEN' 'ADD' WHOSE 'TO' LOAN_NEEDS;
         S := S + "python_with \(K) \(CHARACTER(1))unit \(WHOSE)\(CHARACTER(1))\(GROUP_MARKS(K))\n";
       'END'
+      S := S + "}\n";
+    'END'
+    'IF' COUNT(U.ENTRIES) > 0 'THEN' 'BEGIN'
+      S := S + "write_entries() {\n";
+      'FOR' K := 1 'TO' COUNT(U.ENTRIES) 'DO' S := S + "write_entry \(K) \(FOR_SHELL(U.ENTRIES[K].NAME, FOLDER)) \(FOR_SHELL(U.ENTRIES[K].SAYS, FOLDER))\n";
       S := S + "}\n";
     'END'
     'IF' COUNT(U.FILLED) > 0 'THEN' 'BEGIN'

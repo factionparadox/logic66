@@ -13,6 +13,7 @@
 'USE' "libraries.l66";
 'USE' "borrowed.l66";
 'USE' "patches.l66";
+'USE' "trees.l66";
 
 'RECORD' RECIPE;
   NAME    : 'TEXT';
@@ -147,12 +148,12 @@
 'FUNCTION' THEIRS(P : PLACES, R : RECIPE) : RECIPE;
 'BEGIN'
   'LET' OWN_SOURCE := COUNT(R.SOURCES) > R.PATCHES;
-  'LET' L := LOAN(VERSION := "", SOURCE := "", SUM := "", UNIT_IS := "", FILES := [], PATCHES := [], SUMS := 'TABLE' 'OF' 'TEXT', NEEDS := [], SOFT := [], SCRIPT := "", LOST := "");
+  'LET' L := LOAN(VERSION := "", SOURCE := "", SUM := "", UNIT_IS := "", FILES := [], PATCHES := [], SUMS := 'TABLE' 'OF' 'TEXT', NEEDS := [], SOFT := [], SCRIPT := "", LOST := "", NO_SOURCE_WHY := "");
   READING("Recipe", R.BASE + ", from nixpkgs");
   'ATTEMPT' L := BORROW(P, R.BASE) 'REFUSED' WHY 'DO' 'REFUSE' R.WHERE + ". " + WHY;
   'LET' HELP := ". Say it here, or take it from the start: LANGUAGE.md, section 6";
   'IF' L.VERSION = "" 'AND' R.VERSION = "" 'THEN' 'REFUSE' "\(R.WHERE). nixpkgs' recipe for \(R.BASE) doesn't say plainly which 'VERSION' it is\(HELP)";
-  'IF' L.SOURCE = "" 'AND' 'NOT' OWN_SOURCE 'THEN' 'REFUSE' "\(R.WHERE). nixpkgs' recipe for \(R.BASE) has a source that can't be fetched here\(HELP)";
+  'IF' L.SOURCE = "" 'AND' 'NOT' OWN_SOURCE 'THEN' 'REFUSE' "\(R.WHERE). nixpkgs' recipe for \(R.BASE) has a source that can't be fetched here: \(L.NO_SOURCE_WHY)\(HELP)";
   'IF' L.LOST <> "" 'AND' COUNT(R.STEPS) = 0 'THEN' 'REFUSE' "\(R.WHERE). nixpkgs' recipe for \(R.BASE) can't be followed all the way: \(L.LOST). With a 'BUILD' of its own it can be made";
   'LET' OUT := RECIPE(NAME := R.BASE, VERSION := L.VERSION, SOURCES := [L.SOURCE], SUMS := [""], PATCHES := COUNT(L.PATCHES), NEEDS := L.NEEDS, LIKE := 'IF' L.UNIT_IS = "" 'THEN' [] 'ELSE' [L.UNIT_IS], STEPS := [], AROUND := [],
                       WHERE := R.WHERE, BASE := "", SOFT := L.SOFT, SCRIPT := L.SCRIPT, LENT := 'TRUE');
@@ -167,6 +168,16 @@
   'ANSWER' OUT;
 'END'
 
+'FUNCTION' HEX_OF(B : 'BYTES') : 'TEXT';
+'BEGIN'
+  'LET' HEX := "";
+  'FOR' I := 1 'TO' LENGTH(B) 'DO' HEX := HEX + SLICE(HEX_ALPHABET(), BYTE_AT(B, I) / 16 + 1, 1) + SLICE(HEX_ALPHABET(), BYTE_AT(B, I) 'MOD' 16 + 1, 1);
+  'ANSWER' HEX;
+'END'
+-- The checksum of a file, of the same sort as another.
+'FUNCTION' SUM_LIKE(FILE : 'TEXT', SUM : 'TEXT') : 'TEXT';
+'BEGIN' 'ANSWER' 'IF' STARTS(SUM, "sha512-") 'THEN' "sha512-" + SLICE(OUTPUT_OF(["sh", "-c", "sha512sum < \"$1\"", "cybrpk", FILE]), 1, 128) 'ELSE' SUM_OF_FILE(FILE); 'END'
+
 -- One that nixpkgs has, as it is kept here: "tree-" is before one of what an archive holds.
 'FUNCTION' THEIR_SUM(SUM : 'TEXT', WHERE : 'TEXT') : 'TEXT';
 'BEGIN'
@@ -174,6 +185,9 @@
   'LET' BARE := 'IF' TREE 'THEN' SLICE(SUM, 6, LENGTH(SUM) - 5) 'ELSE' SUM;
   -- In base 64, but without saying so, as a few older recipes have it.
   'IF' LENGTH(BARE) = 44 'AND' ENDS(BARE, "=") 'THEN' BARE := "sha256-" + BARE;
+  -- A longer sort of checksum, which some projects give out themselves.
+  'LET' LONG := 'IF' STARTS(BARE, "sha512-") 'OR' STARTS(BARE, "sha512:") 'THEN' SLICE(BARE, 8, LENGTH(BARE) - 7) 'ELSE' BARE;
+  'IF' 'NOT' TREE 'AND' (LENGTH(LONG) = 88 'OR' LENGTH(LONG) = 128) 'THEN' 'ANSWER' "sha512-" + ('IF' LENGTH(LONG) = 128 'THEN' LONG 'ELSE' HEX_OF(BYTES_OF_BASE64(LONG)));
   'ANSWER' ('IF' TREE 'THEN' "tree-" 'ELSE' "") + SUM_IN_HEX(BARE, WHERE);
 'END'
 
@@ -192,8 +206,7 @@
   'IF' LENGTH(BARE) = 44 'AND' STARTS(SAID, "sha256-") 'THEN' 'BEGIN'
     'LET' B := BYTES_OF("");
     'ATTEMPT' B := BYTES_OF_BASE64(BARE) 'REFUSED' WHY 'DO' B := BYTES_OF("");
-    'LET' HEX := "";
-    'FOR' I := 1 'TO' LENGTH(B) 'DO' HEX := HEX + SLICE(HEX_ALPHABET(), BYTE_AT(B, I) / 16 + 1, 1) + SLICE(HEX_ALPHABET(), BYTE_AT(B, I) 'MOD' 16 + 1, 1);
+    'LET' HEX := HEX_OF(B);
     'IF' LENGTH(HEX) = 64 'THEN' 'ANSWER' HEX;
   'END'
   'REFUSE' WHERE + ". Not a SHA-256 checksum: " + SAID;
@@ -214,6 +227,8 @@
 
 'PROCEDURE' MUST_BE_SAFE(P : PLACES, SOURCE : 'TEXT', WHERE : 'TEXT');
 'BEGIN'
+  -- An older way, that only git has. What it gives is proved like the rest.
+  'IF' STARTS(SOURCE, "git://") 'AND' FIND(SOURCE, "#tree&git&", 1) > 0 'THEN' 'LEAVE';
   'FOR' 'EACH' S 'IN' ["https://", "http://", "file://"] 'DO' 'IF' STARTS(SOURCE, S) 'THEN' 'LEAVE';
   'REFUSE' WHERE + ". Can't download " + SOURCE;
 'END'
@@ -254,21 +269,21 @@
   -- nixpkgs says of some what they hold, and not what they are.
   'LET' BY_TREE := STARTS(SUM, "tree-");
   'IF' 'NOT' EXISTS(KEPT) 'THEN' 'BEGIN'
-    READING("Fetching", SPLIT(SOURCE, "#tidied")[1]);
+    READING("Fetching", SPLIT(SPLIT(SOURCE, "#tidied")[1], "#tree")[1] + ('IF' FIND(SOURCE, "&git&", 1) > 0 'THEN' ", with git" 'ELSE' ""));
     'LET' NEW := P.ROOT + "/work/source";
     -- After the address of a patch it can say how it is to be tidied: its checksum is of what
     -- comes of that, and that is what is kept.
     'LET' PARTS := SPLIT(SOURCE, "#tidied");
-    DOWNLOAD(PARTS[1], NEW);
+    'IF' FIND(SOURCE, "#tree", 1) > 0 'THEN' FETCH_TREE(P, SOURCE, NEW) 'ELSE' DOWNLOAD(PARTS[1], NEW);
     'IF' COUNT(PARTS) = 2 'THEN' 'ATTEMPT' WRITE_FILE(NEW, TIDIED(READ_BYTES(NEW), WANTS_OF("tidied" + PARTS[2]))) 'REFUSED' WHY 'DO' 'REFUSE' "\(PARTS[1]). \(WHY)";
-    'LET' FOUND := 'IF' BY_TREE 'THEN' "tree-" + ARCHIVE_SUM(P, NEW, SOURCE_NAME(SOURCE)) 'ELSE' SUM_OF_FILE(NEW);
+    'LET' FOUND := 'IF' BY_TREE 'THEN' "tree-" + ARCHIVE_SUM(P, NEW, SOURCE_NAME(SOURCE)) 'ELSE' SUM_LIKE(NEW, SUM);
     'IF' FOUND <> SUM 'THEN' 'BEGIN'
       CLEAR(NEW);
       'REFUSE' SOURCE + ". Checksum. False. " + ('IF' BY_TREE 'THEN' "What it holds isn't what nixpkgs had" 'ELSE' "It is sha256:" + FOUND);
     'END'
     MOVE(NEW, KEPT);
   'END'
-  'IF' ('IF' BY_TREE 'THEN' "tree-" + ARCHIVE_SUM(P, KEPT, SOURCE_NAME(SOURCE)) 'ELSE' SUM_OF_FILE(KEPT)) <> SUM 'THEN' 'BEGIN' CLEAR(KEPT); 'REFUSE' SOURCE + ". What was kept of it is damaged; run this again to fetch it anew"; 'END'
+  'IF' ('IF' BY_TREE 'THEN' "tree-" + ARCHIVE_SUM(P, KEPT, SOURCE_NAME(SOURCE)) 'ELSE' SUM_LIKE(KEPT, SUM)) <> SUM 'THEN' 'BEGIN' CLEAR(KEPT); 'REFUSE' SOURCE + ". What was kept of it is damaged; run this again to fetch it anew"; 'END'
   MUST(["cp", "--", KEPT, TO_HERE], SOURCE + ". Can't be copied");
 'END'
 
@@ -429,7 +444,7 @@
   -- How it is done counts as well, since that is in the script.
   'LET' WHOLE := JOINED(["package " + NAME, "patches " + TEXT_OF(R.PATCHES), "version " + R.VERSION, "sources " + JOINED(SUMS, " ")] + R.SOURCES + ["inputs " + JOINED(INPUTS, " "), "tools " + JOINED(TOOLS, " ")]
                       + R.STEPS + ["around"] + R.AROUND + ('IF' R.SCRIPT = "" 'THEN' [] 'ELSE' ["script", R.SCRIPT]), "\n") + "\n";
-  'LET' STORE_NAME := LETTERS_FOR(P, WHOLE + SCRIPT) + "-" + NAME + "-" + R.VERSION;
+  'LET' STORE_NAME := LETTERS_FOR(P, WHOLE + SCRIPT + WORDS_SCRIPT) + "-" + NAME + "-" + R.VERSION;
   PLANS[NAME] := PLAN(OF_IT := R, STORE_NAME := STORE_NAME, INPUTS := INPUTS, TOOLS := TOOLS, SUMS := SUMS, BUILT_FROM := WHOLE);
   'ADD' NAME 'TO' ORDER_OF_PLANS;
   'TAKE' COUNT(BEING_PLANNED) 'FROM' BEING_PLANNED;
@@ -529,11 +544,15 @@
   READING("Building", R.NAME + "-" + R.VERSION);
   'LET' BEGUN := NUMBER_OF(TRIM(OUTPUT_OF(["date", "+%s"])));
   'LET' ROOM := P.ROOT + "/work/building";
-  'LET' MADE := P.ROOT + "/work/made";
+  -- What there is of the store while it is built, and what it makes, which is the only thing in that.
+  -- Steps of nixpkgs make $OUT for themselves, as a folder or as a file. For any others it is there.
+  'LET' STAGE := P.ROOT + "/work/stage";
+  'LET' MADE := STAGE + "/" + B.STORE_NAME;
   CLEAR(ROOM);
-  CLEAR(MADE);
-  'FOR' 'EACH' F 'IN' [MADE, ROOM, ROOM + "/sources", ROOM + "/steps", ROOM + "/home", ROOM + "/tmp"] 'DO' MAKE_FOLDER(F);
+  CLEAR(STAGE);
+  'FOR' 'EACH' F 'IN' ('IF' R.SCRIPT = "" 'THEN' [STAGE, MADE] 'ELSE' [STAGE]) + [ROOM, ROOM + "/sources", ROOM + "/steps", ROOM + "/home", ROOM + "/tmp"] 'DO' MAKE_FOLDER(F);
   WRITE_FILE(ROOM + "/build.sh", SCRIPT);
+  WRITE_FILE(ROOM + "/words.sh", WORDS_SCRIPT);
   'IF' R.SCRIPT <> "" 'THEN' WRITE_FILE(ROOM + "/upstream", R.SCRIPT);
   'LET' AROUND := 'LIST' 'OF' 'TEXT';
   'LET' PATCHES := "";
@@ -563,10 +582,10 @@
                     "LC_ALL=C", "TZ=UTC", "SOURCE_DATE_EPOCH=315532801", "TERM=dumb"] + R.AROUND;
 
   -- Nothing else of this computer is there, and nothing else of the store.
-  'LET' LINE := ["bwrap", "--unshare-all", "--die-with-parent", "--clearenv", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"];
+  'LET' LINE := ["bwrap", "--unshare-all", "--die-with-parent", "--clearenv", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--bind", STAGE, "/nix/store"];
   'LET' ALL := WITH_ALL_NEEDS(P, B.INPUTS + B.TOOLS, 'TABLE' 'OF' 'TRUTH');
   'FOR' 'EACH' S 'IN' ALL 'DO' LINE := LINE + ["--ro-bind", P.ROOT + "/nix/store/" + S, "/nix/store/" + S];
-  LINE := LINE + ["--bind", MADE, "/nix/store/" + B.STORE_NAME, "--bind", ROOM, "/build", "--symlink", SHELL, "/bin/sh", "--symlink", SHELL, "/bin/bash", "--chdir", "/build"];
+  LINE := LINE + ["--bind", ROOM, "/build", "--symlink", SHELL, "/bin/sh", "--symlink", SHELL, "/bin/bash", "--chdir", "/build"];
   'FOR' 'EACH' A 'IN' AROUND 'DO' 'BEGIN' 'LET' E := FIND(A, "=", 1); LINE := LINE + ["--setenv", SLICE(A, 1, E - 1), SLICE(A, E + 1, LENGTH(A) - E)]; 'END'
   'LET' LOG := P.ROOT + "/logs/" + R.NAME;
   -- First only unpack it and look at what it is made of, then fetch that, and then build.
@@ -587,7 +606,9 @@
     'REFUSE' R.WHERE + ". " + R.NAME + " wasn't built: it ended with " + TEXT_OF(CODE) + ". All of what it said is in " + LOG + ", and it stopped in " + ROOM;
   'END'
   CLEAR(ROOM);
-  'IF' COUNT(NAMES_IN(MADE)) = 0 'THEN' 'REFUSE' R.WHERE + ". " + R.NAME + " was built, but nothing was put in $OUT";
+  'LET' EMPTY := 'NOT' EXISTS(MADE);
+  'IF' 'NOT' EMPTY 'THEN' 'IF' ABOUT(MADE)[1] = 2 'THEN' EMPTY := COUNT(NAMES_IN(MADE)) = 0;
+  'IF' EMPTY 'THEN' 'REFUSE' R.WHERE + ". " + R.NAME + " was built, but nothing was put in $OUT";
   'LET' RECORD_OF := "";
   'FOR' 'EACH' N 'IN' NAMED_UNDER(P, MADE, B.STORE_NAME) 'DO' RECORD_OF := RECORD_OF + "needs " + N + "\n";
   -- The record first: with only that, it isn't there yet.

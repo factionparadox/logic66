@@ -1,0 +1,34 @@
+-- Sources that nixpkgs knows by what they hold, and that take more than a download to get: from
+-- git, perhaps with other projects inside, or changed once they are fetched. fetch.sh does the work.
+--
+-- After such an address is "#tree" and then what is to be done: see HOW_FETCHED in upstream.l66. What is
+-- kept is one archive with everything in a folder called "source", so that from then on it is
+-- like any other.
+
+'USE' "borrowed.l66";
+
+'LET' FETCH_SCRIPT := 'FILE' "fetch.sh";
+'LET' WORDS_SCRIPT := 'FILE' "words.sh";
+
+-- Put the archive in FILE.
+'PROCEDURE' FETCH_TREE(P : PLACES, SOURCE : 'TEXT', FILE : 'TEXT');
+'BEGIN'
+  'LET' PARTS := SPLIT(SOURCE, "#tree");
+  'LET' HOW := JOINED(SPLIT(PARTS[2], "&"), "\n");
+  'LET' ROOM := "\(P.ROOT)/work/fetching";
+  CLEAR(ROOM);
+  MAKE_FOLDER(ROOM);
+  WRITE_FILE("\(ROOM)/fetch.sh", FETCH_SCRIPT);
+  WRITE_FILE("\(ROOM)/words.sh", WORDS_SCRIPT);
+  -- Everything can be looked at, as git needs its own files and the certificates, but only ROOM can be written to.
+  'LET' SHUT := ["env", "HOW=\(HOW)", "NAME=\(SMALL_LETTERS(SOURCE_NAME(PARTS[1])))", "bwrap", "--unshare-pid", "--unshare-ipc", "--unshare-uts", "--die-with-parent", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--bind", ROOM, ROOM];
+  'LET' SCRIPT_AT := ["--", "bash", "\(ROOM)/fetch.sh"];
+  'IF' "git" 'IN' SPLIT(HOW, "\n") 'THEN' 'BEGIN'
+    'IF' COMMAND(["sh", "-c", "command -v git > /dev/null"]) <> 0 'THEN' 'REFUSE' "\(PARTS[1]). It has to be fetched with git, and that isn't here";
+    MUST(SHUT + SCRIPT_AT + ["git", ROOM, PARTS[1]], "\(PARTS[1]). Not fetched");
+  'END'
+  'ELSE' DOWNLOAD(PARTS[1], "\(ROOM)/archive");
+  MUST(SHUT + ["--unshare-net"] + SCRIPT_AT + ["after", ROOM, PARTS[1]], "\(PARTS[1]). Can't be put in order");
+  MOVE("\(ROOM)/made", FILE);
+  CLEAR(ROOM);
+'END'

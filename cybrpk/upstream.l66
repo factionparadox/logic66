@@ -15,6 +15,12 @@
   WORTH : 'TABLE' 'OF' 'TEXT';
 'END'
 
+-- How a program is in a list of programs: a file for the folder applications.
+'RECORD' UPSTREAM_ENTRY;
+  NAME : 'TEXT';
+  SAYS : 'TEXT';
+'END'
+
 -- Everything that was found. What couldn't be worked out is in LOST, by the name that the
 -- recipe has for it, with why.
 'RECORD' UPSTREAM;
@@ -31,16 +37,18 @@
   MORE    : 'LIST' 'OF' UPSTREAM_FILE;  -- what else is fetched. In a text, it is "source " and which of these,
   FILLED  : 'LIST' 'OF' UPSTREAM_FILLED;        -- or "filled " and which of these
   GROUPS  : 'LIST' 'OF' 'LIST' 'OF' 'TEXT';     -- or, for Python, "with " or "path " and which of these: libraries, after whose they are
+  ENTRIES : 'LIST' 'OF' UPSTREAM_ENTRY;         -- or "desktop " and which of these
+  WHICH   : 'TEXT';             -- which of the programs in the recipe it is
   MAKER   : 'TEXT';             -- MADE_BY in full, such as python3Packages.buildPythonApplication
 'END'
 
 -- What of a recipe matters here.
-'LET' UPSTREAM_LISTS := ["nativeBuildInputs", "buildInputs", "propagatedBuildInputs", "configureFlags", "cmakeFlags", "mesonFlags", "makeFlags", "buildFlags", "installFlags", "patches", "cargoBuildFlags",
+'LET' UPSTREAM_LISTS := ["srcs", "nativeBuildInputs", "buildInputs", "propagatedBuildInputs", "configureFlags", "cmakeFlags", "mesonFlags", "makeFlags", "buildFlags", "installFlags", "patches", "cargoBuildFlags",
   "build-system", "dependencies", "pythonPath", "makeWrapperArgs", "pythonRelaxDeps", "pythonRemoveDeps", "pythonImportsCheck", "pypaBuildFlags", "setupPyBuildFlags", "setupPyGlobalFlags",
-  "qmakeFlags", "qtWrapperArgs", "buildFeatures", "cargoBuildFeatures", "ldflags", "tags", "subPackages", "installTargets", "patchFlags"];
+  "desktopItems", "qmakeFlags", "qtWrapperArgs", "buildFeatures", "cargoBuildFeatures", "ldflags", "tags", "subPackages", "excludedPackages", "installTargets", "patchFlags"];
 'LET' UPSTREAM_TEXTS := ["unpackPhase", "patchPhase", "configurePhase", "buildPhase", "installPhase", "fixupPhase", "prePatch", "postPatch", "preConfigure", "postConfigure", "preBuild", "postBuild", "preInstall", "postInstall",
   "preFixup", "postFixup", "postUnpack", "sourceRoot", "setSourceRoot", "buildAndTestSubdir", "cargoRoot", "modRoot", "buildNoDefaultFeatures", "dontConfigure", "dontBuild", "dontUnpack", "dontInstall", "configureScript",
-  "dontWrapPythonPrograms", "dontUsePypaBuild", "dontUsePypaInstall", "dontUseSetuptoolsBuild", "dontUsePythonImportsCheck", "dontCheckRuntimeDeps", "permitUserSite",
+  "dontCopyDesktopItems", "dontInstallFonts", "dontWrapPythonPrograms", "dontUsePypaBuild", "dontUsePypaInstall", "dontUseSetuptoolsBuild", "dontUsePythonImportsCheck", "dontCheckRuntimeDeps", "permitUserSite",
   "dontWrapGApps", "dontWrapQtApps", "dontUseQmakeConfigure", "dontUseCmakeConfigure", "dontUseMesonConfigure", "mesonAutoFeatures", "makefile", "mesonBuildType", "cmakeBuildType", "cmakeDir", "NIX_CFLAGS_COMPILE", "NIX_LDFLAGS", "CGO_ENABLED"];
 
 -- Read a recipe: WORDS is the file. Refuses if it isn't for a program at all.
@@ -51,7 +59,7 @@
   SCOPES := [];
   NIX_STEPS := 0;
   NIX_INSIDE := 0;
-  'LET' OUT := UPSTREAM(NAME := "", VERSION := "", MADE_BY := "", ADDRESSES := [], SUM := "", UNPACKED := 'FALSE', LISTS := 'TABLE' 'OF' 'LIST' 'OF' 'TEXT', SAYS := 'TABLE' 'OF' 'TEXT', AROUND := 'TABLE' 'OF' 'TEXT', LOST := 'TABLE' 'OF' 'TEXT', MORE := [], FILLED := [], GROUPS := [], MAKER := "");
+  'LET' OUT := UPSTREAM(NAME := "", VERSION := "", MADE_BY := "", ADDRESSES := [], SUM := "", UNPACKED := 'FALSE', LISTS := 'TABLE' 'OF' 'LIST' 'OF' 'TEXT', SAYS := 'TABLE' 'OF' 'TEXT', AROUND := 'TABLE' 'OF' 'TEXT', LOST := 'TABLE' 'OF' 'TEXT', MORE := [], FILLED := [], GROUPS := [], ENTRIES := [], WHICH := "", MAKER := "");
   'LET' V := WORKS_OUT(READ_NIX(WORDS), 0);
   -- It asks for what it uses by name, and is given the names. What it has a usual value for is
   -- a choice that it leaves open, and that is what it chooses.
@@ -67,6 +75,7 @@
   'IF' 'NOT' ("__made" 'IN' V.SET) 'THEN' 'REFUSE' "It isn't a program's";
   OUT.MADE_BY := GOT(V.SET["__made"]).T;
   OUT.MAKER := GOT(V.SET["__maker"]).T;
+  OUT.WHICH := GOT(V.SET["__which"]).T;
   -- A program in Python says which of a few ways it is built in, in one of two places.
   'IF' STARTS(OUT.MADE_BY, "buildPython") 'THEN' 'BEGIN'
     'LET' NEW_WAY := NIX_ASKED(V, "pyproject");
@@ -80,7 +89,14 @@
   'IF' W.SORT = NIX_SORT.IS_TEXT 'THEN' OUT.VERSION := W.T 'ELSE' OUT.LOST["version"] := W.T;
   W := NIX_ASKED(V, "pname");
   'IF' W.SORT = NIX_SORT.IS_TEXT 'THEN' OUT.NAME := W.T 'ELSE' OUT.LOST["pname"] := W.T;
-  OUT := WITH_SOURCE(OUT, NIX_ASKED(V, "src"));
+  'LET' SRC := NIX_ASKED(V, "src");
+  'LET' SEVERAL := NIX_ASKED(V, "srcs");
+  -- Of several, the first is taken for the one that it is built from. All of them are unpacked beside each other.
+  'IF' SRC.SORT = NIX_SORT.IS_NOTHING 'AND' SEVERAL.SORT = NIX_SORT.IS_LIST 'THEN' 'IF' COUNT(SEVERAL.ITEMS) > 0 'THEN' 'BEGIN'
+    SRC := GOT(SEVERAL.ITEMS[1]);
+    OUT.LISTS["srcs_names"] := 'EACH' I 'IN' SEVERAL.ITEMS 'GIVES' ('IF' NIX_ASKED_TEXT(GOT(I), "name") = "" 'THEN' "source" 'ELSE' NIX_ASKED_TEXT(GOT(I), "name"));
+  'END'
+  OUT := WITH_SOURCE(OUT, SRC);
 
   'FOR' 'EACH' NAME 'IN' UPSTREAM_LISTS 'DO' 'BEGIN'
     'LET' L := NIX_ASKED(V, NAME);
@@ -116,15 +132,30 @@
   'ANSWER' OUT;
 'END'
 
+-- What another program in a recipe is called, if that is known.
+'FUNCTION' NAME_MADE(WHICH : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' V := GOT(NUMBER_OF(WHICH));
+  'LET' NAME := NIX_ASKED_TEXT(V, "pname");
+  'IF' NAME = "" 'THEN' NAME := NIX_ASKED_TEXT(V, "name");
+  'ANSWER' 'IF' NAME = "" 'OR' FIND(NAME, CHARACTER(1), 1) > 0 'THEN' "" 'ELSE' ": \(NAME)";
+'END'
+
 -- A text with sources and filled files in it, once those have places in OUT. NAME is where in the
 -- recipe it is. The text goes in MARKS_SETTLED.
 'FACT' MARKS_SETTLED := "";
 'FUNCTION' WITH_MARKS(SO_FAR : UPSTREAM, NAME : 'TEXT', T : 'TEXT') : UPSTREAM;
 'BEGIN'
   'LET' OUT := SO_FAR;
-  'LET' P := SPLIT(T, CHARACTER(1));
+  -- Its own folder is known by one letter. That of another program is somewhere that nobody has made yet.
+  'LET' P := SPLIT(JOINED(SPLIT(T, "\(CHARACTER(1))made \(OUT.WHICH)\(CHARACTER(1))"), CHARACTER(2)), CHARACTER(1));
   'FOR' I := 1 'TO' COUNT(P) / 2 'DO' 'BEGIN'
     'LET' IT := P[2 * I];
+    'IF' STARTS(IT, "made ") 'THEN' 'BEGIN'
+      OUT.LOST[NAME] := "another program that is made in the same recipe\(NAME_MADE(SLICE(IT, 6, LENGTH(IT) - 5)))";
+      MARKS_SETTLED := "";
+      'ANSWER' OUT;
+    'END'
     'IF' STARTS(IT, "source ") 'THEN' 'BEGIN'
       'LET' S := WITH_SOURCE(OUT 'WITH' (ADDRESSES := [], SUM := "", UNPACKED := 'FALSE', LOST := 'TABLE' 'OF' 'TEXT'), GOT(NUMBER_OF(SLICE(IT, 8, LENGTH(IT) - 7))));
       'IF' "src" 'IN' S.LOST 'OR' COUNT(S.ADDRESSES) = 0 'THEN' 'BEGIN'
@@ -154,6 +185,16 @@
       'IF' WHICH = 0 'THEN' 'BEGIN' 'ADD' GROUP 'TO' OUT.GROUPS; WHICH := COUNT(OUT.GROUPS); 'END'
       P[2 * I] := "\(SLICE(IT, 1, 5))\(WHICH)";
     'END'
+    'ELSE' 'IF' STARTS(IT, "desktop ") 'THEN' 'BEGIN'
+      'LET' E := ENTRY_IN(GOT(GOT(NUMBER_OF(SLICE(IT, 9, LENGTH(IT) - 8))).SET["__desktop"]));
+      'IF' E.NAME = "" 'THEN' 'BEGIN' OUT.LOST[NAME] := "an entry for the list of programs, and \(E.SAYS)"; MARKS_SETTLED := ""; 'ANSWER' OUT; 'END'
+      OUT := WITH_MARKS(OUT, NAME, E.SAYS);
+      E.SAYS := MARKS_SETTLED;
+      'LET' WHICH := 0;
+      'FOR' K := 1 'TO' COUNT(OUT.ENTRIES) 'DO' 'IF' OUT.ENTRIES[K] = E 'THEN' WHICH := K;
+      'IF' WHICH = 0 'THEN' 'BEGIN' 'ADD' E 'TO' OUT.ENTRIES; WHICH := COUNT(OUT.ENTRIES); 'END'
+      P[2 * I] := "desktop \(WHICH)";
+    'END'
     'ELSE' 'IF' STARTS(IT, "filled ") 'THEN' 'BEGIN'
       'LET' V := GOT(NUMBER_OF(SLICE(IT, 8, LENGTH(IT) - 7)));
       'LET' FILE := AS_TEXT(GOT(V.SET["__fills"]), 'FALSE');
@@ -179,6 +220,50 @@
   'ANSWER' OUT;
 'END'
 
+-- Such an entry, as nixpkgs writes it: the lines in order of their names, and then one part for each thing that can
+-- be asked of the program besides being started. With no NAME, SAYS is what couldn't be known.
+'LET' ENTRY_SAYS := ["desktopName" : "Name", "genericName" : "GenericName", "noDisplay" : "NoDisplay", "comment" : "Comment", "icon" : "Icon", "onlyShowIn" : "OnlyShowIn", "notShowIn" : "NotShowIn", "dbusActivatable" : "DBusActivatable",
+  "tryExec" : "TryExec", "exec" : "Exec", "path" : "Path", "terminal" : "Terminal", "mimeTypes" : "MimeType", "categories" : "Categories", "implements" : "Implements", "keywords" : "Keywords", "startupNotify" : "StartupNotify",
+  "startupWMClass" : "StartupWMClass", "url" : "URL", "prefersNonDefaultGPU" : "PrefersNonDefaultGPU", "singleMainWindow" : "SingleMainWindow", "type" : "Type", "name" : "Name"];
+'FUNCTION' ENTRY_PART(V : NIX_VALUE_OF, SO_FAR : 'TABLE' 'OF' 'TEXT', LEAVES_OUT : 'LIST' 'OF' 'TEXT') : 'TABLE' 'OF' 'TEXT';
+'BEGIN'
+  'LET' OUT := SO_FAR;
+  'FOR' 'EACH' K 'IN' V.SET 'DO' 'IF' 'NOT' (K 'IN' LEAVES_OUT) 'THEN' 'BEGIN'
+    'LET' W := GOT(V.SET[K]);
+    'LET' KEY := 'IF' K 'IN' ENTRY_SAYS 'THEN' ENTRY_SAYS[K] 'ELSE' K;
+    'IF' W.SORT = NIX_SORT.IS_TRUTH 'THEN' OUT[KEY] := TRUTH_WORD(W)
+    'ELSE' 'IF' W.SORT = NIX_SORT.IS_LIST 'THEN' 'BEGIN'
+      'LET' T := TOGETHER(W.ITEMS, ";");
+      'IF' T.SORT = NIX_SORT.IS_UNKNOWN 'THEN' OUT["\\"] := T.T 'ELSE' 'IF' T.T <> "" 'THEN' OUT[KEY] := T.T;
+    'END'
+    'ELSE' 'IF' W.SORT <> NIX_SORT.IS_NOTHING 'THEN' 'BEGIN'
+      'LET' T := AS_TEXT(W, 'FALSE');
+      'IF' T.SORT = NIX_SORT.IS_UNKNOWN 'THEN' OUT["\\"] := T.T 'ELSE' OUT[KEY] := T.T;
+    'END'
+  'END'
+  'ANSWER' OUT;
+'END'
+'FUNCTION' ENTRY_IN(V : NIX_VALUE_OF) : UPSTREAM_ENTRY;
+'BEGIN'
+  'LET' MAIN := ENTRY_PART(V, ["Type" : "Application", "Version" : "1.5"], ["name", "destination", "actions", "extraConfig"]);
+  'LET' MORE := NIX_ASKED(V, "extraConfig");
+  'IF' MORE.SORT = NIX_SORT.IS_SET 'THEN' MAIN := ENTRY_PART(MORE, MAIN, []);
+  'LET' ACTIONS := NIX_ASKED(V, "actions");
+  'LET' AFTER := "";
+  'IF' ACTIONS.SORT = NIX_SORT.IS_SET 'AND' COUNT(ACTIONS.SET) > 0 'THEN' 'BEGIN'
+    MAIN["Actions"] := JOINED('EACH' K 'IN' ACTIONS.SET 'GIVES' K, ";");
+    'FOR' 'EACH' K 'IN' ACTIONS.SET 'DO' 'BEGIN'
+      'LET' ONE := ENTRY_PART(GOT(ACTIONS.SET[K]), 'TABLE' 'OF' 'TEXT', []);
+      'IF' "\\" 'IN' ONE 'THEN' MAIN["\\"] := ONE["\\"];
+      AFTER := AFTER + "\n[Desktop Action \(K)]\n\(JOINED('EACH' L 'IN' ONE 'GIVES' "\(L)=\(ONE[L])", "\n"))\n";
+    'END'
+  'END'
+  'LET' NAME := NIX_ASKED_TEXT(V, "name");
+  'IF' "\\" 'IN' MAIN 'THEN' 'ANSWER' UPSTREAM_ENTRY(NAME := "", SAYS := MAIN["\\"]);
+  'IF' NAME = "" 'OR' FIND(NAME, CHARACTER(1), 1) > 0 'OR' FIND(NAME, "/", 1) > 0 'THEN' 'ANSWER' UPSTREAM_ENTRY(NAME := "", SAYS := "its name");
+  'ANSWER' UPSTREAM_ENTRY(NAME := NAME + ('IF' MAIN["Type"] = "Directory" 'THEN' ".directory" 'ELSE' ".desktop"), SAYS := "[Desktop Entry]\n\(JOINED('EACH' L 'IN' MAIN 'GIVES' "\(L)=\(MAIN[L])", "\n"))\n\(AFTER)");
+'END'
+
 -- A part of a set, or nothing if it hasn't got that.
 'FUNCTION' NIX_ASKED(V : NIX_VALUE_OF, NAME : 'TEXT') : NIX_VALUE_OF;
 'BEGIN'
@@ -189,11 +274,12 @@
 'FUNCTION' NIX_ASKED_TEXT(V : NIX_VALUE_OF, NAME : 'TEXT') : 'TEXT';
 'BEGIN' 'LET' W := AS_TEXT(NIX_ASKED(V, NAME), 'TRUE'); 'ANSWER' 'IF' W.SORT = NIX_SORT.IS_TEXT 'THEN' W.T 'ELSE' ""; 'END'
 
--- Whether it says something there, known or not: nothing, "" and false are as if it didn't.
+-- Whether it says something there, known or not: nothing, "", [] and false are as if it didn't.
 'FUNCTION' IS_SAID(V : NIX_VALUE_OF, NAME : 'TEXT') : 'TRUTH';
 'BEGIN'
   'LET' W := NIX_ASKED(V, NAME);
   'IF' W.SORT = NIX_SORT.IS_TRUTH 'THEN' 'ANSWER' W.N = 1;
+  'IF' W.SORT = NIX_SORT.IS_LIST 'THEN' 'ANSWER' COUNT(W.ITEMS) > 0;
   'ANSWER' W.SORT <> NIX_SORT.IS_NOTHING 'AND' 'NOT' (W.SORT = NIX_SORT.IS_TEXT 'AND' W.T = "");
 'END'
 
@@ -212,8 +298,10 @@
   'FOR' 'EACH' K 'IN' ["hash", "sha256", "outputHash", "sha512"] 'DO' 'IF' OUT.SUM = "" 'THEN' OUT.SUM := NIX_ASKED_TEXT(V, K);
   'LET' IS_PATCH := BY 'IN' ["fetchpatch", "fetchpatch2", "fetchDebianPatch"];
   OUT.UNPACKED := BY <> "fetchurl" 'AND' BY <> "fetchPypi" 'AND' 'NOT' IS_PATCH;
-  -- Those that are more than an address: a clone with what else is in it, or a change to it.
-  'FOR' 'EACH' K 'IN' ["fetchSubmodules", "leaveDotGit", "deepClone", "forceFetchGit", "sparseCheckout", "postFetch", "rootDir", "fetchLFS", "postCheckout", "private"] 'DO'
+  -- Those that are more than an address: something from git, or a change to what is fetched.
+  'LET' BY_GIT := BY = "fetchgit";
+  'FOR' 'EACH' K 'IN' ["fetchSubmodules", "leaveDotGit", "deepClone", "forceFetchGit", "sparseCheckout", "rootDir", "fetchTags"] 'DO' 'IF' IS_SAID(V, K) 'AND' BY <> "fetchurl" 'THEN' BY_GIT := 'TRUE';
+  'FOR' 'EACH' K 'IN' ('IF' BY = "fetchurl" 'THEN' ["postFetch", "private"] 'ELSE' ["fetchLFS", "postCheckout", "preFetch", "private"]) 'DO'
     'IF' IS_SAID(V, K) 'THEN' 'BEGIN' OUT.LOST["src"] := "it is fetched with \(K)"; 'ANSWER' OUT; 'END'
   'LET' AT := "";
   'CASE' BY
@@ -223,7 +311,6 @@
         'LET' L := NIX_ASKED(V, "urls");
         'IF' L.SORT = NIX_SORT.IS_LIST 'THEN' 'FOR' 'EACH' I 'IN' L.ITEMS 'DO' 'BEGIN' 'LET' W := AS_TEXT(GOT(I), 'FALSE'); 'IF' W.SORT = NIX_SORT.IS_TEXT 'THEN' 'ADD' W.T 'TO' OUT.ADDRESSES; 'END'
       'END'
-      'IF' BY = "fetchzip" 'AND' NIX_ASKED(V, "stripRoot").SORT = NIX_SORT.IS_TRUTH 'AND' NIX_ASKED(V, "stripRoot").N = 0 'THEN' 'BEGIN' OUT.LOST["src"] := "it is fetched with stripRoot"; 'ANSWER' OUT; 'END'
     'END'
     'OF' "fetchpatch", "fetchpatch2" 'THEN' 'BEGIN'
       AT := NIX_ASKED_TEXT(V, "url");
@@ -238,6 +325,10 @@
       'IF' LENGTH(NAME) > 4 'AND' NIX_ASKED_TEXT(V, "version") <> "" 'AND' NIX_ASKED_TEXT(V, "patch") <> "" 'THEN'
         AT := "https://sources.debian.org/data/\('IF' AREA = "" 'THEN' "main" 'ELSE' AREA)/\(SLICE(NAME, 1, 'IF' STARTS(NAME, "lib") 'THEN' 4 'ELSE' 1))/\(NAME)/\(NIX_ASKED_TEXT(V, "version"))\('IF' MADE = "" 'THEN' "" 'ELSE' "-\(MADE)")/debian/patches/\(NIX_ASKED_TEXT(V, "patch"))";
     'END'
+    'OF' "fetchgit" 'THEN' AT := NIX_ASKED_TEXT(V, "url");
+    'OF' "fetchFromGitiles" 'THEN' 'IF' NIX_ASKED_TEXT(V, "url") <> "" 'AND' REV <> "" 'THEN' AT := "\(NIX_ASKED_TEXT(V, "url"))/+archive/\(REV).tar.gz";
+    'OF' "fetchFromSavannah" 'THEN' 'IF' REPO <> "" 'AND' REV <> "" 'THEN' AT := "https://cgit.git.savannah.gnu.org/cgit/\(REPO).git/snapshot/\(LAST_NAME(JOINED(SPLIT(REPO, "/"), ".")))-\(REV).tar.gz";
+    'OF' "fetchFromRepoOrCz" 'THEN' 'IF' REPO <> "" 'AND' REV <> "" 'THEN' AT := "https://repo.or.cz/\(REPO).git/snapshot/\(REV).tar.gz";
     'OF' "fetchFromGitHub" 'THEN' 'IF' OWNER <> "" 'AND' REPO <> "" 'AND' REV <> "" 'THEN' AT := "https://\('IF' DOMAIN = "" 'THEN' "github.com" 'ELSE' DOMAIN)/\(OWNER)/\(REPO)/archive/\(REV).tar.gz";
     'OF' "fetchFromCodeberg", "fetchFromGitea", "fetchFromForgejo" 'THEN' 'IF' OWNER <> "" 'AND' REPO <> "" 'AND' REV <> "" 'THEN'
       AT := "https://\('IF' DOMAIN = "" 'THEN' "codeberg.org" 'ELSE' DOMAIN)/\(OWNER)/\(REPO)/archive/\(REV).tar.gz";
@@ -267,6 +358,18 @@
       'IF' NAME <> "" 'AND' VERSION <> "" 'THEN' AT := "https://static.crates.io/crates/\(NAME)/\(NAME)-\(VERSION).crate";
     'END'
     'OTHERWISE' 'BEGIN' OUT.LOST["src"] := 'IF' BY = "" 'THEN' "it comes from somewhere else" 'ELSE' "it is fetched by \(BY)"; 'ANSWER' OUT; 'END'
+  'END'
+  -- What git is asked for is the project, by an address of its own, and not an archive that a site makes of it.
+  'IF' BY_GIT 'AND' AT <> "" 'AND' BY <> "fetchgit" 'THEN' 'BEGIN'
+    'LET' WHOSE := 'IF' DOMAIN = "" 'THEN' ('CASE' BY 'OF' "fetchFromGitHub" 'THEN' "github.com" 'OF' "fetchFromGitLab" 'THEN' "gitlab.com" 'OF' "fetchFromSourcehut" 'THEN' "sr.ht" 'OF' "fetchFromBitbucket" 'THEN' "bitbucket.org" 'OTHERWISE' "codeberg.org" 'END') 'ELSE' DOMAIN;
+    'LET' GROUP := NIX_ASKED_TEXT(V, "group");
+    AT := 'IF' 'NOT' STARTS(BY, "fetchFrom") 'THEN' "" 'ELSE' 'IF' BY = "fetchFromSourcehut" 'THEN' "https://git.\(WHOSE)/\(OWNER)/\(REPO)" 'ELSE' "https://\(WHOSE)/\('IF' GROUP = "" 'THEN' "" 'ELSE' "\(GROUP)/")\('IF' OWNER = "" 'THEN' "" 'ELSE' "\(OWNER)/")\(REPO).git";
+  'END'
+  'IF' AT <> "" 'AND' BY <> "fetchurl" 'AND' BY <> "fetchPypi" 'AND' 'NOT' IS_PATCH 'THEN' 'BEGIN'
+    HOW_WRONG := "";
+    'LET' HOW := HOW_FETCHED(V, BY_GIT, 'IF' REV = "" 'THEN' "HEAD" 'ELSE' REV, BY = "fetchgit", BY = "fetchFromGitiles");
+    'IF' HOW_WRONG <> "" 'THEN' 'BEGIN' OUT.LOST["src"] := HOW_WRONG; 'ANSWER' OUT; 'END'
+    'IF' HOW <> "" 'THEN' AT := "\(AT)#tree\(HOW)";
   'END'
   'IF' IS_PATCH 'AND' AT <> "" 'THEN' 'BEGIN'
     'LET' HOW := HOW_TIDIED(V, BY = "fetchpatch2");
@@ -304,5 +407,48 @@
     'END'
     'ELSE' 'IF' W.SORT <> NIX_SORT.IS_NOTHING 'THEN' 'ANSWER' "";
   'END'
+  'ANSWER' OUT;
+'END'
+
+-- What else there is to do to get a source, written after its address: "&git" and what is wanted from there, or
+-- "&flat" if everything in an archive counts, and not what is in its one folder. "&then=" is
+-- what nixpkgs does to it after that. "" is nothing: it is only an archive.
+'FACT' HOW_WRONG := "";                         -- what of it can't be done, or ""
+'FUNCTION' HOW_FETCHED(V : NIX_VALUE_OF, BY_GIT : 'TRUTH', REV : 'TEXT', ITSELF : 'TRUTH', FLAT : 'TRUTH') : 'TEXT';
+'BEGIN'
+  'LET' OUT := "";
+  'LET' AFTER := AS_TEXT(NIX_ASKED(V, "postFetch"), 'TRUE');
+  'IF' AFTER.SORT = NIX_SORT.IS_UNKNOWN 'THEN' HOW_WRONG := "it is changed after it is fetched, by \(AFTER.T)";
+  'IF' FIND(AFTER.T, CHARACTER(1), 1) > 0 'THEN' HOW_WRONG := "it is changed after it is fetched, by another program of nixpkgs";
+  'IF' BY_GIT 'THEN' 'BEGIN'
+    OUT := "&git&rev=\(FOR_ADDRESS(REV))";
+    -- By itself, it takes the other projects inside as well, unless it is told not to.
+    'LET' INSIDE := NIX_ASKED(V, "fetchSubmodules");
+    'IF' IS_SAID(V, "fetchSubmodules") 'OR' (ITSELF 'AND' INSIDE.SORT = NIX_SORT.IS_NOTHING) 'THEN' OUT := OUT + "&submodules";
+    'IF' IS_SAID(V, "deepClone") 'OR' IS_SAID(V, "fetchTags") 'THEN' OUT := OUT + "&deep";
+    'IF' IS_SAID(V, "leaveDotGit") 'OR' (NIX_ASKED(V, "leaveDotGit").SORT = NIX_SORT.IS_NOTHING 'AND' (IS_SAID(V, "deepClone") 'OR' IS_SAID(V, "fetchTags"))) 'THEN' 'BEGIN'
+      -- What git keeps for itself isn't the same twice, so it has to be gone again before a checksum can hold.
+      'IF' FIND(AFTER.T, ".git", 1) = 0 'OR' FIND(AFTER.T, "rm -", 1) = 0 'THEN' HOW_WRONG := "it is fetched with what git keeps for itself";
+      OUT := OUT + "&dotgit";
+    'END'
+    'LET' ONLY := NIX_ASKED(V, "sparseCheckout");
+    'IF' ONLY.SORT = NIX_SORT.IS_LIST 'THEN' 'FOR' 'EACH' I 'IN' ONLY.ITEMS 'DO' 'BEGIN'
+      'LET' W := AS_TEXT(GOT(I), 'FALSE');
+      'IF' W.SORT = NIX_SORT.IS_UNKNOWN 'THEN' HOW_WRONG := "which of its folders are wanted can't be known";
+      OUT := OUT + "&sparse=\(FOR_ADDRESS(W.T))";
+    'END'
+    'LET' ROOT := NIX_ASKED_TEXT(V, "rootDir");
+    'IF' ROOT <> "" 'THEN' OUT := OUT + "&root=\(FOR_ADDRESS(ROOT))" + ('IF' ONLY.SORT = NIX_SORT.IS_LIST 'THEN' "" 'ELSE' "&sparse=\(FOR_ADDRESS(ROOT))");
+    'IF' IS_SAID(V, "nonConeMode") 'OR' (ROOT <> "" 'AND' NIX_ASKED(V, "nonConeMode").SORT = NIX_SORT.IS_NOTHING) 'THEN' OUT := OUT + "&nocone";
+  'END'
+  'ELSE' 'IF' FLAT 'OR' (NIX_ASKED(V, "stripRoot").SORT = NIX_SORT.IS_TRUTH 'AND' NIX_ASKED(V, "stripRoot").N = 0) 'THEN' OUT := "&flat";
+  'IF' AFTER.T <> "" 'THEN' OUT := OUT + "&then=\(FOR_ADDRESS(AFTER.T))";
+  'ANSWER' OUT;
+'END'
+-- Signs that would mean something there, as % and their numbers.
+'FUNCTION' FOR_ADDRESS(T : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' OUT := JOINED(SPLIT(T, "%"), "%25");
+  'FOR' 'EACH' S 'IN' [["\\", "%5C"], ["&", "%26"], ["#", "%23"], ["?", "%3F"], ["\n", "%0A"], ["\t", "%09"]] 'DO' OUT := JOINED(SPLIT(OUT, S[1]), S[2]);
   'ANSWER' OUT;
 'END'

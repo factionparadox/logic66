@@ -188,10 +188,13 @@ If what is to be built is in a folder of the source, `'WITH' "FOLDER=its/name"` 
 - **What is taken from it:** the version, the source and its checksum, patches, anything else that it fetches, what it is built with, the options, and the steps before, in place of and after the usual ones. What it needs to run is taken from nixpkgs' finished unit, as `'LIKE'` does.
 - **How the source is proved.** For most, nixpkgs' checksum is of what an archive holds and not of the archive, since a site can press the same files differently each time. It is worked out here in the same way.
 - **Patches from elsewhere.** A site can write around a patch what it likes, so nixpkgs keeps a checksum of only the changes, in order. `patches.l66` tidies one to the same bytes, and that is what is proved and kept.
+- **Sources that take more than a download.** Some come from git at one commit, with other projects inside them, or only some of their folders. Others are changed after they arrive, or are several archives beside each other. `trees.l66` and `fetch.sh` do as nixpkgs does: git copies with the network and nothing else, and what is changed is changed without a network. What comes of it still has to match nixpkgs' checksum. A project's own scripts and your git settings are never used for this.
+- **Files that a recipe keeps beside it.** In nixpkgs a finished program can go on using one. Here it is copied into the program's own unit, under `share/lent`, and what leads to it is changed.
+- **Several programs in one recipe.** Only the one that the recipe is for can be made. One that needs another of them, such as pages built apart from it, is refused.
 - **Programs with windows.** One made with GTK or Qt has to be told where its settings, pictures and parts are. As in nixpkgs, it is started by a script that says so, and the program itself is beside that, under a name that begins with a dot.
 - **Programs in Python.** They are built by the same steps as in nixpkgs. A program is told where its own libraries are and sees no others. Before it counts as built, every library that it says it needs has to be there, in a version that will do, and the parts that its recipe names have to load.
 - **What things are called.** A recipe's name for a library isn't always its unit's: `gtk3` is in `gtk+3`. `theirs.txt` has those. Names that nixpkgs gives to one version of several, such as `python3`, are read from nixpkgs itself.
-- **What can't be followed is refused, all of it at once,** with the reasons. That is so for programs in JavaScript, for those in Python that need another version of a library than nixpkgs has, for those whose source needs git, for patches that are undone and not made, and for programs that come finished, which nixpkgs alters to run. Of the recipes in nixpkgs' main collection, nearly three in four can be followed all the way.
+- **What can't be followed is refused, all of it at once,** with the reasons. That is so for programs in JavaScript, for those in Python that need another version of a library than nixpkgs has, for patches that are undone and not made, and for programs that come finished, which nixpkgs alters to run. Of the recipes in nixpkgs' main collection, more than three in four can be followed all the way.
 - **Anything can be said here instead.** With a `'BUILD'` of its own, only the version, the source and what it needs are taken from the recipe. A `'VERSION'` and a `'SOURCE'` make another version.
 
 If nixpkgs has no unit under a name that the recipe uses, that is passed over, and said. If it turns out to be needed, add it to `'NEEDS'` under the name that `cybrpk` knows.
@@ -210,7 +213,7 @@ If a build fails, `switch` changes nothing. It shows the end of what was said, a
 
 ## What it needs
 
-`curl`, `openssl` (version 3), `xz`, `zstd`, and `sha256sum`. Systems and `cybrpk try` also need `bwrap`, from the bubblewrap package, and `l66`, which is looked for beside cybrpk, in the folder above it, and then along `PATH`.
+`curl`, `openssl` (version 3), `xz`, `zstd`, and `sha256sum`. A source that comes from git needs `git`, and only then. Systems and `cybrpk try` also need `bwrap`, from the bubblewrap package, and `l66`, which is looked for beside cybrpk, in the folder above it, and then along `PATH`.
 
 ## What is proved, and how
 
@@ -273,5 +276,5 @@ With `CYBRPK_TEST_KERNEL` and `CYBRPK_TEST_MODULES` naming a kernel and its modu
 
 - Graphics drivers for programs run in the shell.
 - Libraries in Rust that come from git, and what programs in other languages, such as JavaScript, fetch for themselves.
-- Recipes of nixpkgs whose source needs git, and those for JavaScript programs.
+- Recipes of nixpkgs for JavaScript programs, and those that make several programs of which one needs the others.
 - Choosing a system when the machine starts.
