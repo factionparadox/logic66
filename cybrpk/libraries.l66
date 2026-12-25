@@ -90,17 +90,98 @@
   'ANSWER' OUT;
 'END'
 
+-- Some libraries are projects in git, and Cargo.lock says at which commit. The name of a commit is a checksum of all that
+-- is in it, so git itself proves what it is given. Only that commit is fetched, and nothing is taken out of
+-- it here: cargo does that once it is shut off, as if these were the places that it asks for.
+'RECORD' PROJECT;
+  ADDRESS : 'TEXT';
+  COMMIT  : 'TEXT';
+'END'
+
+-- Run git with nothing of what this person has set for it, and without questions.
+'FUNCTION' GIT_WORDS(FOLDER : 'TEXT', REST : 'LIST' 'OF' 'TEXT') : 'LIST' 'OF' 'TEXT';
+'BEGIN' 'ANSWER' ["env", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null", "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=true", "GIT_ALLOW_PROTOCOL=https:http:git", "git", "-C", FOLDER] + REST; 'END'
+
+-- What git says, or "" if it says no.
+'FUNCTION' GIT_SAYS(FOLDER : 'TEXT', REST : 'LIST' 'OF' 'TEXT') : 'TEXT';
+'BEGIN' 'ANSWER' OUTPUT_OF(["sh", "-c", "\"$@\" 2>/dev/null || :", "cybrpk"] + GIT_WORDS(FOLDER, REST)); 'END'
+
+-- An address of another project, as one says it: ../other.git is beside it.
+'FUNCTION' ADDRESS_FROM(ONE : 'TEXT', SAID : 'TEXT') : 'TEXT';
+'BEGIN'
+  'IF' 'NOT' STARTS(SAID, "./") 'AND' 'NOT' STARTS(SAID, "../") 'THEN' 'ANSWER' SAID;
+  'LET' P := SPLIT('IF' ENDS(ONE, "/") 'THEN' SLICE(ONE, 1, LENGTH(ONE) - 1) 'ELSE' ONE, "/");
+  'FOR' 'EACH' S 'IN' SPLIT(SAID, "/") 'DO' 'IF' S = ".." 'THEN' 'BEGIN' 'IF' COUNT(P) > 3 'THEN' 'TAKE' COUNT(P) 'FROM' P; 'END' 'ELSE' 'IF' S <> "." 'THEN' 'ADD' S 'TO' P;
+  'ANSWER' JOINED(P, "/");
+'END'
+
+-- Fetch these, and whatever other projects are inside them, and put them in ROOM/projects by their numbers, with settings
+-- for git that lead from each address to its place there.
+'PROCEDURE' BRING_PROJECTS(P : PLACES, WANTED : 'LIST' 'OF' PROJECT, ROOM : 'TEXT', WHERE : 'TEXT');
+'BEGIN'
+  'IF' COMMAND(["sh", "-c", "command -v git > /dev/null"]) <> 0 'THEN' 'REFUSE' "\(WHERE). Some of its libraries have to be fetched with git, and that isn't here";
+  'LET' KEPT := P.ROOT + "/sources/projects";
+  'IF' 'NOT' EXISTS(KEPT) 'THEN' MAKE_FOLDER(KEPT);
+  MAKE_FOLDER(ROOM + "/projects");
+  'LET' NUMBER_FOR := 'TABLE' 'OF' 'NUMBER';
+  'LET' SETTINGS := "[protocol \"file\"]\n\tallow = always\n[safe]\n\tdirectory = *\n";
+  'LET' AT := 1;
+  'LET' DONE := 'TABLE' 'OF' 'TRUTH';
+  'WHILE' AT <= COUNT(WANTED) 'DO' 'BEGIN'
+    'LET' W := WANTED[AT];
+    AT := AT + 1;
+    'IF' 'NOT' ("\(W.ADDRESS) \(W.COMMIT)" 'IN' DONE) 'THEN' 'BEGIN'
+      DONE["\(W.ADDRESS) \(W.COMMIT)"] := 'TRUE';
+      'IF' 'NOT' (STARTS(W.ADDRESS, "https://") 'OR' STARTS(W.ADDRESS, "http://") 'OR' STARTS(W.ADDRESS, "git://")) 'OR' 'NOT' IS_PLAIN(W.ADDRESS, ":/._-~@+") 'OR' LENGTH(W.COMMIT) <> 40 'OR' 'NOT' IS_PLAIN(W.COMMIT, "") 'THEN'
+        'REFUSE' "\(WHERE). One of its libraries comes from a project that can't be fetched here: \(W.ADDRESS)";
+      'LET' HERE := KEPT + "/" + SLICE(OUTPUT_OF(["sh", "-c", "printf %s \"$1\" | sha256sum", "cybrpk", W.ADDRESS]), 1, 40);
+      'IF' 'NOT' EXISTS(HERE) 'THEN' 'BEGIN' MAKE_FOLDER(HERE); MUST(GIT_WORDS(HERE, ["init", "-q", "--bare", "--template="]), "git can't begin"); 'END'
+      'IF' COMMAND(["sh", "-c", "\"$@\" 2>/dev/null", "cybrpk"] + GIT_WORDS(HERE, ["cat-file", "-e", "\(W.COMMIT)^{tree}"])) <> 0 'THEN' 'BEGIN'
+        READING("Fetching", "\(W.ADDRESS), with git");
+        -- Some sites don't give out one commit by itself, and then all of it is fetched.
+        'IF' COMMAND(["sh", "-c", "\"$@\" 2>/dev/null", "cybrpk"] + GIT_WORDS(HERE, ["fetch", "-q", "--depth", "1", W.ADDRESS, W.COMMIT])) <> 0 'THEN'
+          MUST(GIT_WORDS(HERE, ["fetch", "-q", "--tags", W.ADDRESS, "+refs/heads/*:refs/heads/*"]), "\(W.ADDRESS). Not fetched");
+        'IF' COMMAND(GIT_WORDS(HERE, ["cat-file", "-e", "\(W.COMMIT)^{tree}"])) <> 0 'THEN' 'REFUSE' "\(WHERE). \(W.ADDRESS) hasn't got the commit \(W.COMMIT)";
+      'END'
+      'IF' 'NOT' (W.ADDRESS 'IN' NUMBER_FOR) 'THEN' 'BEGIN'
+        NUMBER_FOR[W.ADDRESS] := COUNT(NUMBER_FOR) + 1;
+        SETTINGS := SETTINGS + "[url \"file:///build/projects/\(NUMBER_FOR[W.ADDRESS])\"]\n\tinsteadOf = \(W.ADDRESS)\n";
+      'END'
+      -- Which others are inside it, and at which commits.
+      'LET' PATHS := 'TABLE' 'OF' 'TEXT';
+      'FOR' 'EACH' L 'IN' SPLIT(GIT_SAYS(HERE, ["config", "--blob", "\(W.COMMIT):.gitmodules", "--get-regexp", "^submodule\\..*\\.path$"]), "\n") 'DO' 'BEGIN' 'LET' E := FIND(L, ".path ", 1); 'IF' E > 0 'THEN' PATHS[SLICE(L, 1, E - 1)] := SLICE(L, E + 6, LENGTH(L) - E - 5); 'END'
+      'FOR' 'EACH' N 'IN' PATHS 'DO' 'BEGIN'
+        'LET' ITS := TRIM(GIT_SAYS(HERE, ["config", "--blob", "\(W.COMMIT):.gitmodules", "--get", "\(N).url"]));
+        -- "160000 commit SUM<tab>path"
+        'LET' LINE := SPLIT(TRIM(GIT_SAYS(HERE, ["ls-tree", W.COMMIT, "--", PATHS[N]])), " ");
+        'IF' COUNT(LINE) >= 3 'AND' ITS <> "" 'THEN' 'IF' LINE[2] = "commit" 'THEN' 'ADD' PROJECT(ADDRESS := ADDRESS_FROM(W.ADDRESS, ITS), COMMIT := SPLIT(LINE[3], "\t")[1]) 'TO' WANTED;
+      'END'
+    'END'
+  'END'
+  'FOR' 'EACH' A 'IN' NUMBER_FOR 'DO' 'BEGIN'
+    'LET' HERE := KEPT + "/" + SLICE(OUTPUT_OF(["sh", "-c", "printf %s \"$1\" | sha256sum", "cybrpk", A]), 1, 40);
+    MUST(["cp", "-r", "--", HERE, "\(ROOM)/projects/\(NUMBER_FOR[A])"], "\(A). Can't be copied");
+    MUST(GIT_WORDS("\(ROOM)/projects/\(NUMBER_FOR[A])", ["config", "uploadpack.allowAnySHA1InWant", "true"]), "\(A). Can't be put in order");
+  'END'
+  WRITE_FILE(ROOM + "/gitconfig", SETTINGS);
+'END'
+
 -- Fetch them, prove them, and put them in ROOM, with a list for the script that unpacks them.
 'PROCEDURE' BRING_CRATES(P : PLACES, LOCK : 'TEXT', ROOM : 'TEXT', WHERE : 'TEXT');
 'BEGIN'
   'LET' ALL := CRATES_IN(READ_FILE(LOCK));
+  'LET' PROJECTS := 'LIST' 'OF' PROJECT;
   'LET' MISSING := 'LIST' 'OF' WANTED_FILE;
   'LET' LINES := "";
   'LET' SEEN := 'TABLE' 'OF' 'TRUTH';
   'FOR' 'EACH' C 'IN' ALL 'DO' 'BEGIN'
     'LET' FULL := C.NAME + "-" + C.VERSION;
-    'IF' STARTS(C.SOURCE, "git+") 'THEN'
-      'REFUSE' WHERE + ". Its library " + FULL + " comes from a git repository, which has no checksum. That can't be fetched yet";
+    'IF' STARTS(C.SOURCE, "git+") 'THEN' 'BEGIN'
+      -- git+ADDRESS?branch=NAME#COMMIT
+      'LET' W := SPLIT(SLICE(C.SOURCE, 5, LENGTH(C.SOURCE) - 4), "#");
+      'ADD' PROJECT(ADDRESS := SPLIT(W[1], "?")[1], COMMIT := 'IF' COUNT(W) = 2 'THEN' W[2] 'ELSE' "") 'TO' PROJECTS;
+    'END'
+    'ELSE' 'BEGIN'
     'IF' 'NOT' (C.SOURCE 'IN' ["registry+https://github.com/rust-lang/crates.io-index", "sparse+https://index.crates.io/"]) 'THEN'
       'REFUSE' WHERE + ". Its library " + FULL + " comes from somewhere else than crates.io: " + C.SOURCE;
     'IF' 'NOT' IS_PLAIN(C.NAME, "_-") 'OR' 'NOT' IS_PLAIN(C.VERSION, "._-+") 'OR' LENGTH(C.SUM) <> 64 'OR' 'NOT' IS_PLAIN(C.SUM, "") 'THEN'
@@ -111,7 +192,9 @@
       'IF' 'NOT' EXISTS(KEPT) 'THEN' 'ADD' WANTED_FILE(ADDRESS := CRATES_AT + "/" + C.NAME + "/" + C.NAME + "-" + JOINED(SPLIT(C.VERSION, "+"), "%2B") + ".crate", AS_FILE := KEPT) 'TO' MISSING;
       LINES := LINES + FULL + " " + C.SUM + "\n";
     'END'
+    'END'
   'END'
+  'IF' COUNT(PROJECTS) > 0 'THEN' BRING_PROJECTS(P, PROJECTS, ROOM, WHERE);
   FETCH_ALL(P, MISSING);
   MAKE_FOLDER(ROOM + "/crates");
   WRITE_FILE(ROOM + "/crates/list", LINES);

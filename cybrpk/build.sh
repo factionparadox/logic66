@@ -105,7 +105,12 @@ python_with() {
     for u in "$@"; do for f in "$u"/bin/*; do [ -e "$at/bin/${f##*/}" ] || ln -s "$f" "$at/bin/"; done; done
 }
 
-[ ! -f /build/upstream ] || { theirs=1; . /build/upstream; [ -z "${src_part:-}" ] || src=$src/$src_part; }
+# The name of a file in the store without the letters before it, for steps that ask for that.
+stripHash() { local n=${1%/}; n=${n##*/}; [[ ! "$n" =~ ^[a-z0-9]{32}- ]] || n=${n:33}; printf '%s\n' "$n"; }
+[ ! -f /build/upstream ] || { theirs=1; . /build/upstream; [ -z "${src_part:-}" ] || src=$src/$src_part; [ -z "${src_made:-}" ] || { src=$src_made; [ -d "$src" ] || SOURCE_1=$src; }; }
+# Steps read several sources as one line of words, so that is what they are given.
+all_srcs=("${srcs[@]}")
+[ ${#all_srcs[@]} -eq 0 ] || [ -n "${__structuredAttrs:-}" ] || { unset srcs; srcs="${all_srcs[*]}"; }
 
 # A file of nixpkgs in which each @name@ is filled in: where it goes, the file, and then names and
 # what takes their places.
@@ -508,6 +513,45 @@ fix_script() {
     fi
 }
 
+# Everything in a folder of one unit, as links in a folder of this one. What is there already stays.
+link_all() {
+    local d f to new
+    if [ ! -d "$1" ]; then mkdir -p "${2%/*}"; ln -s "$1" "$2"; return; fi
+    while IFS= read -r -d '' d; do
+        to=$2/${d#"$1"}; new=()
+        mkdir -p "$to"
+        for f in "$d"/* "$d"/.[!.]*; do
+            [ -d "$f" ] && [ ! -h "$f" ] || [ -e "$to/${f##*/}" ] || [ -h "$to/${f##*/}" ] || new+=("$f")
+        done
+        [ ${#new[@]} -eq 0 ] || ln -s "${new[@]}" "$to/"
+    done < <(find -H "$1" -type d -print0)
+}
+
+# ---- Programs that come ready made ----
+
+# What is to be told where its loader and its libraries are, and what else there is to say about that. cybrpk
+# reads it from these files: see finished.l66.
+finish_places=()
+autoPatchelf() {
+    local flat= i; while [ $# -gt 0 ]; do case "$1" in --) shift; break;; --no-recurse) flat=1; shift;; *) break;; esac; done
+    # One of these was once a yes for all of them.
+    [ "${autoPatchelfIgnoreMissingDeps[*]}" != 1 ] || autoPatchelfIgnoreMissingDeps=("*")
+    mkdir -p /build/finish
+    printf '%s\n' "$SHELL" > /build/finish/shell
+    printf '%s\n' "$@" > /build/finish/paths
+    printf '%s\n' "$flat" > /build/finish/flat
+    { for i in $INPUTS; do printf '%s\n' "$i/lib"; done; printf '%s\n' "${finish_places[@]}"; } > /build/finish/libs
+    for i in ${runtimeDependencies[@]}; do printf '%s\n' "$i/lib"; done > /build/finish/runtime
+    printf '%s\n' ${appendRunpaths[@]} > /build/finish/append
+    printf '%s\n' "${autoPatchelfIgnoreMissingDeps[@]}" > /build/finish/ignore
+    printf '%s\n' ${patchelfFlags[@]} > /build/finish/flags
+    /cybrpk finish
+}
+addAutoPatchelfSearchPath() {
+    local flat=() d; while [ $# -gt 0 ]; do case "$1" in --) shift; break;; --no-recurse) flat=(-maxdepth 1); shift;; *) break;; esac; done
+    while IFS= read -r d; do finish_places+=("$d"); done < <(find "$@" "${flat[@]}" ! -type d \( -name '*.so' -o -name '*.so.*' \) | sed 's,/[^/]*$,,' | sort -u)
+}
+
 # ---- Programs in JavaScript ----
 
 # nixpkgs has a step of its own for each part of this, and these do as those do. All the libraries are in
@@ -597,6 +641,88 @@ yarn_put() {
     fi
 }
 
+# pnpm keeps every file of every library once, by its checksum. nixpkgs presses all of that into one file, and has a
+# checksum of that. So it takes the same pnpm, and the same order and times, to come to the same.
+pnpm_version() { ( cd "$HOME" && pnpm --version ); }
+# Whether its first number is at least this.
+pnpm_from() { local v; v=$(pnpm_version); [ "${v%%.*}" -ge "$1" ]; }
+pnpm_fetch() {
+    local store virtual f flags=()
+    export SSL_CERT_FILE
+    if pnpm_from 11; then
+        export pnpm_config_pm_on_fail=ignore pnpm_config_side_effects_cache=false pnpm_config_update_notifier=false pnpm_config_force_ignores_platform=true
+    else ( cd "$HOME"; pnpm config set manage-package-manager-versions false; pnpm config set side-effects-cache false; pnpm config set update-notifier false )
+    fi
+    store=/build/tmp/pnpm-store; mkdir -p "$store" "$OUT"
+    pnpm config set reporter append-only
+    pnpm config set store-dir "$store"
+    hooked prePnpmInstall
+    if [ "$pnpm_making" -ge 5 ]; then
+        virtual=/build/tmp/pnpm-virtual; mkdir -p "$virtual"
+        if pnpm_from 11; then export pnpm_config_virtual_store_dir=$virtual pnpm_config_global_virtual_store_dir=$virtual
+        else export npm_config_virtual_store_dir=$virtual npm_config_global_virtual_store_dir=$virtual
+        fi
+    fi
+    for f in "${pnpmWorkspaces[@]}"; do flags+=("--filter=$f"); done
+    # With --force it takes those that are for other computers too.
+    pnpm install "${flags[@]}" "${pnpmInstallFlags[@]}" --force --ignore-scripts --frozen-lockfile
+    echo "$pnpm_making" > "$OUT/.fetcher-version"
+
+    # When something was looked at last is different each time, and so is where it was used.
+    for f in v3 v10 v11; do
+        [ ! -d "$store/$f/tmp" ] || mv "$store/$f/tmp" "/build/tmp/left-$f-tmp"
+        [ ! -d "$store/$f/projects" ] || mv "$store/$f/projects" "/build/tmp/left-$f-projects"
+    done
+    while IFS= read -r -d '' f; do
+        jq --sort-keys 'del(.. | .checkedAt?)' "$f" > /build/tmp/json; cat /build/tmp/json > "$f"
+    done < <(find "$store" -name '*.json' -print0)
+    if [ -f "$store/v11/index.db" ]; then
+        pnpm-fixup-state-db "$store/v11" > /dev/null
+        if [ "$pnpm_making" -ge 4 ]; then
+            sqlite3 "$store/v11/index.db" .dump > "$store/v11/index.db.sql"
+            mv "$store/v11/index.db" /build/tmp/index.db
+            # A newer one writes this with a small letter.
+            sed -i "s/,x'/,X'/g" "$store/v11/index.db.sql"
+        fi
+    fi
+    find "$store" -type f -name '*-exec' -exec chmod 555 {} +
+    find "$store" -type f -not -name '*-exec' -exec chmod 444 {} +
+    find "$store" -type d -exec chmod 555 {} +
+    ( cd "$store" && tar --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner --pax-option=exthdr.name=%d/PaxHeaders/%f,delete=atime,delete=ctime --zstd -cf "$OUT/pnpm-store.tar.zst" . )
+    find "$store" -type d -exec chmod 755 {} +
+}
+pnpm_libraries() {
+    local f store=/build/pnpm
+    [ -z "${pnpmRoot:-}" ] || pushd "$pnpmRoot" > /dev/null
+    if pnpm_from 11; then export pnpm_config_pm_on_fail=ignore pnpm_config_trust_lockfile=true
+    else ( cd "$HOME"; pnpm config set manage-package-manager-versions false )
+    fi
+    export STORE_PATH=$store npm_config_arch=x64 pnpm_config_arch=x64 npm_config_platform=linux pnpm_config_platform=linux
+    mkdir -p "$store"; tar --zstd -xf "$pnpmDeps/pnpm-store.tar.zst" -C "$store"; chmod -R +w "$store"
+    if [ -f "$store/v11/index.db.sql" ]; then sqlite3 "$store/v11/index.db" < "$store/v11/index.db.sql"; mv "$store/v11/index.db.sql" /build/tmp/; fi
+    pnpm config set reporter append-only
+    pnpm config set store-dir "$store"
+    pnpm config set package-import-method clone-or-copy
+    for f in "${pnpmWorkspaces[@]}"; do pnpmInstallFlags+=("--filter=$f"); done
+    hooked prePnpmInstall
+    echo "+ pnpm install"
+    pnpm install --offline --ignore-scripts "${pnpmInstallFlags[@]}" --frozen-lockfile
+    for f in node_modules/* node_modules/.[!.]*; do patchShebangs "$f"; done
+    [ -z "${pnpmRoot:-}" ] || popd > /dev/null
+}
+pnpm_run() {
+    local f flags=()
+    [ -z "${pnpmRoot:-}" ] || pushd "$pnpmRoot" > /dev/null
+    for f in "${pnpmWorkspaces[@]}"; do flags+=("--filter=$f"); done
+    echo "+ pnpm run ${pnpmBuildScript:-build}"
+    pnpm "${pnpmFlags[@]}" run "${flags[@]}" "${pnpmBuildScript:-build}" "${pnpmBuildFlags[@]}"
+    [ -z "${pnpmRoot:-}" ] || popd > /dev/null
+}
+# What pnpm notes of when and where it did something, which would be different each time.
+pnpm_forget() { [ -n "${dontPnpmStripInstallState:-}" ] || find "$OUT" \( -name .modules.yaml -o -name .pnpm-workspace-state-v1.json \) -delete; }
+pnpmBuildHook() { pnpm_run; }
+pnpmConfigHook() { pnpm_libraries; }
+
 # ---- The source ----
 
 # The first is what is built. It may be a folder, an archive, or a single file.
@@ -618,14 +744,18 @@ before=
 [ -z "$theirs" ] || [ -n "${dontUnpack:-}" ] || { runHook preUnpack; before=$(echo */); }
 if [ -n "${dontUnpack:-}" ]; then :
 elif [ -n "${unpackPhase:-}" ]; then echo "+ unpackPhase"; eval "$unpackPhase"
-elif [ ${#srcs[@]} -gt 1 ]; then
+elif [ ${#all_srcs[@]} -gt 1 ]; then
     # Several, each beside the others: which one is built is said by sourceRoot.
-    for i in "${!srcs[@]}"; do
-        f=${srcs[i]}
+    for i in "${!all_srcs[@]}"; do
+        f=${all_srcs[i]}
         if [ -d "$f" ]; then mkdir -p "${srcs_names[i]}"; cp -r "$f/." "${srcs_names[i]}"
+        elif [ -n "${unpackCmd:-}" ]; then curSrc=$f; eval "$unpackCmd"
         else case "$f" in *.zip) needs unzip UNZIP; unzip -q "$f";; *.tar|*.tar.*|*.tgz|*.tbz2|*.txz|*.tzst) tar -xf "$f" --no-same-owner;; *) cp "$f" .;; esac
         fi
     done
+elif [ -n "${src_made:-}" ] && [ -d "$src_made" ]; then
+    # What another program of the same recipe came to. nixpkgs has it as a folder by that one's name.
+    mkdir source; cp -r "$src_made/." source; chmod -R u+w source; cd source
 elif [ -d "$SOURCE_1" ]; then
     cp -r "$SOURCE_1/." .
 else
@@ -655,8 +785,17 @@ if [ -n "${src_part:-}" ]; then
     cp -r "$src_part" /build/part/
     cd "/build/part/${src_part##*/}"
 fi
+# The time that things are said to have been made at: that of the newest file in the source, unless nixpkgs knows it
+# by what it holds, which says nothing of times.
+if [ -n "$theirs" ]; then
+    export SOURCE_DATE_EPOCH=315532800
+    if [ -z "${src_name:-}" ] && [ -z "${dontUnpack:-}" ]; then
+        f=$(find . -type f -not -newer /build/build.sh -exec stat -c %Y {} + | sort -n | tail -n 1)
+        [ "${f:-0}" -le "$SOURCE_DATE_EPOCH" ] || SOURCE_DATE_EPOCH=$f
+    fi
+fi
 # Its first folder is the source itself, by whatever name.
-if [ -n "${unpackPhase:-}" ] || [ ${#srcs[@]} -gt 1 ]; then runHook setSourceRoot; runHook postUnpack; cd "${sourceRoot:-.}"
+if [ -n "${unpackPhase:-}" ] || [ ${#all_srcs[@]} -gt 1 ]; then runHook setSourceRoot; runHook postUnpack; cd "${sourceRoot:-.}"
 elif [ -n "${setSourceRoot:-}" ]; then cd /build/source; runHook setSourceRoot; runHook postUnpack; cd "$sourceRoot"
 elif [ -n "${postUnpack:-}" ]; then
     # That is run beside the source, by its name.
@@ -684,6 +823,8 @@ done
 pwd > /build/top
 # nixpkgs does all of it in one shell, so what the steps up to here have said to those after them goes along.
 [ -z "$theirs" ] || { export -p | sed 's/^declare -x/declare -gx/' > /build/said; dirs -l -p > /build/folders; }
+# What is only fetched, and proved by all that comes of it, is made of nothing else.
+[ -z "${whole:-}" ] || { pwd > /build/where; exit 0; }
 # What is to be built can be in a folder of it.
 cd "${FOLDER:-${cargoRoot:-${modRoot:-.}}}"
 pwd > /build/where
@@ -713,7 +854,21 @@ if [ -f /build/crates/list ]; then
     done < /build/crates/list
     printf '[source.crates-io]\nreplace-with = "fetched"\n[source.fetched]\ndirectory = "/build/vendor"\n' > "$HOME/.cargo/config.toml"
 fi
-export CARGO_HOME="$HOME/.cargo" CARGO_NET_OFFLINE=true CARGO_BUILD_JOBS="$CORES"
+export CARGO_HOME="$HOME/.cargo" CARGO_BUILD_JOBS="$CORES"
+# And for projects in git, which are in /build/projects, cargo is let take them out of there by itself. Each holds only one
+# commit and not what came before, which git takes no notice of only if it is told to.
+if [ -f /build/gitconfig ]; then
+    export GIT_CONFIG_GLOBAL=/build/gitconfig GIT_CONFIG_NOSYSTEM=1
+    mkdir -p /build/git
+    cat > /build/git/git <<'GIT'
+#!/bin/sh
+for i; do shift; set -- "$@" "$i"; [ "$i" != fetch ] || set -- "$@" --update-shallow; done
+exec "$GIT_AT/bin/git" "$@"
+GIT
+    chmod +x /build/git/git
+    PATH=/build/git:$PATH CARGO_NET_GIT_FETCH_WITH_CLI=true cargo fetch --locked
+fi
+export CARGO_NET_OFFLINE=true
 # go looks for modules as it would on the network. It proves them by go.sum.
 export GOPROXY=off
 [ ! -f /build/modules/list ] || GOPROXY=file:///build/modules
@@ -757,6 +912,9 @@ build_theirs() {
     cd "${flags[-1]}"; for ((p = ${#flags[@]} - 2; p >= 0; p--)); do pushd "${flags[p]}" > /dev/null; done
     flags=()
     export NIX_CFLAGS_COMPILE NIX_LDFLAGS
+    # Whatever is fetched with a network has to be able to tell who it is speaking to.
+    for f in $INPUTS; do [ ! -f "$f/etc/ssl/certs/ca-bundle.crt" ] || export SSL_CERT_FILE=$f/etc/ssl/certs/ca-bundle.crt NIX_SSL_CERT_FILE=$f/etc/ssl/certs/ca-bundle.crt GIT_SSL_CAINFO=$f/etc/ssl/certs/ca-bundle.crt NODE_EXTRA_CA_CERTS=$f/etc/ssl/certs/ca-bundle.crt; done
+    if [ "$made_by" = fetchPnpmDeps ]; then pnpm_fetch; return; fi
     if [ -n "${buildCommand:-}" ]; then echo "+ buildCommand"; cd /build/source; eval "$buildCommand"; return; fi
     if [ -n "${autoreconfPhase:-}" ]; then echo "+ autoreconfPhase"; eval "$autoreconfPhase"
     elif [ -n "${autoreconf:-}" ]; then
@@ -792,6 +950,7 @@ build_theirs() {
     fi
     runHook postConfigure
     [ -z "${yarn_config:-}" ] || [ -n "${dontYarnInstallDeps:-}" ] || yarn_libraries
+    [ -z "${pnpm_config:-}" ] || [ -n "${dontPnpmConfigure:-}" ] || pnpm_libraries
     if [ -n "${buildPhase:-}" ]; then echo "+ buildPhase"; eval "$buildPhase"
     elif [ -n "${dontBuild:-}" ]; then runHook preBuild; runHook postBuild
     else
@@ -827,6 +986,7 @@ build_theirs() {
             buildPython*) if [ "$format" != other ]; then build_python; else build_usual; fi;;
             *)
                 if [ -n "${npm_build:-}" ] && [ -z "${dontNpmBuild:-}" ]; then npm_run
+                elif [ -n "${pnpm_build:-}" ] && [ -z "${dontPnpmBuild:-}" ]; then pnpm_run
                 elif [ -n "${yarn_build:-}" ] && [ -z "${dontYarnBuild:-}" ]; then yarn --offline "${yarnBuildScript:-build}" "${yarnBuildFlags[@]}"
                 elif [ "$made_by" != buildNpmPackage ]; then build_usual
                 fi;;
@@ -866,6 +1026,7 @@ build_theirs() {
         [ -z "${wrap_python:-}" ] || wrapPythonPrograms
         runHook postFixup
     fi
+    [ -z "${pnpm_config:-}" ] || [ -n "${dontPnpmConfigure:-}" ] || pnpm_forget
 }
 
 steps=(/build/steps/*)
@@ -923,6 +1084,7 @@ fi
 # ---- Putting it in order ----
 
 cd /build
+[ -z "${dontFixup:-}" ] || exit 0
 [ ! -d "$OUT/sbin" ] || [ -h "$OUT/sbin" ] || [ -e "$OUT/bin" ] || { mv "$OUT/sbin" "$OUT/bin"; ln -s bin "$OUT/sbin"; }
 while IFS= read -r -d '' f; do
     # There can be tens of thousands of them, so nothing is started to look at one.
@@ -931,8 +1093,10 @@ while IFS= read -r -d '' f; do
         # What is only for finding faults names the compiler and everything it used. And a
         # program can have been told of more places for libraries than it has any use for.
         [ ! -w "$f" ] && chmod u+w "$f"
-        ! has strip || strip -S -p "$f" 2> /dev/null || true
-        ! has patchelf || patchelf --print-rpath "$f" > /dev/null 2>&1 && patchelf --shrink-rpath --allowed-rpath-prefixes /nix/store "$f" 2> /dev/null || true
-    elif [ -x "$f" ]; then fix_script "$f"
+        ! has strip || [ -n "${dontStrip:-}" ] || strip -S -p "$f" 2> /dev/null || true
+        if has patchelf && [ -z "${dontPatchELF:-}" ] && patchelf --print-rpath "$f" > /dev/null 2>&1; then patchelf --shrink-rpath --allowed-rpath-prefixes /nix/store "$f" 2> /dev/null || true; fi
+    elif [ -x "$f" ] && [ -z "${dontPatchShebangs:-}" ]; then fix_script "$f"
     fi
 done < <(find "$OUT" -type f -print0)
+# Last of all, since each of those before could undo it.
+[ -z "${finish:-}" ] || [ -n "${dontAutoPatchelf:-}" ] || autoPatchelf "$OUT"

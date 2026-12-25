@@ -28,7 +28,7 @@ l66-1: stage1/l66.c stage1/runtime.s
 l66: l66-1 $(wildcard compiler/*.l66) lib/text.l66 stage1/runtime.s
 	./l66-1 build compiler/l66.l66 $@
 
-cybrpk/cybrpk: cybrpk/build.sh cybrpk/fetch.sh cybrpk/words.sh cybrpk/theirs.txt l66 $(wildcard cybrpk/*.l66) $(wildcard lib/*.l66)
+cybrpk/cybrpk: cybrpk/build.sh cybrpk/fetch.sh cybrpk/words.sh cybrpk/helpers.nix cybrpk/theirs.txt l66 $(wildcard cybrpk/*.l66) $(wildcard lib/*.l66)
 	./l66 build cybrpk/cybrpk.l66
 
 init/init: l66 $(wildcard init/*.l66) $(wildcard lib/*.l66)

@@ -241,16 +241,17 @@
   NEEDS   : 'LIST' 'OF' 'TEXT'; -- units that have to be there,
   SOFT    : 'LIST' 'OF' 'TEXT'; -- and those that it may be possible to do without
   SCRIPT  : 'TEXT';             -- the rest of it, for build.sh
+  WHOLE   : 'TEXT';             -- a checksum of all that comes of it, as SUM is, if that is what proves it
   LOST    : 'TEXT';             -- why that can't be followed, or ""
   NO_SOURCE_WHY : 'TEXT';       -- and why SOURCE is ""
 'END'
-'LET' NO_LOAN := LOAN(VERSION := "", SOURCE := "", SUM := "", UNIT_IS := "", FILES := [], PATCHES := [], SUMS := 'TABLE' 'OF' 'TEXT', NEEDS := [], SOFT := [], SCRIPT := "", LOST := "", NO_SOURCE_WHY := "");
+'LET' NO_LOAN := LOAN(VERSION := "", SOURCE := "", SUM := "", UNIT_IS := "", FILES := [], PATCHES := [], SUMS := 'TABLE' 'OF' 'TEXT', NEEDS := [], SOFT := [], SCRIPT := "", WHOLE := "", LOST := "", NO_SOURCE_WHY := "");
 
 -- Tools of nixpkgs that build.sh has functions for, or that make no difference to what comes of it.
 'LET' DONE_HERE := ["makeWrapper", "makeBinaryWrapper", "installShellFiles", "versionCheckHook", "writableTmpDirAsHomeHook", "udevCheckHook", "validatePkgConfig", "updateAutotoolsGnuConfigScriptsHook", "copyDesktopItems",
   "wrapPython", "pythonRelaxDepsHook", "pythonImportsCheckHook", "pytestCheckHook", "unittestCheckHook", "wrapGAppsHook3", "wrapGAppsHook4", "wrapGAppsHook", "wrapGAppsNoGuiHook", "rustPlatform.bindgenHook", "desktopToDarwinBundle", "rustPlatform.cargoSetupHook", "rustPlatform.cargoBuildHook", "rustPlatform.cargoInstallHook", "rustPlatform.cargoCheckHook", "cargo", "rustc", "go", "nix-update-script", "installFonts", "findXMLCatalogs", "patchelf", "stdenv.cc"];
 -- What goes by another name as a unit, or is several.
-'LET' UNITS_FOR := ["pkg-config" : ["pkg-config-wrapper"], "autoreconfHook" : ["autoconf", "automake", "libtool", "gettext"], "autoreconfHook269" : ["autoconf", "automake", "libtool", "gettext"], "python3Packages.python" : ["python3"],
+'LET' UNITS_FOR := ["stdenv.cc.cc" : ["gcc"], "stdenv.cc.libc" : ["glibc"], "pkg-config" : ["pkg-config-wrapper"], "autoreconfHook" : ["autoconf", "automake", "libtool", "gettext"], "autoreconfHook269" : ["autoconf", "automake", "libtool", "gettext"], "python3Packages.python" : ["python3"],
   "gitMinimal" : ["git-minimal"], "docbook_xsl" : ["docbook-xsl-nons"], "gfortran" : ["gfortran-wrapper"], "runtimeShell" : ["bash"], "util-linux" : ["util-linux-minimal"], "bash" : ["bash"]];
 
 -- What it calls some by is only another name: "python3 = python314;" is a line in its longest file. That
@@ -522,9 +523,10 @@
 'FACT' LOANS_BESIDE := 'TABLE' 'OF' LOAN;
 'FACT' NAMES_BESIDE := 'LIST' 'OF' 'TEXT';
 
--- nixpkgs' tools for programs in JavaScript, by what build.sh calls them.
-'LET' HOOKS_FOR_SCRIPTS := ["npmConfigHook" : "npm_config", "npmBuildHook" : "npm_build", "npmInstallHook" : "npm_install", "yarnConfigHook" : "yarn_config", "yarnBuildHook" : "yarn_build", "yarnInstallHook" : "yarn_install",
-  "nodejsInstallExecutables" : "node_things", "nodejsInstallManuals" : "node_things", "fixup-yarn-lock" : "yarn_lock_fitted"];
+'LET' FOR_PNPM := ["sqlite=bin", "zstd=bin"];
+-- nixpkgs' tools for programs in JavaScript, and for those that come ready made, by what build.sh calls them.
+'LET' HOOKS_FOR_SCRIPTS := ["npmConfigHook" : "npm_config", "npmBuildHook" : "npm_build", "npmInstallHook" : "npm_install", "yarnConfigHook" : "yarn_config", "yarnBuildHook" : "yarn_build", "yarnInstallHook" : "yarn_install", "pnpmConfigHook" : "pnpm_config", "pnpmBuildHook" : "pnpm_build",
+  "nodejsInstallExecutables" : "node_things", "nodejsInstallManuals" : "node_things", "fixup-yarn-lock" : "yarn_lock_fitted", "autoPatchelfHook" : "finish"];
 
 -- What is said in place of a source if there is none. The recipe itself then goes there.
 'LET' NO_SOURCE := "none";
@@ -556,7 +558,7 @@
 
 'FUNCTION' LOAN_OF(U : UPSTREAM, FOLDER : 'TEXT') : LOAN;
 'BEGIN'
-  'LET' L := NO_LOAN 'WITH' (VERSION := U.VERSION, UNIT_IS := U.NAME, NO_SOURCE_WHY := 'IF' "src" 'IN' U.LOST 'THEN' U.LOST["src"] 'ELSE' "");
+  'LET' L := NO_LOAN 'WITH' (VERSION := U.VERSION, UNIT_IS := U.NAME, WHOLE := U.WHOLE, NO_SOURCE_WHY := 'IF' "src" 'IN' U.LOST 'THEN' U.LOST["src"] 'ELSE' "");
   LOAN_FILES := [];
   LOAN_SUMS := 'TABLE' 'OF' 'TEXT';
   LOAN_MORE := U.MORE;
@@ -568,10 +570,10 @@
     L.SUM := ('IF' U.UNPACKED 'THEN' "tree:" 'ELSE' "") + U.SUM;
   'END'
   -- Some have none, and say so: they are put together from files of nixpkgs or from other programs.
-  'ELSE' 'IF' "src" 'IN' U.LOST 'THEN' 'IF' U.LOST["src"] = "it has none" 'AND' ("dontUnpack" 'IN' U.SAYS 'OR' "unpackPhase" 'IN' U.SAYS) 'THEN' L.SOURCE := NO_SOURCE;
+  'ELSE' 'IF' "src" 'IN' U.LOST 'THEN' 'IF' U.LOST["src"] = "it has none" 'AND' ("dontUnpack" 'IN' U.SAYS 'OR' "unpackPhase" 'IN' U.SAYS 'OR' "src_made" 'IN' U.SAYS 'OR' "buildCommand" 'IN' U.SAYS) 'THEN' L.SOURCE := NO_SOURCE;
   -- What can't be followed, all of it, so that nobody has to find out one thing at a time.
   'LET' LOST := 'LIST' 'OF' 'TEXT';
-  'IF' 'NOT' (U.MADE_BY 'IN' ["mkDerivation", "buildRustPackage", "buildGoModule", "buildGoLatestModule", "buildPythonApplication", "buildPythonPackage", "buildNpmPackage"]) 'THEN' 'ADD' "it is made by \(U.MADE_BY)" 'TO' LOST;
+  'IF' 'NOT' (U.MADE_BY 'IN' ["mkDerivation", "buildRustPackage", "buildGoModule", "buildGoLatestModule", "buildPythonApplication", "buildPythonPackage", "buildNpmPackage", "fetchPnpmDeps"]) 'THEN' 'ADD' "it is made by \(U.MADE_BY)" 'TO' LOST;
   'FOR' 'EACH' K 'IN' U.LOST 'DO' 'IF' 'NOT' (K 'IN' ["version", "pname", "src", "buildInputs", "propagatedBuildInputs", "dependencies", "pythonImportsCheck"]) 'THEN' 'ADD' "\(K) depends on \(U.LOST[K])" 'TO' LOST;
 
   -- The first of these three among what it is built with is the one that sets it up.
@@ -584,6 +586,12 @@
   -- done by a program in Python.
   'LET' NODE := 'IF' "node_is" 'IN' U.SAYS 'THEN' U.SAYS["node_is"] 'ELSE' 'IF' U.MADE_BY = "buildNpmPackage" 'AND' STARTS(U.MAKER, "nodejs") 'THEN' SPLIT(U.MAKER, ".")[1] 'ELSE' "nodejs";
   'IF' U.MADE_BY = "buildNpmPackage" 'THEN' 'BEGIN' HOOKS := ["npm_config", "npm_build", "npm_install"]; L.NEEDS := [UNIT_FOR(NODE)]; 'ADD' UNIT_NAME("python3") 'TO' L.SOFT; 'END'
+  'IF' "npm_by_pnpm" 'IN' U.SAYS 'THEN' 'BEGIN' HOOKS := ["pnpm_config", "npm_build", "npm_install"]; L.NEEDS := L.NEEDS + FOR_PNPM; 'END'
+  -- What pnpm fetches is put in order with a few tools, one of which nixpkgs has only for this.
+  'IF' U.MADE_BY = "fetchPnpmDeps" 'THEN' 'BEGIN'
+    L.NEEDS := [UNIT_FOR(U.SAYS["pnpm_is"]), "nss-cacert", "jq"] + FOR_PNPM;
+    'IF' 'NOT' STARTS(U.SAYS["pnpm_is"], "pnpm_10") 'THEN' 'ADD' "pnpm-fixup-state-db" 'TO' L.NEEDS;
+  'END'
   -- For Python: which one, what is only for building with, and what the program goes on needing.
   'LET' COLLECTION := 'IF' STARTS(U.MADE_BY, "buildPython") 'THEN' SPLIT(USUAL_NAME(U.MAKER), ".")[1] 'ELSE' "python3Packages";
   'IF' PYTHON_OF(COLLECTION) = "" 'THEN' COLLECTION := "python3Packages";       -- a library's own recipe has no collection in its names
@@ -622,6 +630,7 @@
       'ELSE' 'IF' HOOK 'IN' HOOKS_FOR_SCRIPTS 'THEN' 'BEGIN'
         'IF' 'NOT' (HOOKS_FOR_SCRIPTS[HOOK] 'IN' HOOKS) 'THEN' 'ADD' HOOKS_FOR_SCRIPTS[HOOK] 'TO' HOOKS;
         'IF' STARTS(HOOK, "yarn") 'AND' 'NOT' ("yarn" 'IN' L.NEEDS) 'THEN' 'ADD' "yarn" 'TO' L.NEEDS;
+        'IF' HOOK = "pnpmConfigHook" 'THEN' L.NEEDS := L.NEEDS + ('EACH' N 'IN' FOR_PNPM 'WHERE' 'NOT' (N 'IN' L.NEEDS) 'GIVES' N);
         'IF' HOOK = "npmConfigHook" 'THEN' 'ADD' UNIT_NAME("python3") 'TO' L.SOFT;
         'IF' STARTS(THEIRS, "nodejs") 'AND' 'NOT' (UNIT_FOR(SPLIT(THEIRS, ".")[1]) 'IN' L.NEEDS) 'THEN' 'ADD' UNIT_FOR(SPLIT(THEIRS, ".")[1]) 'TO' L.NEEDS;
       'END'
@@ -641,7 +650,7 @@
   'FOR' 'EACH' A 'IN' [L.SOURCE] 'DO' 'IF' ENDS(SPLIT(A, "?")[1], ".zip") 'AND' 'NOT' ("unzip" 'IN' L.SOFT) 'THEN' 'ADD' "unzip" 'TO' L.NEEDS;
 
   -- And how. The names are nixpkgs' own, as build.sh has them too.
-  'LET' S := "made_by=\(U.MADE_BY)\n";
+  'LET' S := "made_by=\(U.MADE_BY)\n" + ('IF' U.WHOLE = "" 'THEN' "" 'ELSE' "whole=1\n");
   -- Its steps know it by nixpkgs' name, whatever it is called here.
   'IF' U.NAME <> "" 'AND' 'NOT' ("pname" 'IN' U.LOST) 'THEN' S := S + "pname=\(FOR_SHELL(U.NAME, FOLDER))\n";
   -- Which Python comes first, since what follows can ask where that keeps things.

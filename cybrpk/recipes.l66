@@ -15,6 +15,7 @@
 'USE' "patches.l66";
 'USE' "trees.l66";
 'USE' "javascript.l66";
+'USE' "finished.l66";
 
 'RECORD' RECIPE;
   NAME    : 'TEXT';
@@ -30,6 +31,7 @@
   BASE    : 'TEXT';             -- the package that this one is made from, until they are joined
   SOFT    : 'LIST' 'OF' 'TEXT'; -- needs that it is built without if nixpkgs has none by that name
   SCRIPT  : 'TEXT';             -- how nixpkgs builds it, if it is one of theirs: see borrowed.l66
+  WHOLE   : 'TEXT';             -- a checksum of what comes of it, if it is made with a network: "tree-" is before one of what a folder holds
   LENT    : 'TRUTH';            -- whether what it needs was found there, and not said by anyone
 'END'
 
@@ -63,7 +65,7 @@
 'FUNCTION' RECIPE_FROM(PARTS : 'LIST' 'OF' 'TEXT') : RECIPE;
 'BEGIN'
   'LET' R := RECIPE(NAME := PARTS[4], VERSION := "", SOURCES := 'LIST' 'OF' 'TEXT', SUMS := 'LIST' 'OF' 'TEXT', PATCHES := 0, NEEDS := 'LIST' 'OF' 'TEXT', LIKE := 'LIST' 'OF' 'TEXT', STEPS := 'LIST' 'OF' 'TEXT',
-                  AROUND := 'LIST' 'OF' 'TEXT', WHERE := PARTS[2] + ", line " + PARTS[3], BASE := "", SOFT := [], SCRIPT := "", LENT := 'FALSE');
+                  AROUND := 'LIST' 'OF' 'TEXT', WHERE := PARTS[2] + ", line " + PARTS[3], BASE := "", SOFT := [], SCRIPT := "", WHOLE := "", LENT := 'FALSE');
   'LET' PATCHES := 'LIST' 'OF' 'TEXT';
   'LET' PATCH_SUMS := 'LIST' 'OF' 'TEXT';
   'LET' LAST := "";
@@ -132,7 +134,7 @@
   R.SUMS := ('IF' OWN = 0 'THEN' SLICE(B.SUMS, 1, ITS) 'ELSE' SLICE(R.SUMS, 1, OWN)) + SLICE(B.SUMS, ITS + 1, B.PATCHES) + SLICE(R.SUMS, OWN + 1, R.PATCHES);
   R.SOURCES := ('IF' OWN = 0 'THEN' SLICE(B.SOURCES, 1, ITS) 'ELSE' SLICE(R.SOURCES, 1, OWN)) + SLICE(B.SOURCES, ITS + 1, B.PATCHES) + SLICE(R.SOURCES, OWN + 1, R.PATCHES);
   R.PATCHES := B.PATCHES + R.PATCHES;
-  'IF' COUNT(R.STEPS) = 0 'THEN' 'BEGIN' R.STEPS := B.STEPS; R.SCRIPT := B.SCRIPT; 'END'
+  'IF' COUNT(R.STEPS) = 0 'THEN' 'BEGIN' R.STEPS := B.STEPS; R.SCRIPT := B.SCRIPT; R.WHOLE := B.WHOLE; 'END'
   -- With steps of its own, none of theirs are used, and some patches are part of those.
   'ELSE' 'IF' FIND(B.SCRIPT, "\npatches=(", 1) > 0 'THEN' READING("Passed over", "nixpkgs' own patches for \(B.NAME), since it has a 'BUILD' of its own");
   R.SOFT := B.SOFT;
@@ -166,7 +168,7 @@
 'FUNCTION' RECIPE_LENT(P : PLACES, NAME : 'TEXT', L : LOAN, WHERE : 'TEXT', ITS_SOURCE : 'TRUTH') : RECIPE;
 'BEGIN'
   'LET' OUT := RECIPE(NAME := NAME, VERSION := L.VERSION, SOURCES := [L.SOURCE], SUMS := [""], PATCHES := COUNT(L.PATCHES), NEEDS := L.NEEDS, LIKE := 'IF' L.UNIT_IS = "" 'THEN' [] 'ELSE' [L.UNIT_IS], STEPS := [], AROUND := [],
-                      WHERE := WHERE, BASE := "", SOFT := L.SOFT, SCRIPT := L.SCRIPT, LENT := 'TRUE');
+                      WHERE := WHERE, BASE := "", SOFT := L.SOFT, SCRIPT := L.SCRIPT, WHOLE := 'IF' L.WHOLE = "" 'THEN' "" 'ELSE' THEIR_SUM(L.WHOLE, WHERE), LENT := 'TRUE');
   'IF' L.SUM <> "" 'AND' ITS_SOURCE 'THEN' OUT.SUMS := [THEIR_SUM(L.SUM, WHERE)];
   -- Its own files come after the source, and its patches last.
   'FOR' 'EACH' F 'IN' L.FILES + L.PATCHES 'DO' 'IF' F 'IN' L.SUMS 'THEN' 'BEGIN' 'ADD' F 'TO' OUT.SOURCES; 'ADD' THEIR_SUM(L.SUMS[F], WHERE) 'TO' OUT.SUMS; 'END'
@@ -296,7 +298,12 @@
 -- The unit that a name stands for, to build with. The lock holds these still too.
 'FUNCTION' SETTLED_FOR(P : PLACES, NAME : 'TEXT') : 'TEXT';
 'BEGIN'
-  'IF' 'NOT' (NAME 'IN' FOR_BUILDING) 'THEN' FOR_BUILDING[NAME] := 'IF' NAME 'IN' BUILDING_BEFORE 'THEN' BUILDING_BEFORE[NAME] 'ELSE' SETTLE(P, NAME).STORE_NAME;
+  'IF' 'NOT' (NAME 'IN' FOR_BUILDING) 'THEN' 'IF' NAME 'IN' BUILDING_BEFORE 'THEN' FOR_BUILDING[NAME] := BUILDING_BEFORE[NAME]
+  'ELSE' 'ATTEMPT' FOR_BUILDING[NAME] := SETTLE(P, NAME).STORE_NAME 'REFUSED' WHY 'DO' 'BEGIN'
+    -- nixpkgs asks for the part of a unit that has its libraries whether it is in parts or not, and then means all of it.
+    'IF' FIND(WHY, ". Has no part called ", 1) = 0 'THEN' 'REFUSE' WHY;
+    FOR_BUILDING[NAME] := SETTLE(P, SPLIT(NAME, "=")[1] + "=out").STORE_NAME;
+  'END';
   'ANSWER' FOR_BUILDING[NAME];
 'END'
 
@@ -447,8 +454,8 @@
   SEARCHES_ALOUD := 'TRUE';
   -- How it is done counts as well, since that is in the script.
   'LET' WHOLE := JOINED(["package " + NAME, "patches " + TEXT_OF(R.PATCHES), "version " + R.VERSION, "sources " + JOINED(SUMS, " ")] + R.SOURCES + ["inputs " + JOINED(INPUTS, " "), "tools " + JOINED(TOOLS, " ")]
-                      + R.STEPS + ["around"] + R.AROUND + ('IF' R.SCRIPT = "" 'THEN' [] 'ELSE' ["script", R.SCRIPT]), "\n") + "\n";
-  'LET' STORE_NAME := LETTERS_FOR(P, WHOLE + SCRIPT + WORDS_SCRIPT) + "-" + NAME + "-" + R.VERSION;
+                      + R.STEPS + ["around"] + R.AROUND + ('IF' R.SCRIPT = "" 'THEN' [] 'ELSE' ["script", R.SCRIPT]) + ('IF' R.WHOLE = "" 'THEN' [] 'ELSE' ["whole \(R.WHOLE)"]), "\n") + "\n";
+  'LET' STORE_NAME := LETTERS_FOR(P, WHOLE + SCRIPT + WORDS_SCRIPT + ('IF' NEEDS_FINISHING(R) 'THEN' 'FILE' "finished.l66" 'ELSE' "")) + "-" + NAME + "-" + R.VERSION;
   PLANS[NAME] := PLAN(OF_IT := R, STORE_NAME := STORE_NAME, INPUTS := INPUTS, TOOLS := TOOLS, SUMS := SUMS, BUILT_FROM := WHOLE);
   'ADD' NAME 'TO' ORDER_OF_PLANS;
   'TAKE' COUNT(BEING_PLANNED) 'FROM' BEING_PLANNED;
@@ -541,6 +548,30 @@
 'FUNCTION' READ_LOG(LOG : 'TEXT') : 'TEXT';
 'BEGIN' 'ATTEMPT' 'ANSWER' READ_FILE(LOG) 'REFUSED' WHY 'DO' 'ANSWER' ""; 'END'
 
+'FUNCTION' NEEDS_FINISHING(R : RECIPE) : 'TRUTH';
+'BEGIN' 'ANSWER' FIND(R.SCRIPT, "\nfinish=1\n", 1) > 0; 'END'
+
+-- For something that has a checksum of all that comes of it, as nixpkgs does it: the network, and what it takes to
+-- find one's way there. The files of whoever builds it can't be seen any more than otherwise.
+'FUNCTION' WITH_NETWORK : 'LIST' 'OF' 'TEXT';
+'BEGIN'
+  'LET' OUT := ["--share-net"];
+  'FOR' 'EACH' F 'IN' ["/etc/resolv.conf", "/etc/hosts", "/etc/services", "/etc/nsswitch.conf"] 'DO' 'IF' EXISTS(F) 'THEN' OUT := OUT + ["--ro-bind", F, F];
+  'FOR' 'EACH' N 'IN' ["http_proxy", "https_proxy", "all_proxy", "no_proxy"] 'DO' 'IF' SETTING_OR(N, "") <> "" 'THEN' OUT := OUT + ["--setenv", N, SETTING(N)];
+  'ANSWER' OUT;
+'END'
+
+-- git, and all that it needs, for a build that is under way.
+'FUNCTION' WITH_GIT(P : PLACES) : 'LIST' 'OF' 'TEXT';
+'BEGIN'
+  'LET' GIT := FOUND_SOFTLY(P, "git-minimal");
+  'IF' GIT = "" 'THEN' GIT := SETTLED_FOR(P, "git");
+  'IF' 'NOT' COMPLETE(P, GIT) 'THEN' 'BEGIN' 'LET' U := LOOK_UP(P, GIT); GET_UNITS(P, WHAT_IS_MISSING(P, [U])); MARK_COMPLETE(P, GIT); 'END'
+  'LET' OUT := ["--setenv", "GIT_AT", "/nix/store/" + GIT];
+  'FOR' 'EACH' S 'IN' WITH_ALL_NEEDS(P, [GIT], 'TABLE' 'OF' 'TRUTH') 'DO' OUT := OUT + ["--ro-bind", P.ROOT + "/nix/store/" + S, "/nix/store/" + S];
+  'ANSWER' OUT;
+'END'
+
 -- What a script from nixpkgs has under a name: a line such as  npm_sum='...'
 'FUNCTION' SAID_IN(WORDS : 'TEXT', NAME : 'TEXT') : 'TEXT';
 'BEGIN'
@@ -598,6 +629,18 @@
   'LET' LINE := ["bwrap", "--unshare-all", "--die-with-parent", "--clearenv", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--bind", STAGE, "/nix/store"];
   'LET' ALL := WITH_ALL_NEEDS(P, B.INPUTS + B.TOOLS, 'TABLE' 'OF' 'TRUTH');
   'FOR' 'EACH' S 'IN' ALL 'DO' LINE := LINE + ["--ro-bind", P.ROOT + "/nix/store/" + S, "/nix/store/" + S];
+  -- Some programs ask who they are run by, and where this computer itself is.
+  'LET' ABOUT_US := "\(P.ROOT)/work/etc";
+  'LET' WHO := TRIM(OUTPUT_OF(["id", "-u"]));
+  'LET' WITH_WHOM := TRIM(OUTPUT_OF(["id", "-g"]));
+  CLEAR(ABOUT_US);
+  MAKE_FOLDER(ABOUT_US);
+  WRITE_FILE("\(ABOUT_US)/hosts", "127.0.0.1 localhost\n::1 localhost\n");
+  WRITE_FILE("\(ABOUT_US)/passwd", ('IF' WHO = "0" 'THEN' "" 'ELSE' "root:x:0:0:root:/build:/noshell\n") + "builder:x:\(WHO):\(WITH_WHOM):builder:/build:/noshell\nnobody:x:65534:65534:nobody:/:/noshell\n");
+  WRITE_FILE("\(ABOUT_US)/group", ('IF' WITH_WHOM = "0" 'THEN' "" 'ELSE' "root:x:0:\n") + "builder:x:\(WITH_WHOM):\nnogroup:x:65534:\n");
+  'FOR' 'EACH' F 'IN' ["hosts", "passwd", "group"] 'DO' LINE := LINE + ["--ro-bind", "\(ABOUT_US)/\(F)", "/etc/\(F)"];
+  -- cybrpk itself does part of the work on programs that come ready made.
+  'IF' NEEDS_FINISHING(R) 'THEN' LINE := LINE + ["--ro-bind", TRIM(OUTPUT_OF(["sh", "-c", "readlink -f /proc/$PPID/exe"])), "/cybrpk"];
   LINE := LINE + ["--bind", ROOM, "/build", "--symlink", SHELL, "/bin/sh", "--symlink", SHELL, "/bin/bash", "--chdir", "/build"];
   'FOR' 'EACH' A 'IN' AROUND 'DO' 'BEGIN' 'LET' E := FIND(A, "=", 1); LINE := LINE + ["--setenv", SLICE(A, 1, E - 1), SLICE(A, E + 1, LENGTH(A) - E)]; 'END'
   'LET' LOG := P.ROOT + "/logs/" + R.NAME;
@@ -608,7 +651,9 @@
     'IF' EXISTS(ROOM + "/yarn.lock") 'THEN' BRING_YARN(P, ROOM, SUM_IN_HEX(SAID_IN(R.SCRIPT, "yarn_sum"), R.WHERE), R.WHERE + ". " + R.NAME);
     'IF' EXISTS(ROOM + "/Cargo.lock") 'THEN' BRING_CRATES(P, ROOM + "/Cargo.lock", ROOM, R.WHERE + ". " + R.NAME);
     'IF' EXISTS(ROOM + "/go.sum") 'THEN' BRING_MODULES(P, ROOM + "/go.sum", ROOM, R.WHERE + ". " + R.NAME);
-    CODE := COMMAND(["sh", "-c", "exec \"$@\" >> \"$0\" 2>&1 < /dev/null", LOG] + LINE + ["--", SHELL, "/build/build.sh", "build"]);
+    -- cargo asks git for what comes from there, which nobody could know before its list was seen.
+    'IF' EXISTS(ROOM + "/gitconfig") 'THEN' LINE := LINE + WITH_GIT(P);
+    CODE := COMMAND(["sh", "-c", "exec \"$@\" >> \"$0\" 2>&1 < /dev/null", LOG] + LINE + ('IF' R.WHOLE = "" 'THEN' [] 'ELSE' WITH_NETWORK()) + ["--", SHELL, "/build/build.sh", "build"]);
   'END'
   'IF' CODE <> 0 'THEN' 'BEGIN'
     PRINT("");
@@ -624,6 +669,12 @@
   'LET' EMPTY := 'NOT' EXISTS(MADE);
   'IF' 'NOT' EMPTY 'THEN' 'IF' ABOUT(MADE)[1] = 2 'THEN' EMPTY := COUNT(NAMES_IN(MADE)) = 0;
   'IF' EMPTY 'THEN' 'REFUSE' R.WHERE + ". " + R.NAME + " was built, but nothing was put in $OUT";
+  'IF' R.WHOLE <> "" 'THEN' 'BEGIN'
+    'LET' BY_TREE := STARTS(R.WHOLE, "tree-");
+    'IF' BY_TREE 'AND' ABOUT(MADE)[1] <> 2 'THEN' 'REFUSE' "\(R.WHERE). \(R.NAME) came to a file, and nixpkgs has a checksum of a folder";
+    'LET' FOUND := 'IF' BY_TREE 'THEN' "tree-" + TREE_SUM(MADE, "\(P.ROOT)/work/tree") 'ELSE' SUM_LIKE(MADE, R.WHOLE);
+    'IF' FOUND <> R.WHOLE 'THEN' 'BEGIN' CLEAR(MADE); 'REFUSE' "\(R.WHERE). \(R.NAME). Checksum. False. What was fetched for it isn't what nixpkgs had"; 'END'
+  'END'
   'LET' RECORD_OF := "";
   'FOR' 'EACH' N 'IN' NAMED_UNDER(P, MADE, B.STORE_NAME) 'DO' RECORD_OF := RECORD_OF + "needs " + N + "\n";
   -- The record first: with only that, it isn't there yet.

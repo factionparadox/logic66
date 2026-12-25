@@ -148,6 +148,9 @@
   -- program curl does with a library for Haskell: only one has programs.
   'IF' 'NOT' IS_STORE_NAME(WANTED) 'AND' COUNT(VERSIONS) > 1 'THEN' 'BEGIN'
     VERSIONS := LIKELY(P, VERSIONS);
+    -- nixpkgs has some twice, as they were given out and as they are being worked on. The first is what is meant.
+    'LET' FINISHED_ONES := 'EACH' V 'IN' VERSIONS 'WHERE' FIND(V, "-unstable-", 1) = 0 'GIVES' V;
+    'IF' COUNT(FINISHED_ONES) > 0 'THEN' VERSIONS := FINISHED_ONES;
     -- Of those that are left, the newest. Any other can be asked for in full.
     'LET' BEST := VERSIONS[1];
     'FOR' 'EACH' V 'IN' VERSIONS 'DO' 'IF' IS_NEWER(V, BEST) 'THEN' BEST := V;

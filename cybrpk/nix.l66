@@ -645,8 +645,56 @@
   'LET' N := NIX_NODES[F.N];
   'LET' ALL := GIVEN;
   'FOR' I := 1 'TO' COUNT(N.NAMES) 'DO' 'IF' 'NOT' (N.NAMES[I] 'IN' ALL) 'AND' N.KIDS[I + 1] = 0 'THEN'
-    ALL[N.NAMES[I]] := KNOWN_IS(NIX_THING('IF' N.NAMES[I] 'IN' NIX_OWN 'THEN' "python3Packages.\(N.NAMES[I])" 'ELSE' N.NAMES[I]));
+    ALL[N.NAMES[I]] := KNOWN_IS(NIX_NAMED_THING('IF' N.NAMES[I] 'IN' NIX_OWN 'THEN' "python3Packages.\(N.NAMES[I])" 'ELSE' N.NAMES[I]));
   'ANSWER' CALLED_WITH(F, KNOWN_IS(NIX_NOTHING 'WITH' (SORT := NIX_SORT.IS_SET, SET := ALL)));
+'END'
+
+-- Some of what recipes ask for by name is so small that helpers.nix has it. The rest stays a name.
+'LET' NIX_HELPERS := ["runCommand", "runCommandLocal", "runCommandCC", "writeTextFile", "writeText", "writeTextDir", "writeScript", "writeScriptBin", "writeShellScript", "writeShellScriptBin", "writeShellApplication",
+  "symlinkJoin", "buildEnv", "linkFarm", "applyPatches"];
+'LET' NIX_LIBRARY := ["makeSearchPath", "makeSearchPathOutput", "makeIncludePath", "singleton", "any", "all", "join", "flip", "remove", "subtractLists", "foldl'", "pipe", "concat", "concatMapAttrsStringSep", "checkListOfEnum", "addMetaAttrs", "optionalDrvAttr"];
+'FACT' HELPERS_AT := 0;                         -- the place of what that file comes to, once it is read
+'FUNCTION' NIX_NAMED_THING(NAME : 'TEXT') : NIX_VALUE_OF;
+'BEGIN'
+  'LET' BARE := NAME;
+  'FOR' 'EACH' B 'IN' ["pkgs.", "buildPackages.", "pkgsBuildHost."] 'DO' 'IF' STARTS(BARE, B) 'THEN' BARE := SLICE(BARE, LENGTH(B) + 1, LENGTH(BARE) - LENGTH(B));
+  'LET' OF_LIB := STARTS(BARE, "lib.") 'AND' LAST_NAME(BARE) 'IN' NIX_LIBRARY;
+  'IF' 'NOT' OF_LIB 'AND' 'NOT' (BARE 'IN' NIX_HELPERS) 'THEN' 'ANSWER' NIX_THING(NAME);
+  'IF' HELPERS_AT = 0 'THEN' 'BEGIN'
+    'LET' BEFORE := NIX_FROM;
+    NIX_FROM := ".";
+    'LET' F := WORKS_OUT(READ_NIX('FILE' "helpers.nix"), 0);
+    NIX_FROM := BEFORE;
+    HELPERS_AT := KNOWN_IS(CALLED_WITH(F, KNOWN_IS(NIX_NOTHING 'WITH' (SORT := NIX_SORT.IS_SET, SET := ["stdenv" : KNOWN_IS(NIX_THING("stdenv")), "lib" : KNOWN_IS(NIX_THING("lib")), "runtimeShell" : KNOWN_IS(NIX_THING("runtimeShell"))]))));
+  'END'
+  'LET' ALL := HEAP[HELPERS_AT].IT;
+  'IF' OF_LIB 'THEN' ALL := PART_OF(ALL, "library");
+  'ANSWER' PART_OF(ALL, LAST_NAME(BARE));
+'END'
+
+-- What a value is as JSON, or an unknown one.
+'FUNCTION' NIX_AS_JSON(V : NIX_VALUE_OF) : NIX_VALUE_OF;
+'BEGIN'
+  'CASE' V.SORT
+    'OF' NIX_SORT.IS_TRUTH 'THEN' 'ANSWER' NIX_WORDS_OF(TRUTH_WORD(V));
+    'OF' NIX_SORT.IS_NUMBER 'THEN' 'ANSWER' NIX_WORDS_OF(TEXT_OF(V.N));
+    'OF' NIX_SORT.IS_NOTHING 'THEN' 'ANSWER' NIX_WORDS_OF("null");
+    'OF' NIX_SORT.IS_LIST 'THEN' 'BEGIN'
+      'LET' ALL := 'EACH' I 'IN' V.ITEMS 'GIVES' NIX_AS_JSON(GOT(I));
+      'FOR' 'EACH' W 'IN' ALL 'DO' 'IF' W.SORT = NIX_SORT.IS_UNKNOWN 'THEN' 'ANSWER' W;
+      'ANSWER' NIX_WORDS_OF("[\(IN_ONE('EACH' W 'IN' ALL 'GIVES' W.T, ","))]");
+    'END'
+    'OTHERWISE' 'BEGIN' 'END'
+  'END'
+  'IF' V.SORT = NIX_SORT.IS_SET 'THEN' 'IF' 'NOT' ("__made" 'IN' V.SET 'OR' "__fetch" 'IN' V.SET 'OR' "__text" 'IN' V.SET 'OR' "__fills" 'IN' V.SET) 'THEN' 'BEGIN'
+    'LET' OUT := 'LIST' 'OF' 'TEXT';
+    'FOR' 'EACH' K 'IN' V.SET 'DO' 'BEGIN' 'LET' W := NIX_AS_JSON(GOT(V.SET[K])); 'IF' W.SORT = NIX_SORT.IS_UNKNOWN 'THEN' 'ANSWER' W; 'ADD' "\(JSON_TEXT(K)):\(W.T)" 'TO' OUT; 'END'
+    'ANSWER' NIX_WORDS_OF("{\(IN_ONE(OUT, ","))}");
+  'END'
+  'LET' T := AS_TEXT(V, 'FALSE');
+  'IF' T.SORT = NIX_SORT.IS_UNKNOWN 'THEN' 'ANSWER' T;
+  -- The marks in it aren't to be written as numbers.
+  'ANSWER' NIX_WORDS_OF("\"" + JOINED('EACH' P 'IN' SPLIT(T.T, CHARACTER(1)) 'GIVES' SLICE(JSON_TEXT(P), 2, LENGTH(JSON_TEXT(P)) - 2), CHARACTER(1)) + "\"");
 'END'
 
 -- JSON has the same sorts of things in it.
@@ -680,7 +728,7 @@
   'WHILE' S > 0 'DO' 'BEGIN'
     'IF' SCOPES[S].FROM_IT > 0 'THEN' 'BEGIN'
       'LET' V := GOT(SCOPES[S].FROM_IT);
-      'IF' V.SORT = NIX_SORT.IS_THING 'THEN' 'ANSWER' NIX_THING("\(V.T).\(NAME)");
+      'IF' V.SORT = NIX_SORT.IS_THING 'THEN' 'ANSWER' NIX_NAMED_THING("\(V.T).\(NAME)");
       'IF' V.SORT = NIX_SORT.IS_SET 'THEN' 'IF' NAME 'IN' V.SET 'THEN' 'ANSWER' GOT(V.SET[NAME]);
     'END'
     S := SCOPES[S].OUTER;
@@ -833,7 +881,7 @@
     'IF' V.T = "config" 'THEN' 'ANSWER' NIX_TRUTH('FALSE');
     -- What isn't a name but something about a package can't be known.
     'IF' NAME 'IN' ["version", "src", "pname", "name", "meta", "passthru", "patches"] 'AND' 'NOT' STARTS(V.T, "lib") 'THEN' 'ANSWER' UNKNOWN("\(NAME) of \(V.T)");
-    'ANSWER' NIX_THING("\(V.T).\(NAME)");
+    'ANSWER' NIX_NAMED_THING("\(V.T).\(NAME)");
   'END'
   'IF' V.SORT = NIX_SORT.IS_UNKNOWN 'THEN' 'ANSWER' V;
   'ANSWER' UNKNOWN("\(NAME) of what has no parts");
@@ -958,13 +1006,13 @@
   "enableFeature" : 2, "enableFeatureAs" : 3, "withFeature" : 2, "withFeatureAs" : 3, "mesonBool" : 2, "mesonEnable" : 2, "mesonOption" : 2, "cmakeBool" : 2, "cmakeFeature" : 2, "cmakeOptionType" : 3, "boolToString" : 1, "boolToYesNo" : 1, "toString" : 1,
   "escapeShellArg" : 1, "escapeShellArgs" : 1, "toShellVar" : 2, "makeBinPath" : 1, "makeLibraryPath" : 1, "getExe" : 1, "getExe'" : 2, "getBin" : 1, "getLib" : 1, "getDev" : 1, "getInclude" : 1, "getMan" : 1, "getOutput" : 2, "id" : 1, "const" : 2,
   "placeholder" : 1, "stringLength" : 1, "substring" : 3, "isString" : 1, "isNull" : 1, "attrNames" : 1, "attrValues" : 1, "mapAttrsToList" : 2, "removeAttrs" : 2, "genAttrs" : 2, "recursiveUpdate" : 2, "warn" : 2, "throwIf" : 3, "throwIfNot" : 3, "trace" : 2, "baseNameOf" : 1,
-  "assertMsg" : 2, "fix" : 1, "recurseIntoAttrs" : 1, "dontDistribute" : 1, "lowPrio" : 1, "hiPrio" : 1, "teams" : 0, "concat" : 2, "foldl'" : 3, "range" : 2, "reverseList" : 1, "pipe" : 2, "remove" : 2, "unique" : 1, "importJSON" : 1, "import" : 1, "readFile" : 1, "fromJSON" : 1, "fakeHash" : 0, "cleanSource" : 1, "availableOn" : 2];
+  "assertMsg" : 2, "fix" : 1, "recurseIntoAttrs" : 1, "dontDistribute" : 1, "lowPrio" : 1, "hiPrio" : 1, "teams" : 0, "concat" : 2, "foldl'" : 3, "range" : 2, "reverseList" : 1, "pipe" : 2, "remove" : 2, "unique" : 1, "importJSON" : 1, "import" : 1, "readFile" : 1, "fromJSON" : 1, "toJSON" : 1, "isList" : 1, "isAttrs" : 1, "isFunction" : 1, "mapAttrs" : 2, "listToAttrs" : 1, "fakeHash" : 0, "cleanSource" : 1, "availableOn" : 2];
 'LET' NIX_FETCHES := ["fetchurl", "fetchzip", "fetchFromGitHub", "fetchFromGitLab", "fetchFromGitea", "fetchFromForgejo", "fetchFromCodeberg", "fetchFromSourcehut", "fetchFromBitbucket", "fetchFromSavannah", "fetchFromRepoOrCz", "fetchCrate",
   "fetchgit", "fetchFromGitiles", "fetchpatch", "fetchpatch2", "fetchPypi", "fetchgit", "fetchsvn", "fetchhg", "fetchCargoVendor", "fetchNpmDeps", "fetchYarnDeps", "fetchTarball", "fetchDebianPatch", "requireFile"];
 -- What brings in another recipe from beside this one, and gives it what it uses.
 'LET' NIX_CALLS := ["callPackage", "pkgs.callPackage", "buildPackages.callPackage", "callPackages", "pkgs.callPackages"];
 -- What makes a package. The last part of the name says which way.
-'LET' NIX_MAKES := ["mkDerivation", "buildRustPackage", "buildGoModule", "buildGoLatestModule", "buildPythonApplication", "buildPythonPackage", "buildNpmPackage", "buildDotnetModule", "buildDunePackage", "buildPerlPackage", "buildRubyGem"];
+'LET' NIX_MAKES := ["mkDerivation", "buildRustPackage", "buildGoModule", "buildGoLatestModule", "buildPythonApplication", "buildPythonPackage", "buildNpmPackage", "buildDotnetModule", "buildDunePackage", "buildPerlPackage", "buildRubyGem", "fetchPnpmDeps"];
 
 'FUNCTION' LAST_NAME(NAME : 'TEXT') : 'TEXT';
 'BEGIN' 'LET' P := SPLIT(NAME, "."); 'ANSWER' P[COUNT(P)]; 'END'
@@ -1183,6 +1231,16 @@
     'OF' "fromJSON" 'THEN' 'BEGIN'
       'IF' A.SORT <> NIX_SORT.IS_TEXT 'THEN' 'ANSWER' UNKNOWN(A.T);
       'ATTEMPT' 'ANSWER' NIX_FROM_JSON(JSON_FROM(A.T)) 'REFUSED' WHY 'DO' 'ANSWER' UNKNOWN("JSON that can't be read");
+    'END'
+    'OF' "toJSON" 'THEN' 'ANSWER' NIX_AS_JSON(A);
+    'OF' "isList", "isAttrs", "isFunction" 'THEN' 'ANSWER' 'IF' A.SORT = NIX_SORT.IS_UNKNOWN 'THEN' A
+      'ELSE' NIX_TRUTH(A.SORT = 'CASE' LAST 'OF' "isList" 'THEN' NIX_SORT.IS_LIST 'OF' "isAttrs" 'THEN' NIX_SORT.IS_SET 'OTHERWISE' NIX_SORT.IS_FUNCTION 'END');
+    'OF' "mapAttrs" 'THEN' 'ANSWER' 'IF' B.SORT <> NIX_SORT.IS_SET 'THEN' UNKNOWN(B.T) 'ELSE' B 'WITH' (SET := 'EACH' K 'IN' B.SET 'GIVES' K : KNOWN_IS(CALLED_WITH(CALLED_WITH(A, KNOWN_IS(NIX_WORDS_OF(K))), B.SET[K])));
+    'OF' "listToAttrs" 'THEN' 'BEGIN'
+      'IF' A.SORT <> NIX_SORT.IS_LIST 'THEN' 'ANSWER' UNKNOWN(A.T);
+      'LET' OUT := NIX_NOTHING 'WITH' (SORT := NIX_SORT.IS_SET);
+      'FOR' 'EACH' I 'IN' A.ITEMS 'DO' 'BEGIN' 'LET' N := PART_OF(GOT(I), "name"); 'IF' N.SORT <> NIX_SORT.IS_TEXT 'THEN' 'ANSWER' UNKNOWN(N.T); OUT.SET[N.T] := KNOWN_IS(PART_OF(GOT(I), "value")); 'END'
+      'ANSWER' OUT;
     'END'
     'OF' "range", "foldl'", "pipe", "genAttrs", "recursiveUpdate", "fix", "concat", "remove", "unique", "toShellVar" 'THEN' 'ANSWER' UNKNOWN(NAME);
     'OTHERWISE' 'BEGIN' 'END'

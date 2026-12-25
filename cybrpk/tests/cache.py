@@ -134,6 +134,7 @@ publish(store_name("hello-2.12.2-man"), {})
 publish(store_name("hello-wayland-1.0"), {})
 publish(store_name("two-1.0"), {})
 publish(store_name("two-2.0"), {})
+publish(store_name("two-3.0-unstable-2026-01-01"), {})
 publish(store_name("two-unstable-3"), {})
 
 # For systems: one with a program that hello has too, and one that is replaced
@@ -146,7 +147,7 @@ later = publish(store_name("later-2"), {"bin": {"later": ("file", b"2", True)}},
 # program that needs nothing else.
 try:
     busybox = read("/usr/bin/busybox" if os.path.exists("/usr/bin/busybox") else "/bin/busybox")
-    tools = {name: ("link", "busybox") for name in "echo stat sh ls cat grep ps sleep uname mount touch dmesg stty id tty env mkdir cp chmod find head tail tr printf cat tar gzip xz readlink dirname wc ln mv rm test patch install sed realpath".split()}
+    tools = {name: ("link", "busybox") for name in "echo sort stat sh ls cat grep ps sleep uname mount touch dmesg stty id tty env mkdir cp chmod find head tail tr printf cat tar gzip xz readlink dirname wc ln mv rm test patch install sed realpath".split()}
     publish(store_name("busybox-1"), {"bin": {"busybox": ("file", busybox, True), **tools}})
 except OSError:
     pass
@@ -160,13 +161,15 @@ if os.path.exists("/bin/bash"):
                 'a[i++] = "ld.so"; a[i++] = "--library-path"; a[i++] = LIB; a[i++] = "--argv0"; a[i++] = w[0]; a[i++] = BASH;\n'
                 'memcpy(a + i, w + 1, n * sizeof *a); execv(LD, a); return 126; }\n')
     grep = os.path.realpath(shutil.which("grep"))
-    for name in ("bash", "grep"):
+    patchelf = shutil.which("patchelf")
+    for name in ("bash", "grep", "patchelf"):
         run("cc", "-o", work + "/" + name, work + "/bash.c", '-DLIB="/nix/store/%s/lib:/nix/store/%s/lib"' % (bash, glibc), '-DBASH="/nix/store/%s/lib/%s"' % (bash, name),
             '-DLD="/nix/store/%s/lib/ld.so"' % glibc, "-Wl,-rpath,/nix/store/%s/lib" % glibc, "-Wl,--dynamic-linker=/nix/store/%s/lib/ld.so" % glibc)
-    libs = dict(re.findall(r"(\S+) => (/\S+)", (run("ldd", "/bin/bash") + run("ldd", grep)).decode()))
+    libs = dict(re.findall(r"(\S+) => (/\S+)", (run("ldd", "/bin/bash") + run("ldd", grep) + (run("ldd", patchelf) if patchelf else b"")).decode()))
     libs.pop("libc.so.6", None)
-    publish(bash, {"bin": {"bash": ("file", read(work + "/bash"), True), "grep": ("file", read(work + "/grep"), True)},
-                   "lib": {"bash": ("file", read("/bin/bash"), True), "grep": ("file", read(grep), True), **{n: ("file", read(p), True) for n, p in libs.items()}}}, needs=[glibc, bash])
+    publish(bash, {"bin": {"bash": ("file", read(work + "/bash"), True), "grep": ("file", read(work + "/grep"), True),
+                           **({"patchelf": ("file", read(work + "/patchelf"), True)} if patchelf else {})},
+                   "lib": {"bash": ("file", read("/bin/bash"), True), "grep": ("file", read(grep), True), **({"patchelf": ("file", read(patchelf), True)} if patchelf else {}), **{n: ("file", read(p), True) for n, p in libs.items()}}}, needs=[glibc, bash])
     # A library in two parts, of which the second says that it leads to the first.
     parted = publish(store_name("parted-3"), {"lib": {"libparted.so": ("file", b"", False)}})
     publish(store_name("parted-3-dev"), {"include": {"parted.h": ("file", b"", False)},
@@ -174,6 +177,10 @@ if os.path.exists("/bin/bash"):
     # what programs with windows look for in a unit
     publish(store_name("setter-2"), {"share": {"gsettings-schemas": {"setter-2": {"glib-2.0": {"schemas": {"theirs.xml": ("file", b"", False)}}}}},
             "lib": {"gio": {"modules": {"keeps.so": ("file", b"", False)}}}})
+    # A library that somebody else's program asks for.
+    with open(work + "/say.c", "w") as f: f.write("int say(void) { return 7; }\n")
+    run("cc", "-shared", "-nostdlib", "-Wl,-soname,libsay.so.1", "-o", work + "/libsay.so.1", work + "/say.c")
+    publish(store_name("sayer-1.0"), {"lib": {"libsay.so.1.0": ("file", read(work + "/libsay.so.1"), True), "libsay.so.1": ("link", "libsay.so.1.0")}})
     # What programs in JavaScript are built with, as far as it takes to see that each step is asked for, in its order and with
     # what it needs. They put down what they were asked, and what of the libraries they could find.
     publish(store_name("nodejs-24.0.0"), {"bin": {
@@ -191,6 +198,14 @@ esac
     publish(store_name("yarn-1.0.0"), {"bin": {"yarn": ("file", b'''#!/bin/sh
 echo "$*" >> /build/tmp/asked
 case "$1" in install) mkdir -p node_modules; cat /build/yarn/*.tgz > node_modules/all; cp yarn.lock node_modules/lock;; esac
+''', True)}})
+    # cargo and git put down how they were asked too, and git where it would have gone.
+    publish(store_name("cargo-1.0.0"), {"bin": {"cargo": ("file", b'''#!/bin/sh
+echo "cargo $*, $CARGO_NET_GIT_FETCH_WITH_CLI" >> /build/tmp/asked
+git -C there fetch --force here
+''', True)}})
+    publish(store_name("git-minimal-1.0.0"), {"bin": {"git": ("file", b'''#!/bin/sh
+echo "git $*" >> /build/tmp/asked
 ''', True)}})
     # Python: this computer's, started by its loader too, with as much of its library as is used here. What nixpkgs
     # builds programs in Python with is stood in for by a few lines each, which do the same to an easy one.

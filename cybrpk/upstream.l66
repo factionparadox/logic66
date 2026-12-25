@@ -39,6 +39,7 @@
   GROUPS  : 'LIST' 'OF' 'LIST' 'OF' 'TEXT';     -- or, for Python, "with " or "path " and which of these: libraries, after whose they are
   ENTRIES : 'LIST' 'OF' UPSTREAM_ENTRY;         -- or "desktop " and which of these
   BESIDE  : 'LIST' 'OF' UPSTREAM;       -- or "made " and which of these: other programs that the recipe makes
+  WHOLE   : 'TEXT';             -- a checksum of all that comes of it, if it is made with a network: "tree:" and then as SUM is
   WHICH   : 'TEXT';             -- which of the programs in the recipe it is
   MAKER   : 'TEXT';             -- MADE_BY in full, such as python3Packages.buildPythonApplication
 'END'
@@ -46,20 +47,20 @@
 -- What of a recipe matters here.
 'LET' UPSTREAM_LISTS := ["srcs", "nativeBuildInputs", "buildInputs", "propagatedBuildInputs", "configureFlags", "cmakeFlags", "mesonFlags", "makeFlags", "buildFlags", "installFlags", "patches", "cargoBuildFlags",
   "build-system", "dependencies", "pythonPath", "makeWrapperArgs", "pythonRelaxDeps", "pythonRemoveDeps", "pythonImportsCheck", "pypaBuildFlags", "setupPyBuildFlags", "setupPyGlobalFlags",
-  "desktopItems", "qmakeFlags", "qtWrapperArgs", "buildFeatures", "cargoBuildFeatures", "ldflags", "tags", "npmFlags", "npmInstallFlags", "npmRebuildFlags", "npmBuildFlags", "npmPackFlags", "npmPruneFlags", "yarnBuildFlags", "yarnInstallFlags", "subPackages", "excludedPackages", "installTargets", "patchFlags", "cargoPatches",
-  "propagatedNativeBuildInputs", "autoreconfFlags", "ninjaFlags"];
+  "desktopItems", "qmakeFlags", "qtWrapperArgs", "buildFeatures", "cargoBuildFeatures", "ldflags", "tags", "npmFlags", "npmInstallFlags", "npmRebuildFlags", "npmBuildFlags", "npmPackFlags", "npmPruneFlags", "yarnBuildFlags", "yarnInstallFlags", "pnpmWorkspaces", "pnpmInstallFlags", "pnpmBuildFlags", "pnpmFlags", "subPackages", "excludedPackages", "installTargets", "patchFlags", "cargoPatches",
+  "propagatedNativeBuildInputs", "runtimeDependencies", "appendRunpaths", "autoPatchelfIgnoreMissingDeps", "patchelfFlags", "autoreconfFlags", "ninjaFlags"];
 'LET' UPSTREAM_TEXTS := ["unpackPhase", "patchPhase", "configurePhase", "buildPhase", "installPhase", "fixupPhase", "prePatch", "postPatch", "preConfigure", "postConfigure", "preBuild", "postBuild", "preInstall", "postInstall",
   "preFixup", "postFixup", "postUnpack", "sourceRoot", "setSourceRoot", "buildAndTestSubdir", "cargoRoot", "modRoot", "buildNoDefaultFeatures", "dontConfigure", "dontBuild", "dontUnpack", "dontInstall", "configureScript",
   "dontCopyDesktopItems", "dontInstallFonts", "dontWrapPythonPrograms", "dontUsePypaBuild", "dontUsePypaInstall", "dontUseSetuptoolsBuild", "dontUsePythonImportsCheck", "dontCheckRuntimeDeps", "permitUserSite",
-  "npmBuildScript", "npmWorkspace", "npmRoot", "dontNpmBuild", "dontNpmInstall", "dontNpmPrune", "yarnBuildScript", "yarnKeepDevDeps", "dontYarnInstallDeps", "dontYarnBuild", "dontYarnInstall",
+  "npmBuildScript", "npmWorkspace", "npmRoot", "dontNpmBuild", "dontNpmInstall", "dontNpmPrune", "prePnpmInstall", "pnpmRoot", "pnpmBuildScript", "dontPnpmConfigure", "dontPnpmBuild", "dontPnpmStripInstallState", "yarnBuildScript", "yarnKeepDevDeps", "dontYarnInstallDeps", "dontYarnBuild", "dontYarnInstall",
   "buildCommand", "preUnpack", "unpackCmd", "dontPatch", "preAutoreconf", "postAutoreconf", "autoreconfPhase", "prefixKey", "dontAddPrefix", "dontUseCmakeBuildDir", "cmakeBuildDir", "dontUseNinjaBuild", "dontUseNinjaInstall",
-  "dontCargoBuild", "dontCargoInstall", "deleteVendor", "dontWrapGApps", "dontWrapQtApps", "dontUseQmakeConfigure", "dontUseCmakeConfigure", "dontUseMesonConfigure", "mesonAutoFeatures", "makefile", "mesonBuildType", "cmakeBuildType", "cmakeDir", "NIX_CFLAGS_COMPILE", "NIX_LDFLAGS", "CGO_ENABLED"];
+  "__structuredAttrs", "dontAutoPatchelf", "dontStrip", "dontPatchELF", "dontFixup", "dontPatchShebangs", "dontCargoBuild", "dontCargoInstall", "deleteVendor", "dontWrapGApps", "dontWrapQtApps", "dontUseQmakeConfigure", "dontUseCmakeConfigure", "dontUseMesonConfigure", "mesonAutoFeatures", "makefile", "mesonBuildType", "cmakeBuildType", "cmakeDir", "NIX_CFLAGS_COMPILE", "NIX_LDFLAGS", "CGO_ENABLED"];
 
-'LET' WAYS_UNKNOWN := ["phases", "prePhases", "postPhases", "preConfigurePhases", "preBuildPhases", "preInstallPhases", "preFixupPhases", "mitmCache", "pnpmDeps", "swiftpmDeps", "zigDeps",
-  "executableHaskellDepends", "libraryHaskellDepends", "pkgconfigItems", "gnFlags", "imakeFlags", "premakeFlags"];
+'LET' WAYS_UNKNOWN := ["phases", "prePhases", "postPhases", "preConfigurePhases", "preBuildPhases", "preInstallPhases", "preFixupPhases", "mitmCache", "swiftpmDeps", "zigDeps",
+  "executableHaskellDepends", "libraryHaskellDepends", "pkgconfigItems", "gnFlags", "imakeFlags", "premakeFlags", "autoPatchelfFlags", "autoPatchelfLibs"];
 
 -- Nothing yet.
-'LET' NO_UPSTREAM := UPSTREAM(NAME := "", VERSION := "", MADE_BY := "", ADDRESSES := [], SUM := "", UNPACKED := 'FALSE', LISTS := 'TABLE' 'OF' 'LIST' 'OF' 'TEXT', SAYS := 'TABLE' 'OF' 'TEXT', AROUND := 'TABLE' 'OF' 'TEXT', LOST := 'TABLE' 'OF' 'TEXT', MORE := [], FILLED := [], GROUPS := [], ENTRIES := [], BESIDE := [], WHICH := "", MAKER := "");
+'LET' NO_UPSTREAM := UPSTREAM(NAME := "", VERSION := "", MADE_BY := "", ADDRESSES := [], SUM := "", UNPACKED := 'FALSE', LISTS := 'TABLE' 'OF' 'LIST' 'OF' 'TEXT', SAYS := 'TABLE' 'OF' 'TEXT', AROUND := 'TABLE' 'OF' 'TEXT', LOST := 'TABLE' 'OF' 'TEXT', MORE := [], FILLED := [], GROUPS := [], ENTRIES := [], BESIDE := [], WHOLE := "", WHICH := "", MAKER := "");
 
 -- What a recipe makes besides the program that it is for, as far as that uses it: the places of those in HEAP. And
 -- the place of the one that it is for.
@@ -72,6 +73,7 @@
   NIX_NODES := [];
   HEAP := [];
   SCOPES := [];
+  HELPERS_AT := 0;
   NIX_STEPS := 0;
   NIX_INSIDE := 0;
   NIX_FROM := ".";
@@ -82,7 +84,7 @@
   'IF' V.SORT = NIX_SORT.IS_FUNCTION 'THEN' 'BEGIN'
     'LET' F := NIX_NODES[V.N];
     'LET' GIVEN := 'TABLE' 'OF' 'NUMBER';
-    'FOR' I := 1 'TO' COUNT(F.NAMES) 'DO' 'IF' F.KIDS[I + 1] = 0 'THEN' GIVEN[F.NAMES[I]] := KNOWN_IS(NIX_THING('IF' F.NAMES[I] 'IN' NIX_OWN 'THEN' "python3Packages.\(F.NAMES[I])" 'ELSE' F.NAMES[I]));
+    'FOR' I := 1 'TO' COUNT(F.NAMES) 'DO' 'IF' F.KIDS[I + 1] = 0 'THEN' GIVEN[F.NAMES[I]] := KNOWN_IS(NIX_NAMED_THING('IF' F.NAMES[I] 'IN' NIX_OWN 'THEN' "python3Packages.\(F.NAMES[I])" 'ELSE' F.NAMES[I]));
     V := CALLED_WITH(V, KNOWN_IS(NIX_NOTHING 'WITH' (SORT := NIX_SORT.IS_SET, SET := GIVEN)));
   'END'
   'IF' V.SORT = NIX_SORT.IS_UNKNOWN 'THEN' 'REFUSE' "It can't be worked out: \(V.T)";
@@ -121,13 +123,15 @@
   'IF' W.SORT = NIX_SORT.IS_TEXT 'THEN' OUT.VERSION := W.T 'ELSE' OUT.LOST["version"] := W.T;
   W := NIX_ASKED(V, "pname");
   'IF' W.SORT = NIX_SORT.IS_TEXT 'THEN' OUT.NAME := W.T 'ELSE' OUT.LOST["pname"] := W.T;
-  -- Those that a recipe makes for itself often have only a name.
-  'IF' OUT.NAME = "" 'AND' OUT.WHICH <> MADE_FIRST 'THEN' 'BEGIN'
+  -- Some have only a name, and most of those are what a recipe makes for itself.
+  'IF' OUT.NAME = "" 'THEN' 'BEGIN'
     OUT.NAME := NIX_ASKED_TEXT(V, "name");
     -- With its version in it: from the first - that a digit follows.
     'FOR' I := 2 'TO' LENGTH(OUT.NAME) - 1 'DO' 'IF' OUT.VERSION = "" 'AND' BYTE_AT(OUT.NAME, I) = 45 'AND' IS_DIGIT(BYTE_AT(OUT.NAME, I + 1)) 'THEN' OUT.VERSION := SLICE(OUT.NAME, I + 1, LENGTH(OUT.NAME) - I);
     'IF' OUT.VERSION <> "" 'AND' ENDS(OUT.NAME, "-\(OUT.VERSION)") 'THEN' OUT.NAME := SLICE(OUT.NAME, 1, LENGTH(OUT.NAME) - LENGTH(OUT.VERSION) - 1);
   'END'
+  -- Only a few links or a script around other programs has no version of its own.
+  'IF' OUT.VERSION = "" 'AND' OUT.NAME <> "" 'AND' NIX_ASKED(V, "version").SORT = NIX_SORT.IS_NOTHING 'THEN' OUT.VERSION := "0";
   'LET' SRC := NIX_ASKED(V, "src");
   'LET' SEVERAL := NIX_ASKED(V, "srcs");
   -- Of several, the first is taken for the one that it is built from. All of them are unpacked beside each other.
@@ -163,7 +167,9 @@
   'END'
   -- And some mean that it is built in a way that isn't known here. Nobody would see that anything was left out.
   'FOR' 'EACH' NAME 'IN' WAYS_UNKNOWN 'DO' 'IF' IS_SAID(V, NAME) 'THEN' OUT.LOST[NAME] := "a way of building that isn't known here";
-  'IF' IS_SAID(V, "npmConfigHook") 'THEN' 'IF' LAST_NAME(NIX_ASKED(V, "npmConfigHook").T) <> "npmConfigHook" 'THEN' OUT.LOST["npmConfigHook"] := "a way of building that isn't known here";
+  -- One for npm can have its libraries from pnpm.
+  'IF' IS_SAID(V, "npmConfigHook") 'THEN' 'IF' LAST_NAME(NIX_ASKED(V, "npmConfigHook").T) = "pnpmConfigHook" 'THEN' OUT.SAYS["npm_by_pnpm"] := "1"
+  'ELSE' 'IF' LAST_NAME(NIX_ASKED(V, "npmConfigHook").T) <> "npmConfigHook" 'THEN' OUT.LOST["npmConfigHook"] := "a way of building that isn't known here";
   'FOR' 'EACH' NAME 'IN' UPSTREAM_TEXTS 'DO' 'BEGIN'
     'LET' T := NIX_ASKED(V, NAME);
     'IF' T.SORT <> NIX_SORT.IS_NOTHING 'THEN' 'BEGIN'
@@ -180,8 +186,28 @@
   'END'
   'LET' NODE := NIX_ASKED(V, "nodejs");
   'IF' NODE.SORT = NIX_SORT.IS_THING 'THEN' OUT.SAYS["node_is"] := NODE.T;
-  -- What nixpkgs fetches in one go, with a network, whatever that is.
-  'IF' IS_SAID(V, "outputHash") 'THEN' OUT.LOST["outputHash"] := "the network";
+  -- Something that is fetched in a way of its own is made with a network, and proved by a checksum of what comes of it.
+  'LET' ALL_OF_IT := 'IF' OUT.MADE_BY = "fetchPnpmDeps" 'THEN' "hash" 'ELSE' "outputHash";
+  'IF' IS_SAID(V, ALL_OF_IT) 'THEN' 'BEGIN'
+    OUT.WHOLE := NIX_ASKED_TEXT(V, ALL_OF_IT);
+    'LET' MODE := NIX_ASKED_TEXT(V, "outputHashMode");
+    'IF' OUT.WHOLE = "" 'THEN' OUT.LOST[ALL_OF_IT] := "something that can't be known"
+    'ELSE' 'IF' MODE 'IN' ["recursive", "nar"] 'OR' OUT.MADE_BY = "fetchPnpmDeps" 'THEN' OUT.WHOLE := "tree:\(OUT.WHOLE)"
+    'ELSE' 'IF' MODE <> "" 'AND' MODE <> "flat" 'THEN' OUT.LOST[ALL_OF_IT] := "a sort of checksum that isn't known here: \(MODE)";
+  'END'
+  -- What pnpm fetches is a program of its own that the recipe makes. This is what it is asked for there.
+  'IF' OUT.MADE_BY = "fetchPnpmDeps" 'THEN' 'BEGIN'
+    OUT.NAME := "\(OUT.NAME)-pnpm-deps";
+    OUT.SAYS["pnpm_making"] := NIX_ASKED_TEXT(V, "fetcherVersion");
+    'LET' PNPM := NIX_ASKED(V, "pnpm");
+    OUT.SAYS["pnpm_is"] := 'IF' PNPM.SORT = NIX_SORT.IS_THING 'THEN' PNPM.T 'ELSE' "pnpm";
+    'IF' PNPM.SORT <> NIX_SORT.IS_THING 'AND' PNPM.SORT <> NIX_SORT.IS_NOTHING 'THEN' OUT.LOST["pnpm"] := "a pnpm that is made here";
+    'IF' 'NOT' (OUT.SAYS["pnpm_making"] 'IN' ["3", "4", "5"]) 'THEN' OUT.LOST["fetcherVersion"] := "a way of fetching that isn't known here";
+  'END'
+  'IF' IS_SAID(V, "pnpmDeps") 'THEN' 'BEGIN'
+    'LET' T := AS_TEXT(NIX_ASKED(V, "pnpmDeps"), 'TRUE');
+    'IF' T.SORT = NIX_SORT.IS_UNKNOWN 'THEN' OUT.LOST["pnpmDeps"] := T.T 'ELSE' 'BEGIN' OUT := WITH_MARKS(OUT, "pnpmDeps", T.T); OUT.SAYS["pnpmDeps"] := MARKS_SETTLED; 'END'
+  'END'
 
   -- Whatever else it says has a name that its own steps can use, and nobody else knows of. Those that they name go along.
   'LET' STEPS := "";
@@ -209,7 +235,7 @@
 'END'
 
 -- What build.sh has for itself, or has no use for.
-'LET' KNOWN_HERE := ["pname", "version", "name", "src", "env", "meta", "passthru", "outputs", "doCheck", "strictDeps", "enableParallelBuilding", "checkInputs", "nativeCheckInputs", "checkPhase", "npmDeps", "npmDepsHash", "offlineCache", "yarnOfflineCache"];
+'LET' KNOWN_HERE := ["pname", "version", "name", "src", "env", "meta", "passthru", "outputs", "doCheck", "strictDeps", "enableParallelBuilding", "checkInputs", "nativeCheckInputs", "checkPhase", "npmDeps", "npmDepsHash", "offlineCache", "yarnOfflineCache", "pnpmDeps", "hash", "pnpm", "fetcherVersion", "outputHash", "outputHashMode", "outputHashAlgo"];
 -- Whether some steps use a name, as $NAME or ${NAME, without giving it a worth themselves.
 'FUNCTION' NAMED_BY_SHELL(STEPS : 'TEXT', NAME : 'TEXT') : 'TRUTH';
 'BEGIN'
@@ -230,7 +256,7 @@
 'BEGIN'
   'LET' OUT := SO_FAR;
   'LET' BY := 'IF' V.SORT = NIX_SORT.IS_SET 'THEN' NIX_ASKED_TEXT(V, "__fetch") 'ELSE' "";
-  'IF' V.SORT = NIX_SORT.IS_NOTHING 'THEN' 'ANSWER' OUT;
+  'IF' V.SORT = NIX_SORT.IS_NOTHING 'OR' NIX_ASKED_TEXT(V, "__made") = "fetchPnpmDeps" 'THEN' 'ANSWER' OUT;
   'LET' SUM := 'IF' NIX_ASKED_TEXT(V, "hash") = "" 'THEN' NIX_ASKED_TEXT(V, "sha256") 'ELSE' NIX_ASKED_TEXT(V, "hash");
   'IF' 'NOT' (BY 'IN' ["fetchNpmDeps", "fetchYarnDeps"]) 'OR' SUM = "" 'THEN' 'BEGIN' OUT.LOST[NAME] := 'IF' BY <> "" 'OR' V.T = "" 'THEN' "libraries that are fetched in another way" 'ELSE' V.T; 'ANSWER' OUT; 'END'
   'LET' SORT := 'IF' BY = "fetchNpmDeps" 'THEN' "npm" 'ELSE' "yarn";
@@ -405,12 +431,20 @@
   -- A folder in a source: "${src}/web".
   'IF' V.SORT = NIX_SORT.IS_TEXT 'THEN' 'BEGIN'
     'LET' P := SPLIT(V.T, CHARACTER(1));
+    'IF' COUNT(P) = 3 'THEN' 'IF' P[1] = "" 'AND' STARTS(P[2], "made ") 'THEN' 'BEGIN'
+      OUT := WITH_MARKS(OUT, "src", V.T);
+      OUT.SAYS["src_made"] := MARKS_SETTLED;
+      'IF' 'NOT' ("src" 'IN' OUT.LOST) 'THEN' OUT.LOST["src"] := "it has none";
+      'ANSWER' OUT;
+    'END'
     'IF' COUNT(P) = 3 'THEN' 'IF' P[1] = "" 'AND' STARTS(P[2], "source ") 'AND' STARTS(P[3], "/") 'AND' LENGTH(P[3]) > 1 'THEN' 'BEGIN'
       OUT := WITH_SOURCE(OUT, GOT(NUMBER_OF(SLICE(P[2], 8, LENGTH(P[2]) - 7))));
       OUT.SAYS["src_part"] := SLICE(P[3], 2, LENGTH(P[3]) - 1);
       'ANSWER' OUT;
     'END'
   'END'
+  -- What another program in the recipe comes to.
+  'IF' V.SORT = NIX_SORT.IS_SET 'THEN' 'IF' "__made" 'IN' V.SET 'THEN' 'ANSWER' WITH_SOURCE(OUT, NIX_FOLDER_OF(V));
   'IF' V.SORT <> NIX_SORT.IS_SET 'THEN' 'BEGIN' OUT.LOST["src"] := 'IF' V.SORT = NIX_SORT.IS_NOTHING 'THEN' "it has none" 'ELSE' V.T; 'ANSWER' OUT; 'END'
   'LET' BY := NIX_ASKED_TEXT(V, "__fetch");
   'LET' OWNER := NIX_ASKED_TEXT(V, "owner");

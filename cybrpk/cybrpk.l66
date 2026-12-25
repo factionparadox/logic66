@@ -51,6 +51,8 @@
     'OF' "build"   'THEN' 'IF' COUNT(REST) = 1 'THEN' BUILD_PACKAGE(FIND_PLACES(), REST[1]) 'ELSE' KNOWN := 'FALSE';
     'OF' "fetch"   'THEN' 'IF' COUNT(REST) = 1 'THEN' FETCH(FIND_PLACES(), REST[1]) 'ELSE' KNOWN := 'FALSE';
     'OF' "try"     'THEN' 'IF' ALONE 'THEN' KNOWN := 'FALSE' 'ELSE' TRY(FIND_PLACES(), REST[1], SLICE(REST, 2, COUNT(REST) - 1));
+    -- Not for people: build.sh asks for this, from inside.
+    'OF' "finish"  'THEN' 'IF' ALONE 'AND' EXISTS("/build/finish") 'THEN' FINISH_PROGRAMS() 'ELSE' KNOWN := 'FALSE';
     'OF' "names"   'THEN' 'IF' ALONE 'THEN' 'BEGIN'
       HEADING("NAMES");
       GET_NAMES(FIND_PLACES());

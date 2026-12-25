@@ -51,6 +51,7 @@ UPSTREAM(
   GROUPS := [],
   ENTRIES := [],
   BESIDE := [],
+  WHOLE := "",
   WHICH := "",
   MAKER := "stdenv.mkDerivation"
 )

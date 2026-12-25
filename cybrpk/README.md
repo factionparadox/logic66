@@ -178,7 +178,7 @@ If what is to be built is in a folder of the source, `'WITH' "FOLDER=its/name"` 
 **Rust and Go.** Such a program is made of many libraries, and says which in `Cargo.lock` or `go.sum`, with a checksum for each. cybrpk unpacks the source, reads that, and fetches them from `static.crates.io` or `proxy.golang.org`. Only then does the building begin, still with no network. cybrpk proves each crate, and go proves each module, by the checksums in that file. They are there for steps of your own as well.
 
 - If the source comes without its `Cargo.lock`, give it as another `'SOURCE'`, called that.
-- A library that comes straight from a git repository is refused, as nothing says what it should be.
+- Some libraries in Rust come straight from a project in git, at one commit. The name of a commit is a checksum of all that is in it, so git proves what it is given. Only that commit is fetched, with the projects inside it, and cargo takes it from there once it is shut off.
 - Programs in Go are built without C. `'WITH' "CGO_ENABLED=1"` allows it.
 
 **Changing a program that nixpkgs has.** `'PACKAGE' FOOT 'FROM' FOOT;` begins with nixpkgs' own recipe, and changes only what is said after it. A package with the same name takes its place everywhere, in the ready modules too.
@@ -191,11 +191,14 @@ If what is to be built is in a folder of the source, `'WITH' "FOLDER=its/name"` 
 - **Sources that take more than a download.** Some come from git at one commit, with other projects inside them, or only some of their folders. Others are changed after they arrive, or are several archives beside each other. `trees.l66` and `fetch.sh` do as nixpkgs does: git copies with the network and nothing else, and what is changed is changed without a network. What comes of it still has to match nixpkgs' checksum. A project's own scripts and your git settings are never used for this.
 - **Files that a recipe keeps beside it.** In nixpkgs a finished program can go on using one. Here it is copied into the program's own unit, under `share/lent`, and what leads to it is changed.
 - **Several programs in one recipe.** Some make others for themselves first, such as the pages that a server shows. Each of those is built as a package of its own, called after both: `adguardhome.adguardhome-dashboard`. Files that a recipe brings in from beside it are fetched and read too.
-- **Programs in JavaScript.** npm and yarn name every library in a file beside the source. All of them are fetched and laid out just as nixpkgs does it, so its one checksum proves the lot: each library, the file that names them, and that none is missing. `javascript.l66` does that. They are then put in place and built with no network, by the same steps as in nixpkgs. Those that pnpm fetches, or a newer sort of yarn, can't be got yet.
+- **Programs in JavaScript.** npm and yarn name every library in a file beside the source. All of them are fetched and laid out just as nixpkgs does it, so its one checksum proves the lot: each library, the file that names them, and that none is missing. `javascript.l66` does that. They are then put in place and built with no network, by the same steps as in nixpkgs. Those that a newer sort of yarn fetches can't be got yet.
+- **What is fetched by a program of its own.** pnpm lays its libraries out in a way that only pnpm knows, and some recipes fetch with a tool of theirs. Such a part is made by itself, and it alone has the network, but nothing of yours. All that comes of it has to match nixpkgs' checksum, or it is thrown away.
+- **Programs that come ready made.** Many are only given out finished, for a system that has its loader and its libraries in the usual places. `finished.l66` finds each program and library among the files, looks up what it asks for in the units that the recipe names, and writes into it where those are. A library that is nowhere is refused, by name, unless the recipe says that it can be done without.
+- **Small things made in passing.** A script, a file of settings, a changed source, or several programs in one place by links. nixpkgs has a function for each. `helpers.nix` says what they come to, in nixpkgs' own language.
 - **Programs with windows.** One made with GTK or Qt has to be told where its settings, pictures and parts are. As in nixpkgs, it is started by a script that says so, and the program itself is beside that, under a name that begins with a dot.
 - **Programs in Python.** They are built by the same steps as in nixpkgs. A program is told where its own libraries are and sees no others. Before it counts as built, every library that it says it needs has to be there, in a version that will do, and the parts that its recipe names have to load.
 - **What things are called.** A recipe's name for a library isn't always its unit's: `gtk3` is in `gtk+3`. `theirs.txt` has those. Names that nixpkgs gives to one version of several, such as `python3`, are read from nixpkgs itself.
-- **What can't be followed is refused, all of it at once,** with the reasons. That is so for those in Python that need another version of a library than nixpkgs has, for patches that are undone and not made, and for programs that come finished, which nixpkgs alters to run. Of the recipes in nixpkgs' main collection, nearly four in five can be followed all the way.
+- **What can't be followed is refused, all of it at once,** with the reasons. That is so for those in Python that need another version of a library than nixpkgs has, for patches that are undone and not made, and for languages whose libraries can't be fetched here yet. Of the recipes in nixpkgs' main collection, more than four in five can be followed all the way. That isn't a promise that each of them builds.
 - **Anything can be said here instead.** With a `'BUILD'` of its own, only the version, the source and what it needs are taken from the recipe. A `'VERSION'` and a `'SOURCE'` make another version.
 
 If nixpkgs has no unit under a name that the recipe uses, that is passed over, and said. If it turns out to be needed, add it to `'NEEDS'` under the name that `cybrpk` knows.
@@ -214,7 +217,7 @@ If a build fails, `switch` changes nothing. It shows the end of what was said, a
 
 ## What it needs
 
-`curl`, `openssl` (version 3), `xz`, `zstd`, and `sha256sum`. A source that comes from git needs `git`, and only then. Systems and `cybrpk try` also need `bwrap`, from the bubblewrap package, and `l66`, which is looked for beside cybrpk, in the folder above it, and then along `PATH`.
+`curl`, `openssl` (version 3), `xz`, `zstd`, and `sha256sum`. A source that comes from git needs `git`, and so does a library in Rust that does, and only then. Systems and `cybrpk try` also need `bwrap`, from the bubblewrap package, and `l66`, which is looked for beside cybrpk, in the folder above it, and then along `PATH`.
 
 ## What is proved, and how
 
@@ -276,6 +279,6 @@ With `CYBRPK_TEST_KERNEL` and `CYBRPK_TEST_MODULES` naming a kernel and its modu
 ## Still to come
 
 - Graphics drivers for programs run in the shell.
-- Libraries in Rust that come from git, and what programs in other languages fetch for themselves.
-- Recipes of nixpkgs for programs in JavaScript whose libraries pnpm fetches, or yarn from its second version on.
+- What programs in other languages fetch for themselves, such as Java, .NET, Ruby and OCaml.
+- Recipes of nixpkgs for programs in JavaScript whose libraries yarn fetches, from its second version on.
 - Choosing a system when the machine starts.

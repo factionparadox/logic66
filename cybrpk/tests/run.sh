@@ -300,7 +300,7 @@ unit=$(echo "$root"/nix/store/*-thing-1)
 holds "unpacked"        "$unit/file"                    "inside"
 holds "it had the other" "$unit/said"                   "bin/tool, blue"
 holds "and both parts of a library" "$unit/paths"       "-parted-3/lib /nix/store/"
-says "nothing of this computer" 0 "bin build dev nix proc tmp" sh -c 'echo $(cat "$0")' "$unit/root"
+says "nothing of this computer" 0 "bin build dev etc nix proc tmp" sh -c 'echo $(cat "$0")' "$unit/root"
 if grep -q hello "$unit/store"; then cp "$unit/store" "$work/out"; fail "nor of the store"; else pass; fi
 says "it needs what it names" 0 "needs "                sh -c 'cat "$0"/made/*-thing-1' "$root"
 "$cybrpk" clear yes > /dev/null
@@ -401,7 +401,7 @@ S
 printf -- '--- a/file\n+++ b/file\n@@ -1 +1,2 @@\n inside\n+theirs\n' > "$theirs/by-name/bo/borrowed/theirs.patch"
 echo extra > "$theirs/by-name/bo/borrowed/extra.txt"
 printf -- '--- a/file\n+++ b/file\n@@ -1,2 +1,3 @@\n inside\n theirs\n+ours\n' > "$at/ours.patch"
-echo '{ stdenv, fetchurl, autoPatchelfHook, python3Packages }: stdenv.mkDerivation { pname = "odd"; version = "1"; src = fetchurl { url = "https://x/y"; hash = "sha256-fa/99w43gaeNK4XTTHJvE8dCkg0fHYsAyZ6NzTDCK+s="; }; nativeBuildInputs = [ autoPatchelfHook ]; buildPhase = "${python3Packages.x.version}"; }' > "$theirs/by-name/od/odd/package.nix"
+echo '{ stdenv, fetchurl, dieHook, python3Packages }: stdenv.mkDerivation { pname = "odd"; version = "1"; src = fetchurl { url = "https://x/y"; hash = "sha256-fa/99w43gaeNK4XTTHJvE8dCkg0fHYsAyZ6NzTDCK+s="; }; nativeBuildInputs = [ dieHook ]; buildPhase = "${python3Packages.x.version}"; }' > "$theirs/by-name/od/odd/package.nix"
 printf 'self: {\n  setter_any = setter;\n  older = callPackage ../tools/older { };\n}\n' > "$theirs/top-level/all-packages.nix"
 sed "s/borrowed/older/; s/fa.99w/fb\/99w/; s/\[ .\/theirs.patch \]/[ ]/; s/\\\${.\/extra.txt}//" "$theirs/by-name/bo/borrowed/package.nix" > "$theirs/tools/older/default.nix"
 describe "'CONTAINS' BORROWED; 'PACKAGE' BORROWED 'FROM' BORROWED; 'PATCH' \"ours.patch\"; 'END'"
@@ -433,7 +433,7 @@ says "another tree"     1 "What it holds isn't what nixpkgs had" "$cybrpk" switc
 describe "'CONTAINS' MINE; 'PACKAGE' MINE 'FROM' OLDER; 'SOURCE' \"tool\"; 'BUILD' \"cp tool.sh \$OUT/mine\"; 'END'"
 says "only its version" 0 "Built.     mine-3.1"         "$cybrpk" switch yes
 describe "'CONTAINS' ODD; 'PACKAGE' ODD 'FROM' ODD; 'END'"
-says "what can't be followed" 1 "buildPhase depends on version of python3Packages.x; it is built with autoPatchelfHook" "$cybrpk" switch yes
+says "what can't be followed" 1 "buildPhase depends on version of python3Packages.x; it is built with dieHook" "$cybrpk" switch yes
 # One with a window, with patches from elsewhere, one that names are filled in in, and another source.
 mkdir -p "$theirs/by-name/wi/windowed"; cp "$work/tree.tar" "$work/again.tar"
 printf 'From: someone\nSubject: a change\n\n---\n run | 2 +-\n\ndiff --git a/a.c/new b/a.c/new\nnew file mode 100644\n--- /dev/null\n+++ b/a.c/new\n@@ -0,0 +1 @@\n+new\ndiff --git a/run b/run\nindex 12..34 100755\n--- a/run\n+++ b/run\n@@ -1,2 +1,3 @@ whatever git says here\n #!/bin/sh\n echo ran\n+echo fetched\ndiff --git a/file b/file\n--- a/file\n+++ b/file\n@@ -1 +1,2 @@\n inside\n+left out\n-- \n2.50\n' > "$work/far.patch"
@@ -523,7 +523,7 @@ holds "where they are"  "$unit/where"                   "/site-packages"
 printf '{ buildPythonPackage, fetchurl, teller, pythonOlder }:\nbuildPythonPackage {\n  pname = "snake"; version = "3"; pyproject = !(pythonOlder "3.10");\n  src = fetchurl { url = "file://%s/snake.tar"; sha256 = "%s"; };\n  dependencies = [ teller ];\n}\n' "$work" "$snake_sum" > "$theirs/development/python-modules/coil/default.nix"
 printf 'self: super: with self; {\n  coil = callPackage ../development/python-modules/coil { };\n  teller = callPackage ../development/python-modules/teller { };\n}\n' > "$theirs/top-level/python-packages.nix"
 echo '{ python3Packages }: with python3Packages; toPythonApplication coil' > "$theirs/by-name/sn/snake/package.nix"
-rm "$lock"; describe "'CONTAINS' TWO;"
+rm -f "$lock"; describe "'CONTAINS' TWO;"
 says "one of the libraries" 1 "Its libraries: absent isn't there" "$cybrpk" build snake
 says "and all that is wrong" 0 "Its libraries: teller is 2, and it wants ==1" cat "$root/logs/snake"
 # Sources that take more than a download: from git, with another project inside, and changed after that. What
@@ -574,7 +574,7 @@ S
     holds "with what git knew" "$unit/changed"          "$(git -C "$work/git/outer" rev-parse HEAD)"
     holds "an archive of loose files" "$unit/loose"     "loose"
     says "it is kept"   0 "already matches"             "$cybrpk" switch
-    sed -i "s/tag = \"v1\"; hash = \"[^\"]*/tag = \"v1\"; hash = \"$(sum_of "$work/git/inner" | sed 's/[&/]/\\&/g')/" "$theirs/by-name/tw/twined/package.nix"; rm "$lock"
+    sed -i "s/tag = \"v1\"; hash = \"[^\"]*/tag = \"v1\"; hash = \"$(sum_of "$work/git/inner" | sed 's/[&/]/\\&/g')/" "$theirs/by-name/tw/twined/package.nix"; rm -f "$lock"
     says "another commit" 1 "What it holds isn't what nixpkgs had" "$cybrpk" switch yes
 else echo "Passed over: sources from git, as it isn't here"
 fi
@@ -588,14 +588,19 @@ stdenv.mkDerivation {
     (fetchzip { name = "tree"; url = "file://$work/tree.tar"; hash = "sha256-fa/99w43gaeNK4XTTHJvE8dCkg0fHYsAyZ6NzTDCK+s="; })
   ];
   sourceRoot = "snake-3";
-  installPhase = "mkdir \$out; cat ../tree/file snake.py > \$out/both";
+  installPhase = "mkdir \$out; cat ../tree/file snake.py > \$out/both; for i in \$srcs; do stripHash \$i; done > \$out/names";
 }
 S
 rm -f "$lock"; describe "'CONTAINS' TWINED; 'PACKAGE' TWINED 'FROM' TWINED; 'END'"
 says "several sources"  0 "Built.     twined-2"         "$cybrpk" switch yes
 says "beside each other" 0 "inside import os, sys, teller" sh -c 'echo $(cat "$0")' "$root"/nix/store/*-twined-2/both
+says "and by name"      0 "snake.tar"                   sh -c 'echo $(cat "$0")' "$root"/nix/store/*-twined-2/names
+sed -i 's/sourceRoot = .*/sourceRoot = "."; unpackCmd = "echo unpacked > \$(stripHash \$curSrc).got";/; s/version = "2"/version = "2.1"/; s/cat ...tree.file snake.py/echo *.got tree/; /fetchzip {/d' "$theirs/by-name/tw/twined/package.nix"
+sed -i '/fetchurl {/p' "$theirs/by-name/tw/twined/package.nix"; rm -f "$lock"
+says "unpacked its own way" 0 "Built.     twined-2.1"   "$cybrpk" switch yes
+holds "each of them"    "$(echo "$root"/nix/store/*-twined-2.1)/both" "snake.tar.got"
 echo '{ stdenv }: stdenv.mkDerivation { pname = "twined"; version = "3"; dontUnpack = true; installPhase = "mkdir $out; echo by itself > $out/said"; }' > "$theirs/by-name/tw/twined/package.nix"
-rm "$lock"
+rm -f "$lock"
 says "no source"        0 "Built.     twined-3"         "$cybrpk" switch yes
 holds "it is made"      "$(echo "$root"/nix/store/*-twined-3)/said" "by itself"
 describe "'CONTAINS' NEWER; 'PACKAGE' NEWER 'FROM' MISSING; 'END'"
@@ -617,13 +622,81 @@ in stdenv.mkDerivation {
   installPhase = "mkdir \$out; cat said part/file ../before \${all}/src > \$out/all; cat \${all}/there > \$out/there";
 }
 S
-rm "$lock"; describe "'CONTAINS' TWINED; 'PACKAGE' TWINED 'FROM' TWINED; 'END'"
+rm -f "$lock"; describe "'CONTAINS' TWINED; 'PACKAGE' TWINED 'FROM' TWINED; 'END'"
 says "rare ways"        0 "Built.     twined-4"         "$cybrpk" switch yes
 unit=$(echo "$root"/nix/store/*-twined-4)
 says "each as it says"  0 "PREFIX=$(echo "$unit" | sed "s|^$root||") --more theirs first --- a/part/file" sh -c 'echo $(cat "$0")' "$unit/all"
 says "nothing but that" 0 "none"                        sh -c 'test -s "$0" || echo none' "$unit/there"
-sed -i 's/dontBuild = true;/mitmCache = "x";/' "$theirs/by-name/tw/twined/package.nix"; rm "$lock"
+sed -i 's/dontBuild = true;/mitmCache = "x";/' "$theirs/by-name/tw/twined/package.nix"; rm -f "$lock"
 says "one that isn't known" 1 "mitmCache depends on a way of building that isn't known here" "$cybrpk" switch yes
+# Something that is made with a network, and has a checksum of all that comes of it.
+mkdir "$work/brought"; echo "from far away" > "$work/brought/thing"
+cat > "$theirs/by-name/tw/twined/package.nix" <<S
+{ stdenv }:
+let brought = stdenv.mkDerivation {
+      name = "brought"; dontUnpack = true; buildPhase = "test -e /etc/hosts"; installPhase = "mkdir \$out; echo from far away > \$out/thing";
+      outputHashMode = "recursive"; outputHash = "$(sum_of "$work/brought")";
+    };
+in stdenv.mkDerivation { pname = "twined"; version = "5"; dontUnpack = true; installPhase = "grep localhost /etc/hosts; cp -r \${brought} \$out"; }
+S
+rm -f "$lock"
+says "with a network"   0 "Built.     twined-5"         "$cybrpk" switch yes
+holds "what it brought" "$(echo "$root"/nix/store/*-twined-5)/thing" "from far away"
+sed -i 's/from far away/from elsewhere/' "$theirs/by-name/tw/twined/package.nix"; rm -f "$lock"
+says "something else"   1 "What was fetched for it isn't what nixpkgs had" "$cybrpk" switch yes
+# Small things that recipes make in passing: a changed source, a script, a command, and several of those in one by links.
+cat > "$theirs/by-name/tw/twined/package.nix" <<S
+{ lib, stdenv, fetchurl, applyPatches, writeShellScriptBin, writeText, runCommand, symlinkJoin, pkgs }:
+let src = fetchurl { url = "file://$work/rare.tar"; hash = "sha256-$(openssl dgst -sha256 -binary "$work/rare.tar" | openssl base64 -A)"; };
+    greets = writeShellScriptBin "greets" ''
+      echo "it's \$1, not \\ or ''\${2}"
+    '';
+    counted = pkgs.runCommand "counted" { much = 3; } "mkdir \$out; echo \$much > \$out/much";
+    built = stdenv.mkDerivation {
+      pname = "built"; version = "1";
+      src = applyPatches { inherit src; patches = [ ./one.patch ]; };
+      installPhase = "mkdir \$out; cp part/file \$out/changed; cp \${writeText "words" (builtins.toJSON { b = [ 1 "two" ]; a = null; })} \$out/json; echo \${lib.makeSearchPath "x" [ counted greets ]} > \$out/places";
+    };
+in symlinkJoin { name = "twined-6.5"; paths = [ greets counted built ]; postBuild = "echo after > \$out/last"; }
+S
+rm -f "$lock"
+says "small things"     0 "Built.     twined-6.5"       "$cybrpk" switch yes
+unit=$(echo "$root"/nix/store/*-twined-6.5)
+says "a script"         0 "it's one, not \\ or two"     bash "$(echo "$root"/nix/store/*-twined.greets-0)/bin/greets" one two
+says "all in one place" 0 "bin changed json last much places" sh -c 'echo $(ls "$0")' "$unit"
+says "a changed source" 0 "theirs"                      cat "$(echo "$root"/nix/store/*-twined.built-1)/changed"
+says "words for others" 0 '{"a":null,"b":[1,"two"]}'    cat "$(echo "$root"/nix/store/*-twined.built-1)/json"
+says "places in a row"  0 "-twined.greets-0/x"        cat "$(echo "$root"/nix/store/*-twined.built-1)/places"
+# A program that comes ready made, for a system that has everything in the usual places. One library that it wants
+# is in a unit, one comes along with it, and one is nowhere.
+if command -v patchelf cc > /dev/null; then
+    mkdir -p "$work/ready/own"
+    echo 'int say(void); int own(void); int gone(void); int main(void) { return say() + own() + gone(); }' > "$work/ready.c"
+    for i in say own gone; do echo "int $i(void) { return 1; }" > "$work/$i.c"; cc -shared -nostdlib -Wl,-soname,lib$i.so.1 -o "$work/ready/own/lib$i.so" "$work/$i.c"; done
+    cc -o "$work/ready/ready" "$work/ready.c" -L"$work/ready/own" -lsay -lown -lgone
+    mv "$work/ready/own/libown.so" "$work/ready/own/libown.so.1"; mv "$work/ready/own/libsay.so" "$work/ready/own/libgone.so" "$work"
+    echo "no program" > "$work/ready/own/words.so"; tar -C "$work" -cf "$work/ready.tar" ready
+    ready() { cat > "$theirs/by-name/tw/twined/package.nix" <<S
+{ lib, stdenv, fetchurl, autoPatchelfHook, sayer }:
+stdenv.mkDerivation {
+  pname = "twined"; version = "$1";
+  src = fetchurl { url = "file://$work/ready.tar"; hash = "sha256-$(openssl dgst -sha256 -binary "$work/ready.tar" | openssl base64 -A)"; };
+  nativeBuildInputs = [ autoPatchelfHook ]; buildInputs = [ sayer ]; dontBuild = true; $2
+  runtimeDependencies = map lib.getLib [ sayer ]; appendRunpaths = [ "/a/place" ];
+  installPhase = "mkdir -p \$out/bin; cp -r ready own \$out/bin";
+}
+S
+        rm -f "$lock"; }
+    ready 6 ""
+    says "a library that isn't there" 1 "libgone.so.1 isn't anywhere" "$cybrpk" switch yes
+    ready 7 'autoPatchelfIgnoreMissingDeps = [ "libg*" ];'
+    says "ready made"   0 "Built.     twined-7"         "$cybrpk" switch yes
+    unit=$(echo "$root"/nix/store/*-twined-7) sayer=$(echo "$root"/nix/store/*-sayer-1.0)
+    says "its loader"   0 "$(echo "$root"/nix/store/*-glibc-2.42* | tr ' ' '\n' | while read -r u; do [ ! -e "$u/lib/ld.so" ] || echo "${u#"$root"}/lib/ld.so"; done)" patchelf --print-interpreter "$unit/bin/ready"
+    says "its libraries" 0 "${sayer#"$root"}/lib:${unit#"$root"}/bin/own:/a/place" patchelf --print-rpath "$unit/bin/ready"
+    says "and theirs"   0 "/a/place"                    patchelf --print-rpath "$unit/bin/own/libown.so.1"
+else echo "Passed over: programs that come ready made, which takes patchelf and cc"
+fi
 # Libraries that Rust and Go look for by themselves. This stands in for the network: it
 # reads the orders that curl would, and has only what is in the folder.
 mkdir -p "$work/net" "$work/pbin" "$work/pack/tiny-1.0.0+x" "$at/rusty" "$at/goes"
@@ -660,8 +733,36 @@ sed -i "s/'BUILD'/'WITH' \"FOLDER=deep\"; 'BUILD' \"pwd > \$OUT\/where\",/" "$CY
 says "in a folder"      0 "Built.     rusty-1"          "$cybrpk" switch yes
 holds "it began there"  "$(echo "$root"/nix/store/*-rusty-1 | tr ' ' '\n' | while read -r u; do [ ! -e "$u/where" ] || echo "$u"; done)/where" "/deep"
 mv "$at/rusty/deep/Cargo.lock" "$at/rusty"; describe "$rusty"
+# From git, at one commit and with another project inside. This stands in for the network again.
 crate "git+https://example.org/tiny#1" ""
-says "a crate from git" 1 "comes from a git repository" wanted switch yes
+says "a crate from no commit" 1 "comes from a project that can't be fetched here" wanted switch yes
+if command -v git > /dev/null; then
+    cat > "$work/pbin/git" <<'S'
+#!/bin/bash
+export GIT_ALLOW_PROTOCOL=file GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.file://$NET/git/.insteadOf" GIT_CONFIG_VALUE_0=https://example.org/
+exec "$REAL_GIT" "$@"
+S
+    chmod +x "$work/pbin/git"; REAL_GIT=$(command -v git); export REAL_GIT
+    ( mkdir -p "$work/net/git/tiny" "$work/net/git/small"
+      cd "$work/net/git/small" && echo small > file && quietly init && quietly add . && quietly commit -m one
+      cd ../tiny && echo tiny > lib.rs && quietly init && quietly submodule add "file://$work/net/git/small" part && quietly config -f .gitmodules submodule.part.url ../small && quietly add . && quietly commit -m one
+      echo later > lib.rs && quietly add . && quietly commit -m two )
+    tiny=$(git -C "$work/net/git/tiny" rev-parse HEAD~1) small=$(git -C "$work/net/git/small" rev-parse HEAD)
+    describe "'CONTAINS' RUSTY; 'PACKAGE' RUSTY; 'VERSION' \"2\"; 'SOURCE' \"rusty\"; 'NEEDS' CARGO; 'BUILD' \"cp -r /build/projects /build/gitconfig /build/tmp/asked \$OUT\"; 'END'"
+    crate "git+https://example.org/tiny?branch=main#$tiny" ""
+    says "a crate from git" 0 "https://example.org/tiny, with git" wanted switch yes
+    unit=$(echo "$root"/nix/store/*-rusty-2)
+    says "at that commit" 0 "tiny"                  git -c safe.directory='*' -C "$unit/projects/1" show "$tiny:lib.rs"
+    says "and what is inside it" 0 "small"          git -c safe.directory='*' -C "$unit/projects/2" show "$small:file"
+    says "and nothing before or after" 0 "1"        git -c safe.directory='*' -C "$unit/projects/1" rev-list --count --all --reflog "$tiny"
+    says "git is led there" 0 "insteadOf = https://example.org/small" cat "$unit/gitconfig"
+    says "cargo fetches them" 0 "cargo fetch --locked, true" cat "$unit/asked"
+    says "and git lets it" 0 "git -C there fetch --update-shallow --force here" cat "$unit/asked"
+    crate "git+https://example.org/tiny?branch=main#$(echo "$tiny" | tr 0-9a-f 1-9a-f0)" ""
+    says "a commit that isn't there" 1 "https://example.org/tiny hasn't got the commit" wanted switch yes
+    rm "$work/pbin/git"; describe "$rusty"
+else echo "Passed over: crates from git, as it isn't here"
+fi
 crate "registry+https://example.org/index" "$crate"
 says "from elsewhere"   1 "comes from somewhere else than crates.io" wanted switch yes
 crate "$index" "../../x"

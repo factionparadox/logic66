@@ -1,0 +1,217 @@
+-- Programs that come ready made.
+--
+-- One that somebody else has built looks for its loader and its libraries where most systems have them. In
+-- nixpkgs each of those is in a unit of its own. So whatever is in the program's folder is told
+-- where its loader is, and in which units the libraries are that it asks for. nixpkgs has a tool for
+-- that, called auto-patchelf. This does the same, with patchelf to make the change. It runs inside,
+-- where the program is built: see build.sh.
+
+'USE' "../lib/text.l66";
+'USE' "../lib/patterns.l66";
+'USE' "../modules/formats.l66";
+
+-- What there is to know of a program or a library.
+'RECORD' ELF_SAYS;
+  IS_ONE  : 'TRUTH';            -- whether it is for this sort of machine at all
+  LOADER  : 'TEXT';             -- "" for a library, and for a program that needs none
+  FIXED   : 'TRUTH';            -- a program that has everything in it
+  NEEDS   : 'LIST' 'OF' 'LIST' 'OF' 'TEXT';     -- of each of these, any one will do
+  LOOKS_IN : 'LIST' 'OF' 'TEXT';
+'END'
+'LET' NOT_ELF := ELF_SAYS(IS_ONE := 'FALSE', LOADER := "", FIXED := 'FALSE', NEEDS := 'LIST' 'OF' 'LIST' 'OF' 'TEXT', LOOKS_IN := 'LIST' 'OF' 'TEXT');
+
+-- A number of SIZE bytes in B, the lowest first. AT is as in the file, where the first byte is 0.
+'FUNCTION' ELF_NUMBER(B : 'BYTES', AT : 'NUMBER', SIZE : 'NUMBER') : 'NUMBER';
+'BEGIN'
+  'IF' AT < 0 'OR' AT + SIZE > LENGTH(B) 'THEN' 'ANSWER' 0;
+  'LET' N := 0;
+  'FOR' I := 0 'TO' SIZE - 1 'DO' N := N * 256 + BYTE_AT(B, AT + SIZE - I);
+  'ANSWER' N;
+'END'
+
+-- The text that begins there, up to a byte that is 0.
+'FUNCTION' ELF_TEXT(B : 'BYTES', AT : 'NUMBER') : 'TEXT';
+'BEGIN'
+  'LET' E := AT + 1;
+  'IF' AT < 0 'OR' E > LENGTH(B) 'THEN' 'ANSWER' "";
+  'WHILE' E <= LENGTH(B) 'AND' BYTE_AT(B, 'IF' E <= LENGTH(B) 'THEN' E 'ELSE' 1) <> 0 'DO' E := E + 1;
+  'ATTEMPT' 'ANSWER' TEXT_OF(SLICE(B, AT + 1, E - AT - 1)) 'REFUSED' WHY 'DO' 'ANSWER' "";
+'END'
+
+-- Look at a file. Only the parts of it that matter are read, since some are very large.
+'FUNCTION' ELF_IN(FILE : 'TEXT') : ELF_SAYS;
+'BEGIN'
+  'LET' H := READ_PART(FILE, 1, 64);
+  'IF' LENGTH(H) < 64 'THEN' 'ANSWER' NOT_ELF;
+  -- The sign that all begin with, 64 bits, the lowest byte first, and for this processor.
+  'IF' ELF_NUMBER(H, 0, 4) <> 0x464C457F 'OR' ELF_NUMBER(H, 4, 1) <> 2 'OR' ELF_NUMBER(H, 5, 1) <> 1 'OR' ELF_NUMBER(H, 18, 2) <> 62 'THEN' 'ANSWER' NOT_ELF;
+  'LET' OUT := NOT_ELF;
+  'LET' PARTS := ELF_NUMBER(H, 56, 2);
+  'IF' PARTS = 0 'THEN' 'ANSWER' NOT_ELF;       -- a piece of a program that isn't put together yet
+  'LET' T := READ_PART(FILE, ELF_NUMBER(H, 32, 8) + 1, PARTS * 56);
+  OUT.IS_ONE := 'TRUE';
+  'LET' DYNAMIC := BYTES_OF("");
+  'FOR' I := 0 'TO' PARTS - 1 'DO' 'BEGIN'
+    'LET' AT := ELF_NUMBER(T, I * 56 + 8, 8);
+    'LET' SIZE := ELF_NUMBER(T, I * 56 + 32, 8);
+    'CASE' ELF_NUMBER(T, I * 56, 4)
+      'OF' 3 'THEN' OUT.LOADER := ELF_TEXT(READ_PART(FILE, AT + 1, SIZE), 0);
+      'OF' 2 'THEN' DYNAMIC := READ_PART(FILE, AT + 1, SIZE);
+      'OTHERWISE' 'BEGIN' 'END'
+    'END'
+  'END'
+  OUT.FIXED := ELF_NUMBER(H, 16, 2) = 2 'AND' OUT.LOADER = "";
+
+  -- What it asks of the loader: pairs of a sort and a number. Most of the numbers are places in one long text.
+  'LET' WORDS_AT := 0;
+  'LET' WORDS_SIZE := 0;
+  'LET' ASKS := 'LIST' 'OF' 'NUMBER';
+  'LET' OLD := -1;
+  'LET' NEW := -1;
+  'LET' GOES_ON := 'TRUE';
+  'FOR' I := 0 'TO' LENGTH(DYNAMIC) / 16 - 1 'DO' 'IF' GOES_ON 'THEN' 'BEGIN'
+    'LET' N := ELF_NUMBER(DYNAMIC, I * 16 + 8, 8);
+    'CASE' ELF_NUMBER(DYNAMIC, I * 16, 8)
+      'OF' 0  'THEN' GOES_ON := 'FALSE';
+      'OF' 1  'THEN' 'ADD' N 'TO' ASKS;
+      'OF' 5  'THEN' WORDS_AT := N;
+      'OF' 10 'THEN' WORDS_SIZE := N;
+      'OF' 15 'THEN' OLD := N;
+      'OF' 29 'THEN' NEW := N;
+      'OTHERWISE' 'BEGIN' 'END'
+    'END'
+  'END'
+  -- That text is said by where it is in memory, and has to be found in the file.
+  'LET' IN_FILE := -1;
+  'FOR' I := 0 'TO' PARTS - 1 'DO' 'IF' ELF_NUMBER(T, I * 56, 4) = 1 'AND' IN_FILE < 0 'THEN' 'BEGIN'
+    'LET' HERE := ELF_NUMBER(T, I * 56 + 16, 8);
+    'IF' WORDS_AT >= HERE 'AND' WORDS_AT < HERE + ELF_NUMBER(T, I * 56 + 32, 8) 'THEN' IN_FILE := WORDS_AT - HERE + ELF_NUMBER(T, I * 56 + 8, 8);
+  'END'
+  'IF' IN_FILE >= 0 'AND' WORDS_SIZE > 0 'THEN' 'BEGIN'
+    'LET' WORDS := READ_PART(FILE, IN_FILE + 1, WORDS_SIZE);
+    'FOR' 'EACH' N 'IN' ASKS 'DO' 'ADD' [ELF_TEXT(WORDS, N)] 'TO' OUT.NEEDS;
+    'LET' SAID := 'IF' NEW >= 0 'THEN' NEW 'ELSE' OLD;
+    'IF' SAID >= 0 'THEN' OUT.LOOKS_IN := SPLIT(ELF_TEXT(WORDS, SAID), ":");
+  'END'
+  OUT.NEEDS := OUT.NEEDS + ELF_WISHES(FILE, H);
+  'ANSWER' OUT;
+'END'
+
+-- Libraries that it only looks for while it runs, if its makers have written those down. They are in a part of their
+-- own, as notes in JSON.
+'FUNCTION' ELF_WISHES(FILE : 'TEXT', H : 'BYTES') : 'LIST' 'OF' 'LIST' 'OF' 'TEXT';
+'BEGIN'
+  'LET' OUT := 'LIST' 'OF' 'LIST' 'OF' 'TEXT';
+  'LET' MANY := ELF_NUMBER(H, 60, 2);
+  'LET' NAMES_IN_IT := ELF_NUMBER(H, 62, 2);
+  'IF' MANY = 0 'OR' ELF_NUMBER(H, 40, 8) = 0 'OR' NAMES_IN_IT >= MANY 'THEN' 'ANSWER' OUT;
+  'LET' T := READ_PART(FILE, ELF_NUMBER(H, 40, 8) + 1, MANY * 64);
+  'LET' NAMES := READ_PART(FILE, ELF_NUMBER(T, NAMES_IN_IT * 64 + 24, 8) + 1, ELF_NUMBER(T, NAMES_IN_IT * 64 + 32, 8));
+  'FOR' I := 0 'TO' MANY - 1 'DO' 'IF' ELF_NUMBER(T, I * 64 + 4, 4) = 7 'THEN' 'IF' ELF_TEXT(NAMES, ELF_NUMBER(T, I * 64, 4)) = ".note.dlopen" 'THEN' 'BEGIN'
+    'LET' B := READ_PART(FILE, ELF_NUMBER(T, I * 64 + 24, 8) + 1, ELF_NUMBER(T, I * 64 + 32, 8));
+    'LET' AT := 0;
+    -- Each has a name and what it says, both filled up to four bytes.
+    'WHILE' AT + 12 <= LENGTH(B) 'DO' 'BEGIN'
+      'LET' NAME_SIZE := (ELF_NUMBER(B, AT, 4) + 3) / 4 * 4;
+      'LET' SIZE := (ELF_NUMBER(B, AT + 4, 4) + 3) / 4 * 4;
+      'IF' ELF_NUMBER(B, AT + 8, 4) = 0x407C0C0A 'AND' ELF_TEXT(B, AT + 12) = "FDO" 'THEN'
+        'FOR' 'EACH' J 'IN' JSON_FROM(ELF_TEXT(B, AT + 12 + NAME_SIZE)).ITEMS 'DO' 'IF' "soname" 'IN' J.NAMED 'THEN' 'ADD' 'EACH' S 'IN' J.NAMED["soname"].ITEMS 'GIVES' S.T 'TO' OUT;
+      AT := AT + 12 + NAME_SIZE + SIZE;
+    'END'
+  'END'
+  'ANSWER' OUT;
+'END'
+
+-- ---- Where libraries are ----
+
+'FACT' LIBRARY_IN := 'TABLE' 'OF' 'TEXT';       -- the folder of each, by its name: the first that was found
+'FACT' LOOKED_IN := 'TABLE' 'OF' 'TRUTH';
+
+-- What find says, one name to a line.
+'FUNCTION' FOUND_BY(WORDS : 'LIST' 'OF' 'TEXT') : 'LIST' 'OF' 'TEXT';
+'BEGIN' 'LET' L := SPLIT(OUTPUT_OF(["find"] + WORDS), "\n"); 'ANSWER' 'EACH' X 'IN' L 'WHERE' X <> "" 'GIVES' X; 'END'
+
+-- Note every library in these places, and then in those where the ones that were found look themselves. With DEEP it is in
+-- the folders inside them as well.
+'PROCEDURE' NOTE_LIBRARIES(PLACES_TO_LOOK : 'LIST' 'OF' 'TEXT', DEEP : 'TRUTH');
+'BEGIN'
+  'LET' AT := 1;
+  'WHILE' AT <= COUNT(PLACES_TO_LOOK) 'DO' 'BEGIN'
+    'LET' F := PLACES_TO_LOOK[AT];
+    AT := AT + 1;
+    'IF' 'NOT' (F 'IN' LOOKED_IN) 'THEN' 'BEGIN'
+      LOOKED_IN[F] := 'TRUE';
+      'IF' EXISTS(F) 'THEN' 'FOR' 'EACH' L 'IN' FOUND_BY(["-H", F] + ('IF' DEEP 'THEN' [] 'ELSE' ["-maxdepth", "1"]) + ["-name", "*.so*", "!", "-type", "d"]) 'DO' 'IF' EXISTS(L) 'THEN' 'IF' ABOUT(L)[1] = 1 'THEN' 'BEGIN'
+        'LET' E := ELF_IN(L);
+        'IF' E.IS_ONE 'THEN' 'BEGIN'
+          'FOR' 'EACH' R 'IN' E.LOOKS_IN 'DO' 'IF' R <> "" 'AND' FIND(R, "$ORIGIN", 1) = 0 'THEN' 'ADD' R 'TO' PLACES_TO_LOOK;
+          'LET' P := SPLIT(L, "/");
+          'LET' NAME := P[COUNT(P)];
+          'IF' 'NOT' (NAME 'IN' LIBRARY_IN) 'THEN' LIBRARY_IN[NAME] := WHERE_IT_IS(L, NAME);
+        'END'
+      'END'
+    'END'
+  'END'
+'END'
+
+-- The folder of a library: that of the file that a link leads to, if the name there is the same.
+'FUNCTION' WHERE_IT_IS(FILE : 'TEXT', NAME : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' REAL := TRIM(OUTPUT_OF(["readlink", "-f", "--", FILE]));
+  'IF' 'NOT' ENDS(REAL, "/\(NAME)") 'THEN' REAL := FILE;
+  'ANSWER' SLICE(REAL, 1, LENGTH(REAL) - LENGTH(NAME) - 1);
+'END'
+
+-- ---- Putting it right ----
+
+-- What build.sh has written down for this, one thing to a line.
+'FUNCTION' FINISH_SAYS(NAME : 'TEXT') : 'LIST' 'OF' 'TEXT';
+'BEGIN' 'LET' L := SPLIT(READ_FILE("/build/finish/\(NAME)"), "\n"); 'ANSWER' 'EACH' X 'IN' L 'WHERE' X <> "" 'GIVES' X; 'END'
+
+'PROCEDURE' FINISH_PROGRAMS;
+'BEGIN'
+  -- The loader is the one that the shell here has itself, and the libraries that belong to it are beside it.
+  'LET' LOADER := ELF_IN(FINISH_SAYS("shell")[1]).LOADER;
+  'IF' LOADER = "" 'THEN' 'REFUSE' "The loader can't be found by the shell";
+  'LET' P := SPLIT(LOADER, "/");
+  'LET' BESIDE_IT := JOINED(SLICE(P, 1, COUNT(P) - 1), "/");
+  'LET' PATHS := FINISH_SAYS("paths");
+  'LET' DEEP := COUNT(FINISH_SAYS("flat")) = 0;
+  NOTE_LIBRARIES(PATHS, DEEP);
+  NOTE_LIBRARIES(FINISH_SAYS("libs"), 'FALSE');
+  'LET' MISSING := 'LIST' 'OF' 'TEXT';
+  'FOR' 'EACH' TOP 'IN' PATHS 'DO' 'FOR' 'EACH' F 'IN' FOUND_BY([TOP] + ('IF' DEEP 'THEN' [] 'ELSE' ["-maxdepth", "1"]) + ["-type", "f"]) 'DO' 'BEGIN'
+    'LET' E := ELF_IN(F);
+    'IF' E.IS_ONE 'AND' 'NOT' E.FIXED 'THEN' 'BEGIN'
+      PRINT("+ \(F)");
+      'LET' LOOKS_IN := 'LIST' 'OF' 'TEXT';
+      'IF' E.LOADER <> "" 'THEN' 'BEGIN'
+        MUST(["patchelf", "--set-interpreter", LOADER, F] + FINISH_SAYS("flags"), "\(F). Its loader can't be changed");
+        LOOKS_IN := FINISH_SAYS("runtime");
+      'END'
+      'FOR' 'EACH' ANY_OF 'IN' E.NEEDS 'DO' 'BEGIN'
+        'LET' FOUND := 'FALSE';
+        'FOR' 'EACH' NAME 'IN' ANY_OF 'DO' 'IF' 'NOT' FOUND 'THEN' 'BEGIN'
+          'LET' W := SPLIT(NAME, "/");
+          'LET' BARE := W[COUNT(W)];
+          'IF' STARTS(NAME, "/") 'AND' EXISTS(NAME) 'THEN' FOUND := 'TRUE'
+          'ELSE' 'IF' NAME <> "" 'AND' EXISTS("\(BESIDE_IT)/\(NAME)") 'THEN' FOUND := 'TRUE'
+          'ELSE' 'IF' BARE 'IN' LIBRARY_IN 'THEN' 'BEGIN' 'ADD' LIBRARY_IN[BARE] 'TO' LOOKS_IN; FOUND := 'TRUE'; PRINT("    \(NAME) in \(LIBRARY_IN[BARE])"); 'END'
+        'END'
+        'IF' 'NOT' FOUND 'THEN' 'BEGIN'
+          'LET' DO_WITHOUT := 'FALSE';
+          -- With several to choose from, it goes by what they are called together.
+          'LET' CALLED := 'IF' COUNT(ANY_OF) = 1 'THEN' ANY_OF[1] 'ELSE' "any(\(JOINED(ANY_OF, ", ")))";
+          'FOR' 'EACH' PATTERN 'IN' FINISH_SAYS("ignore") 'DO' 'IF' FITS(PATTERN, CALLED) 'THEN' DO_WITHOUT := 'TRUE';
+          PRINT("    \(CALLED) isn't anywhere" + ('IF' DO_WITHOUT 'THEN' ", and it is to do without" 'ELSE' ""));
+          'IF' 'NOT' DO_WITHOUT 'THEN' 'ADD' "\(CALLED), which \(F) needs" 'TO' MISSING;
+        'END'
+      'END'
+      LOOKS_IN := LOOKS_IN + FINISH_SAYS("append");
+      'LET' ONCE := 'LIST' 'OF' 'TEXT';
+      'FOR' 'EACH' L 'IN' LOOKS_IN 'DO' 'IF' 'NOT' (L 'IN' ONCE) 'THEN' 'ADD' L 'TO' ONCE;
+      'IF' COUNT(ONCE) > 0 'THEN' MUST(["patchelf", "--set-rpath", JOINED(ONCE, ":"), F] + FINISH_SAYS("flags"), "\(F). Where it looks can't be changed");
+    'END'
+  'END'
+  'IF' COUNT(MISSING) > 0 'THEN' 'REFUSE' "No library was found for these: \(JOINED(MISSING, "; "))";
+'END'
