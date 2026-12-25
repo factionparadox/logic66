@@ -105,6 +105,172 @@ python_with() {
     for u in "$@"; do for f in "$u"/bin/*; do [ -e "$at/bin/${f##*/}" ] || ln -s "$f" "$at/bin/"; done; done
 }
 
+# ---- Java ----
+
+# Before Maven fetches: it doesn't go by what others do for a network that is reached through another computer, or for
+# certificates of its own, so it is told here.
+maven_network() {
+    local at i n=0
+    MAVEN_EXTRA_ARGS=-B
+    at=${https_proxy:-${HTTPS_PROXY:-${http_proxy:-${HTTP_PROXY:-}}}}
+    if [ -n "$at" ]; then
+        at=${at#*://}; at=${at%%/*}; at=${at##*@}
+        printf '<settings><proxies><proxy><id>s</id><active>true</active><protocol>https</protocol><host>%s</host><port>%s</port></proxy><proxy><id>p</id><active>true</active><protocol>http</protocol><host>%s</host><port>%s</port></proxy></proxies></settings>\n' \
+            "${at%:*}" "${at##*:}" "${at%:*}" "${at##*:}" > /build/tmp/settings.xml
+        MAVEN_EXTRA_ARGS="$MAVEN_EXTRA_ARGS -s=/build/tmp/settings.xml"
+    fi
+    # Java has certificates in it already. Only this computer's own, if it has been given any, have to be added.
+    [ -s /build/certificates ] || return 0
+    mkdir -p /build/tmp/certificates
+    while IFS= read -r i; do case "$i" in *BEGIN\ CERT*) n=$((n + 1));; esac; [ $n -eq 0 ] || echo "$i" >> "/build/tmp/certificates/$n"; done < /build/certificates
+    for i in /build/tmp/certificates/*; do "$JAVA_HOME/bin/keytool" -importcert -noprompt -alias "${i##*/}" -file "$i" -keystore /build/tmp/trusted -storepass changeit > /dev/null 2>&1 || true; done
+    MAVEN_EXTRA_ARGS="$MAVEN_EXTRA_ARGS -Djavax.net.ssl.trustStore=/build/tmp/trusted -Djavax.net.ssl.trustStorePassword=changeit"
+}
+
+# ---- .NET ----
+
+# nixpkgs' steps for it, in the same words where that matters to what comes of them.
+
+# What goes before every one: which .NET. Several are put together, with the first to run them.
+dotnet_here() {
+    export DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 DOTNET_NOLOGO=1 DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_SKIP_WORKLOAD_INTEGRITY_CHECK=1 DOTNET_GENERATE_ASPNET_CERTIFICATE=false
+    export MSBUILDALWAYSOVERWRITEREADONLYFILES=1 MSBUILDTERMINALLOGGER=false MSBUILDDISABLENODEREUSE=1 DOTNET_CLI_USE_MSBUILD_SERVER=false
+    dotnetRuntime=${dotnet_runtime[0]:-}
+    [ ${#dotnet_runtime[@]} -lt 2 ] || { dotnetRuntime=$OUT/lib/dotnet-together; }
+    if [ ${#dotnet_sdk[@]} -gt 1 ]; then dotnet_together /build/dotnet "${dotnet_sdk[@]}"; export PATH=/build/dotnet/bin:$PATH DOTNET_ROOT=/build/dotnet/share/dotnet
+    else export PATH=$dotnet_sdk/bin:$PATH DOTNET_ROOT=$dotnet_sdk/share/dotnet; fi
+    export LD_LIBRARY_PATH=$dotnet_icu/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
+}
+# In $1, everything of the others: folders of versions beside each other, and links to each.
+dotnet_together() {
+    local to=$1/share/dotnet from d f n; shift
+    mkdir -p "$to" "$to/../../bin"
+    cp -L "$1/share/dotnet/dotnet" "$to/dotnet"; ln -s ../share/dotnet/dotnet "$to/../../bin/dotnet"
+    for from; do
+        for d in "$from"/share/dotnet/{host,metadata,packs,sdk,sdk-manifests,shared,templates}/*; do
+            n=${d#"$from/share/dotnet/"}
+            case "$n" in
+                host/*|packs/*|shared/*) mkdir -p "$to/$n"; for f in "$d"/*; do [ -e "$to/$n/${f##*/}" ] || ln -s "$f" "$to/$n/"; done;;
+                *) mkdir -p "$to/${n%/*}"; [ -e "$to/$n" ] || ln -s "$d" "$to/$n";;
+            esac
+        done
+    done
+}
+# Its libraries. Each is a zip: whole in one folder, for dotnet to see what there is, and unpacked in another, which it looks
+# in first. Programs among them are told where they are now, as they came ready made.
+nuget_lay() {
+    local name version sum at f loader= paths= i wants=()
+    export NUGET_PACKAGES=/build/tmp/nuget/packages/ NUGET_FALLBACK_PACKAGES=/build/tmp/nuget/fallback/
+    nugetSource=/build/tmp/nuget/source
+    mkdir -p "$NUGET_PACKAGES" "$NUGET_FALLBACK_PACKAGES" "$nugetSource"
+    loader=$(patchelf --print-interpreter "$(readlink -f "$SHELL")")
+    for i in $INPUTS; do
+        for f in libstdc++.so.6 libz.so libcurl.so libicuuc.so libunwind.so libuuid.so libssl.so liblttng-ust.so; do [ ! -e "$i/lib/$f" ] || { case ":$paths:" in *":$i/lib:"*) ;; *) paths=$paths${paths:+:}$i/lib;; esac; case $f in libz.so|libicuuc.so|libssl.so) wants+=(--add-needed "$f");; esac; [ $f != libicuuc.so ] || wants+=(--add-needed libicui18n.so); }; done
+    done
+    while read -r name version sum; do
+        at=$NUGET_FALLBACK_PACKAGES$name/$version; mkdir -p "$at"
+        cp /build/nuget/"$sum" "$nugetSource/$name.$version.nupkg"
+        unzip -nqd "$at" "/build/nuget/$sum" || [ $? -eq 1 ]
+        chmod -R u+rwX "$at"
+        f=("$at"/*.nuspec); [ "${f[0]##*/}" = "$(tr A-Z a-z <<< "${f[0]##*/}")" ] || { mv "${f[0]}" "$at/.x"; mv "$at/.x" "$at/$(tr A-Z a-z <<< "${f[0]##*/}")"; }
+        rm -f "$at/.signature.p7s"
+        for f in "$at"/tools "$at"/runtimes/*/native; do [ ! -d "$f" ] || chmod -R +x "$f"; done
+        # Three that nixpkgs changes: one asks the network for things, and one leaves something out of a finished program.
+        case "$name $version" in
+            avalonia.buildservices\ *) find "$at" -mindepth 1 -maxdepth 1 ! -name '*.nuspec' -exec rm -r {} +;;
+            "avalonia "11.1.0*|"avalonia "11.1.[123]|"avalonia 11.1.2-rc1"|"avalonia 11.2.0-beta1")
+                sed -i 's/BeforeTargets="CopyFilesToOutputDirectory;BuiltProjectOutputGroup"/BeforeTargets="CopyFilesToOutputDirectory;BuiltProjectOutputGroup;ComputeResolvedFilesToPublishList"/' "$at"/{build,buildTransitive}/AvaloniaBuildTasks.targets;;
+        esac
+        echo '{ "contentHash": "" }' > "$at/.nupkg.metadata"
+        while IFS= read -r -d '' f; do
+            LC_ALL=C IFS= read -r -N 4 i < "$f" 2> /dev/null || true
+            [ "$i" = $'\177ELF' ] && i=$(patchelf --print-interpreter "$f" 2> /dev/null) && [ -n "$i" ] || continue
+            patchelf --set-interpreter "$loader" "$f"
+            patchelf "${wants[@]}" "$f"
+            patchelf --add-rpath "$paths" "$f"
+        done < <(find "$at" -type f -print0)
+    done < /build/nuget/list
+}
+# And it is told to look there and nowhere else, whatever the project says.
+nuget_config() {
+    local f s parts='config bindingRedirects packageRestore solution auditSources apikeys disabledPackageSources activePackageSource fallbackPackageFolders packageSourceMapping packageManagement'
+    runHook preConfigureNuGet
+    [ ! -f .config/dotnet-tools.json ] && [ ! -f dotnet-tools.json ] || linkNugetPackages=1
+    if [ -f paket.dependencies ]; then
+        sed -i "s:source .*:source $nugetSource:" paket.dependencies; sed -i "s:remote\:.*:remote\: $nugetSource:" paket.lock
+        linkNuGetPackagesAndSources=1
+    fi
+    if [ -n "${linkNuGetPackagesAndSources:-}" ]; then link_all "$NUGET_FALLBACK_PACKAGES" "$NUGET_PACKAGES"; for f in "$nugetSource"/*; do ln -s "$f" "$NUGET_PACKAGES"; done
+    elif [ -n "${linkNugetPackages:-}" ]; then for f in "$NUGET_FALLBACK_PACKAGES"*/*; do s=${f%/*}; mkdir -p "$NUGET_PACKAGES${s##*/}"; ln -s "$f" "$NUGET_PACKAGES${s##*/}/"; done; fi
+    while IFS= read -r -d '' f; do printf '<?xml version="1.0" encoding="utf-8"?>\n<configuration />\n' > "$f"; done < <(find . -iname nuget.config -type f -print0)
+    f=$(find . -maxdepth 1 -iname nuget.config -print -quit)
+    { printf '<?xml version="1.0" encoding="utf-8"?>\n<configuration>\n  <packageSources><clear /><add key="here" value="%s" /></packageSources>\n' "$nugetSource"
+      for s in $parts; do printf '  <%s><clear /></%s>\n' "$s" "$s"; done
+      echo '</configuration>'; } > "${f:-nuget.config}"
+    runHook postConfigureNuGet
+}
+# dotnet_each WHAT ...: that, for each project that is named, or for whatever is here.
+dotnet_each() {
+    local how=$1 p; shift
+    if [ ${#dotnetProjectFiles[@]} -eq 0 ]; then "$how" "" "$@"; else for p in "${dotnetProjectFiles[@]}"; do "$how" "$p" "$@"; done; fi
+}
+# A whole solution can't be asked for one sort of machine.
+dotnet_rid() { dotnet sln ${1:+"$1"} list > /dev/null 2>&1 || echo "--runtime linux-x64"; }
+dotnet_restore_one() {
+    dotnet restore ${1:+"$1"} -p:ContinuousIntegrationBuild=true -p:Deterministic=true -p:NuGetAudit=false --runtime linux-x64 ${dotnet_alone:+--disable-parallel} "-p:SelfContained=$self" "${dotnetFlags[@]}" "${dotnetRestoreFlags[@]}"
+}
+dotnet_configure() {
+    dotnetProjectFiles=("${projectFile[@]}"); self=false; [ -z "${selfContainedBuild:-}" ] || self=true
+    [ ! -f .config/dotnet-tools.json ] && [ ! -f dotnet-tools.json ] || dotnet tool restore
+    dotnet_each dotnet_restore_one
+}
+dotnet_build_one() {
+    dotnet build ${1:+"$1"} -maxcpucount:"$cpus" -p:BuildInParallel="$together" -p:ContinuousIntegrationBuild=true -p:Deterministic=true -p:OverwriteReadOnlyFiles=true --configuration "$dotnetBuildType" --no-restore \
+        $(dotnet_rid "$1") "${dotnetFlags[@]}" "${dotnetBuildFlags[@]}" "-p:SelfContained=$self" ${dotnet_no_host:-"-p:UseAppHost=true"} "-p:InformationalVersion=$version" ${versionForDotnet:+"-p:Version=$versionForDotnet"}
+}
+dotnet_publish_one() {
+    dotnet publish ${1:+"$1"} -maxcpucount:"$cpus" -p:ContinuousIntegrationBuild=true -p:Deterministic=true -p:OverwriteReadOnlyFiles=true --output "$dotnetInstallPath" --configuration "$dotnetBuildType" --no-restore --no-build \
+        $(dotnet_rid "$1") "${dotnetFlags[@]}" "${dotnetInstallFlags[@]}" $([ $self = true ] && echo --self-contained || echo "--no-self-contained -p:PublishTrimmed=false") ${dotnet_no_host:-"-p:UseAppHost=true"}
+}
+# What its recipe can have said of it, by the names that nixpkgs' steps have.
+dotnet_names() {
+    local n numbers=()
+    version=${version:-$VERSION} dotnetBuildType=${buildType:-Release} dotnetInstallPath=${installPath:-$OUT/lib/$pname} cpus=$CORES together=true
+    [ -z "${dotnet_alone:-}" ] || cpus=1 together=false
+    [ -z "${dotnet_no_host:-}" ] || dotnet_no_host=-p:Unused=1
+    # What is asked of dotnet is words with spaces between them, however it was said, unless its recipe keeps them apart.
+    if [ -z "${__structuredAttrs:-}" ]; then
+        for n in projectFile executables dotnetFlags dotnetRestoreFlags dotnetBuildFlags dotnetInstallFlags; do
+            if declare -p "$n" > /dev/null 2>&1; then local -n said_is=$n; read -r -d '' -a said_is <<< "${said_is[*]}" || true; unset -n said_is; fi
+        done
+    fi
+    # A version there is four numbers and nothing else, none of them larger than 16 bits.
+    for n in $(sed -E 's/[.-]/ /g; s/([0-9])([^0-9 ])/\1 \2/g; s/([^0-9 ])([0-9])/\1 \2/g' <<< "$version"); do [[ ! "$n" =~ ^[0-9]+$ ]] || [ ${#n} -gt 5 ] || [ $((10#$n)) -ge 65535 ] || numbers+=("$((10#$n))"); done
+    versionForDotnet=
+    if [ ${#numbers[@]} -gt 0 ]; then numbers+=(0 0 0); versionForDotnet=$(IFS=.; echo "${numbers[*]:0:4}"); fi
+}
+# wrapDotnetProgram PROGRAM TO: started by a script that says where .NET is.
+wrapDotnetProgram() {
+    local flags=() f libs=
+    for f in "${runtimeDeps[@]}" "${dotnet_more[@]}"; do libs=$libs${libs:+:}$f/lib; done
+    [ -z "$libs" ] || flags+=(--suffix LD_LIBRARY_PATH : "$libs")
+    if [ -z "${selfContainedBuild:-}" ] && [ -n "$dotnetRuntime" ]; then
+        if [ -n "${useDotnetFromEnv:-}" ]; then flags+=(--run 'if command -v dotnet > /dev/null 2>&1; then DOTNET_ROOT=$(command -v dotnet); while [ -h "$DOTNET_ROOT" ]; do DOTNET_ROOT=$(readlink -f "$DOTNET_ROOT"); done; export DOTNET_ROOT=${DOTNET_ROOT%/*}; fi' --set-default DOTNET_ROOT "$dotnetRuntime/share/dotnet" --suffix PATH : "$dotnetRuntime/bin")
+        else flags+=(--set DOTNET_ROOT "$dotnetRuntime/share/dotnet" --prefix PATH : "$dotnetRuntime/bin"); fi
+    fi
+    makeWrapper "$1" "$2" "${flags[@]}" "${gappsWrapperArgs[@]}" "${makeWrapperArgs[@]}" --prefix LD_LIBRARY_PATH : "$dotnet_icu/lib"
+}
+dotnet_put() {
+    local f
+    [ ${#dotnet_runtime[@]} -lt 2 ] || dotnet_together "$dotnetRuntime" "${dotnet_runtime[@]}"
+    if declare -p executables > /dev/null 2>&1; then
+        for f in "${executables[@]}"; do
+            [ -x "$dotnetInstallPath/$f" ] || { echo "Its program $f isn't in $dotnetInstallPath"; exit 1; }
+            wrapDotnetProgram "$dotnetInstallPath/$f" "$OUT/bin/${f##*/}"
+        done
+    elif [ -d "$dotnetInstallPath" ]; then while IFS= read -r -d '' f; do wrapDotnetProgram "$f" "$OUT/bin/${f##*/}"; done < <(find "$dotnetInstallPath" ! -name '*.dll' -executable -type f -print0); fi
+}
+
 # The name of a file in the store without the letters before it, for steps that ask for that.
 stripHash() { local n=${1%/}; n=${n##*/}; [[ ! "$n" =~ ^[a-z0-9]{32}- ]] || n=${n:33}; printf '%s\n' "$n"; }
 [ ! -f /build/upstream ] || { theirs=1; . /build/upstream; [ -z "${src_part:-}" ] || src=$src/$src_part; [ -z "${src_made:-}" ] || { src=$src_made; [ -d "$src" ] || SOURCE_1=$src; }; }
@@ -839,6 +1005,13 @@ for i in /build/sources/*/Cargo.lock /build/sources/*/go.sum; do cp "$i" .; done
 cd "$(</build/top)"
 [ -z "${npm_sum:-}" ] || cp "$(npm_lock)" /build/package-lock.json
 [ -z "${yarn_sum:-}" ] || cp "${yarn_lock:-yarn.lock}" /build/yarn.lock
+# For .NET, what comes with it. Two sorts of that are very large, and only a program that says so somewhere has a use for them.
+if [ "${made_by:-}" = buildDotnetModule ]; then
+    aot=.; fast=.
+    if grep -rqi aot . || grep -qi aot /build/upstream; then aot=; fi
+    if grep -rqi readytorun . || grep -v ^nuget /build/upstream | grep -qi readytorun; then fast=; fi
+    for i in ${nuget_packs:-}; do case "$i" in *.ILCompiler\|*|*.NativeAOT.*) [ -n "$aot" ] || echo "$i";; *.Crossgen2.*) [ -n "$fast" ] || echo "$i";; *) echo "$i";; esac; done > /build/nuget-wanted
+fi
 exit
 fi
 cd "$(</build/where)"
@@ -927,9 +1100,11 @@ build_theirs() {
     releaseDir=$(</build/where)/target/release tmpDir=$releaseDir
     export releaseDir
     [ -z "${npm_config:-}" ] || npm_libraries
+    if [ "$made_by" = buildDotnetModule ]; then dotnet_names; dotnet_here; nuget_lay; [ -n "${dontConfigureNuget:-}" ] || nuget_config; fi
     runHook preConfigure
     if [ -n "${configurePhase:-}" ]; then echo "+ configurePhase"; eval "$configurePhase"
     elif [ -n "${dontConfigure:-}" ]; then :
+    elif [ "$made_by" = buildDotnetModule ]; then [ -n "${dontDotnetConfigure:-}" ] || dotnet_configure
     elif [ "$made_by" != mkDerivation ] && [ "$made_by" = "${made_by#buildPython}" ]; then :
     elif [ -n "${qmake:-}" ] && [ -z "${dontUseQmakeConfigure:-}" ]; then
         qmake PREFIX="$OUT" NIX_OUTPUT_OUT="$OUT" NIX_OUTPUT_DEV="$OUT" NIX_OUTPUT_BIN="$OUT" NIX_OUTPUT_QML="$OUT/${qt_prefix:-lib/qt-6}/qml" NIX_OUTPUT_PLUGIN="$OUT/${qt_prefix:-lib/qt-6}/plugins" \
@@ -984,6 +1159,7 @@ build_theirs() {
                 done
                 cd "$(</build/top)";;
             buildPython*) if [ "$format" != other ]; then build_python; else build_usual; fi;;
+            buildDotnetModule) [ -n "${dontDotnetBuild:-}" ] || dotnet_each dotnet_build_one;;
             *)
                 if [ -n "${npm_build:-}" ] && [ -z "${dontNpmBuild:-}" ]; then npm_run
                 elif [ -n "${pnpm_build:-}" ] && [ -z "${dontPnpmBuild:-}" ]; then pnpm_run
@@ -1007,6 +1183,7 @@ build_theirs() {
                 done; fi;;
             buildGoModule) mkdir -p "$OUT/bin"; cp -r /build/go/bin/* "$OUT/bin/";;
             buildPython*) if [ "$format" != other ]; then install_python; else install_usual; fi;;
+            buildDotnetModule) [ -n "${dontDotnetInstall:-}${dontPublish:-}" ] || dotnet_each dotnet_publish_one;;
             *)
                 if [ -n "${npm_install:-}" ] && [ -z "${dontNpmInstall:-}" ]; then npm_put
                 elif [ -n "${yarn_install:-}" ] && [ -z "${dontYarnInstall:-}" ]; then yarn_put
@@ -1018,6 +1195,7 @@ build_theirs() {
     [ -z "${pythons:-}" ] || { mkdir -p "$OUT/lib"; mv /build/pythons/lib/* "$OUT/lib/"; }
     for f in "${after_install[@]}"; do "$f"; done
     for f in "${before_fixup[@]}"; do "$f"; done
+    if [ "$made_by" = buildDotnetModule ]; then dontStrip=1; [ -n "${dontFixup:-}${dontDotnetFixup:-}" ] || dotnet_put; fi
     if [ -n "${fixupPhase:-}" ]; then echo "+ fixupPhase"; eval "$fixupPhase"
     else
         runHook preFixup

@@ -46,17 +46,18 @@
 
 -- What of a recipe matters here.
 'LET' UPSTREAM_LISTS := ["srcs", "nativeBuildInputs", "buildInputs", "propagatedBuildInputs", "configureFlags", "cmakeFlags", "mesonFlags", "makeFlags", "buildFlags", "installFlags", "patches", "cargoBuildFlags",
-  "build-system", "dependencies", "pythonPath", "makeWrapperArgs", "pythonRelaxDeps", "pythonRemoveDeps", "pythonImportsCheck", "pypaBuildFlags", "setupPyBuildFlags", "setupPyGlobalFlags",
+  "build-system", "dependencies", "pythonPath", "makeWrapperArgs", "projectFile", "executables", "runtimeDeps", "dotnetFlags", "dotnetRestoreFlags", "dotnetBuildFlags", "dotnetInstallFlags", "pythonRelaxDeps", "pythonRemoveDeps", "pythonImportsCheck", "pypaBuildFlags", "setupPyBuildFlags", "setupPyGlobalFlags",
   "desktopItems", "qmakeFlags", "qtWrapperArgs", "buildFeatures", "cargoBuildFeatures", "ldflags", "tags", "npmFlags", "npmInstallFlags", "npmRebuildFlags", "npmBuildFlags", "npmPackFlags", "npmPruneFlags", "yarnBuildFlags", "yarnInstallFlags", "pnpmWorkspaces", "pnpmInstallFlags", "pnpmBuildFlags", "pnpmFlags", "subPackages", "excludedPackages", "installTargets", "patchFlags", "cargoPatches",
   "propagatedNativeBuildInputs", "runtimeDependencies", "appendRunpaths", "autoPatchelfIgnoreMissingDeps", "patchelfFlags", "autoreconfFlags", "ninjaFlags"];
 'LET' UPSTREAM_TEXTS := ["unpackPhase", "patchPhase", "configurePhase", "buildPhase", "installPhase", "fixupPhase", "prePatch", "postPatch", "preConfigure", "postConfigure", "preBuild", "postBuild", "preInstall", "postInstall",
   "preFixup", "postFixup", "postUnpack", "sourceRoot", "setSourceRoot", "buildAndTestSubdir", "cargoRoot", "modRoot", "buildNoDefaultFeatures", "dontConfigure", "dontBuild", "dontUnpack", "dontInstall", "configureScript",
   "dontCopyDesktopItems", "dontInstallFonts", "dontWrapPythonPrograms", "dontUsePypaBuild", "dontUsePypaInstall", "dontUseSetuptoolsBuild", "dontUsePythonImportsCheck", "dontCheckRuntimeDeps", "permitUserSite",
   "npmBuildScript", "npmWorkspace", "npmRoot", "dontNpmBuild", "dontNpmInstall", "dontNpmPrune", "prePnpmInstall", "pnpmRoot", "pnpmBuildScript", "dontPnpmConfigure", "dontPnpmBuild", "dontPnpmStripInstallState", "yarnBuildScript", "yarnKeepDevDeps", "dontYarnInstallDeps", "dontYarnBuild", "dontYarnInstall",
+  "buildType", "installPath", "selfContainedBuild", "useDotnetFromEnv", "dontPublish", "dontDotnetConfigure", "dontDotnetBuild", "dontDotnetInstall", "dontDotnetFixup", "dontConfigureNuget", "linkNugetPackages", "linkNuGetPackagesAndSources", "preConfigureNuGet", "postConfigureNuGet",
   "buildCommand", "preUnpack", "unpackCmd", "dontPatch", "preAutoreconf", "postAutoreconf", "autoreconfPhase", "prefixKey", "dontAddPrefix", "dontUseCmakeBuildDir", "cmakeBuildDir", "dontUseNinjaBuild", "dontUseNinjaInstall",
   "__structuredAttrs", "dontAutoPatchelf", "dontStrip", "dontPatchELF", "dontFixup", "dontPatchShebangs", "dontCargoBuild", "dontCargoInstall", "deleteVendor", "dontWrapGApps", "dontWrapQtApps", "dontUseQmakeConfigure", "dontUseCmakeConfigure", "dontUseMesonConfigure", "mesonAutoFeatures", "makefile", "mesonBuildType", "cmakeBuildType", "cmakeDir", "NIX_CFLAGS_COMPILE", "NIX_LDFLAGS", "CGO_ENABLED"];
 
-'LET' WAYS_UNKNOWN := ["phases", "prePhases", "postPhases", "preConfigurePhases", "preBuildPhases", "preInstallPhases", "preFixupPhases", "mitmCache", "swiftpmDeps", "zigDeps",
+'LET' WAYS_UNKNOWN := ["phases", "prePhases", "postPhases", "preConfigurePhases", "preBuildPhases", "preInstallPhases", "preFixupPhases", "mitmCache", "packNupkg", "projectReferences", "keepNugetConfig", "mapNuGetDependencies", "runtimeId", "swiftpmDeps", "zigDeps",
   "executableHaskellDepends", "libraryHaskellDepends", "pkgconfigItems", "gnFlags", "imakeFlags", "premakeFlags", "autoPatchelfFlags", "autoPatchelfLibs"];
 
 -- Nothing yet.
@@ -77,6 +78,7 @@
   NIX_STEPS := 0;
   NIX_INSIDE := 0;
   NIX_FROM := ".";
+  FLAGS_FOUND := 'TABLE' 'OF' 'TRUTH';
   'LET' OUT := NO_UPSTREAM;
   'LET' V := WORKS_OUT(READ_NIX(WORDS), 0);
   -- It asks for what it uses by name, and is given the names. What it has a usual value for is
@@ -85,7 +87,7 @@
     'LET' F := NIX_NODES[V.N];
     'LET' GIVEN := 'TABLE' 'OF' 'NUMBER';
     'FOR' I := 1 'TO' COUNT(F.NAMES) 'DO' 'IF' F.KIDS[I + 1] = 0 'THEN' GIVEN[F.NAMES[I]] := KNOWN_IS(NIX_NAMED_THING('IF' F.NAMES[I] 'IN' NIX_OWN 'THEN' "python3Packages.\(F.NAMES[I])" 'ELSE' F.NAMES[I]));
-    V := CALLED_WITH(V, KNOWN_IS(NIX_NOTHING 'WITH' (SORT := NIX_SORT.IS_SET, SET := GIVEN)));
+    V := CALLED_WITH(V, KNOWN_IS(NIX_NOTHING 'WITH' (SORT := NIX_SORT.IS_SET, SET := WITH_FLAGS(V, GIVEN))));
   'END'
   'IF' V.SORT = NIX_SORT.IS_UNKNOWN 'THEN' 'REFUSE' "It can't be worked out: \(V.T)";
   'IF' V.SORT <> NIX_SORT.IS_SET 'THEN' 'REFUSE' "It isn't a program's";
@@ -186,6 +188,7 @@
   'END'
   'LET' NODE := NIX_ASKED(V, "nodejs");
   'IF' NODE.SORT = NIX_SORT.IS_THING 'THEN' OUT.SAYS["node_is"] := NODE.T;
+  'IF' OUT.MADE_BY = "buildDotnetModule" 'THEN' OUT := WITH_DOTNET(OUT, V);
   -- Something that is fetched in a way of its own is made with a network, and proved by a checksum of what comes of it.
   'LET' ALL_OF_IT := 'IF' OUT.MADE_BY = "fetchPnpmDeps" 'THEN' "hash" 'ELSE' "outputHash";
   'IF' IS_SAID(V, ALL_OF_IT) 'THEN' 'BEGIN'
@@ -235,7 +238,7 @@
 'END'
 
 -- What build.sh has for itself, or has no use for.
-'LET' KNOWN_HERE := ["pname", "version", "name", "src", "env", "meta", "passthru", "outputs", "doCheck", "strictDeps", "enableParallelBuilding", "checkInputs", "nativeCheckInputs", "checkPhase", "npmDeps", "npmDepsHash", "offlineCache", "yarnOfflineCache", "pnpmDeps", "hash", "pnpm", "fetcherVersion", "outputHash", "outputHashMode", "outputHashAlgo"];
+'LET' KNOWN_HERE := ["dotnet-sdk", "dotnet-runtime", "nugetDeps", "useAppHost", "testProjectFile", "disabledTests", "testFilters", "pname", "version", "name", "src", "env", "meta", "passthru", "outputs", "doCheck", "strictDeps", "enableParallelBuilding", "checkInputs", "nativeCheckInputs", "checkPhase", "npmDeps", "npmDepsHash", "offlineCache", "yarnOfflineCache", "pnpmDeps", "hash", "pnpm", "fetcherVersion", "outputHash", "outputHashMode", "outputHashAlgo"];
 -- Whether some steps use a name, as $NAME or ${NAME, without giving it a worth themselves.
 'FUNCTION' NAMED_BY_SHELL(STEPS : 'TEXT', NAME : 'TEXT') : 'TRUTH';
 'BEGIN'
@@ -249,6 +252,70 @@
     'END'
   'END'
   'ANSWER' 'FALSE';
+'END'
+
+-- For a program made with .NET: which versions of that, and its libraries, each with a checksum of its own. Those are said
+-- in one line, as NAME|VERSION|SUM and perhaps |ADDRESS, with spaces between them.
+'FUNCTION' WITH_DOTNET(SO_FAR : UPSTREAM, V : NIX_VALUE_OF) : UPSTREAM;
+'BEGIN'
+  'LET' OUT := SO_FAR;
+  'FOR' 'EACH' WHAT 'IN' ["dotnet-sdk", "dotnet-runtime"] 'DO' 'BEGIN'
+    'LET' IT := NIX_ASKED(V, WHAT);
+    -- What comes with it can be said apart from that.
+    'IF' WHAT = "dotnet-sdk" 'AND' IS_SAID(IT, "packages") 'THEN' 'BEGIN' 'LET' COME := NIX_ASKED(IT, "packages"); OUT.SAYS["dotnet_come"] := JOINED('EACH' I 'IN' COME.ITEMS 'GIVES' GOT(I).T, " "); 'END'
+    'IF' IT.SORT = NIX_SORT.IS_SET 'THEN' IT := NIX_ASKED(IT, "__together");
+    'LET' ALL := 'IF' IT.SORT = NIX_SORT.IS_LIST 'THEN' ('EACH' I 'IN' IT.ITEMS 'GIVES' GOT(I)) 'ELSE' [IT];
+    'LET' NAMES := 'LIST' 'OF' 'TEXT';
+    'FOR' 'EACH' A 'IN' ALL 'DO' 'IF' A.SORT = NIX_SORT.IS_THING 'THEN' 'ADD' A.T 'TO' NAMES 'ELSE' 'IF' A.SORT <> NIX_SORT.IS_NOTHING 'THEN' OUT.LOST[WHAT] := "one that is made here: \(A.T)";
+    'IF' COUNT(NAMES) > 0 'THEN' OUT.SAYS[JOINED(SPLIT(WHAT, "-"), "_")] := JOINED(NAMES, " ");
+    'IF' WHAT = "dotnet-runtime" 'AND' COUNT(NAMES) = 0 'AND' "dotnet-runtime" 'IN' V.SET 'THEN' OUT.SAYS["dotnet_runtime"] := "none";
+  'END'
+  'FOR' 'EACH' SAME 'IN' [["useAppHost", "dotnet_no_host"], ["enableParallelBuilding", "dotnet_alone"]] 'DO' 'BEGIN' 'LET' IT := NIX_ASKED(V, SAME[1]); 'IF' IT.SORT = NIX_SORT.IS_TRUTH 'AND' IT.N = 0 'THEN' OUT.SAYS[SAME[2]] := "1"; 'END'
+  'LET' LIBRARIES := NIX_ASKED(V, "nugetDeps");
+  'IF' LIBRARIES.SORT = NIX_SORT.IS_NOTHING 'THEN' 'ANSWER' OUT;
+  'IF' LIBRARIES.SORT = NIX_SORT.IS_PATH 'THEN' LIBRARIES := THING_DOES("lib.importJSON", [V.SET["nugetDeps"]]);
+  'IF' LIBRARIES.SORT <> NIX_SORT.IS_LIST 'THEN' 'BEGIN' OUT.LOST["nugetDeps"] := 'IF' LIBRARIES.T = "" 'THEN' "libraries that are named in another way" 'ELSE' LIBRARIES.T; 'ANSWER' OUT; 'END'
+  'LET' SAID := 'LIST' 'OF' 'TEXT';
+  'FOR' 'EACH' I 'IN' LIBRARIES.ITEMS 'DO' 'BEGIN'
+    'LET' L := NUGET_LINE(GOT(I));
+    'IF' L = "" 'THEN' OUT.LOST["nugetDeps"] := "a library that isn't plainly said" 'ELSE' 'ADD' L 'TO' SAID;
+  'END'
+  OUT.SAYS["nuget"] := JOINED(SAID, " ");
+  'ANSWER' OUT;
+'END'
+-- One of them, or "" if it can't be.
+'FUNCTION' NUGET_LINE(V : NIX_VALUE_OF) : 'TEXT';
+'BEGIN'
+  'LET' NAME := NIX_ASKED_TEXT(V, "pname");
+  'LET' VERSION := NIX_ASKED_TEXT(V, "version");
+  'LET' SUM := 'IF' NIX_ASKED_TEXT(V, "hash") = "" 'THEN' NIX_ASKED_TEXT(V, "sha256") 'ELSE' NIX_ASKED_TEXT(V, "hash");
+  'LET' FROM_THERE := NIX_ASKED_TEXT(V, "url");
+  'FOR' 'EACH' T 'IN' [NAME, VERSION, SUM, FROM_THERE] 'DO' 'FOR' 'EACH' B 'IN' [" ", "|", "'", "\"", "\n", CHARACTER(1)] 'DO' 'IF' FIND(T, B, 1) > 0 'THEN' 'ANSWER' "";
+  'IF' NAME = "" 'OR' VERSION = "" 'OR' SUM = "" 'THEN' 'ANSWER' "";
+  'ANSWER' "\(NAME)|\(VERSION)|\(SUM)\('IF' FROM_THERE = "" 'THEN' "" 'ELSE' "|\(FROM_THERE)")";
+'END'
+
+-- What comes with a version of .NET, which its programs can ask for too: nixpkgs has them in a file of its own for each,
+-- and that is WORDS. NAME is what it calls that .NET there, such as sdk_10_0. Refuses if they can't be found.
+'FUNCTION' DOTNET_PACKS(WORDS : 'TEXT', NAME : 'TEXT') : 'LIST' 'OF' 'TEXT';
+'BEGIN'
+  NIX_NODES := [];
+  HEAP := [];
+  SCOPES := [];
+  HELPERS_AT := 0;
+  NIX_STEPS := 0;
+  NIX_INSIDE := 0;
+  NIX_FROM := ".";
+  -- As it is, each of them is made into something. Here it only has to say what it is.
+  'LET' V := WORKS_OUT(READ_NIX("let same = x: x; in ((\(WORDS)) { buildAspNetCore = same; buildNetRuntime = same; buildNetSdk = same; fetchNupkg = same; }).\(NAME)"), 0);
+  'IF' V.SORT <> NIX_SORT.IS_SET 'THEN' 'REFUSE' "What comes with .NET (\(NAME)) isn't in nixpkgs in a way that is known here. \(V.T)";
+  'LET' OUT := 'LIST' 'OF' 'TEXT';
+  'FOR' 'EACH' L 'IN' [NIX_ASKED(V, "commonPackages"), NIX_ASKED(NIX_ASKED(V, "hostPackages"), "linux-x64"), NIX_ASKED(NIX_ASKED(V, "targetPackages"), "linux-x64")] 'DO' 'FOR' 'EACH' I 'IN' L.ITEMS 'DO' 'BEGIN'
+    'LET' ONE := NUGET_LINE(GOT(I));
+    'IF' ONE = "" 'THEN' 'REFUSE' "What comes with .NET (\(NAME)) isn't plainly said in nixpkgs";
+    'ADD' ONE 'TO' OUT;
+  'END'
+  'ANSWER' OUT;
 'END'
 
 -- All the libraries of a program in JavaScript, fetched in the way of npm or of yarn: V is what NAME is there.

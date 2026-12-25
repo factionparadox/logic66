@@ -8,6 +8,7 @@
 'USE' "cache.l66";
 'USE' "../lib/report.l66";
 
+'LET' NUGET_AT := SETTING_OR("CYBRPK_NUGET", "https://api.nuget.org/v3-flatcontainer");
 'LET' CRATES_AT := "https://static.crates.io/crates";
 'LET' MODULES_AT := "https://proxy.golang.org";
 

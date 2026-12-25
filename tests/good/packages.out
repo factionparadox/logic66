@@ -1,5 +1,5 @@
 contains	packages.l66	35	example
 package	packages.l66	27	hello-66	VERSION	0	SOURCE	hello.l66
-package	packages.l66	6	example	VERSION	1.0	SOURCE	https://example.org/example-1.0.tar.xz	CHECKSUM	sha256:00	SOURCE	more.tar	PATCH	fix.patch	PATCH	https://example.org/other.patch	CHECKSUM	sha256:01	NEEDS	meson	zlib	NEEDS	libpng	NEEDS	gtk+3	LIKE	gimp	LIKE	gtk+3	BUILD	meson setup out --prefix=$OUT	BUILD	ninja -C out install	BUILD	echo "done"\tit	WITH	A=b c
+package	packages.l66	6	example	VERSION	1.0	SOURCE	https://example.org/example-1.0.tar.xz	CHECKSUM	sha256:00	SOURCE	more.tar	PATCH	fix.patch	PATCH	https://example.org/other.patch	CHECKSUM	sha256:01	NEEDS	meson	NEEDS	zlib	NEEDS	libpng	NEEDS	gtk+3	LIKE	gimp	LIKE	gtk+3	BUILD	meson setup out --prefix=$OUT	BUILD	ninja -C out install	BUILD	echo "done"\tit	WITH	A=b c
 package	packages.l66	19	newer	FROM	example	VERSION	1.1	NEEDS	zlib
 package	packages.l66	23	same-again	FROM	newer

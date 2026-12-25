@@ -32,6 +32,7 @@
   SOFT    : 'LIST' 'OF' 'TEXT'; -- needs that it is built without if nixpkgs has none by that name
   SCRIPT  : 'TEXT';             -- how nixpkgs builds it, if it is one of theirs: see borrowed.l66
   WHOLE   : 'TEXT';             -- a checksum of what comes of it, if it is made with a network: "tree-" is before one of what a folder holds
+  FLAGS   : 'TABLE' 'OF' 'TRUTH';       -- those it says, by the names that FLAG_WORD gives
   LENT    : 'TRUTH';            -- whether what it needs was found there, and not said by anyone
 'END'
 
@@ -48,6 +49,7 @@
 'FACT' RECIPES := 'TABLE' 'OF' RECIPE;
 'FACT' PLANS := 'TABLE' 'OF' PLAN;
 'FACT' ORDER_OF_PLANS := 'LIST' 'OF' 'TEXT';    -- what needs another comes after it
+'FACT' SYSTEM_FLAGS := 'TABLE' 'OF' 'TRUTH';    -- for every program of the system that has them
 'FACT' BEING_PLANNED := 'LIST' 'OF' 'TEXT';
 -- Units that are only for building with, and what each name stands for: they are in the lock
 -- as "for:NAME", or "for:NAME=dev" for the files that others are built with.
@@ -61,17 +63,35 @@
 
 -- ---- Reading a recipe ----
 
+-- These flags and one more. The same one can't be both.
+'FUNCTION' WITH_FLAG(FLAGS : 'TABLE' 'OF' 'TRUTH', NAME : 'TEXT', IS_ON : 'TRUTH', WHERE : 'TEXT') : 'TABLE' 'OF' 'TRUTH';
+'BEGIN'
+  'LET' WORD := FLAG_WORD(NAME);
+  'IF' WORD 'IN' FLAGS 'THEN' 'IF' FLAGS[WORD] <> IS_ON 'THEN' 'REFUSE' "\(WHERE). The flag \(NAME) is both enabled and disabled";
+  FLAGS[WORD] := IS_ON;
+  'ANSWER' FLAGS;
+'END'
+
+-- The flags of the last recipe that was read, as people say them.
+'FUNCTION' FLAGS_IN_WORDS : 'TEXT';
+'BEGIN'
+  'LET' OUT := 'LIST' 'OF' 'TEXT';
+  'FOR' 'EACH' F 'IN' FLAGS_FOUND 'DO' 'IF' 'NOT' (FLAG_WORD(F) 'IN' OUT) 'THEN' 'ADD' FLAG_WORD(F) 'TO' OUT;
+  'ANSWER' JOINED(OUT, ", ");
+'END'
+
 -- PARTS is a line of a description: "package", the file, the line, the name, and then pairs.
 'FUNCTION' RECIPE_FROM(PARTS : 'LIST' 'OF' 'TEXT') : RECIPE;
 'BEGIN'
   'LET' R := RECIPE(NAME := PARTS[4], VERSION := "", SOURCES := 'LIST' 'OF' 'TEXT', SUMS := 'LIST' 'OF' 'TEXT', PATCHES := 0, NEEDS := 'LIST' 'OF' 'TEXT', LIKE := 'LIST' 'OF' 'TEXT', STEPS := 'LIST' 'OF' 'TEXT',
-                  AROUND := 'LIST' 'OF' 'TEXT', WHERE := PARTS[2] + ", line " + PARTS[3], BASE := "", SOFT := [], SCRIPT := "", WHOLE := "", LENT := 'FALSE');
+                  AROUND := 'LIST' 'OF' 'TEXT', WHERE := PARTS[2] + ", line " + PARTS[3], BASE := "", SOFT := [], SCRIPT := "", WHOLE := "", FLAGS := 'TABLE' 'OF' 'TRUTH', LENT := 'FALSE');
   'LET' PATCHES := 'LIST' 'OF' 'TEXT';
   'LET' PATCH_SUMS := 'LIST' 'OF' 'TEXT';
   'LET' LAST := "";
   'FOR' I := 1 'TO' (COUNT(PARTS) - 4) / 2 'DO' 'BEGIN'
     'LET' WORTH := UNMARKED(PARTS[2 * I + 4]);
-    'CASE' PARTS[2 * I + 3]
+    -- A list of them can be empty, and then there is nothing to it.
+    'IF' WORTH <> "" 'OR' 'NOT' (PARTS[2 * I + 3] 'IN' ["NEEDS", "LIKE", "BUILD", "ENABLE", "DISABLE"]) 'THEN' 'CASE' PARTS[2 * I + 3]
       'OF' "FROM"     'THEN' R.BASE := WORTH;
       'OF' "VERSION"  'THEN' R.VERSION := WORTH;
       'OF' "SOURCE"   'THEN' 'BEGIN' 'ADD' WORTH 'TO' R.SOURCES; 'ADD' "" 'TO' R.SUMS; 'END'
@@ -80,6 +100,7 @@
       'OF' "LIKE"     'THEN' 'ADD' WORTH 'TO' R.LIKE;
       'OF' "NEEDS"    'THEN' 'ADD' WORTH 'TO' R.NEEDS;
       'OF' "BUILD"    'THEN' 'ADD' WORTH 'TO' R.STEPS;
+      'OF' "ENABLE", "DISABLE" 'THEN' R.FLAGS := WITH_FLAG(R.FLAGS, WORTH, PARTS[2 * I + 3] = "ENABLE", R.WHERE);
       'OF' "WITH"     'THEN' 'IF' WORTH <> "" 'THEN' 'ADD' WORTH 'TO' R.AROUND;
     'END'
     LAST := PARTS[2 * I + 3];
@@ -153,14 +174,39 @@
   'LET' OWN_SOURCE := COUNT(R.SOURCES) > R.PATCHES;
   'LET' L := NO_LOAN;
   READING("Recipe", R.BASE + ", from nixpkgs");
-  'ATTEMPT' L := BORROW(P, R.BASE) 'REFUSED' WHY 'DO' 'REFUSE' R.WHERE + ". " + WHY;
+  -- What the package says of a flag goes before what the system does.
+  'LET' WISHES := SYSTEM_FLAGS;
+  'FOR' 'EACH' F 'IN' R.FLAGS 'DO' WISHES[F] := R.FLAGS[F];
+  FLAG_WISHES := WISHES;
+  'ATTEMPT' L := BORROW(P, R.BASE) 'REFUSED' WHY 'DO' 'BEGIN' FLAG_WISHES := 'TABLE' 'OF' 'TRUTH'; 'REFUSE' R.WHERE + ". " + WHY; 'END'
+  FLAG_WISHES := 'TABLE' 'OF' 'TRUTH';
+  'LET' KNOWN := 'TABLE' 'OF' 'TRUTH';
+  'LET' ALTERED := 'LIST' 'OF' 'TEXT';
+  'LET' ANY_OFF := 'FALSE';
+  'FOR' 'EACH' F 'IN' FLAGS_FOUND 'DO' 'BEGIN'
+    'LET' WORD := FLAG_WORD(F);
+    'IF' WORD 'IN' WISHES 'AND' 'NOT' (WORD 'IN' KNOWN) 'THEN' 'IF' WISHES[WORD] <> FLAGS_FOUND[F] 'THEN' 'BEGIN'
+      'ADD' "\(WORD) \('IF' WISHES[WORD] 'THEN' "on" 'ELSE' "off")" 'TO' ALTERED;
+      ANY_OFF := ANY_OFF 'OR' 'NOT' WISHES[WORD];
+    'END'
+    KNOWN[WORD] := 'TRUE';
+  'END'
+  'FOR' 'EACH' F 'IN' R.FLAGS 'DO' 'IF' 'NOT' (F 'IN' KNOWN) 'THEN'
+    'REFUSE' "\(R.WHERE). \(R.BASE) has no flag called \(F). \('IF' COUNT(FLAGS_FOUND) = 0 'THEN' "It has none at all" 'ELSE' "It has these: " + FLAGS_IN_WORDS())";
+  'IF' COUNT(ALTERED) > 0 'THEN' READING("Flags", JOINED(ALTERED, ", "));
+  -- nixpkgs' own unit needs what was taken out here, and a program that looks around for things would find it again.
+  'IF' ANY_OFF 'THEN' L.UNIT_IS := "";
   'LET' HELP := ". Say it here, or take it from the start: LANGUAGE.md, section 6";
   'IF' L.VERSION = "" 'AND' R.VERSION = "" 'THEN' 'REFUSE' "\(R.WHERE). nixpkgs' recipe for \(R.BASE) doesn't say plainly which 'VERSION' it is\(HELP)";
   'IF' L.SOURCE = "" 'AND' 'NOT' OWN_SOURCE 'THEN' 'REFUSE' "\(R.WHERE). nixpkgs' recipe for \(R.BASE) has a source that can't be fetched here: \(L.NO_SOURCE_WHY)\(HELP)";
   'IF' L.LOST <> "" 'AND' COUNT(R.STEPS) = 0 'THEN' 'REFUSE' "\(R.WHERE). nixpkgs' recipe for \(R.BASE) can't be followed all the way: \(L.LOST). With a 'BUILD' of its own it can be made";
   -- What else the recipe makes is a package too, and planned like the others.
   'LET' BESIDE := LOANS_BESIDE;
-  'IF' COUNT(R.STEPS) = 0 'THEN' 'FOR' 'EACH' N 'IN' BESIDE 'DO' RECIPES[N] := RECIPE_LENT(P, N, BESIDE[N], R.WHERE, 'TRUE');
+  'IF' COUNT(R.STEPS) = 0 'THEN' 'FOR' 'EACH' N 'IN' BESIDE 'DO' 'BEGIN'
+    'LET' PART := RECIPE_LENT(P, N, BESIDE[N], R.WHERE, 'TRUE');
+    'IF' N 'IN' RECIPES 'THEN' 'IF' (RECIPES[N] 'WITH' (WHERE := R.WHERE)) <> PART 'THEN' 'REFUSE' "\(R.WHERE). \(R.BASE) makes \(N) for itself, and with other flags there would be two different ones of that, which can't be done yet";
+    RECIPES[N] := PART;
+  'END'
   'ANSWER' RECIPE_LENT(P, R.BASE, L, R.WHERE, 'NOT' OWN_SOURCE);
 'END'
 
@@ -168,7 +214,7 @@
 'FUNCTION' RECIPE_LENT(P : PLACES, NAME : 'TEXT', L : LOAN, WHERE : 'TEXT', ITS_SOURCE : 'TRUTH') : RECIPE;
 'BEGIN'
   'LET' OUT := RECIPE(NAME := NAME, VERSION := L.VERSION, SOURCES := [L.SOURCE], SUMS := [""], PATCHES := COUNT(L.PATCHES), NEEDS := L.NEEDS, LIKE := 'IF' L.UNIT_IS = "" 'THEN' [] 'ELSE' [L.UNIT_IS], STEPS := [], AROUND := [],
-                      WHERE := WHERE, BASE := "", SOFT := L.SOFT, SCRIPT := L.SCRIPT, WHOLE := 'IF' L.WHOLE = "" 'THEN' "" 'ELSE' THEIR_SUM(L.WHOLE, WHERE), LENT := 'TRUE');
+                      WHERE := WHERE, BASE := "", SOFT := L.SOFT, SCRIPT := L.SCRIPT, WHOLE := 'IF' L.WHOLE = "" 'THEN' "" 'ELSE' THEIR_SUM(L.WHOLE, WHERE), FLAGS := 'TABLE' 'OF' 'TRUTH', LENT := 'TRUE');
   'IF' L.SUM <> "" 'AND' ITS_SOURCE 'THEN' OUT.SUMS := [THEIR_SUM(L.SUM, WHERE)];
   -- Its own files come after the source, and its patches last.
   'FOR' 'EACH' F 'IN' L.FILES + L.PATCHES 'DO' 'IF' F 'IN' L.SUMS 'THEN' 'BEGIN' 'ADD' F 'TO' OUT.SOURCES; 'ADD' THEIR_SUM(L.SUMS[F], WHERE) 'TO' OUT.SUMS; 'END'
@@ -178,6 +224,52 @@
     'ADD' BORROWED[F] 'TO' OUT.SUMS;
   'END'
   'ANSWER' OUT;
+'END'
+
+-- Libraries for .NET: SAID has them as WITH_DOTNET leaves them. Each is proved by nixpkgs' own checksum, and goes to ROOM/nuget
+-- under a name that is a number, with a list of which is which.
+'PROCEDURE' BRING_NUGET(P : PLACES, SAID : 'TEXT', ROOM : 'TEXT', WHERE : 'TEXT');
+'BEGIN'
+  'LET' MISSING := 'LIST' 'OF' WANTED_FILE;
+  'LET' LINES := "";
+  'LET' SUMS := ["sha256sum" : "", "sha512sum" : ""];
+  'LET' SEEN := 'TABLE' 'OF' 'TEXT';
+  'FOR' 'EACH' ONE 'IN' SPLIT(JOINED(SPLIT(SAID, "\n"), " "), " ") 'DO' 'IF' ONE <> "" 'THEN' 'BEGIN'
+    'LET' W := SPLIT(ONE, "|");
+    'IF' COUNT(W) < 3 'OR' COUNT(W) > 4 'THEN' 'REFUSE' "\(WHERE). Its libraries aren't said plainly: \(ONE)";
+    'IF' 'NOT' IS_PLAIN(W[1], "._-") 'OR' 'NOT' IS_PLAIN(W[2], "._-+") 'OR' STARTS(W[1], ".") 'OR' STARTS(W[2], ".") 'THEN' 'REFUSE' "\(WHERE). Its libraries aren't said plainly: \(ONE)";
+    'LET' SUM := THEIR_SUM(W[3], WHERE);
+    'LET' NAME := SMALL_LETTERS(W[1]);
+    'LET' VERSION := SMALL_LETTERS(W[2]);
+    -- What a program says itself goes before what comes with .NET, and is most often the same.
+    'IF' 'NOT' ("\(NAME) \(VERSION)" 'IN' SEEN) 'THEN' 'BEGIN'
+      SEEN["\(NAME) \(VERSION)"] := SUM;
+      'LET' KEPT := "\(P.ROOT)/sources/\(SUM)";
+      'LET' ADDRESS := 'IF' COUNT(W) = 4 'THEN' W['IF' COUNT(W) = 4 'THEN' 4 'ELSE' 1] 'ELSE' "\(NUGET_AT)/\(NAME)/\(VERSION)/\(NAME).\(VERSION).nupkg";
+      'IF' 'NOT' STARTS(ADDRESS, "https://") 'OR' 'NOT' IS_PLAIN(ADDRESS, ":/._-~@+?=&%") 'THEN' 'REFUSE' "\(WHERE). Its libraries aren't said plainly: \(ONE)";
+      'IF' 'NOT' EXISTS(KEPT) 'AND' FIND(LINES, " \(SUM)\n", 1) = 0 'THEN' 'ADD' WANTED_FILE(ADDRESS := ADDRESS, AS_FILE := KEPT) 'TO' MISSING;
+      LINES := LINES + "\(NAME) \(VERSION) \(SUM)\n";
+      'LET' LONG := STARTS(SUM, "sha512-");
+      'LET' WITH_IT := 'IF' LONG 'THEN' "sha512sum" 'ELSE' "sha256sum";
+      SUMS[WITH_IT] := SUMS[WITH_IT] + "\('IF' LONG 'THEN' SLICE(SUM, 8, LENGTH(SUM) - 7) 'ELSE' SUM)  \(SUM)\n";
+    'END'
+  'END'
+  FETCH_ALL(P, MISSING);
+  MAKE_FOLDER(ROOM + "/nuget");
+  WRITE_FILE(ROOM + "/nuget/list", LINES);
+  'FOR' 'EACH' BY 'IN' SUMS 'DO' 'IF' SUMS[BY] <> "" 'THEN' 'BEGIN'
+    WRITE_FILE(P.ROOT + "/work/sums", SUMS[BY]);
+    'LET' WRONG_ONES := OUTPUT_OF(["sh", "-c", "cd \"$1\" && \"$3\" --check --quiet \"$2\" 2>/dev/null || :", "cybrpk", P.ROOT + "/sources", P.ROOT + "/work/sums", BY]);
+    'IF' TRIM(WRONG_ONES) <> "" 'THEN' 'BEGIN'
+      'LET' BAD := SPLIT(WRONG_ONES, ":")[1];
+      'IF' LENGTH(BAD) >= 64 'AND' IS_PLAIN(BAD, "-") 'THEN' CLEAR(P.ROOT + "/sources/" + BAD);
+      'LET' NAME := BAD;
+      'FOR' 'EACH' L 'IN' SPLIT(LINES, "\n") 'DO' 'IF' ENDS(L, " " + BAD) 'THEN' NAME := SPLIT(L, " ")[1];
+      'REFUSE' "\(WHERE). Its library \(NAME). Checksum. False";
+    'END'
+  'END'
+  'IF' LINES <> "" 'THEN' MUST(["sh", "-c", "while read -r name version sum; do cp --reflink=auto -- \"$1/$sum\" \"$2/$sum\" || exit 1; done < \"$2/list\"", "cybrpk", P.ROOT + "/sources", ROOM + "/nuget"],
+       "Its libraries. Can't be copied");
 'END'
 
 -- The checksum of a file, of the same sort as another.
@@ -395,7 +487,7 @@
   NAME := ASKED[1];
   'FOR' 'EACH' U 'IN' UNITS 'DO' 'BEGIN'
     'LET' PLAIN_ONE := 'IF' IS_STORE_NAME(U) 'THEN' PLAIN_NAME(U) 'ELSE' U;
-    'LET' FITS_IT := (COUNT(ASKED) = 1 'OR' STARTS(PLAIN_ONE + ".", "\(NAME)-\(ASKED[COUNT(ASKED)]).")) 'AND' (COUNT(PARTS) = 1 'OR' ENDS(PLAIN_ONE, "-\(PARTS[COUNT(PARTS)])"));
+    'LET' FITS_IT := (COUNT(ASKED) = 1 'OR' VERSION_FITS(PLAIN_ONE, NAME, ASKED[COUNT(ASKED)])) 'AND' (COUNT(PARTS) = 1 'OR' ENDS(PLAIN_ONE, "-\(PARTS[COUNT(PARTS)])"));
     'IF' FITS_IT 'AND' STARTS(PLAIN_ONE, NAME + "-") 'AND' LENGTH(PLAIN_ONE) > LENGTH(NAME) + 1 'THEN' 'IF' IS_DIGIT(BYTE_AT(PLAIN_ONE, LENGTH(NAME) + 2)) 'THEN' 'ANSWER' U;
   'END'
   'ANSWER' "";
@@ -557,6 +649,8 @@
 'BEGIN'
   'LET' OUT := ["--share-net"];
   'FOR' 'EACH' F 'IN' ["/etc/resolv.conf", "/etc/hosts", "/etc/services", "/etc/nsswitch.conf"] 'DO' 'IF' EXISTS(F) 'THEN' OUT := OUT + ["--ro-bind", F, F];
+  -- And certificates, if curl has been told of others than the usual.
+  'IF' EXISTS(SETTING_OR("CURL_CA_BUNDLE", "/")) 'AND' SETTING_OR("CURL_CA_BUNDLE", "") <> "" 'THEN' OUT := OUT + ["--ro-bind", SETTING("CURL_CA_BUNDLE"), "/build/certificates"];
   'FOR' 'EACH' N 'IN' ["http_proxy", "https_proxy", "all_proxy", "no_proxy"] 'DO' 'IF' SETTING_OR(N, "") <> "" 'THEN' OUT := OUT + ["--setenv", N, SETTING(N)];
   'ANSWER' OUT;
 'END'
@@ -650,6 +744,7 @@
     'IF' EXISTS(ROOM + "/package-lock.json") 'THEN' BRING_NPM(P, ROOM, SUM_IN_HEX(SAID_IN(R.SCRIPT, "npm_sum"), R.WHERE), SAID_IN(R.SCRIPT, "npm_making"), R.WHERE + ". " + R.NAME);
     'IF' EXISTS(ROOM + "/yarn.lock") 'THEN' BRING_YARN(P, ROOM, SUM_IN_HEX(SAID_IN(R.SCRIPT, "yarn_sum"), R.WHERE), R.WHERE + ". " + R.NAME);
     'IF' EXISTS(ROOM + "/Cargo.lock") 'THEN' BRING_CRATES(P, ROOM + "/Cargo.lock", ROOM, R.WHERE + ". " + R.NAME);
+    'IF' EXISTS(ROOM + "/nuget-wanted") 'THEN' BRING_NUGET(P, "\(SAID_IN(R.SCRIPT, "nuget")) \(READ_FILE(ROOM + "/nuget-wanted"))", ROOM, R.WHERE + ". " + R.NAME);
     'IF' EXISTS(ROOM + "/go.sum") 'THEN' BRING_MODULES(P, ROOM + "/go.sum", ROOM, R.WHERE + ". " + R.NAME);
     -- cargo asks git for what comes from there, which nobody could know before its list was seen.
     'IF' EXISTS(ROOM + "/gitconfig") 'THEN' LINE := LINE + WITH_GIT(P);
@@ -687,6 +782,61 @@
 'END'
 
 -- ---- By itself ----
+
+-- The programs that the system asks for and that have one of its flags the other way round are built here, as if it said
+-- 'PACKAGE' NAME 'FROM' NAME for each. The rest are nixpkgs' own, which has everything as it is there. SAID has their names, and where each is asked for.
+'PROCEDURE' HEED_SYSTEM_FLAGS(P : PLACES, SAID : 'TABLE' 'OF' 'TEXT');
+'BEGIN'
+  'IF' COUNT(SYSTEM_FLAGS) = 0 'THEN' 'LEAVE';
+  'LET' UNREAD := 'LIST' 'OF' 'TEXT';
+  'FOR' 'EACH' NAME 'IN' SAID 'DO' 'IF' 'NOT' (NAME 'IN' RECIPES) 'AND' 'NOT' (NAME 'IN' OWN_UNITS) 'AND' 'NOT' IS_STORE_NAME(NAME) 'THEN' 'BEGIN'
+    'LET' WANTED := 'FALSE';
+    'LET' WRONG := "";
+    'IF' RECIPE_FILE(P, NAME) <> "" 'THEN' 'BEGIN'
+      -- First as it is, to see what it has, and then as it would be.
+      'ATTEMPT' 'BEGIN' 'LET' L := BORROW(P, NAME); 'IF' L.LOST <> "" 'THEN' WRONG := L.LOST; 'END' 'REFUSED' WHY 'DO' WRONG := WHY;
+      'FOR' 'EACH' F 'IN' FLAGS_FOUND 'DO' 'IF' FLAG_WORD(F) 'IN' SYSTEM_FLAGS 'THEN' 'IF' SYSTEM_FLAGS[FLAG_WORD(F)] <> FLAGS_FOUND[F] 'THEN' WANTED := 'TRUE';
+      'IF' WANTED 'AND' WRONG = "" 'THEN' 'BEGIN'
+        FLAG_WISHES := SYSTEM_FLAGS;
+        'ATTEMPT' 'BEGIN' 'LET' L := BORROW(P, NAME); 'IF' L.LOST <> "" 'OR' L.SOURCE = "" 'THEN' WRONG := L.LOST + L.NO_SOURCE_WHY; 'END' 'REFUSED' WHY 'DO' WRONG := WHY;
+        FLAG_WISHES := 'TABLE' 'OF' 'TRUTH';
+      'END'
+    'END'
+    'IF' WANTED 'AND' WRONG = "" 'THEN' 'BEGIN'
+      RECIPES[NAME] := RECIPE_FROM(["package", SYSTEM_FILE(), "0", NAME, "FROM", NAME]);
+      RECIPES[NAME].WHERE := SAID[NAME];
+    'END'
+    'ELSE' 'IF' WANTED 'THEN' 'ADD' NAME 'TO' UNREAD;
+  'END'
+  'IF' COUNT(UNREAD) > 0 'THEN' READING("Passed over", "\(JOINED(UNREAD, ", ")): can't be built here, so the system's flags aren't in them");
+'END'
+
+-- What can be switched on and off in one of nixpkgs' programs.
+'PROCEDURE' LIST_FLAGS(P : PLACES, NAME : 'TEXT');
+'BEGIN'
+  HEADING("FLAGS");
+  'LET' SAID := READ_SYSTEM(P);
+  READ_LOCK(LOCK_FILE());
+  'LET' R := 'IF' NAME 'IN' RECIPES 'THEN' RECIPES[NAME] 'ELSE' RECIPE_FROM(["package", SYSTEM_FILE(), "0", NAME, "FROM", NAME]);
+  'LET' BASE := 'IF' R.BASE = "" 'THEN' NAME 'ELSE' R.BASE;
+  'IF' RECIPE_FILE(P, BASE) = "" 'THEN' 'REFUSE' "\(BASE). nixpkgs has no recipe called that";
+  READING("Recipe", "\(BASE), from nixpkgs");
+  FLAGS_FOUND := 'TABLE' 'OF' 'TRUTH';
+  'LET' WRONG := "";
+  'ATTEMPT' 'BEGIN' 'LET' L := BORROW(P, BASE); WRONG := L.LOST; 'END' 'REFUSED' WHY 'DO' WRONG := WHY;
+  PRINT("");
+  'LET' SEEN := 'LIST' 'OF' 'TEXT';
+  'FOR' 'EACH' F 'IN' FLAGS_FOUND 'DO' 'BEGIN'
+    'LET' WORD := FLAG_WORD(F);
+    'LET' HERE := 'IF' WORD 'IN' R.FLAGS 'THEN' R.FLAGS[WORD] 'ELSE' 'IF' WORD 'IN' SYSTEM_FLAGS 'THEN' SYSTEM_FLAGS[WORD] 'ELSE' FLAGS_FOUND[F];
+    'IF' 'NOT' (WORD 'IN' SEEN) 'THEN' 'BEGIN'
+      'ADD' WORD 'TO' SEEN;
+      READING('IF' HERE 'THEN' "On" 'ELSE' "Off", WORD + ('IF' HERE <> FLAGS_FOUND[F] 'THEN' ", as you said" 'ELSE' ""));
+    'END'
+  'END'
+  'IF' WRONG <> "" 'THEN' READING("But", "it can't be built here: \(WRONG)");
+  ANALYSIS('IF' COUNT(SEEN) = 0 'THEN' "\(BASE) has no flags" 'ELSE' "'ENABLE' and 'DISABLE' change them, in a 'PACKAGE' \(NAME) or for the whole system");
+'END'
 
 -- Build a package of the description without changing the system, for "cybrpk try" or to see
 -- whether it can be done.

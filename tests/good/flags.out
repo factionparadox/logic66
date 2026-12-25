@@ -1,0 +1,5 @@
+package	flags.l66	11	*	DISABLE	x11	DISABLE	pipewire	DISABLE	alsa
+package	flags.l66	12	*	ENABLE	wayland
+package	flags.l66	13	*	ENABLE	media-keys
+contains	flags.l66	14	mpv
+package	flags.l66	5	mpv	FROM	mpv	ENABLE	pipewire	ENABLE	alsa	ENABLE	vulkan	DISABLE	x11	DISABLE	cudaSupport

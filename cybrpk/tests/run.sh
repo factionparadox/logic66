@@ -697,6 +697,44 @@ S
     says "and theirs"   0 "/a/place"                    patchelf --print-rpath "$unit/bin/own/libown.so.1"
 else echo "Passed over: programs that come ready made, which takes patchelf and cc"
 fi
+# Flags: what a recipe leaves open, chosen for one program or for all of the system.
+mkdir -p "$theirs/by-name/ch/choosy" "$theirs/by-name/pl/plainly"
+cat > "$theirs/by-name/ch/choosy/package.nix" <<'S'
+{ lib, stdenv, x11Support ? true, withSound ? x11Support, enable_extra ? false, size ? 3, sayer }:
+stdenv.mkDerivation {
+  pname = "choosy"; version = "1"; dontUnpack = true; buildInputs = lib.optional x11Support sayer;
+  installPhase = "mkdir $out; echo ${lib.boolToString x11Support} ${lib.boolToString withSound} ${lib.boolToString enable_extra} > $out/chosen";
+}
+S
+echo '{ stdenv }: stdenv.mkDerivation { pname = "plainly"; version = "1"; dontUnpack = true; installPhase = "mkdir $out"; }' > "$theirs/by-name/pl/plainly/package.nix"
+chosen() { cat "$(ls -t -d "$root"/nix/store/*-choosy-1 | head -n 1)/chosen"; }
+rm -f "$lock"; describe "'CONTAINS' CHOOSY; 'PACKAGE' CHOOSY 'FROM' CHOOSY; 'END'"
+says "flags, as they are" 0 "Built.     choosy-1"       "$cybrpk" switch yes
+says "what they are"    0 "true true false"             chosen
+says "a list of them"   0 "On.        x11"              "$cybrpk" flags choosy
+says "and what is off"  0 "Off.       extra"            "$cybrpk" flags choosy
+says "none to speak of" 0 "plainly has no flags"        "$cybrpk" flags plainly
+says "flags of nothing" 1 "no recipe called that"       "$cybrpk" flags nowhere
+describe "'CONTAINS' CHOOSY; 'PACKAGE' CHOOSY 'FROM' CHOOSY; 'DISABLE' X11; 'ENABLE' EXTRA; 'END'"
+says "flags, changed"   0 "Flags.     extra on, x11 off" "$cybrpk" switch yes
+says "one follows another" 0 "false false true"         chosen
+says "by its own name"  0 "Off.       x11, as you said" "$cybrpk" flags choosy
+describe "'CONTAINS' CHOOSY; 'PACKAGE' CHOOSY 'FROM' CHOOSY; 'DISABLE' \"enable_extra\", \"x11Support\"; 'ENABLE' SOUND; 'END'"
+says "said in full"     0 "Built.     choosy-1"         "$cybrpk" switch yes
+says "one of its own"   0 "false true false"            chosen
+refuses "a flag it hasn't" "choosy has no flag called wings. It has these: " "'CONTAINS' CHOOSY; 'PACKAGE' CHOOSY 'FROM' CHOOSY; 'ENABLE' WINGS; 'END'"
+refuses "a flag both ways" "is both enabled and disabled" "'CONTAINS' HELLO; 'ENABLE' X11; 'DISABLE' \"withX11\";"
+describe "'CONTAINS' CHOOSY, HELLO; 'DISABLE' SOUND, WINGS; 'PACKAGE' CHOOSY 'FROM' CHOOSY; 'DISABLE' X11; 'END'"
+says "flags for all of it" 0 "Built.     choosy-1"      "$cybrpk" switch yes
+says "added to its own" 0 "false false false"           chosen
+describe "'CONTAINS' CHOOSY, HELLO; 'DISABLE' SOUND; 'PACKAGE' CHOOSY 'FROM' CHOOSY; 'ENABLE' SOUND; 'END'"
+says "its own go first" 0 "true true false"             sh -c '"$0" switch yes > /dev/null; cat "$(readlink -f "$1/current")/units" > /dev/null 2>&1; cat "$1"/nix/store/*-choosy-1/chosen' "$cybrpk" "$root"
+# Without a 'PACKAGE' it is built here only if the system has a flag that it has the other way round.
+rm -f "$lock"; describe "'CONTAINS' CHOOSY, HELLO; 'ENABLE' EXTRA;"
+says "without a word of it" 0 "Flags.     extra on"     "$cybrpk" switch yes
+says "and it is so"     0 "true true true"              chosen
+describe "'CONTAINS' HELLO; 'ENABLE' EXTRA;"
+says "the rest are nixpkgs'" 0 "Remove.    choosy-1"    "$cybrpk" switch yes
 # Libraries that Rust and Go look for by themselves. This stands in for the network: it
 # reads the orders that curl would, and has only what is in the folder.
 mkdir -p "$work/net" "$work/pbin" "$work/pack/tiny-1.0.0+x" "$at/rusty" "$at/goes"
@@ -767,6 +805,71 @@ crate "registry+https://example.org/index" "$crate"
 says "from elsewhere"   1 "comes from somewhere else than crates.io" wanted switch yes
 crate "$index" "../../x"
 says "a spoiled list"   1 "Its Cargo.lock is damaged"   wanted switch yes
+# Libraries for .NET, some that the program names and some that come with .NET itself. Each is a zip.
+if command -v python3 > /dev/null && busybox --list 2> /dev/null | grep -qx unzip; then
+    net="$theirs/development/compilers/dotnet/10.0"; mkdir -p "$net" "$theirs/by-name/ne/netted" "$work/netted"; echo "<Project />" > "$work/netted/Netted.csproj"; echo old > "$work/netted/NuGet.Config"; tar -C "$work" -cf "$work/netted.tar" netted
+    nupkg() { python3 -c 'import sys, zipfile
+z = zipfile.ZipFile(sys.argv[1], "w")
+for n in sys.argv[2:]: z.writestr(n, "inside")' "$work/net/$1.nupkg" "$2" lib/net10.0/it.dll .signature.p7s tools/tool; echo "sha256-$(openssl dgst -sha256 -binary "$work/net/$1.nupkg" | openssl base64 -A)"; }
+    ours=$(nupkg some.library.1.2.0-beta Some.Library.nuspec) comes=$(nupkg it.comes.10.0.0 It.Comes.nuspec) large=$(nupkg microsoft.dotnet.ilcompiler.10.0.0 M.nuspec)
+    cat > "$net/releases.nix" <<S
+{ buildAspNetCore, buildNetRuntime, buildNetSdk, fetchNupkg }:
+let
+  commonPackages = [ (fetchNupkg { pname = "It.Comes"; version = "10.0.0"; hash = "$comes"; }) ];
+  hostPackages = { linux-x64 = [ (fetchNupkg { pname = "Microsoft.DotNet.ILCompiler"; version = "10.0.0"; hash = "$large"; }) ]; linux-arm = [ (throw "no") ]; };
+in rec { sdk_10_0_1xx = buildNetSdk { version = "10.0.100"; inherit commonPackages hostPackages; targetPackages = { linux-x64 = [ ]; }; }; sdk_10_0 = sdk_10_0_1xx; }
+S
+    cat > "$theirs/by-name/ne/netted/package.nix" <<S
+{ buildDotnetModule, fetchurl, dotnetCorePackages }:
+buildDotnetModule {
+  pname = "netted"; version = "2.1-rc3";
+  src = fetchurl { url = "file://$work/netted.tar"; hash = "sha256-$(openssl dgst -sha256 -binary "$work/netted.tar" | openssl base64 -A)"; };
+  projectFile = "Netted.csproj"; nugetDeps = ./deps.json; dotnet-sdk = dotnetCorePackages.sdk_10_0; dotnetFlags = [ "-p:Its=own" ]; dotnetInstallFlags = "-f net10.0";
+}
+S
+    echo "[ { \"pname\": \"Some.Library\", \"version\": \"1.2.0-Beta\", \"hash\": \"sha256-$(echo x | openssl dgst -sha256 -binary | openssl base64 -A)\" } ]" > "$theirs/by-name/ne/netted/deps.json"
+    rm -f "$lock"; describe "'CONTAINS' NETTED; 'PACKAGE' NETTED 'FROM' NETTED; 'END'"
+    says "not that library" 1 "Its library some.library. Checksum. False" wanted switch yes
+    sed -i "s|\"hash\": \"[^\"]*|\"hash\": \"$ours|" "$theirs/by-name/ne/netted/deps.json"; rm -f "$lock"
+    says ".NET"         0 "Built.     netted-2.1-rc3"   wanted switch yes
+    unit=$(echo "$root"/nix/store/*-netted-2.1-rc3)
+    holds "restored"    "$unit/lib/netted/asked"        "restore Netted.csproj -p:ContinuousIntegrationBuild=true -p:Deterministic=true -p:NuGetAudit=false --runtime linux-x64 -p:SelfContained=false -p:Its=own"
+    holds "its version in numbers" "$unit/lib/netted/asked" "-p:Version=2.1.3.0"
+    holds "published"   "$unit/lib/netted/asked"        "-p:Its=own -f net10.0 --no-self-contained -p:PublishTrimmed=false -p:UseAppHost=true"
+    holds "only from here" "$unit/lib/netted/config"    'packageSources><clear /><add key="here" value="/build/tmp/nuget/source" /></packageSources'
+    says "its libraries" 0 "it.comes: 10.0.0 /build/tmp/nuget/fallback/some.library: 1.2.0-beta" sh -c 'echo $(cat "$0")' "$unit/lib/netted/libraries"
+    if grep -q ilcompiler "$unit/lib/netted/libraries"; then cp "$unit/lib/netted/libraries" "$work/out"; fail "nothing large for nothing"; else pass; fi
+    says "it is one program" 0 "Netted"                 sh -c 'echo $(ls "$0")' "$unit/bin"
+    holds "that knows its .NET" "$unit/bin/Netted"      "-dotnet-runtime-wrapped-10.0.0/share/dotnet"
+    wanted build netted > /dev/null
+    says "by another name" 0 "-dotnet-runtime-wrapped-10.0.0/share/dotnet" "$cybrpk" try netted
+else echo "Passed over: programs for .NET, which takes python3 and busybox's unzip"
+fi
+# A program made with Maven: that is let fetch what it wants, once, and all of it is proved.
+mkdir -p "$theirs/by-name/ma/mavened" "$work/repo/.m2"; echo library > "$work/repo/.m2/fetched"
+mavened() { cat > "$theirs/by-name/ma/mavened/package.nix" <<S
+{ maven, fetchurl }:
+maven.buildMavenPackage (finalAttrs: {
+  pname = "mavened"; version = "1";
+  src = fetchurl { url = "file://$work/rare.tar"; hash = "sha256-$(openssl dgst -sha256 -binary "$work/rare.tar" | openssl base64 -A)"; };
+  mvnHash = "$1"; mvnParameters = "-Dits=own"; doCheck = false; installPhase = "cp target/made \$out";
+})
+S
+    rm -f "$lock"; }
+describe "'CONTAINS' MAVENED; 'PACKAGE' MAVENED 'FROM' MAVENED; 'END'"
+mavened "$(sum_of "$work/flat")"
+says "Maven, and not what it was" 1 "What was fetched for it isn't what nixpkgs had" "$cybrpk" switch yes
+mavened "$(sum_of "$work/repo")"
+says "Maven"            0 "Built.     mavened-1"        "$cybrpk" switch yes
+says "from what it fetched" 0 "-nsu -Dmaven.repo.local=/build/source/rare/.m2 -DskipTests -Dits=own library" sh -c 'echo $(cat "$0")' "$(ls -d "$root"/nix/store/*-mavened-1 | grep -v deps)"
+says "with its Java"    0 "-jdk_headless-21.0.1 package -o" cat "$(ls -d "$root"/nix/store/*-mavened-1 | grep -v deps)"
+# A version by its beginning, and by what is said after it.
+echo '{ stdenv, openjdk8, webkitgtk_4_1 }: stdenv.mkDerivation { pname = "twined"; version = "7.7"; dontUnpack = true; buildInputs = [ openjdk8 webkitgtk_4_1 ]; installPhase = "echo ${openjdk8} ${webkitgtk_4_1} > $out"; }' > "$theirs/by-name/tw/twined/package.nix"
+rm -f "$lock"; describe "'CONTAINS' TWINED; 'PACKAGE' TWINED 'FROM' TWINED; 'END'"
+says "8 isn't 81"       0 "Built.     twined-7.7"        "$cybrpk" switch yes
+unit=$(echo "$root"/nix/store/*-twined-7.7)
+holds "it is the older" "$unit"                         "-openjdk-8u5-b1"
+holds "and the right sort" "$unit"                      "-webkitgtk-2.0+abi=4.1"
 printf 'module\n' > "$work/net/v1.2.0.mod"; echo zip > "$work/net/v1.2.0.zip"
 printf 'example.org/!Big/thing v1.2.0 h1:x=\n' > "$at/goes/go.sum"
 describe "'CONTAINS' GOES; 'PACKAGE' GOES; 'VERSION' \"1\"; 'SOURCE' \"goes\"; 'BUILD' \"cp -r /build/modules/* \$OUT; echo \$GOPROXY > \$OUT/from\"; 'END'"

@@ -248,7 +248,7 @@
 'LET' NO_LOAN := LOAN(VERSION := "", SOURCE := "", SUM := "", UNIT_IS := "", FILES := [], PATCHES := [], SUMS := 'TABLE' 'OF' 'TEXT', NEEDS := [], SOFT := [], SCRIPT := "", WHOLE := "", LOST := "", NO_SOURCE_WHY := "");
 
 -- Tools of nixpkgs that build.sh has functions for, or that make no difference to what comes of it.
-'LET' DONE_HERE := ["makeWrapper", "makeBinaryWrapper", "installShellFiles", "versionCheckHook", "writableTmpDirAsHomeHook", "udevCheckHook", "validatePkgConfig", "updateAutotoolsGnuConfigScriptsHook", "copyDesktopItems",
+'LET' DONE_HERE := ["makeWrapper", "makeBinaryWrapper", "installShellFiles", "versionCheckHook", "writableTmpDirAsHomeHook", "udevCheckHook", "stripJavaArchivesHook", "validatePkgConfig", "updateAutotoolsGnuConfigScriptsHook", "copyDesktopItems",
   "wrapPython", "pythonRelaxDepsHook", "pythonImportsCheckHook", "pytestCheckHook", "unittestCheckHook", "wrapGAppsHook3", "wrapGAppsHook4", "wrapGAppsHook", "wrapGAppsNoGuiHook", "rustPlatform.bindgenHook", "desktopToDarwinBundle", "rustPlatform.cargoSetupHook", "rustPlatform.cargoBuildHook", "rustPlatform.cargoInstallHook", "rustPlatform.cargoCheckHook", "cargo", "rustc", "go", "nix-update-script", "installFonts", "findXMLCatalogs", "patchelf", "stdenv.cc"];
 -- What goes by another name as a unit, or is several.
 'LET' UNITS_FOR := ["stdenv.cc.cc" : ["gcc"], "stdenv.cc.libc" : ["glibc"], "pkg-config" : ["pkg-config-wrapper"], "autoreconfHook" : ["autoconf", "automake", "libtool", "gettext"], "autoreconfHook269" : ["autoconf", "automake", "libtool", "gettext"], "python3Packages.python" : ["python3"],
@@ -258,12 +258,14 @@
 -- changes from one nixpkgs to the next, so it is read from the one that is used. What the unit
 -- of each is called is in theirs.txt.
 'FACT' OTHER_NAMES := 'TABLE' 'OF' 'TEXT';
+'FACT' DOTNET_NAMES := 'TABLE' 'OF' 'TEXT';     -- and those that lead to a .NET
 'FACT' UNIT_NAMES := 'TABLE' 'OF' 'TEXT';
 'PROCEDURE' READ_OTHER_NAMES(LONG : 'TEXT');
 'BEGIN'
   'FOR' 'EACH' L 'IN' SPLIT(LONG, "\n") 'DO' 'IF' STARTS(L, "  ") 'AND' ENDS(L, ";") 'THEN' 'BEGIN'
     'LET' P := SPLIT(SLICE(L, 3, LENGTH(L) - 3), " ");
     'IF' COUNT(P) = 3 'THEN' 'IF' P[2] = "=" 'AND' IS_WORD(P[1]) 'AND' IS_WORD(P[3]) 'THEN' OTHER_NAMES[P[1]] := P[3];
+    'IF' COUNT(P) = 3 'THEN' 'IF' P[2] = "=" 'AND' STARTS(P[1], "dotnet-") 'AND' STARTS(P[3], "dotnetCorePackages.") 'THEN' DOTNET_NAMES[P[1]] := P[3];
   'END'
 'END'
 -- A name in that language, and not a number, a text or something in brackets.
@@ -313,10 +315,49 @@
   'ANSWER' "python\(PYTHON_OF(COLLECTION))-\('IF' STARTS(KNOWN_AS, "python3Packages.") 'THEN' NAME 'ELSE' KNOWN_AS)";
 'END'
 
+-- ---- .NET ----
+
+-- What nixpkgs calls one of them in full: "dotnet-sdk_8" is "sdk_8_0", and so is "dotnetCorePackages.sdk_8_0". "" is none.
+'FUNCTION' DOTNET_NAME(NAME : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' P := SPLIT(NAME, ".");
+  -- "dotnet-sdk_10.aspnetcore" is what goes with that one, and so is "dotnetCorePackages.sdk_10_0.aspnetcore".
+  'LET' LAST := P[COUNT(P)];
+  'IF' COUNT(P) > 1 'AND' LAST 'IN' ["runtime", "aspnetcore", "unwrapped", "sdk"] 'THEN' 'BEGIN'
+    'LET' OF_IT := DOTNET_NAME(SLICE(NAME, 1, LENGTH(NAME) - LENGTH(LAST) - 1));
+    'IF' OF_IT = "" 'OR' LAST = "unwrapped" 'THEN' 'ANSWER' OF_IT;
+    'ANSWER' "\(LAST)_\(JOINED(SPLIT(DOTNET_VERSION(OF_IT), "."), "_"))";
+  'END'
+  'LET' N := 'IF' NAME 'IN' DOTNET_NAMES 'THEN' DOTNET_NAMES[NAME] 'ELSE' NAME;
+  -- dotnet-sdk_8, and dotnetCorePackages.dotnet_8 for all that belongs to that.
+  'FOR' 'EACH' B 'IN' ["dotnet-sdk_", "dotnet-runtime_", "dotnet-aspnetcore_", "dotnetCorePackages.dotnet_"] 'DO' 'IF' STARTS(N, B) 'AND' ONLY_DIGITS(SLICE(N, LENGTH(B) + 1, LENGTH(N) - LENGTH(B))) 'THEN'
+    N := "dotnetCorePackages.\('IF' B = "dotnetCorePackages.dotnet_" 'THEN' "sdk_" 'ELSE' SLICE(B, 8, LENGTH(B) - 7))\(SLICE(N, LENGTH(B) + 1, LENGTH(N) - LENGTH(B)))_0";
+  'IF' 'NOT' STARTS(N, "dotnetCorePackages.") 'THEN' 'ANSWER' "";
+  P := SPLIT(N, ".");
+  'ANSWER' 'IF' STARTS(P[2], "sdk_") 'OR' STARTS(P[2], "runtime_") 'OR' STARTS(P[2], "aspnetcore_") 'THEN' P[2] 'ELSE' "";
+'END'
+-- Which version that is: "8.0".
+'FUNCTION' DOTNET_VERSION(FULL : 'TEXT') : 'TEXT';
+'BEGIN' 'LET' P := SPLIT(SPLIT(FULL, "-")[1], "_"); 'ANSWER' 'IF' COUNT(P) < 3 'THEN' "" 'ELSE' "\(P[2]).\(P[3])"; 'END'
+'FUNCTION' DOTNET_UNIT(NAME : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' FULL := DOTNET_NAME(NAME);
+  'IF' FULL = "" 'OR' DOTNET_VERSION(FULL) = "" 'THEN' 'ANSWER' "";
+  -- Those that are too old for nixpkgs to build itself are the makers' own, and one of them has another name then.
+  'LET' THEIR_OWN := DOTNET_VERSION(FULL) 'IN' ["6.0", "7.0"] 'OR' ENDS(FULL, "-bin");
+  'LET' SORT := 'IF' STARTS(FULL, "sdk") 'THEN' "dotnet-sdk" 'ELSE' 'IF' STARTS(FULL, "runtime") 'THEN' "dotnet-runtime" 'ELSE' 'IF' THEIR_OWN 'THEN' "aspnetcore-runtime" 'ELSE' "dotnet-aspnetcore-runtime";
+  'ANSWER' "\(SORT)-wrapped@\(DOTNET_VERSION(FULL))";
+'END'
+
+-- What some libraries for .NET look for when they run, that nothing says but nixpkgs. In small letters, as their names count for the
+-- same in either.
+'LET' NUGET_WANTS := ["avalonia.x11" : ["libice", "libsm", "libx11", "libxcursor", "libxext", "libxfixes", "libxi", "libxrandr"], "avalonia.wayland" : ["libGL", "libxkbcommon", "wayland"], "skiasharp.nativeassets.linux" : ["fontconfig", "stdenv.cc.cc"]];
+
 -- The name of a unit for one of theirs: "libxml2.dev" is "libxml2=dev".
 'FUNCTION' UNIT_FOR(NAME : 'TEXT') : 'TEXT';
 'BEGIN'
   'LET' BARE := USUAL_NAME(NAME);
+  'IF' DOTNET_UNIT(BARE) <> "" 'THEN' 'ANSWER' DOTNET_UNIT(BARE);
   'IF' BARE 'IN' UNITS_FOR 'THEN' 'ANSWER' UNITS_FOR[BARE][1];
   'LET' P := SPLIT(BARE, ".");
   'LET' LAST := P[COUNT(P)];
@@ -485,6 +526,23 @@
   'ANSWER' U;
 'END'
 
+-- What goes with the .NET that a program is built with is among its libraries.
+'FUNCTION' WITH_PACKS(P : PLACES, NAME : 'TEXT', SO_FAR : LOAN) : LOAN;
+'BEGIN'
+  'LET' MARK := "\ndotnet_with='";
+  'LET' L := SO_FAR;
+  'LET' AT := FIND(L.SCRIPT, MARK, 1);
+  'IF' AT = 0 'OR' L.LOST <> "" 'THEN' 'ANSWER' L;
+  'LET' ALL := 'LIST' 'OF' 'TEXT';
+  'FOR' 'EACH' SDK 'IN' SPLIT(SPLIT(SLICE(L.SCRIPT, AT + LENGTH(MARK), LENGTH(L.SCRIPT) - AT - LENGTH(MARK) + 1), "'")[1], " ") 'DO' 'BEGIN'
+    'LET' FILE := NIXPKGS_FILE(P, "pkgs/development/compilers/dotnet/\(DOTNET_VERSION(SDK))/releases.nix");
+    'IF' FILE = "" 'THEN' 'REFUSE' "\(NAME). nixpkgs doesn't say what comes with \(SDK)";
+    'FOR' 'EACH' ONE 'IN' DOTNET_PACKS(READ_FILE(FILE), SPLIT(SDK, "-")[1]) 'DO' 'IF' 'NOT' (ONE 'IN' ALL) 'THEN' 'ADD' ONE 'TO' ALL;
+  'END'
+  L.SCRIPT := L.SCRIPT + "nuget_packs='\(JOINED(ALL, " "))'\n";
+  'ANSWER' L;
+'END'
+
 'FUNCTION' BORROW(P : PLACES, NAME : 'TEXT') : LOAN;
 'BEGIN'
   'LET' FILE := RECIPE_FILE(P, NAME);
@@ -514,6 +572,8 @@
     U := READ_RECIPE(P, NAME, FILE, READ_FILE(KEPT));
   'END'
   'LET' L := LOAN_FROM(U, SLICE(FILE, 1, LENGTH(FILE) - LENGTH(SPLIT(FILE, "/")[COUNT(SPLIT(FILE, "/"))]) - 1));
+  L := WITH_PACKS(P, NAME, L);
+  'FOR' 'EACH' N 'IN' LOANS_BESIDE 'DO' LOANS_BESIDE[N] := WITH_PACKS(P, NAME, LOANS_BESIDE[N]);
   'IF' L.SOURCE = NO_SOURCE 'THEN' 'BEGIN' L.SOURCE := RECIPE_ADDRESS(P, FILE); L.SUM := BORROWED[FILE]; 'END'
   'FOR' 'EACH' N 'IN' LOANS_BESIDE 'DO' 'IF' LOANS_BESIDE[N].SOURCE = NO_SOURCE 'THEN' 'BEGIN' LOANS_BESIDE[N].SOURCE := RECIPE_ADDRESS(P, FILE); LOANS_BESIDE[N].SUM := BORROWED[FILE]; 'END'
   'ANSWER' L;
@@ -573,13 +633,14 @@
   'ELSE' 'IF' "src" 'IN' U.LOST 'THEN' 'IF' U.LOST["src"] = "it has none" 'AND' ("dontUnpack" 'IN' U.SAYS 'OR' "unpackPhase" 'IN' U.SAYS 'OR' "src_made" 'IN' U.SAYS 'OR' "buildCommand" 'IN' U.SAYS) 'THEN' L.SOURCE := NO_SOURCE;
   -- What can't be followed, all of it, so that nobody has to find out one thing at a time.
   'LET' LOST := 'LIST' 'OF' 'TEXT';
-  'IF' 'NOT' (U.MADE_BY 'IN' ["mkDerivation", "buildRustPackage", "buildGoModule", "buildGoLatestModule", "buildPythonApplication", "buildPythonPackage", "buildNpmPackage", "fetchPnpmDeps"]) 'THEN' 'ADD' "it is made by \(U.MADE_BY)" 'TO' LOST;
+  'IF' 'NOT' (U.MADE_BY 'IN' ["mkDerivation", "buildRustPackage", "buildGoModule", "buildGoLatestModule", "buildPythonApplication", "buildPythonPackage", "buildNpmPackage", "fetchPnpmDeps", "buildDotnetModule"]) 'THEN' 'ADD' "it is made by \(U.MADE_BY)" 'TO' LOST;
   'FOR' 'EACH' K 'IN' U.LOST 'DO' 'IF' 'NOT' (K 'IN' ["version", "pname", "src", "buildInputs", "propagatedBuildInputs", "dependencies", "pythonImportsCheck"]) 'THEN' 'ADD' "\(K) depends on \(U.LOST[K])" 'TO' LOST;
 
   -- The first of these three among what it is built with is the one that sets it up.
   'LET' SETS_UP := "";
   -- What it is built with, and those of nixpkgs' hooks that build.sh knows.
   'LET' HOOKS := 'LIST' 'OF' 'TEXT';
+  'LET' DOTNET_SAYS := "";
   'IF' U.MADE_BY = "buildRustPackage" 'THEN' L.NEEDS := ["rust"];
   'IF' STARTS(U.MADE_BY, "buildGo") 'THEN' L.NEEDS := ["go"];
   -- For JavaScript: with which Node.js, whose tools come along. Some of its libraries are made here from C, and that is
@@ -591,6 +652,29 @@
   'IF' U.MADE_BY = "fetchPnpmDeps" 'THEN' 'BEGIN'
     L.NEEDS := [UNIT_FOR(U.SAYS["pnpm_is"]), "nss-cacert", "jq"] + FOR_PNPM;
     'IF' 'NOT' STARTS(U.SAYS["pnpm_is"], "pnpm_10") 'THEN' 'ADD' "pnpm-fixup-state-db" 'TO' L.NEEDS;
+  'END'
+  -- For .NET: which of it, to build with and to run with, and what is around that.
+  'IF' U.MADE_BY = "buildDotnetModule" 'THEN' 'BEGIN'
+    'LET' SDK := 'IF' "dotnet_sdk" 'IN' U.SAYS 'THEN' U.SAYS["dotnet_sdk"] 'ELSE' "dotnet-sdk";
+    'LET' TO_RUN := 'IF' "dotnet_runtime" 'IN' U.SAYS 'THEN' U.SAYS["dotnet_runtime"] 'ELSE' "";
+    -- Without a word of it, the one that goes with what it is built with.
+    'IF' TO_RUN = "" 'THEN' TO_RUN := "dotnetCorePackages.runtime_\(JOINED(SPLIT(DOTNET_VERSION(DOTNET_NAME(SPLIT(SDK, " ")[1])), "."), "_"))";
+    'FOR' 'EACH' PAIR 'IN' [["dotnet_sdk", SDK], ["dotnet_runtime", TO_RUN]] 'DO' 'BEGIN'
+      'LET' PLACES_OF := 'LIST' 'OF' 'TEXT';
+      'IF' PAIR[2] <> "none" 'THEN' 'FOR' 'EACH' D 'IN' SPLIT(PAIR[2], " ") 'DO' 'IF' DOTNET_UNIT(D) = "" 'THEN' 'ADD' "it needs \(D), and which .NET that is isn't known here" 'TO' LOST 'ELSE' 'BEGIN'
+        'IF' 'NOT' (DOTNET_UNIT(D) 'IN' L.NEEDS) 'THEN' 'ADD' DOTNET_UNIT(D) 'TO' L.NEEDS;
+        'ADD' "\(CHARACTER(1))unit \(DOTNET_UNIT(D))\(CHARACTER(1))" 'TO' PLACES_OF;
+      'END'
+      DOTNET_SAYS := DOTNET_SAYS + "\(PAIR[1])=(\(JOINED(PLACES_OF, " ")))\n";
+    'END'
+    DOTNET_SAYS := DOTNET_SAYS + "dotnet_with='\(JOINED('EACH' D 'IN' SPLIT('IF' "dotnet_come" 'IN' U.SAYS 'THEN' U.SAYS["dotnet_come"] 'ELSE' SDK, " ") 'WHERE' STARTS(DOTNET_NAME(D), "sdk") 'GIVES' DOTNET_NAME(D), " "))'\n";
+    'LET' MORE := 'LIST' 'OF' 'TEXT';
+    'LET' ITS := SMALL_LETTERS('IF' "nuget" 'IN' U.SAYS 'THEN' " \(U.SAYS["nuget"])" 'ELSE' "");
+    'FOR' 'EACH' N 'IN' NUGET_WANTS 'DO' 'IF' FIND(ITS, " \(N)|", 1) > 0 'THEN' 'FOR' 'EACH' W 'IN' NUGET_WANTS[N] 'DO' 'ADD' "\(UNIT_FOR(W))=lib" 'TO' MORE;
+    'ADD' "\(UNIT_NAME("icu"))" 'TO' L.NEEDS;
+    L.NEEDS := L.NEEDS + MORE + ["unzip", "zlib", "openssl", "gcc=lib"];
+    L.SOFT := L.SOFT + ["curl=lib", "libunwind", "util-linux-minimal=lib", "lttng-ust@2.12"];
+    DOTNET_SAYS := DOTNET_SAYS + "dotnet_icu=\(CHARACTER(1))unit \(UNIT_NAME("icu"))\(CHARACTER(1))\ndotnet_more=(\(JOINED('EACH' W 'IN' MORE 'GIVES' "\(CHARACTER(1))unit \(W)\(CHARACTER(1))", " ")))\n";
   'END'
   -- For Python: which one, what is only for building with, and what the program goes on needing.
   'LET' COLLECTION := 'IF' STARTS(U.MADE_BY, "buildPython") 'THEN' SPLIT(USUAL_NAME(U.MAKER), ".")[1] 'ELSE' "python3Packages";
@@ -659,6 +743,7 @@
   'IF' COUNT(TOOLS_PY) > 0 'THEN' S := S + "python_tools=(\(JOINED('EACH' T 'IN' TOOLS_PY 'GIVES' "\(CHARACTER(1))unit \(T)\(CHARACTER(1))", " ")))\n";
   'IF' COUNT(NEEDS_PY) > 0 'THEN' S := S + "python_needs=(\(JOINED('EACH' T 'IN' NEEDS_PY 'GIVES' "\(CHARACTER(1))unit \(T)\(CHARACTER(1))", " ")))\n";
   'FOR' 'EACH' H 'IN' HOOKS 'DO' S := S + "\(H)=1\n";
+  S := S + DOTNET_SAYS;
   -- A patch that is a file is one of the sources, as anyone's would be. If one is anything else,
   -- they are all given to build.sh, so that they stay in their order.
   'LET' ITS_PATCHES := 'IF' "patches" 'IN' U.LISTS 'THEN' U.LISTS["patches"] 'ELSE' [];
@@ -673,7 +758,7 @@
   'ATTEMPT' 'BEGIN'
     'FOR' 'EACH' K 'IN' U.LISTS 'DO' 'IF' 'NOT' (K 'IN' ["nativeBuildInputs", "buildInputs", "propagatedBuildInputs", "build-system", "dependencies", "pythonPath", "patches"]) 'OR' (K = "patches" 'AND' 'NOT' ALL_FILES) 'THEN'
       S := S + "\(K)=(\(JOINED('EACH' T 'IN' U.LISTS[K] 'GIVES' FOR_SHELL(T, FOLDER), " ")))\n";
-    'FOR' 'EACH' K 'IN' U.SAYS 'DO' S := S + "\(K)=\(FOR_SHELL(U.SAYS[K], FOLDER))\n";
+    'FOR' 'EACH' K 'IN' U.SAYS 'DO' 'IF' 'NOT' (K 'IN' ["dotnet_sdk", "dotnet_runtime", "dotnet_come"]) 'THEN' S := S + "\(K)=\(FOR_SHELL(U.SAYS[K], FOLDER))\n";
     'FOR' 'EACH' K 'IN' U.AROUND 'DO' S := S + "export \(K)=\(FOR_SHELL(U.AROUND[K], FOLDER))\n";
     -- Each Python with libraries that something names is put in the program's own folder.
     'IF' FIND(S, "/lib/python-with-", 1) > 0 'THEN' 'BEGIN'

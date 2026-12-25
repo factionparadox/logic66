@@ -66,6 +66,8 @@
     -- "2-unstable-2026-01-05" is still a version
     'LET' PIECE := PIECES[I];
     'IF' PIECE <> "unstable" 'THEN' 'BEGIN'
+      -- So is "8u514-b01", as Java has it, and "1.0-rc2".
+      'FOR' 'EACH' B 'IN' ["beta", "alpha", "rc", "b"] 'DO' 'IF' STARTS(PIECE, B) 'THEN' PIECE := SLICE(PIECE, LENGTH(B) + 1, LENGTH(PIECE) - LENGTH(B));
       'IF' PIECE = "" 'THEN' 'ANSWER' 'FALSE';
       'IF' BYTE_AT(PIECE, 1) < 48 'OR' BYTE_AT(PIECE, 1) > 57 'THEN' 'ANSWER' 'FALSE';
     'END'
@@ -278,6 +280,16 @@
   'ANSWER' IS_STORE_NAME("00000000000000000000000000000000-" + NAME) 'AND' BYTE_AT(NAME, 1) <> 46 'AND' BYTE_AT(NAME, 1) <> 45;
 'END'
 
+-- Whether a unit called NAME is of the version ASKED, which can be only its beginning: 8 is 8.1 and 8u514, but not 81. With
+-- a + before it, it is what is said after the version, where a ~ stands for the = in that.
+'FUNCTION' VERSION_FITS(PLAIN_ONE : 'TEXT', NAME : 'TEXT', ASKED : 'TEXT') : 'TRUTH';
+'BEGIN'
+  'IF' STARTS(ASKED, "+") 'THEN' 'ANSWER' STARTS(PLAIN_ONE, NAME + "-") 'AND' FIND(PLAIN_ONE + "-", JOINED(SPLIT(ASKED, "~"), "=") + "-", 1) > 0;
+  'LET' FRONT := "\(NAME)-\(ASKED)";
+  'IF' 'NOT' STARTS(PLAIN_ONE, FRONT) 'THEN' 'ANSWER' 'FALSE';
+  'ANSWER' LENGTH(PLAIN_ONE) = LENGTH(FRONT) 'OR' 'NOT' IS_DIGIT(BYTE_AT(PLAIN_ONE + ".", LENGTH(FRONT) + 1));
+'END'
+
 -- The unit that WANTED stands for, proved. It may end with "=" and which part of it to
 -- have: "tzdata=out" is where the times of each place are, and not the programs that
 -- come with them. Before that it may have "@" and how the version begins: nixpkgs has two
@@ -291,7 +303,7 @@
   'LET' PART := 'IF' COUNT(PARTS) = 2 'THEN' PARTS[2] 'ELSE' "";
   'LET' ASKED := SPLIT(PARTS[1], "@");
   'LET' FOUND := MATCHES(P, ASKED[1]);
-  'IF' COUNT(ASKED) = 2 'THEN' FOUND := 'EACH' N 'IN' FOUND 'WHERE' STARTS(PLAIN_NAME(N) + ".", "\(ASKED[1])-\(ASKED[COUNT(ASKED)]).") 'GIVES' N;
+  'IF' COUNT(ASKED) = 2 'THEN' FOUND := 'EACH' N 'IN' FOUND 'WHERE' VERSION_FITS(PLAIN_NAME(N), ASKED[1], ASKED[COUNT(ASKED)]) 'GIVES' N;
   'IF' COUNT(FOUND) = 0 'THEN' 'REFUSE' WANTED + ". Unknown";
   'ANSWER' CHOOSE(P, FOUND, WANTED, PART);
 'END'

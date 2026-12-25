@@ -147,7 +147,7 @@ later = publish(store_name("later-2"), {"bin": {"later": ("file", b"2", True)}},
 # program that needs nothing else.
 try:
     busybox = read("/usr/bin/busybox" if os.path.exists("/usr/bin/busybox") else "/bin/busybox")
-    tools = {name: ("link", "busybox") for name in "echo sort stat sh ls cat grep ps sleep uname mount touch dmesg stty id tty env mkdir cp chmod find head tail tr printf cat tar gzip xz readlink dirname wc ln mv rm test patch install sed realpath".split()}
+    tools = {name: ("link", "busybox") for name in "unzip echo sort stat sh ls cat grep ps sleep uname mount touch dmesg stty id tty env mkdir cp chmod find head tail tr printf cat tar gzip xz readlink dirname wc ln mv rm test patch install sed realpath".split()}
     publish(store_name("busybox-1"), {"bin": {"busybox": ("file", busybox, True), **tools}})
 except OSError:
     pass
@@ -207,6 +207,31 @@ git -C there fetch --force here
     publish(store_name("git-minimal-1.0.0"), {"bin": {"git": ("file", b'''#!/bin/sh
 echo "git $*" >> /build/tmp/asked
 ''', True)}})
+    # .NET, which puts down what it was asked and makes one program and one library. What it runs with is another unit.
+    publish(store_name("dotnet-sdk-wrapped-10.0.100"), {"share": {"dotnet": {}}, "bin": {"dotnet": ("file", b'''#!/bin/sh
+[ "$1" != sln ] || exit 1
+echo "$*" >> /build/tmp/asked
+[ "$1" != restore ] || { cat *u*et.*onfig > /build/tmp/config; ls "$NUGET_FALLBACK_PACKAGES"* > /build/tmp/libraries; }
+if [ "$1" = publish ]; then
+    while [ "$1" != --output ]; do shift; done
+    mkdir -p "$2"; printf '#!/bin/sh\\necho "with $DOTNET_ROOT"\\n' > "$2/Netted"; echo library > "$2/Netted.dll"; chmod +x "$2/Netted" "$2/Netted.dll"
+    cp /build/tmp/asked /build/tmp/config /build/tmp/libraries "$2"
+fi
+''', True)}})
+    publish(store_name("dotnet-runtime-wrapped-10.0.0"), {"share": {"dotnet": {}}, "bin": {}})
+    # Maven, which fetches something where it is told to, or uses what is there.
+    publish(store_name("maven-3.0.0"), {"bin": {"mvn": ("file", b'''#!/bin/sh
+for i; do case "$i" in -Dmaven.repo.local=*) repo=${i#*=};; esac; done
+case " $* " in
+    *" -o "*) mkdir target; { echo "$JAVA_HOME $*"; cat "$repo/fetched"; } > target/made;;
+    *) mkdir -p "$repo"; echo library > "$repo/fetched"; echo today > "$repo/_remote.repositories";;
+esac
+''', True)}})
+    publish(store_name("jdk_headless-21.0.1"), {"bin": {}})
+    # Two of one name, where the older is what is meant.
+    for name in ("openjdk-8u5-b1", "openjdk-81.0", "webkitgtk-2.0+abi=4.1", "webkitgtk-2.0+abi=6.0"): publish(store_name(name), {})
+    for name in ("icu-78.1", "openssl-3.5.0", "zlib-1.3", "unzip-6.0", "gcc-15.0.0", "gcc-15.0.0-lib"):
+        publish(store_name(name), {"bin": {"unzip": ("file", b"#!/bin/sh\nexec busybox unzip \"$@\"\n", True)} if name.startswith("unzip") else {}, "lib": {}})
     # Python: this computer's, started by its loader too, with as much of its library as is used here. What nixpkgs
     # builds programs in Python with is stood in for by a few lines each, which do the same to an easy one.
     import sysconfig

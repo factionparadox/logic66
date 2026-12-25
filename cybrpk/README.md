@@ -17,6 +17,7 @@ It takes units from nixpkgs, proves them, and builds whole systems from a descri
 | `cybrpk shell [NAME ...]` | Opens a shell with the system's programs, and any units named |
 | `cybrpk try NAME ...` | Runs one program shut off from everything, handing it any words that follow |
 | `cybrpk build NAME` | Builds one package from its source, and changes nothing else |
+| `cybrpk flags NAME` | Lists what can be switched on and off in one of nixpkgs' programs |
 | `cybrpk fetch NAME` | Gets one unit, outside any system |
 | `cybrpk names` | Gets the newest list of names |
 
@@ -194,12 +195,22 @@ If what is to be built is in a folder of the source, `'WITH' "FOLDER=its/name"` 
 - **Programs in JavaScript.** npm and yarn name every library in a file beside the source. All of them are fetched and laid out just as nixpkgs does it, so its one checksum proves the lot: each library, the file that names them, and that none is missing. `javascript.l66` does that. They are then put in place and built with no network, by the same steps as in nixpkgs. Those that a newer sort of yarn fetches can't be got yet.
 - **What is fetched by a program of its own.** pnpm lays its libraries out in a way that only pnpm knows, and some recipes fetch with a tool of theirs. Such a part is made by itself, and it alone has the network, but nothing of yours. All that comes of it has to match nixpkgs' checksum, or it is thrown away.
 - **Programs that come ready made.** Many are only given out finished, for a system that has its loader and its libraries in the usual places. `finished.l66` finds each program and library among the files, looks up what it asks for in the units that the recipe names, and writes into it where those are. A library that is nowhere is refused, by name, unless the recipe says that it can be done without.
+- **Programs made with .NET.** nixpkgs has a list of every library, each with a checksum, and one of what comes with each version of .NET. They are fetched and proved one by one, and dotnet is told to look among those and nowhere else. The packs for programs that need no .NET to run are large, and are only fetched for one that mentions them.
+- **Programs made with Maven.** That finds out what it needs while it builds. So the program is built once with the network, and what Maven had to fetch has to match nixpkgs' checksum. Then it is built again from that, shut off. This takes twice as long.
 - **Small things made in passing.** A script, a file of settings, a changed source, or several programs in one place by links. nixpkgs has a function for each. `helpers.nix` says what they come to, in nixpkgs' own language.
 - **Programs with windows.** One made with GTK or Qt has to be told where its settings, pictures and parts are. As in nixpkgs, it is started by a script that says so, and the program itself is beside that, under a name that begins with a dot.
 - **Programs in Python.** They are built by the same steps as in nixpkgs. A program is told where its own libraries are and sees no others. Before it counts as built, every library that it says it needs has to be there, in a version that will do, and the parts that its recipe names have to load.
 - **What things are called.** A recipe's name for a library isn't always its unit's: `gtk3` is in `gtk+3`. `theirs.txt` has those. Names that nixpkgs gives to one version of several, such as `python3`, are read from nixpkgs itself.
 - **What can't be followed is refused, all of it at once,** with the reasons. That is so for those in Python that need another version of a library than nixpkgs has, for patches that are undone and not made, and for languages whose libraries can't be fetched here yet. Of the recipes in nixpkgs' main collection, more than four in five can be followed all the way. That isn't a promise that each of them builds.
 - **Anything can be said here instead.** With a `'BUILD'` of its own, only the version, the source and what it needs are taken from the recipe. A `'VERSION'` and a `'SOURCE'` make another version.
+
+**Flags.** `cybrpk flags NAME` lists what nixpkgs' recipe for a program leaves open, and whether each is on. `'ENABLE'` and `'DISABLE'` change them, in a `'PACKAGE'` or for the whole system: LANGUAGE.md, section 6. About 1,500 recipes have some.
+
+- **What gets built.** nixpkgs' finished units have the flags as nixpkgs chose them. So a program is built here if a flag is the other way round for it, and only then. The rest are fetched as before.
+- **What flags don't reach.** Only programs that the system asks for by name are looked at, and not the libraries under them, or a program inside another. `mpv` is a script around `mpv-unwrapped`, and the flags are the second one's.
+- **A flag that is off** also stops cybrpk from giving the program what nixpkgs' own unit needs, so it can't find by itself what was taken out.
+- **If it can't be built here,** a system's flag is passed over for that program, and said. A package's own flag is refused.
+- **Choices of more than yes or no,** such as `withWindowSystem ? "all"`, aren't flags yet.
 
 If nixpkgs has no unit under a name that the recipe uses, that is passed over, and said. If it turns out to be needed, add it to `'NEEDS'` under the name that `cybrpk` knows.
 
@@ -267,6 +278,7 @@ Units from nixpkgs expect to live in `/nix/store`. `cybrpk try` uses `bwrap` to 
 | `CYBRPK_CACHE` | `https://cache.nixos.org` |
 | `CYBRPK_NAMES` | `https://channels.nixos.org/nixos-unstable/store-paths.xz` |
 | `CYBRPK_RECIPES` | `https://raw.githubusercontent.com/NixOS/nixpkgs`, where recipes are, under the name of a commit |
+| `CYBRPK_NUGET` | `https://api.nuget.org/v3-flatcontainer`, where libraries for .NET are |
 | `CYBRPK_TOOLS` | The units that every package is built with: a compiler and the usual commands |
 | `CYBRPK_KEY` | The public key of `cache.nixos.org` |
 
@@ -279,6 +291,6 @@ With `CYBRPK_TEST_KERNEL` and `CYBRPK_TEST_MODULES` naming a kernel and its modu
 ## Still to come
 
 - Graphics drivers for programs run in the shell.
-- What programs in other languages fetch for themselves, such as Java, .NET, Ruby and OCaml.
+- What programs in other languages fetch for themselves, such as Ruby and OCaml, and those in Java that are made with Gradle.
 - Recipes of nixpkgs for programs in JavaScript whose libraries yarn fetches, from its second version on.
 - Choosing a system when the machine starts.

@@ -52,7 +52,12 @@
   'LET' PROGRAM_NAME := NAME;
   'WHILE' 'NOT' EXISTS(P.ROOT + BIN + PROGRAM_NAME) 'DO' 'BEGIN'
     'LET' PIECES := SPLIT(PROGRAM_NAME, "-");
-    'IF' COUNT(PIECES) = 1 'THEN' 'REFUSE' NAME + ". Holds no program of that name";
+    'IF' COUNT(PIECES) = 1 'THEN' 'BEGIN'
+      -- Some call it something else, and if it is the only one there is no doubt about it.
+      'LET' THERE := 'EACH' F 'IN' SPLIT(OUTPUT_OF(["sh", "-c", "ls -- \"$1\" 2> /dev/null || :", "cybrpk", P.ROOT + BIN]), "\n") 'WHERE' F <> "" 'GIVES' F;
+      'IF' COUNT(THERE) = 1 'THEN' 'BEGIN' ENTER(P, NAME, BIN + THERE[COUNT(THERE)], WORDS); 'LEAVE'; 'END'
+      'REFUSE' "\(NAME). Holds no program of that name\('IF' COUNT(THERE) = 0 'THEN' "" 'ELSE' ". It has these: " + JOINED(THERE, ", "))";
+    'END'
     PROGRAM_NAME := SLICE(PROGRAM_NAME, 1, LENGTH(PROGRAM_NAME) - LENGTH(PIECES[COUNT(PIECES)]) - 1);
   'END'
   ENTER(P, NAME, BIN + PROGRAM_NAME, WORDS);

@@ -179,6 +179,7 @@
   'LET' SERVICES := 'LIST' 'OF' GIVEN;
   'LET' FACTS := 'LIST' 'OF' GIVEN;
   RECIPES := 'TABLE' 'OF' RECIPE;
+  SYSTEM_FLAGS := 'TABLE' 'OF' 'TRUTH';
   'FOR' 'EACH' LINE 'IN' SPLIT(SAID, "\n") 'DO'
     'IF' LINE <> "" 'THEN' 'BEGIN'
       'LET' PARTS := SPLIT(LINE, "\t");
@@ -217,9 +218,14 @@
         'IF' 'NOT' ALREADY_GIVEN(FACTS, F) 'THEN' 'ADD' F 'TO' FACTS;
       'END'
       'ELSE' 'IF' PARTS[1] = "package" 'AND' COUNT(PARTS) >= 4 'THEN' 'BEGIN'
+        -- The name * is of no package: these are for all of them.
+        'IF' PARTS[4] = "*" 'THEN' 'FOR' I := 1 'TO' (COUNT(PARTS) - 4) / 2 'DO'
+          'IF' UNMARKED(PARTS[2 * I + 4]) <> "" 'THEN' SYSTEM_FLAGS := WITH_FLAG(SYSTEM_FLAGS, UNMARKED(PARTS[2 * I + 4]), PARTS[2 * I + 3] = "ENABLE", "\(PARTS[2]), line \(PARTS[3])");
+        'IF' PARTS[4] <> "*" 'THEN' 'BEGIN'
         'LET' R := RECIPE_FROM(PARTS);
         'IF' R.NAME 'IN' RECIPES 'THEN' 'IF' RECIPES[R.NAME] <> R 'THEN' 'REFUSE' R.WHERE + ". " + R.NAME + " is a package already, in " + RECIPES[R.NAME].WHERE;
         RECIPES[R.NAME] := R;
+        'END'
       'END'
       'ELSE' 'REFUSE' FILE + ". Is a 'PROGRAM', not a 'SYSTEM'";
     'END'
@@ -755,9 +761,15 @@
   'LET' SAID := READ_SYSTEM(P);
   'LET' LOCKED := 'LIST' 'OF' CHOICE;
   'IF' 'NOT' FRESH 'THEN' LOCKED := READ_CHOICES(LOCK_FILE());
+  -- One that was built here is there as long as its 'PACKAGE' is, or its flags are. After that the name is nixpkgs' again.
+  LOCKED := 'EACH' C 'IN' LOCKED 'WHERE' 'NOT' EXISTS("\(P.ROOT)/made/\(C.STORE_NAME)") 'GIVES' C;
   READ_LOCK(LOCK_FILE());
   'IF' FRESH 'THEN' 'BEGIN' BUILDING_BEFORE := 'TABLE' 'OF' 'TEXT'; BORROWED_BEFORE := 'TABLE' 'OF' 'TEXT'; 'END'
   'IF' FRESH 'THEN' GET_NAMES(P);
+
+  'LET' ASKED_FOR := 'TABLE' 'OF' 'TEXT';
+  'FOR' 'EACH' W 'IN' SAID.WISHES 'DO' 'IF' W.SHOWN 'THEN' ASKED_FOR[W.NAME] := W.WHERE;
+  HEED_SYSTEM_FLAGS(P, ASKED_FOR);
 
   -- Settle what each name stands for.
   'LET' CHOICES := 'LIST' 'OF' CHOICE;
