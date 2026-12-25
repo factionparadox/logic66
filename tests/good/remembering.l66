@@ -1,0 +1,47 @@
+-- Functions made on the spot, which remember what was around them.
+'USE' "mondas/lists.l66";
+'RECORD' BUTTON;
+  LABEL : 'TEXT';
+  DOES  : 'PROCEDURE'('TEXT');
+'END'
+'LET' SHORT := 'FUNCTION'(T : 'TEXT') 'GIVES' LENGTH(T) < 3;    -- a shared one
+'FUNCTION' ADDER(N : 'NUMBER') : 'FUNCTION'('NUMBER') : 'NUMBER';
+'BEGIN' 'ANSWER' 'FUNCTION'(X : 'NUMBER') 'GIVES' X + N; 'END'
+'FUNCTION' ONE_AFTER(F : 'FUNCTION'('NUMBER') : 'NUMBER', G : 'FUNCTION'('NUMBER') : 'NUMBER') : 'FUNCTION'('NUMBER') : 'NUMBER';
+'BEGIN' 'ANSWER' 'FUNCTION'(N : 'NUMBER') 'GIVES' G(F(N)); 'END'
+'FUNCTION' TWICE(N : 'NUMBER') : 'NUMBER';
+'BEGIN' 'ANSWER' N * 2; 'END'
+'PROCEDURE' PLAINLY(T : 'TEXT');
+'BEGIN' PRINT("<\(T)>"); 'END'
+'FACT' SEEN := 0;
+'RULE' HIGHER := ADDER(10)(SEEN);
+
+'PROGRAM' REMEMBERING;
+'BEGIN'
+  PRINT("\(ADDER(5)(1)) \(ONE_AFTER(ADDER(1), TWICE)(3)) \(ONE_AFTER(TWICE, ADDER(1))(3)) \(SHORT("ab"))");
+  -- What it remembers is how that was then.
+  'LET' WHO := "kit";
+  'LET' BUTTONS := 'EACH' L 'IN' ["go", "stop"] 'GIVES' BUTTON(LABEL := L, DOES := 'PROCEDURE'(T : 'TEXT') 'BEGIN' 'IF' T = "" 'THEN' 'LEAVE'; PRINT("\(L) \(WHO) \(T)"); 'END');
+  WHO := "rose";
+  'ADD' BUTTON(LABEL := "plain", DOES := PLAINLY) 'TO' BUTTONS;
+  'FOR' 'EACH' B 'IN' BUTTONS 'DO' 'BEGIN' B.DOES(""); B.DOES("now"); 'END'
+  -- One inside another, and one that is used to put things in order.
+  'LET' TIMES := 'FUNCTION'(A : 'NUMBER') 'GIVES' ('FUNCTION'(B : 'NUMBER') 'GIVES' "\(A * B) \(WHO)");
+  PRINT(TIMES(3)(4));
+  'LET' LAST_FIRST := 'TRUE';
+  PRINT(WRITTEN_OUT(SORTED([3, 1, 2], 'FUNCTION'(A : 'NUMBER', B : 'NUMBER') 'GIVES' 'IF' LAST_FIRST 'THEN' A > B 'ELSE' A < B)));
+  PRINT(WRITTEN_OUT([ADDER(1) = ADDER(1), ADDER(1) = ADDER(2), ADDER(1) = TWICE, TIMES = TIMES]) + WRITTEN_OUT(TIMES));
+  SEEN := 5;
+  PRINT("\(HIGHER)");
+
+  -- Those that take any kind.
+  PRINT("\(FOLDED([1, 2, 3], 0, 'FUNCTION'(A : 'NUMBER', N : 'NUMBER') 'GIVES' A + N)) \(FOLDED(["a", "b"], WHO, 'FUNCTION'(A : 'TEXT', T : 'TEXT') 'GIVES' T + A))");
+  PRINT(WRITTEN_OUT(REVERSED(["a", "b"])) + WRITTEN_OUT(REVERSED([1, 2])) + WRITTEN_OUT(WITHOUT([1, 2, 3, 2], [2])) + WRITTEN_OUT(ONCE_EACH([[1], [2], [1]])));
+  PRINT(WRITTEN_OUT([ALL_ARE(["a", "b"], SHORT), ALL_ARE(["a", "bcd"], SHORT), ONE_IS(["a", "bcd"], SHORT), ONE_IS('LIST' 'OF' 'TEXT', SHORT)]));
+  PRINT(WRITTEN_OUT(BOTH(["a" : 1, "b" : 2], ["b" : 3])) + FOUND_OR(["a" : "x"], "a", "y") + FOUND_OR(["a" : "x"], "b", "y"));
+
+  'FOR' I := 1 'TO' 50000 'DO' 'ATTEMPT' 'BEGIN'
+    'LET' F := 'FUNCTION'(T : 'TEXT') : 'TEXT' 'BEGIN' 'IF' T <> "" 'THEN' 'REFUSE' T + WHO; 'ANSWER' WHO + WHO; 'END';
+    'IF' F("") = F("x") 'THEN' PRINT("never");
+  'END' 'REFUSED' WHY 'DO' 'IF' I = 50000 'THEN' PRINT(WHY);
+'END'

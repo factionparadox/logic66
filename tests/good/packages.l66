@@ -16,6 +16,12 @@
   'WITH'    "A=b c";
 'END'
 
+'PACKAGE' NEWER 'FROM' EXAMPLE;
+  'VERSION' "1.1";
+  'NEEDS'   ZLIB;
+'END'
+'PACKAGE' "same-again" 'FROM' "newer"; 'END'
+
 'PROCEDURE' MINE(NAME : 'TEXT');
 'BEGIN'
   'PACKAGE' "hello-66";

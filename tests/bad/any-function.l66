@@ -1,0 +1,5 @@
+-- 5|F must be a function from a number to B, but this is a function from text to a number
+'FUNCTION' DONE(L : 'LIST' 'OF' 'ANY' A, F : 'FUNCTION'(A) : 'ANY' B) : B; 'BEGIN' 'ANSWER' F(L[1]); 'END'
+'FUNCTION' SIZE(T : 'TEXT') : 'NUMBER'; 'BEGIN' 'ANSWER' LENGTH(T); 'END'
+'PROGRAM' T;
+'BEGIN' PRINT(TEXT_OF(DONE([1], SIZE))); 'END'

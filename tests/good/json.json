@@ -1,0 +1,5 @@
+{
+  "font": {"name": "Mondas \"Anchor\"", "size": 12, "scale": 1.5},
+  "on": true, "off": null,
+  "columns": ["one", "£ \u00a3 \ud83d\ude00\n", -9223372036854775808, [], {}]
+}

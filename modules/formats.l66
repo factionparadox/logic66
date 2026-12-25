@@ -45,3 +45,164 @@
   'FOR' I := 1 'TO' COUNT(PARTS) 'DO' OUT := OUT + ('IF' I > 1 'THEN' BETWEEN 'ELSE' "") + PARTS[I];
   'ANSWER' OUT;
 'END'
+
+-- ---- Reading JSON ----
+
+-- What a piece of JSON is. Only the field for its sort has anything in it: FLAG for a truth,
+-- N for a whole number, T for text and for a number that isn't whole, just as it was written.
+'SWITCH' JSON_SORT := IS_NOTHING, IS_TRUTH, IS_NUMBER, IS_FRACTION, IS_TEXT, IS_LIST, IS_TABLE;
+'RECORD' JSON;
+  SORT  : JSON_SORT;
+  FLAG  : 'TRUTH';
+  N     : 'NUMBER';
+  T     : 'TEXT';
+  ITEMS : 'LIST' 'OF' JSON;
+  NAMED : 'TABLE' 'OF' JSON;
+'END'
+'LET' NO_JSON := JSON(SORT := JSON_SORT.IS_NOTHING, FLAG := 'FALSE', N := 0, T := "", ITEMS := 'LIST' 'OF' JSON, NAMED := 'TABLE' 'OF' JSON);
+
+-- All of some JSON, such as JSON_FROM('FILE' "settings.json").NAMED["font"].T
+'FUNCTION' JSON_FROM(WORDS : 'TEXT') : JSON;
+'BEGIN'
+  'LET' T := WORDS + CHARACTER(0);              -- so that looking at the next byte is always safe
+  'LET' READ := JSON_PIECE(T, JSON_AFTER_SPACE(T, 1), 1);
+  'IF' JSON_AFTER_SPACE(T, READ.AFTER) <> LENGTH(T) 'THEN' 'REFUSE' JSON_WRONG(T, JSON_AFTER_SPACE(T, READ.AFTER), "the end");
+  'ANSWER' READ.IT;
+'END'
+
+-- A piece, and where the next thing begins.
+'RECORD' JSON_READ;
+  IT    : JSON;
+  AFTER : 'NUMBER';
+'END'
+
+'FUNCTION' JSON_WRONG(T : 'TEXT', AT : 'NUMBER', WANTED : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' LINE := 1;
+  'FOR' I := 1 'TO' AT - 1 'DO' 'IF' BYTE_AT(T, I) = 10 'THEN' LINE := LINE + 1;
+  'ANSWER' "JSON. Expected \(WANTED) on line \(LINE)";
+'END'
+
+'FUNCTION' JSON_AFTER_SPACE(T : 'TEXT', AT : 'NUMBER') : 'NUMBER';
+'BEGIN' 'WHILE' BYTE_AT(T, AT) 'IN' [32, 9, 10, 13] 'DO' AT := AT + 1; 'ANSWER' AT; 'END'
+
+-- One value. DEEP keeps a file that is nothing but brackets from going on for ever.
+'FUNCTION' JSON_PIECE(T : 'TEXT', BEGINS : 'NUMBER', DEEP : 'NUMBER') : JSON_READ;
+'BEGIN'
+  'LET' AT := BEGINS;
+  'LET' B := BYTE_AT(T, AT);
+  'IF' DEEP > 500 'THEN' 'REFUSE' JSON_WRONG(T, AT, "fewer brackets inside one another");
+  'IF' B = 34 'THEN' 'ANSWER' JSON_QUOTED(T, AT);
+  'IF' B = 91 'OR' B = 123 'THEN' 'BEGIN'       -- [value, ...] or {"name": value, ...}
+    'LET' TABLE_IT := B = 123;
+    'LET' LAST := 'IF' TABLE_IT 'THEN' 125 'ELSE' 93;
+    'LET' IT := NO_JSON 'WITH' (SORT := 'IF' TABLE_IT 'THEN' JSON_SORT.IS_TABLE 'ELSE' JSON_SORT.IS_LIST);
+    AT := JSON_AFTER_SPACE(T, AT + 1);
+    'IF' BYTE_AT(T, AT) = LAST 'THEN' 'ANSWER' JSON_READ(IT := IT, AFTER := AT + 1);
+    'WHILE' 'TRUE' 'DO' 'BEGIN'
+      'LET' NAME := "";
+      'IF' TABLE_IT 'THEN' 'BEGIN'
+        'IF' BYTE_AT(T, AT) <> 34 'THEN' 'REFUSE' JSON_WRONG(T, AT, "a name in double quotes");
+        'LET' READ := JSON_QUOTED(T, AT);
+        NAME := READ.IT.T;
+        AT := JSON_AFTER_SPACE(T, READ.AFTER);
+        'IF' BYTE_AT(T, AT) <> 58 'THEN' 'REFUSE' JSON_WRONG(T, AT, "a colon after \"\(NAME)\"");
+        AT := JSON_AFTER_SPACE(T, AT + 1);
+      'END'
+      'LET' READ_ONE := JSON_PIECE(T, AT, DEEP + 1);
+      'IF' TABLE_IT 'THEN' IT.NAMED[NAME] := READ_ONE.IT 'ELSE' 'ADD' READ_ONE.IT 'TO' IT.ITEMS;
+      AT := JSON_AFTER_SPACE(T, READ_ONE.AFTER);
+      'IF' BYTE_AT(T, AT) = LAST 'THEN' 'ANSWER' JSON_READ(IT := IT, AFTER := AT + 1);
+      'IF' BYTE_AT(T, AT) <> 44 'THEN' 'REFUSE' JSON_WRONG(T, AT, "a comma or \(CHARACTER(LAST))");
+      AT := JSON_AFTER_SPACE(T, AT + 1);
+    'END'
+  'END'
+  -- A word or a number goes on until something that can't be in one.
+  'LET' ENDS_AT := AT;
+  'WHILE' JSON_IN_WORD(BYTE_AT(T, ENDS_AT)) 'DO' ENDS_AT := ENDS_AT + 1;
+  'LET' W := SLICE(T, AT, ENDS_AT - AT);
+  'CASE' W
+    'OF' "true", "false" 'THEN' 'ANSWER' JSON_READ(IT := NO_JSON 'WITH' (SORT := JSON_SORT.IS_TRUTH, FLAG := W = "true"), AFTER := ENDS_AT);
+    'OF' "null" 'THEN' 'ANSWER' JSON_READ(IT := NO_JSON, AFTER := ENDS_AT);
+    'OTHERWISE' 'BEGIN' 'END'
+  'END'
+  'ANSWER' JSON_READ(IT := JSON_NUMBER(T, AT, W), AFTER := ENDS_AT);
+'END'
+
+'FUNCTION' JSON_IN_WORD(B : 'NUMBER') : 'TRUTH';
+'BEGIN' 'ANSWER' (B >= 48 'AND' B <= 57) 'OR' (B >= 97 'AND' B <= 122) 'OR' B 'IN' [43, 45, 46, 69]; 'END'
+
+'FUNCTION' JSON_NUMBER(T : 'TEXT', AT : 'NUMBER', W : 'TEXT') : JSON;
+'BEGIN'
+  'LET' I := 1;
+  'LET' MINUS := 'FALSE';
+  'LET' N := 0;
+  'LET' DIGITS := 0;
+  'IF' W <> "" 'THEN' MINUS := BYTE_AT(W, 1) = 45;
+  'IF' MINUS 'THEN' I := 2;
+  'FOR' K := I 'TO' LENGTH(W) 'DO' 'BEGIN'
+    'LET' B := BYTE_AT(W, K);
+    'IF' B >= 48 'AND' B <= 57 'THEN' 'BEGIN' DIGITS := DIGITS + 1; N := N * 10 + ('IF' MINUS 'THEN' 48 - B 'ELSE' B - 48); 'END'
+    -- With a point or a power it is kept as it is written, since numbers here are whole.
+    'ELSE' 'IF' DIGITS > 0 'AND' B 'IN' [46, 69, 101] 'AND' K < LENGTH(W) 'THEN' 'ANSWER' NO_JSON 'WITH' (SORT := JSON_SORT.IS_FRACTION, T := W)
+    'ELSE' 'REFUSE' JSON_WRONG(T, AT, "a value");
+  'END'
+  'IF' DIGITS = 0 'THEN' 'REFUSE' JSON_WRONG(T, AT, "a value");
+  'ANSWER' NO_JSON 'WITH' (SORT := JSON_SORT.IS_NUMBER, N := N);
+'END'
+
+'FUNCTION' JSON_QUOTED(T : 'TEXT', BEGINS : 'NUMBER') : JSON_READ;
+'BEGIN'
+  'LET' AT := BEGINS + 1;
+  'LET' FROM_HERE := AT;
+  'LET' OUT := "";
+  'LET' FIRST_HALF := 0;                        -- of a character that is written as two
+  'WHILE' BYTE_AT(T, AT) <> 34 'DO' 'BEGIN'
+    'IF' BYTE_AT(T, AT) < 32 'THEN' 'REFUSE' JSON_WRONG(T, BEGINS, "a closing \" for this text");
+    'IF' BYTE_AT(T, AT) = 92 'THEN' 'BEGIN'
+      OUT := OUT + SLICE(T, FROM_HERE, AT - FROM_HERE);
+      AT := AT + 1;
+      'CASE' BYTE_AT(T, AT)
+        'OF' 34 'THEN' OUT := OUT + "\"";
+        'OF' 92 'THEN' OUT := OUT + "\\";
+        'OF' 47 'THEN' OUT := OUT + "/";
+        'OF' 98 'THEN' OUT := OUT + CHARACTER(8);
+        'OF' 102 'THEN' OUT := OUT + CHARACTER(12);
+        'OF' 110 'THEN' OUT := OUT + "\n";
+        'OF' 114 'THEN' OUT := OUT + CHARACTER(13);
+        'OF' 116 'THEN' OUT := OUT + "\t";
+        'OF' 117 'THEN' 'BEGIN'
+          'LET' CODE := 0;
+          'FOR' I := 1 'TO' 4 'DO' 'BEGIN'
+            AT := AT + 1;
+            'LET' H := BYTE_AT(T, AT);
+            'IF' H >= 97 'THEN' H := H - 32;
+            'IF' 'NOT' ((H >= 48 'AND' H <= 57) 'OR' (H >= 65 'AND' H <= 70)) 'THEN' 'REFUSE' JSON_WRONG(T, BEGINS, "four letters in hexadecimal after \\u");
+            CODE := CODE * 16 + ('IF' H <= 57 'THEN' H - 48 'ELSE' H - 55);
+          'END'
+          'IF' FIRST_HALF > 0 'AND' (CODE < 0xDC00 'OR' CODE > 0xDFFF) 'THEN' 'REFUSE' JSON_WRONG(T, BEGINS, "the other half of a character");
+          'IF' CODE >= 0xD800 'AND' CODE <= 0xDBFF 'THEN' FIRST_HALF := CODE
+          'ELSE' 'BEGIN'
+            'IF' FIRST_HALF > 0 'THEN' CODE := (FIRST_HALF - 0xD800) * 1024 + CODE - 0xDC00 + 0x10000;
+            FIRST_HALF := 0;
+            OUT := OUT + CHARACTER_OF(CODE);
+          'END'
+        'END'
+        'OTHERWISE' 'REFUSE' JSON_WRONG(T, BEGINS, "something else after a backslash");
+      'END'
+      FROM_HERE := AT + 1;
+    'END'
+    AT := AT + 1;
+    'IF' FIRST_HALF > 0 'AND' BYTE_AT(T, AT) <> 92 'THEN' 'REFUSE' JSON_WRONG(T, BEGINS, "the other half of a character");
+  'END'
+  'ANSWER' JSON_READ(IT := NO_JSON 'WITH' (SORT := JSON_SORT.IS_TEXT, T := OUT + SLICE(T, FROM_HERE, AT - FROM_HERE)), AFTER := AT + 1);
+'END'
+
+-- Any character by its number, as UTF-8.
+'FUNCTION' CHARACTER_OF(CODE : 'NUMBER') : 'TEXT';
+'BEGIN'
+  'IF' CODE < 0x80 'THEN' 'ANSWER' CHARACTER(CODE);
+  'IF' CODE < 0x800 'THEN' 'ANSWER' TEXT_OF(BYTE(0xC0 + CODE / 64) + BYTE(0x80 + CODE 'MOD' 64));
+  'IF' CODE < 0x10000 'THEN' 'ANSWER' TEXT_OF(BYTE(0xE0 + CODE / 4096) + BYTE(0x80 + CODE / 64 'MOD' 64) + BYTE(0x80 + CODE 'MOD' 64));
+  'ANSWER' TEXT_OF(BYTE(0xF0 + CODE / 262144) + BYTE(0x80 + CODE / 4096 'MOD' 64) + BYTE(0x80 + CODE / 64 'MOD' 64) + BYTE(0x80 + CODE 'MOD' 64));
+'END'

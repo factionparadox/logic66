@@ -49,6 +49,9 @@
   'ANSWER' "";
 'END'
 
+-- In a function that takes 'ANY' kind, what those kinds are this time, to be said as well.
+'FACT' KINDS_HERE := "";
+
 -- Reject the program: say where, show the line, and say what is wrong.
 'FUNCTION' WRONG(LINE : 'NUMBER', WHY : 'TEXT') : 'TEXT';
 'BEGIN'
@@ -60,7 +63,7 @@
   'LET' LAST := I;
   'WHILE' LAST <= LENGTH(WHOLE) 'AND' BYTE_AT(WHOLE, LAST) <> 10 'AND' BYTE_AT(WHOLE, LAST) <> 13 'DO' LAST := LAST + 1;
   SAY_WRONG("\n REJECTED\n --------            " + SOURCES[SRC].NAME + "\n\n    Line.      " + TEXT_OF(LINE) + "\n    Found.     " + SLICE(WHOLE, I, LAST - I)
-    + "\n    Analysis.\n               " + WHY + "\n\n");
+    + "\n    Analysis.\n               " + WHY + KINDS_HERE + "\n\n");
   STOP(1);
   'ANSWER' "";
 'END'
@@ -78,7 +81,7 @@
   "VERSION" : 11, "SOURCE" : 11, "CHECKSUM" : 11, "NEEDS" : 11, "BUILD" : 11, "PATCH" : 11, "LIKE" : 11, "FROM" : 11, "SERVICE" : 11, "RUN" : 11, "READY" : 11, "ONCE" : 11,
   "EVERY" : 11, "MAKES" : 11, "WITH" : 11, "SECONDS" : 11, "MINUTES" : 11, "HOURS" : 11, "DAYS" : 11,
   "MEMORY" : 11, "PROCESSOR" : 11, "HIDES" : 11, "OFFLINE" : 11, "SETTING" : 11,
-  "GIVES" : 11, "WHERE" : 11];
+  "GIVES" : 11, "WHERE" : 11, "ANY" : 11];
 
 -- ---- Reading ----
 

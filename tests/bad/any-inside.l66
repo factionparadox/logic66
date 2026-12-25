@@ -1,0 +1,5 @@
+-- 2|Here K is a record R
+'FUNCTION' LESS(A : 'ANY' K, B : K) : 'TRUTH'; 'BEGIN' 'ANSWER' A < B; 'END'
+'RECORD' R; A : 'NUMBER'; 'END'
+'PROGRAM' T;
+'BEGIN' PRINT(TEXT_OF(LESS(R(A := 1), R(A := 2)))); 'END'

@@ -1,0 +1,4 @@
+-- 4|L must be a list of ITEM, but this is a number
+'FUNCTION' FIRST_OF(L : 'LIST' 'OF' 'ANY' ITEM) : ITEM; 'BEGIN' 'ANSWER' L[1]; 'END'
+'PROGRAM' T;
+'BEGIN' PRINT(FIRST_OF(1)); 'END'

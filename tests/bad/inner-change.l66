@@ -1,0 +1,5 @@
+-- 4|A can't be changed here
+'PROGRAM' T;
+'BEGIN' 'LET' A := 1;
+  'LET' F := 'PROCEDURE'(B : 'NUMBER') 'BEGIN' A := B; 'END';
+  F(2); 'END'

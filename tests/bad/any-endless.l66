@@ -1,0 +1,3 @@
+-- 2|GROWS calls itself for more and more kinds, without end
+'PROCEDURE' GROWS(A : 'ANY' K); 'BEGIN' GROWS([A]); 'END'
+'PROGRAM' T; 'BEGIN' GROWS(1); 'END'

@@ -344,6 +344,24 @@ says "like nothing"     1 "nowhere. Unknown"            "$cybrpk" switch yes
 describe "'CONTAINS' THING; 'PACKAGE' THING; 'VERSION' \"3\"; 'SOURCE' \"tool\"; 'BUILD' \"cp -r \" + PLACE_OF(\"parted-3-dev\") + \"/include \$OUT; echo mine > \$OUT/mine\"; 'END'"
 says "a finished unit, altered" 0 "Built.     thing-3" "$cybrpk" switch yes
 holds "it is a copy"    "$(echo "$root"/nix/store/*-thing-3)/mine" "mine"
+# One made from another: what isn't said is as it was there.
+base="'PACKAGE' BASE; 'VERSION' \"1\"; 'SOURCE' \"file://$work/thing.tar\" 'CHECKSUM' \"sha256:$sum\"; 'NEEDS' TOOL; 'WITH' \"COLOUR=blue\", \"SIZE=9\"; 'BUILD' \"cp file \$OUT; tool \$COLOUR\$SIZE > \$OUT/said\"; 'END' $tool"
+sed -i 's/+changed again/+changed/' "$at/fix.patch"
+describe "'CONTAINS' NEWER; $base 'PACKAGE' MIDDLE 'FROM' BASE; 'PATCH' \"fix.patch\"; 'END' 'PACKAGE' NEWER 'FROM' MIDDLE; 'VERSION' \"2\"; 'WITH' \"COLOUR=red\"; 'END'"
+says "one from another"  0 "Built.     newer-2"        "$cybrpk" switch yes
+unit=$(echo "$root"/nix/store/*-newer-2)
+holds "with its steps"  "$unit/said"                    "bin/tool, red9"
+holds "and its patches" "$unit/file"                    "changed"
+describe "'CONTAINS' NEWER; $base 'PACKAGE' NEWER 'FROM' BASE; 'BUILD' \"echo mine > \$OUT/mine\"; 'END'"
+says "other steps"      0 "Built.     newer-1"          "$cybrpk" switch yes
+describe "'CONTAINS' NEWER; 'PACKAGE' BASE; 'VERSION' \"1.5\"; 'SOURCE' \"https://x/base-1.5.tar\" 'CHECKSUM' \"sha256:$sum\"; 'END' 'PACKAGE' NEWER 'FROM' BASE; 'VERSION' \"1.6\"; 'END'"
+says "the old source"   1 "it still has the source of 1.5" "$cybrpk" switch yes
+describe "'CONTAINS' NEWER; 'PACKAGE' BASE; 'VERSION' \"1.5\"; 'SOURCE' \"/1.5/base-1.5.2.tar\"; 'END' 'PACKAGE' NEWER 'FROM' BASE; 'VERSION' \"1.6\"; 'END'"
+says "another version's" 1 "Not found"                 "$cybrpk" switch yes
+describe "'CONTAINS' NEWER; 'PACKAGE' NEWER 'FROM' HELLO; 'VERSION' \"1.6\"; 'END'"
+says "from what isn't one" 1 "hello isn't a 'PACKAGE' here" "$cybrpk" switch yes
+describe "'CONTAINS' NEWER; 'PACKAGE' NEWER 'FROM' OTHER; 'END' 'PACKAGE' OTHER 'FROM' NEWER; 'END'"
+says "from each other"  1 "in a circle: newer, other, newer" "$cybrpk" switch yes
 # Libraries that Rust and Go look for by themselves. This stands in for the network: it
 # reads the orders that curl would, and has only what is in the folder.
 mkdir -p "$work/net" "$work/pbin" "$work/pack/tiny-1.0.0+x" "$at/rusty" "$at/goes"

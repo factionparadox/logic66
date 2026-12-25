@@ -1,0 +1,3 @@
+-- 2|The kind of the answer has to follow from what is given
+'FUNCTION' MADE(N : 'NUMBER') : 'ANY' A; 'BEGIN' 'ANSWER' N; 'END'
+'PROGRAM' T; 'BEGIN' 'END'

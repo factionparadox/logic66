@@ -1,0 +1,3 @@
+-- 3|A is already defined
+'PROGRAM' T;
+'BEGIN' 'LET' A := 1; 'LET' F := 'FUNCTION'(A : 'NUMBER') 'GIVES' A; PRINT(TEXT_OF(F(1))); 'END'

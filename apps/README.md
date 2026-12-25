@@ -69,7 +69,7 @@ let count := $ ls | wc -l
 ls -l | grep txt > found && echo Done
 ```
 
-**LOGIC 66** is a line that begins with one of its words, such as `let`, `if` or `for`, or that sets or calls something. `=` before anything has it worked out. Quotes and capitals are optional, and so are kinds. It is done at once, without the compiler, and leaves out records, switches, rules and systems. A line that isn't finished goes on to the next.
+**LOGIC 66** is a line that begins with one of its words, such as `let`, `if` or `for`, or that sets or calls something. `=` before anything has it worked out. Quotes and capitals are optional, and so are kinds. It is done at once, without the compiler, and leaves out records, switches, rules, systems, and functions made on the spot. A line that isn't finished goes on to the next.
 
 - `$` and a command is a statement, up to the end of the line or a semicolon. After `:=` it gives what the command wrote.
 - `FILES("*.txt")` gives the names that fit, `ASK("Name?")` a line from the keyboard, `CODE()` how the last command ended, and `SET("NAME", value)` sets something for programs to see. `LINES`, `ADD_TO_FILE` and most of what is in section 5 of [LANGUAGE.md](../LANGUAGE.md) are there too.

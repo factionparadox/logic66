@@ -1,0 +1,4 @@
+-- 4|F must be a function from a number to a number, but this is a function from a number to text
+'FUNCTION' USED(F : 'FUNCTION'('NUMBER') : 'NUMBER') : 'NUMBER'; 'BEGIN' 'ANSWER' F(1); 'END'
+'PROGRAM' T;
+'BEGIN' PRINT(TEXT_OF(USED('FUNCTION'(N : 'NUMBER') 'GIVES' "\(N)"))); 'END'

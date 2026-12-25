@@ -210,3 +210,27 @@ mkdir -p k/l; echo x > k/l/m; ln -s m k/l/n; copy k o; copy k k/l; readlink o/l/
 Refused. k. Can't go inside itself
 m
 x
+----
+let n := 3; let who := "kit"; print("\(who) has \(n * (1 + 1)) and \("\(who)")\t!"); print("\(n)"); print("a \\(b)"); print("\([1])")
+>>>>
+kit has 6 and kit	!
+3
+a \(b)
+Refused. That is a list, and only text, a number or a truth goes inside text
+----
+let l := ["one", "two", "three"]
+= each w in l gives length(w)
+= each w in l where length(w) > 3
+let t := each w in l 'GIVES' w : length(w)
+= t["three"]
+= each a in [1, 2] each b in [10, 20] where a < 2 gives a * b
+let where := "still a name"; print(where)
+>>>>
+3
+3
+5
+three
+5
+10
+20
+still a name

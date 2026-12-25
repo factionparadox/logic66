@@ -124,8 +124,9 @@
       'WHILE' LAST <= SIZE 'AND' IS_LETTER(BYTE_AT(WORDS + " ", LAST)) 'DO' LAST := LAST + 1;
       'LET' NAME := CAPITALS(SLICE(WORDS, I + 1, LAST - I - 1));
       'IF' LAST > SIZE 'THEN' 'REFUSE' UNFINISHED;
-      'IF' BYTE_AT(WORDS, LAST) <> 39 'OR' 'NOT' (NAME 'IN' KEYWORDS_THERE) 'THEN' 'REFUSE' "'" + NAME + ". Not a word that can be typed here";
-      'ADD' MADE_TOKEN("keyword", NAME, 0) 'TO' FOUND;
+      'LET' ONLY_AFTER_EACH := NAME = "GIVES" 'OR' NAME = "WHERE";        -- ordinary names anywhere else
+      'IF' BYTE_AT(WORDS, LAST) <> 39 'OR' 'NOT' (NAME 'IN' KEYWORDS_THERE 'OR' ONLY_AFTER_EACH) 'THEN' 'REFUSE' "'" + NAME + ". Not a word that can be typed here";
+      'ADD' MADE_TOKEN('IF' ONLY_AFTER_EACH 'THEN' "name" 'ELSE' "keyword", NAME, 0) 'TO' FOUND;
       I := LAST + 1;
     'END'
     'ELSE' 'IF' IS_LETTER(B) 'THEN' 'BEGIN'
@@ -151,12 +152,23 @@
     'END'
     'ELSE' 'IF' B = 34 'THEN' 'BEGIN'
       'LET' T := "";
+      'LET' OPENED := 'FALSE';                  -- whether there is a value inside it
       LAST := I + 1;
       I := LAST;
       'WHILE' I <= SIZE 'AND' BYTE_AT(WORDS + "\"", I) <> 34 'DO' 'BEGIN'
         'IF' BYTE_AT(WORDS, I) = 92 'THEN' 'BEGIN'
           'IF' I = SIZE 'THEN' 'REFUSE' UNFINISHED;
-          T := T + SLICE(WORDS, LAST, I - LAST) + 'CASE' SLICE(WORDS, I + 1, 1) 'OF' "n" 'THEN' "\n" 'OF' "t" 'THEN' "\t" 'OF' "\"" 'THEN' "\"" 'OF' "\\" 'THEN' "\\"
+          'IF' BYTE_AT(WORDS, I + 1) = 40 'THEN' 'BEGIN'        -- \( and a value: ("text" + (value) + "more")
+            'LET' ENDS_AT := VALUE_ENDS(WORDS, I + 2);
+            'IF' 'NOT' OPENED 'THEN' 'ADD' MADE_TOKEN("mark", "(", 0) 'TO' FOUND;
+            OPENED := 'TRUE';
+            FOUND := FOUND + [MADE_TOKEN("text", T + SLICE(WORDS, LAST, I - LAST), 0), MADE_TOKEN("mark", "+", 0), MADE_TOKEN("fit", "", 0), MADE_TOKEN("mark", "(", 0)];
+            'LET' INSIDE := TOKENS_IN(SLICE(WORDS, I + 2, ENDS_AT - I - 2));
+            FOUND := FOUND + SLICE(INSIDE, 1, COUNT(INSIDE) - 1) + [MADE_TOKEN("mark", ")", 0), MADE_TOKEN("mark", "+", 0)];
+            T := "";
+            I := ENDS_AT - 1;
+          'END'
+          'ELSE' T := T + SLICE(WORDS, LAST, I - LAST) + 'CASE' SLICE(WORDS, I + 1, 1) 'OF' "n" 'THEN' "\n" 'OF' "t" 'THEN' "\t" 'OF' "\"" 'THEN' "\"" 'OF' "\\" 'THEN' "\\"
             'OTHERWISE' "\\" + SLICE(WORDS, I + 1, 1) 'END';
           I := I + 1;
           LAST := I + 1;
@@ -165,6 +177,7 @@
       'END'
       'IF' I > SIZE 'THEN' 'REFUSE' UNFINISHED;
       'ADD' MADE_TOKEN("text", T + SLICE(WORDS, LAST, I - LAST), 0) 'TO' FOUND;
+      'IF' OPENED 'THEN' 'ADD' MADE_TOKEN("mark", ")", 0) 'TO' FOUND;
       I := I + 1;
     'END'
     'ELSE' 'IF' B = 36 'THEN' 'BEGIN'                           -- $, and a command after it
@@ -182,6 +195,27 @@
   'END'
   'ADD' MADE_TOKEN("end", "", 0) 'TO' FOUND;
   'ANSWER' FOUND;
+'END'
+
+-- Where the bracket is that ends a value inside some text. Text in the value has its own, and
+-- may have values too.
+'FUNCTION' VALUE_ENDS(WORDS : 'TEXT', BEGINS : 'NUMBER') : 'NUMBER';
+'BEGIN'
+  'LET' DEEP := 0;
+  'LET' IN_QUOTES := 'FALSE';
+  'LET' I := BEGINS;
+  'WHILE' I <= LENGTH(WORDS) 'DO' 'BEGIN'
+    'LET' B := BYTE_AT(WORDS, I);
+    'IF' IN_QUOTES 'THEN' 'BEGIN'
+      'IF' B = 34 'THEN' IN_QUOTES := 'FALSE';
+      'IF' B = 92 'AND' I < LENGTH(WORDS) 'THEN' 'BEGIN' I := I + 1; 'IF' BYTE_AT(WORDS, I) = 40 'THEN' I := VALUE_ENDS(WORDS, I + 1); 'END'
+    'END'
+    'ELSE' 'IF' B = 34 'THEN' IN_QUOTES := 'TRUE'
+    'ELSE' 'IF' B = 40 'THEN' DEEP := DEEP + 1
+    'ELSE' 'IF' B = 41 'THEN' 'BEGIN' 'IF' DEEP = 0 'THEN' 'ANSWER' I; DEEP := DEEP - 1; 'END';
+    I := I + 1;
+  'END'
+  'REFUSE' UNFINISHED;
 'END'
 
 -- Where a command stops: at a semicolon or the end of a line, unless that is in quotes.
@@ -387,6 +421,25 @@
   'ANSWER' WHOLE;
 'END'
 
+-- 'EACH' name 'IN' list 'WHERE' truth 'GIVES' value, after its first word. The parts are the list, the
+-- truth, and then what goes in: a value, a name and a value, or another of these.
+'FUNCTION' EACH_COMES : NODE;
+'BEGIN'
+  'LET' NAME := NAME_COMES();
+  MUST_COME("keyword", "IN");
+  'LET' SO_ALWAYS := MADE_NODE("truth", "", NO_PARTS());
+  SO_ALWAYS.N := 1;
+  'LET' E := MADE_NODE("gather", NAME, [EXPRESSION(), SO_ALWAYS]);
+  'IF' NEXT_IS("name", "WHERE") 'THEN' E.PARTS[2] := EXPRESSION();
+  'IF' NEXT_IS("keyword", "EACH") 'THEN' 'BEGIN' 'ADD' EACH_COMES() 'TO' E.PARTS; E.N := 1; 'END'
+  'ELSE' 'IF' NEXT_IS("name", "GIVES") 'THEN' 'BEGIN'
+    'ADD' EXPRESSION() 'TO' E.PARTS;
+    'IF' NEXT_IS("mark", ":") 'THEN' 'ADD' EXPRESSION() 'TO' E.PARTS;
+  'END'
+  'ELSE' 'ADD' MADE_NODE("name", NAME, NO_PARTS()) 'TO' E.PARTS;
+  'ANSWER' E;
+'END'
+
 'FUNCTION' EXPRESSION : NODE;
 'BEGIN'
   'LET' E := NOT_PART();
@@ -455,6 +508,7 @@
   'CASE' K.SORT
     'OF' "number" 'THEN' 'BEGIN' 'LET' E := MADE_NODE("number", "", NO_PARTS()); E.N := K.N; 'ANSWER' E; 'END'
     'OF' "text" 'THEN' 'ANSWER' MADE_NODE("text", K.T, NO_PARTS());
+    'OF' "fit" 'THEN' 'ANSWER' MADE_NODE("fit", "", [FIRST_PART()]);
     'OF' "command" 'THEN' 'ANSWER' MADE_NODE("output", K.T, NO_PARTS());
     'OF' "name" 'THEN' 'BEGIN'
       'IF' 'NOT' NEXT_IS("mark", "(") 'THEN' 'ANSWER' MADE_NODE("name", K.T, NO_PARTS());
@@ -489,6 +543,7 @@
         'ANSWER' MADE_NODE("choice", "", [C, A, EXPRESSION()]);
       'END'
       'OF' "CASE" 'THEN' 'ANSWER' CASE_COMES('FALSE');
+      'OF' "EACH" 'THEN' 'ANSWER' EACH_COMES();
       'OF' "LIST", "TABLE" 'THEN' 'BEGIN'
         PLACE := PLACE - 1;
         'WHILE' TOKENS[PLACE].SORT = "keyword" 'AND' TOKENS[PLACE].T 'IN' ["LIST", "TABLE", "OF", "NUMBER", "TEXT", "TRUTH"] 'DO' PLACE := PLACE + 1;
@@ -584,12 +639,7 @@
     'OF' "if" 'THEN' 'IF' TRUTH_FROM(WORKED_OUT(S.PARTS[1])) 'THEN' DO_IT(S.PARTS[2]) 'ELSE' 'IF' COUNT(S.PARTS) = 3 'THEN' DO_IT(S.PARTS[3]);
     'OF' "while" 'THEN' 'WHILE' TRUTH_FROM(WORKED_OUT(S.PARTS[1])) 'DO' 'BEGIN' DO_IT(S.PARTS[2]); 'IF' FLOW <> FLOWING.ON_AND_ON 'THEN' 'LEAVE'; 'END'
     'OF' "each" 'THEN' 'BEGIN'
-      'LET' L := WORKED_OUT(S.PARTS[1]);
-      'IF' L.SORT = SORT_OF.TABLE_IS 'THEN' L := TEXTS(L.NAMES);
-      -- Text is gone through line by line.
-      'IF' L.SORT = SORT_OF.TEXT_IS 'THEN' L := TEXTS(LINES_OF(L.T));
-      MUST_BE(L, SORT_OF.LIST_IS);
-      'FOR' 'EACH' V 'IN' L.ITEMS 'DO' 'BEGIN'
+      'FOR' 'EACH' V 'IN' GONE_THROUGH(WORKED_OUT(S.PARTS[1])) 'DO' 'BEGIN'
         NAMED[COUNT(NAMED)][S.T] := V;
         DO_IT(S.PARTS[2]);
         'IF' FLOW <> FLOWING.ON_AND_ON 'THEN' 'LEAVE';
@@ -658,6 +708,33 @@
   'ANSWER' L;
 'END'
 
+-- What 'EACH' goes through: a list, the names in a table, or some text line by line.
+'FUNCTION' GONE_THROUGH(V : VALUE) : 'LIST' 'OF' VALUE;
+'BEGIN'
+  'IF' V.SORT = SORT_OF.TABLE_IS 'THEN' V := TEXTS(V.NAMES);
+  'IF' V.SORT = SORT_OF.TEXT_IS 'THEN' V := TEXTS(LINES_OF(V.T));
+  MUST_BE(V, SORT_OF.LIST_IS);
+  'ANSWER' V.ITEMS;
+'END'
+
+-- Add to WHOLE everything that one 'EACH', and any inside it, gives.
+'FUNCTION' GATHERED(E : NODE, SO_FAR : VALUE) : VALUE;
+'BEGIN'
+  'LET' WHOLE := SO_FAR;
+  'FOR' 'EACH' V 'IN' GONE_THROUGH(WORKED_OUT(E.PARTS[1])) 'DO' 'BEGIN'
+    NAMED[COUNT(NAMED)][E.T] := V;
+    'IF' TRUTH_FROM(WORKED_OUT(E.PARTS[2])) 'THEN' 'BEGIN'
+      'IF' E.N = 1 'THEN' WHOLE := GATHERED(E.PARTS[3], WHOLE)
+      'ELSE' 'IF' COUNT(E.PARTS) = 4 'THEN' WHOLE := WITH_NAME(WHOLE, TEXT_FROM(WORKED_OUT(E.PARTS[3])), WORKED_OUT(E.PARTS[4]))
+      'ELSE' 'ADD' WORKED_OUT(E.PARTS[3]) 'TO' WHOLE.ITEMS;
+    'END'
+  'END'
+  'ANSWER' WHOLE;
+'END'
+-- Whether it gives names and values, and so a table.
+'FUNCTION' GIVES_TABLE(E : NODE) : 'TRUTH';
+'BEGIN' 'ANSWER' 'IF' E.N = 1 'THEN' GIVES_TABLE(E.PARTS[3]) 'ELSE' COUNT(E.PARTS) = 4; 'END'
+
 'FUNCTION' WORKED_OUT(E : NODE) : VALUE;
 'BEGIN'
   'CASE' E.DOES
@@ -666,6 +743,12 @@
     'OF' "truth" 'THEN' 'ANSWER' A_TRUTH(E.N = 1);
     'OF' "name" 'THEN' 'ANSWER' VALUE_OF(E.T);
     'OF' "output" 'THEN' 'ANSWER' A_TEXT(PLAIN_OUTPUT(E.T));
+    'OF' "gather" 'THEN' 'ANSWER' GATHERED(E, 'IF' GIVES_TABLE(E) 'THEN' A_TABLE() 'ELSE' A_LIST(NO_VALUES));
+    'OF' "fit" 'THEN' 'BEGIN'                                    -- a value inside some text
+      'LET' V := WORKED_OUT(E.PARTS[1]);
+      'IF' V.SORT = SORT_OF.LIST_IS 'OR' V.SORT = SORT_OF.TABLE_IS 'THEN' 'REFUSE' "That is " + CALLED_SORT(V.SORT) + ", and only text, a number or a truth goes inside text";
+      'ANSWER' A_TEXT(SAID_AS(V));
+    'END'
     'OF' "call" 'THEN' 'BEGIN'
       'LET' GIVEN := 'LIST' 'OF' VALUE;
       'FOR' 'EACH' P 'IN' E.PARTS 'DO' 'ADD' WORKED_OUT(P) 'TO' GIVEN;

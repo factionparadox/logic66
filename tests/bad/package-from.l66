@@ -1,0 +1,3 @@
+-- 2|Expected the name of another package
+'PACKAGE' A 'FROM' ; 'END'
+'SYSTEM' T; 'BEGIN' 'END' 'END'

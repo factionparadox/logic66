@@ -62,7 +62,7 @@
 'BEGIN'
   'LET' S := ASIDE + "/p.s";
   'LET' O := ASIDE + "/p.o";
-  WRITE_FILE(S, JOINED(CODE, "") + RUNTIME);
+  WRITE_FILE(S, ('IF' COUNT(INNERS) > 0 'THEN' "\t.set RT_BLOCKS, 1\n" 'ELSE' "") + JOINED(CODE, "") + RUNTIME);
   'IF' WITH_C 'THEN' 'ANSWER' WORKED(["as", "--64", "--defsym", "RT_WITH_C=1", "-o", O, S]) 'AND' MAKE_WITH_C(ASIDE, OUT);
   'ANSWER' WORKED(["as", "--64", "-o", O, S]) 'AND' WORKED(["ld", "-m", "elf_x86_64", "-o", OUT, O]);
 'END'

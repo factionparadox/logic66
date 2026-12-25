@@ -1,0 +1,30 @@
+-- C given functions made on the spot, which it keeps and calls.
+'EXTERNAL';
+  'HEADER' "calling.h";
+  'HANDLE' COUNTER 'AS' "struct counter";
+  'FUNCTION' MAKE(FROM_HERE : 'NUMBER') : COUNTER 'AS' "counter_new(FROM_HERE)";
+  'PROCEDURE' DESTROY(C : COUNTER) 'AS' "free(C)";
+  'PROCEDURE' EACH_OF(C : COUNTER, DOES : 'PROCEDURE'(COUNTER, 'NUMBER')) 'AS' "each_of(C, DOES)";
+  'FUNCTION' BEST(N : 'NUMBER', IS_BETTER : 'FUNCTION'('NUMBER', 'NUMBER') : 'TRUTH') : 'NUMBER' 'AS' "best(N, IS_BETTER)";
+  -- Kept by C, and only called later.
+  'PROCEDURE' KEEP_IT(DOES : 'PROCEDURE'(COUNTER, 'NUMBER')) 'AS' "kept = DOES";
+  'PROCEDURE' CALL_KEPT(C : COUNTER) 'AS' "each_of(C, kept)";
+'END'
+'PROCEDURE' PLAINLY(C : COUNTER, N : 'NUMBER');
+'BEGIN' SAY("\(N) "); 'END'
+
+'PROGRAM' CALLING;
+'BEGIN'
+  'LET' C := MAKE(3);
+  'LET' WHO := "kit";
+  EACH_OF(C, PLAINLY);
+  EACH_OF(C, 'PROCEDURE'(IT : COUNTER, N : 'NUMBER') 'BEGIN' SAY("\(WHO)\(N) \(IT = C) "); 'END');
+  'LET' WANTED := 7;
+  PRINT("\(BEST(9, 'FUNCTION'(A : 'NUMBER', B : 'NUMBER') 'GIVES' A = WANTED))");
+  'FOR' I := 1 'TO' 3 'DO' 'BEGIN'
+    'LET' SAID := "\(WHO)-\(I)";
+    KEEP_IT('PROCEDURE'(IT : COUNTER, N : 'NUMBER') 'BEGIN' SAY("\(SAID).\(N) "); 'IF' N = I 'THEN' 'REFUSE' "enough, \(SAID)"; 'END');
+  'END'
+  'ATTEMPT' CALL_KEPT(C) 'REFUSED' WHY 'DO' PRINT(WHY);
+  DESTROY(C);
+'END'

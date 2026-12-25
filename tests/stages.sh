@@ -15,8 +15,8 @@ fail() { failed=$((failed + 1)); echo "False.  $1"; }
 
 # l66-1 stays as it is, and knows no word that came later. These use some, or are told of them, and so they are
 # only for l66. The compiler's own files can never be among them.
-newer="$( { grep -lE "^[^-]*'(ASSIMILATE|SETTING|MEMORY|PROCESSOR|HIDES|OFFLINE|PACKAGE|GIVES|WHERE)'|^[^-]*'WITH' \(|^[^-]*WRITTEN_OUT|^[^-]*[^\\]\\\\\(" -r tests modules apps --include='*.l66'
-    ls tests/bad/inside-*.l66 tests/bad/each-*.l66 tests/good/formats.l66 tests/good/inside.l66; } | sed 's|^|./|') ./modules/bluetooth.l66 ./tests/bad/service_more.l66"
+newer="$( { grep -lE "^[^-]*'(ASSIMILATE|SETTING|MEMORY|PROCESSOR|HIDES|OFFLINE|PACKAGE|GIVES|WHERE|ANY)'|^[^-]*'WITH' \(|^[^-]*WRITTEN_OUT|^[^-]*[^\\]\\\\\(" -r tests modules apps --include='*.l66'
+    ls tests/bad/inside-*.l66 tests/bad/each-*.l66 tests/bad/inner-*.l66 tests/bad/any-*.l66 tests/good/formats.l66 tests/good/inside.l66 tests/good/calling-inner.l66; } | sed 's|^|./|') ./modules/bluetooth.l66 ./tests/bad/service_more.l66"
 
 for f in $(find . -name '*.l66' ! -name 'tidy-?.l66' | sort); do
     if printf '%s\n' $newer | grep -qx "$f"; then

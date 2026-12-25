@@ -27,7 +27,7 @@
 
 'SWITCH' NK := V_TRUTH, V_NUMBER, V_TEXT, V_NAME, V_CALL, V_NOT, V_NEGATE, V_AND, V_OR, V_BINARY, V_CHOICE, V_FIELD, V_PLACE, V_LIST, V_EMPTY, V_MAKE, V_TABLE,
   S_BLOCK, S_LET, S_SET, S_ADD, S_DO, S_IF, S_WHILE, S_FOR, S_EACH, S_ANSWER, S_LEAVE, S_REFUSE, S_ATTEMPT, S_CONTAINS, V_UNIT, S_FILE, S_SERVICE, S_PACKAGE,
-  CASES, ARM, S_TAKE, S_WHEN, V_CHANGED, V_READY, V_FIT, V_EACH, V_ALTER;
+  CASES, ARM, S_TAKE, S_WHEN, V_CHANGED, V_READY, V_FIT, V_EACH, V_ALTER, V_FUNCTION;
 
 'RECORD' NODE;
   IS    : NK;
@@ -44,6 +44,7 @@
 'END'
 'FACT' NODES := 'LIST' 'OF' NODE;
 
+'LET' NO_BOUND := 'TABLE' 'OF' 'NUMBER';
 'LET' NO_NUMBERS := 'LIST' 'OF' 'NUMBER';
 'LET' NO_TEXTS := 'LIST' 'OF' 'TEXT';
 
@@ -72,7 +73,12 @@
   ANSWER_WRITTEN : 'NUMBER';
   ANSWERS : 'NUMBER';           -- the kind given back, or K_NONE
   BODY : 'NUMBER';
+  OPENS : 'LIST' 'OF' 'TEXT';   -- the kinds that are 'ANY', by name: see kinds.l66
+  BOUND : 'TABLE' 'OF' 'NUMBER';        -- in a copy made for some kinds, what each of those is
 'END'
+-- Those made in the middle of a value, by the NUM of their V_FUNCTION. If there are any, all
+-- procedures as values are blocks: see rt_release in runtime.s.
+'FACT' INNERS := 'LIST' 'OF' ROUTINE;
 'FACT' ROUTINES := 'LIST' 'OF' ROUTINE;
 'FACT' ROUTINE_AT := 'TABLE' 'OF' 'NUMBER';
 

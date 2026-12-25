@@ -1,0 +1,4 @@
+-- 4|B must be a number, but this is text
+'FUNCTION' SAME(A : 'ANY' K, B : K) : 'TRUTH'; 'BEGIN' 'ANSWER' A = B; 'END'
+'PROGRAM' T;
+'BEGIN' PRINT(TEXT_OF(SAME(1, "a"))); 'END'

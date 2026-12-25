@@ -23,6 +23,7 @@
   STEPS   : 'LIST' 'OF' 'TEXT';
   AROUND  : 'LIST' 'OF' 'TEXT';
   WHERE   : 'TEXT';             -- such as "system.l66, line 12"
+  BASE    : 'TEXT';             -- the package that this one is made from, until they are joined
 'END'
 
 -- A recipe once it is known exactly what goes into it.
@@ -55,13 +56,14 @@
 'FUNCTION' RECIPE_FROM(PARTS : 'LIST' 'OF' 'TEXT') : RECIPE;
 'BEGIN'
   'LET' R := RECIPE(NAME := PARTS[4], VERSION := "", SOURCES := 'LIST' 'OF' 'TEXT', SUMS := 'LIST' 'OF' 'TEXT', PATCHES := 0, NEEDS := 'LIST' 'OF' 'TEXT', LIKE := 'LIST' 'OF' 'TEXT', STEPS := 'LIST' 'OF' 'TEXT',
-                  AROUND := 'LIST' 'OF' 'TEXT', WHERE := PARTS[2] + ", line " + PARTS[3]);
+                  AROUND := 'LIST' 'OF' 'TEXT', WHERE := PARTS[2] + ", line " + PARTS[3], BASE := "");
   'LET' PATCHES := 'LIST' 'OF' 'TEXT';
   'LET' PATCH_SUMS := 'LIST' 'OF' 'TEXT';
   'LET' LAST := "";
   'FOR' I := 1 'TO' (COUNT(PARTS) - 4) / 2 'DO' 'BEGIN'
     'LET' WORTH := UNMARKED(PARTS[2 * I + 4]);
     'CASE' PARTS[2 * I + 3]
+      'OF' "FROM"     'THEN' R.BASE := WORTH;
       'OF' "VERSION"  'THEN' R.VERSION := WORTH;
       'OF' "SOURCE"   'THEN' 'BEGIN' 'ADD' WORTH 'TO' R.SOURCES; 'ADD' "" 'TO' R.SUMS; 'END'
       'OF' "PATCH"    'THEN' 'BEGIN' 'ADD' WORTH 'TO' PATCHES; 'ADD' "" 'TO' PATCH_SUMS; 'END'
@@ -79,13 +81,64 @@
   'IF' 'NOT' IS_UNIT_NAME(R.NAME) 'OR' IS_STORE_NAME(R.NAME) 'THEN' 'REFUSE' R.WHERE + ". Not a package's name: " + R.NAME;
   'IF' R.NAME 'IN' OWN_UNITS 'THEN' 'REFUSE' R.WHERE + ". " + R.NAME + " is one of Mondas's own";
   -- With a version that begins with a digit, others can tell it from the name.
-  'IF' 'NOT' IS_UNIT_NAME(R.NAME + "-" + R.VERSION) 'OR' 'NOT' IS_VERSION("-" + R.VERSION) 'THEN' 'REFUSE' R.WHERE + ". Not a version: " + R.VERSION;
+  'IF' R.BASE = "" 'OR' R.VERSION <> "" 'THEN' 'IF' 'NOT' IS_UNIT_NAME(R.NAME + "-" + R.VERSION) 'OR' 'NOT' IS_VERSION("-" + R.VERSION) 'THEN' 'REFUSE' R.WHERE + ". Not a version: " + R.VERSION;
   -- A place in the store that is written into a step is needed for that step.
   'FOR' 'EACH' WORDS 'IN' R.STEPS + R.AROUND 'DO' 'FOR' 'EACH' PIECE 'IN' SPLIT(WORDS, CHARACTER(1)) 'DO'
     'IF' STARTS(PIECE, "unit ") 'THEN' 'ADD' SLICE(PIECE, 6, LENGTH(PIECE) - 5) 'TO' R.NEEDS;
   'FOR' 'EACH' N 'IN' R.NEEDS + R.LIKE 'DO' 'IF' 'NOT' IS_UNIT_NAME(N) 'THEN' 'REFUSE' R.WHERE + ". Not a unit's name: " + N;
   'FOR' 'EACH' A 'IN' R.AROUND 'DO' 'IF' FIND(A, "=", 1) < 2 'THEN' 'REFUSE' R.WHERE + ". Not NAME=value: " + A;
   'ANSWER' R;
+'END'
+
+-- Whether the file that a source is has this version in its name, by itself: 1.5 is in
+-- foot-1.5.tar and v1.5.zip, but not in foot-11.5.tar or foot-1.5.2.tar.
+'FUNCTION' NAMES_VERSION(SOURCE : 'TEXT', VERSION : 'TEXT') : 'TRUTH';
+'BEGIN'
+  'LET' PARTS := SPLIT(SOURCE, "/");
+  'LET' FILE := " " + PARTS[COUNT(PARTS)] + "  ";
+  'LET' AT := FIND(FILE, VERSION, 1);
+  'WHILE' AT > 0 'DO' 'BEGIN'
+    'LET' BEFORE := BYTE_AT(FILE, AT - 1);
+    'LET' AFTER := BYTE_AT(FILE, AT + LENGTH(VERSION));
+    'LET' GOES_ON := (AFTER >= 48 'AND' AFTER <= 57) 'OR' (AFTER = 46 'AND' BYTE_AT(FILE, AT + LENGTH(VERSION) + 1) >= 48 'AND' BYTE_AT(FILE, AT + LENGTH(VERSION) + 1) <= 57);
+    'IF' 'NOT' GOES_ON 'AND' BEFORE <> 46 'AND' 'NOT' (BEFORE >= 48 'AND' BEFORE <= 57) 'THEN' 'ANSWER' 'TRUE';
+    AT := FIND(FILE, VERSION, AT + 1);
+  'END'
+  'ANSWER' 'FALSE';
+'END'
+
+-- A package that is made from another, with what that one says and this one doesn't. A version,
+-- the sources and the steps take the place of the other's. Whatever else is said is added.
+-- AFTER is every name on the way here, since going round in a circle would never end.
+'FUNCTION' WITH_BASE(R : RECIPE, AFTER : 'LIST' 'OF' 'TEXT') : RECIPE;
+'BEGIN'
+  'IF' R.BASE = "" 'THEN' 'ANSWER' R;
+  'IF' R.NAME 'IN' AFTER 'THEN' 'REFUSE' R.WHERE + ". These packages are made from each other, in a circle: " + JOINED(AFTER + [R.NAME], ", ");
+  'IF' 'NOT' (R.BASE 'IN' RECIPES) 'THEN' 'REFUSE' R.WHERE + ". " + R.BASE + " isn't a 'PACKAGE' here, so nothing can be made from it. A unit from nixpkgs comes without its recipe: see 'LIKE'";
+  'LET' B := WITH_BASE(RECIPES[R.BASE], AFTER + [R.NAME]);
+  'LET' OWN := COUNT(R.SOURCES) - R.PATCHES;
+  'LET' ITS := COUNT(B.SOURCES) - B.PATCHES;
+  'IF' OWN = 0 'AND' R.VERSION <> "" 'AND' R.VERSION <> B.VERSION 'THEN' 'FOR' 'EACH' S 'IN' SLICE(B.SOURCES, 1, ITS) 'DO'
+    'IF' NAMES_VERSION(S, B.VERSION) 'THEN' 'REFUSE' R.WHERE + ". " + R.NAME + " is version " + R.VERSION + ", but it still has the source of " + B.VERSION + ": " + S;
+  'IF' R.VERSION = "" 'THEN' R.VERSION := B.VERSION;
+  -- The sources, then the other's patches, and then this one's.
+  R.SUMS := ('IF' OWN = 0 'THEN' SLICE(B.SUMS, 1, ITS) 'ELSE' SLICE(R.SUMS, 1, OWN)) + SLICE(B.SUMS, ITS + 1, B.PATCHES) + SLICE(R.SUMS, OWN + 1, R.PATCHES);
+  R.SOURCES := ('IF' OWN = 0 'THEN' SLICE(B.SOURCES, 1, ITS) 'ELSE' SLICE(R.SOURCES, 1, OWN)) + SLICE(B.SOURCES, ITS + 1, B.PATCHES) + SLICE(R.SOURCES, OWN + 1, R.PATCHES);
+  R.PATCHES := B.PATCHES + R.PATCHES;
+  'IF' COUNT(R.STEPS) = 0 'THEN' R.STEPS := B.STEPS;
+  R.NEEDS := B.NEEDS + R.NEEDS;
+  R.LIKE := B.LIKE + R.LIKE;
+  R.AROUND := B.AROUND + R.AROUND;
+  R.BASE := "";
+  'ANSWER' R;
+'END'
+
+-- Do that for all of them, once they are all known.
+'PROCEDURE' JOIN_BASES;
+'BEGIN'
+  'LET' DONE := RECIPES;
+  'FOR' 'EACH' NAME 'IN' RECIPES 'DO' DONE[NAME] := WITH_BASE(RECIPES[NAME], []);
+  RECIPES := DONE;
 'END'
 
 -- A checksum in any of the ways that people write a SHA-256: 64 hexadecimal digits, the 52

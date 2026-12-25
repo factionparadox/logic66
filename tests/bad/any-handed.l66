@@ -1,0 +1,5 @@
+-- 5|SAME takes 'ANY' kind, so it can't be handed over by itself
+'FUNCTION' SAME(A : 'ANY' K) : K; 'BEGIN' 'ANSWER' A; 'END'
+'FUNCTION' USED(F : 'FUNCTION'('NUMBER') : 'NUMBER') : 'NUMBER'; 'BEGIN' 'ANSWER' F(1); 'END'
+'PROGRAM' T;
+'BEGIN' PRINT(TEXT_OF(USED(SAME))); 'END'

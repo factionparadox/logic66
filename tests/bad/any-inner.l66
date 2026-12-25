@@ -1,0 +1,3 @@
+-- 3|Only a function with a name can take 'ANY' kind
+'PROGRAM' T;
+'BEGIN' 'LET' F := 'FUNCTION'(A : 'ANY' K) 'GIVES' A; 'END'

@@ -717,7 +717,9 @@
     'ADD' KEEP(GIVEN_KINDS[I]) 'TO' P;
   'END'
   'FOR' 'EACH' Q 'IN' P 'DO' 'BEGIN' TAKE_BACK(Q, "%rax"); EMIT("\tpushq %rax\n"); 'END'
-  EMIT("\tcall " + TARGET + "\n");
+  -- A block is found by its code in %r10: see rt_release.
+  'IF' STARTS(TARGET, "@") 'THEN' EMIT("\tmovq " + SLICE(TARGET, 2, LENGTH(TARGET) - 1) + ", %r10\n\tcall *(%r10)\n")
+  'ELSE' EMIT("\tcall " + TARGET + "\n");
   'IF' SIZE > 0 'THEN' EMIT("\taddq $" + NUM(8 * SIZE) + ", %rsp\n");
 'END'
 
@@ -733,6 +735,173 @@
 'BEGIN'
   EMPTY_IS(PLACE, WANTED);
   WANT(LINE, GEN_VALUE(PLACE), WANTED, WHERE);
+'END'
+
+-- ---- Functions made on the spot ----
+
+'FACT' LATER := 'LIST' 'OF' 'TEXT';     -- their code, which goes after everything else
+'FACT' INNER_COUNT := 0;
+'FACT' HERE_INNER := 'FALSE';           -- whether the routine being written is one
+
+-- A block for code that remembers nothing. It is part of the program, so it is never handed
+-- back.
+'FUNCTION' PLAIN_BLOCK(ADDRESS : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' LABEL := "T" + NUM(NEW_LABELS(1));
+  EMIT("\t.section .rodata\n\t.balign 8\n\t.quad 0, rt_remembers_none, -1\n" + LABEL + ":\t.quad " + ADDRESS + "\n\t.text\n");
+  'ANSWER' LABEL;
+'END'
+
+-- The names that are used in there, and that the routine around it has. They are found by
+-- looking through everything in it.
+'FACT' REMEMBERED := 'LIST' 'OF' 'TEXT';
+'PROCEDURE' LOOK_FOR_REMEMBERED(PLACE : 'NUMBER');
+'BEGIN'
+  'IF' PLACE = 0 'THEN' 'LEAVE';
+  'LET' N := NODES[PLACE];
+  'IF' (N.IS = NK.V_NAME 'OR' N.IS = NK.V_CALL) 'AND' N.S <> "" 'THEN'
+    'IF' FIND_LOCAL(N.S) > 0 'AND' 'NOT' (N.S 'IN' REMEMBERED) 'THEN' 'ADD' N.S 'TO' REMEMBERED;
+  LOOK_FOR_REMEMBERED(N.A);
+  LOOK_FOR_REMEMBERED(N.B);
+  LOOK_FOR_REMEMBERED(N.C);
+  'FOR' 'EACH' P 'IN' N.LIST_OF_IT 'DO' LOOK_FOR_REMEMBERED(P);
+'END'
+
+-- Write the function, which has a frame of its own, and then make its block here: the address
+-- of its code, and a copy of everything that it remembers.
+'FUNCTION' GEN_INNER(N : NODE) : 'NUMBER';
+'BEGIN'
+  'LET' R := INNERS[N.NUM];
+  'LET' GIVEN_KINDS := 'LIST' 'OF' 'NUMBER';
+  'FOR' 'EACH' W 'IN' R.GIVEN_WRITTEN 'DO' 'ADD' FIND_KIND(W) 'TO' GIVEN_KINDS;
+  'LET' K := 'IF' R.ANSWER_WRITTEN > 0 'THEN' FIND_KIND(R.ANSWER_WRITTEN) 'ELSE' K_NONE;
+  'LET' WAS_REMEMBERED := REMEMBERED;
+  REMEMBERED := NO_TEXTS;
+  LOOK_FOR_REMEMBERED(N.A);
+  'LET' NAMES := REMEMBERED;
+  REMEMBERED := WAS_REMEMBERED;
+  'LET' KINDS_OF := 'LIST' 'OF' 'NUMBER';
+  'FOR' 'EACH' S 'IN' NAMES 'DO' 'ADD' LOCALS[FIND_LOCAL(S)].KIND 'TO' KINDS_OF;
+  INNER_COUNT := INNER_COUNT + 1;
+  'LET' NAME := "inner." + NUM(INNER_COUNT);
+
+  -- Put the routine around it aside.
+  'LET' WAS_HERE := HERE;
+  'LET' WAS_NAME := HERE_NAME;
+  'LET' WAS_LINE := HERE_LINE;
+  'LET' WAS_ANSWERS := HERE_ANSWERS;
+  'LET' WAS_MODULE := HERE_MODULE;
+  'LET' WAS_INNER := HERE_INNER;
+  'LET' WAS_LOCALS := LOCALS;
+  'LET' WAS_GUARDS := GUARDS;
+  'LET' WAS_PLACES := PLACES;
+  'LET' WAS_SPARES := SPARES;
+  'LET' WAS_CODE := CODE;
+  CODE := NO_TEXTS;
+  BEGIN_ROUTINE(NAME, N.LINE);
+  HERE_MODULE := WAS_MODULE;
+  HERE_INNER := 'TRUE';
+  HERE_ANSWERS := K;
+  OPEN_FRAME(NAME);
+  'FOR' I := 1 'TO' COUNT(NAMES) 'DO' 'BEGIN'                   -- from its block, which may be gone before it is done
+    'LET' P := NEW_LOCAL(NAMES[I], KINDS_OF[I], 'TRUE', N.LINE);
+    EMIT("\tmovq " + NUM(8 * I) + "(%r10), %rax\n" + ('IF' IS_HELD(KINDS_OF[I]) 'THEN' "\tcall rt_retain\n" 'ELSE' "") + "\tmovq %rax, " + AT_PLACE(P) + "\n");
+  'END'
+  'LET' SIZE := COUNT(R.GIVEN);
+  'FOR' I := 1 'TO' SIZE 'DO' 'BEGIN'
+    'LET' P := NEW_LOCAL(R.GIVEN[I], GIVEN_KINDS[I], 'FALSE', R.LINE);
+    EMIT("\tmovq " + NUM(16 + 8 * (SIZE - I)) + "(%rbp), %rax\n\tmovq %rax, " + AT_PLACE(P) + "\n");
+  'END'
+  EMIT("\tcmpq rt_floor(%rip), %rsp\n");
+  REFUSE_UNLESS("ja", "rt_deep", R.LINE);
+  'LET' ENDED := 'TRUE';
+  'IF' R.IS_FUNCTION 'AND' R.ANSWER_WRITTEN = 0 'THEN' K := GEN_VALUE(NODES[N.A].A)     -- 'GIVES': whatever kind that is
+  'ELSE' ENDED := GEN_STATEMENT(N.A);
+  'IF' R.IS_FUNCTION 'AND' 'NOT' ENDED 'THEN' 'REFUSE' WRONG(R.LINE, "This function can reach its end without an 'ANSWER'");
+  'IF' 'NOT' ENDED 'OR' R.ANSWER_WRITTEN = 0 'THEN' EMIT("\tcall rt_leave\n\tleave\n\tret\n");
+  CLOSE_FRAME(NAME);
+  'LET' SHAPE := "\t.section .rodata\n\t.balign 8\nB_" + NAME + ":\t.quad " + NUM(COUNT(NAMES) + 1) + "\n";
+  'FOR' I := 1 'TO' COUNT(NAMES) 'DO' 'IF' IS_HELD(KINDS_OF[I]) 'THEN' SHAPE := SHAPE + "\t.quad " + NUM(I) + "\n";
+  EMIT(SHAPE + "\t.quad -1\n\t.text\n");
+  LATER := LATER + CODE;
+
+  -- And take it up again.
+  CODE := WAS_CODE;
+  WAS_CODE := NO_TEXTS;
+  SPARES := WAS_SPARES;
+  PLACES := WAS_PLACES;
+  GUARDS := WAS_GUARDS;
+  LOCALS := WAS_LOCALS;
+  HERE_INNER := WAS_INNER;
+  HERE_MODULE := WAS_MODULE;
+  HERE_ANSWERS := WAS_ANSWERS;
+  HERE_LINE := WAS_LINE;
+  HERE_NAME := WAS_NAME;
+  HERE := WAS_HERE;
+  'IF' COUNT(NAMES) = 0 'THEN' 'BEGIN' 'LET' B := PLAIN_BLOCK("u_" + NAME); EMIT("\tleaq " + B + "(%rip), %rax\n"); 'END'
+  'ELSE' 'BEGIN'
+    NOTE(N.LINE);
+    EMIT("\tmovq $" + NUM(8 * COUNT(NAMES) + 8) + ", %rax\n\tleaq B_" + NAME + "(%rip), %rcx\n\tcall rt_alloc\n\tmovq %rax, %rdx\n\tleaq u_" + NAME + "(%rip), %rax\n\tmovq %rax, (%rdx)\n");
+    'FOR' I := 1 'TO' COUNT(NAMES) 'DO'
+      EMIT("\tmovq " + AT_PLACE(LOCALS[FIND_LOCAL(NAMES[I])].PLACE) + ", %rax\n" + ('IF' IS_HELD(KINDS_OF[I]) 'THEN' "\tcall rt_retain\n" 'ELSE' "") + "\tmovq %rax, " + NUM(8 * I) + "(%rdx)\n");
+    EMIT("\tmovq %rdx, %rax\n");
+  'END'
+  'ANSWER' ROUTINE_KIND('IF' R.IS_FUNCTION 'THEN' 2 'ELSE' 1, GIVEN_KINDS, K);
+'END'
+
+-- ---- Any kind ----
+
+-- A call to something that takes 'ANY' kind. What it is given says which: see FITS_KIND. A copy
+-- of it for those kinds is made the first time, and called.
+'FUNCTION' GEN_FOR_KINDS(N : NODE, R : 'NUMBER') : 'NUMBER';
+'BEGIN'
+  'LET' IT := ROUTINES[R];
+  'LET' BOUND := 'TABLE' 'OF' 'NUMBER';
+  'LET' P := 'LIST' 'OF' 'NUMBER';
+  'LET' SIZE := COUNT(N.LIST_OF_IT);
+  'LET' WAS_BOUND := BOUND_NOW;
+  'FOR' I := 1 'TO' SIZE 'DO' 'BEGIN'
+    'LET' V := N.LIST_OF_IT[I];
+    'LET' W := IT.GIVEN_WRITTEN[I];
+    'IF' ALL_BOUND(W, IT.OPENS, BOUND) 'THEN' 'BEGIN'           -- so that [] will do
+      BOUND_NOW := BOUND;
+      'LET' WANTED := FIND_KIND(W);
+      BOUND_NOW := WAS_BOUND;
+      GEN_WANTED(NODES[V].LINE, V, WANTED, IT.GIVEN[I]);
+      'ADD' KEEP(WANTED) 'TO' P;
+    'END'
+    'ELSE' 'BEGIN'
+      'LET' K := GEN_VALUE(V);
+      'LET' WANTED := AS_WRITTEN(W, BOUND);
+      BOUND_NOW := BOUND;                                       -- a record of the caller's isn't in here
+      KINDS_FIT := BOUND;
+      'IF' 'NOT' FITS_KIND(W, K, IT.OPENS) 'THEN' 'REFUSE' WRONG(NODES[V].LINE, IT.GIVEN[I] + " must be " + WANTED + ", but this is " + SAYS(K));
+      BOUND := KINDS_FIT;
+      BOUND_NOW := WAS_BOUND;
+      'ADD' KEEP(K) 'TO' P;
+    'END'
+  'END'
+  -- No name that is written has a dot in it.
+  'LET' NAME := IT.NAME;
+  'FOR' 'EACH' O 'IN' IT.OPENS 'DO' 'BEGIN'
+    NAME := NAME + "." + NUM(BOUND[O]);
+    'IF' LENGTH(SAYS(BOUND[O])) > 1000 'THEN' 'REFUSE' WRONG(N.LINE, IT.NAME + " calls itself for more and more kinds, without end");
+  'END'
+  'IF' 'NOT' (NAME 'IN' ROUTINE_AT) 'THEN' 'BEGIN'
+    BOUND_NOW := BOUND;
+    IT.NAME := NAME;
+    IT.BOUND := BOUND;
+    IT.OPENS := NO_TEXTS;
+    IT.GIVEN_KINDS := NO_NUMBERS;
+    'FOR' 'EACH' W 'IN' IT.GIVEN_WRITTEN 'DO' 'ADD' FIND_KIND(W) 'TO' IT.GIVEN_KINDS;
+    'IF' IT.IS_FUNCTION 'THEN' IT.ANSWERS := FIND_KIND(IT.ANSWER_WRITTEN);
+    BOUND_NOW := WAS_BOUND;
+    ADD_ROUTINE(IT);
+  'END'
+  'FOR' 'EACH' Q 'IN' P 'DO' 'BEGIN' TAKE_BACK(Q, "%rax"); EMIT("\tpushq %rax\n"); 'END'
+  EMIT("\tcall u_" + NAME + "\n");
+  'IF' SIZE > 0 'THEN' EMIT("\taddq $" + NUM(8 * SIZE) + ", %rsp\n");
+  'ANSWER' ROUTINES[ROUTINE_AT[NAME]].ANSWERS;
 'END'
 
 -- A call. Gives the kind of its answer, or K_NONE if it is a procedure.
@@ -753,7 +922,7 @@
     'IF' KINDS[K + 1].SORT = 0 'THEN' 'REFUSE' WRONG(N.LINE, "Only a procedure or function can be called, but this is " + SAYS(K));
     COUNT_GIVEN(N, "This", COUNT(KINDS[K + 1].GIVEN));
     'LET' P := KEEP(K);
-    HAND_OVER(N, KINDS[K + 1].GIVEN, NO_TEXTS, "*" + AT_PLACE(P));
+    HAND_OVER(N, KINDS[K + 1].GIVEN, NO_TEXTS, ('IF' COUNT(INNERS) > 0 'THEN' "@" 'ELSE' "*") + AT_PLACE(P));
     LET_GO(P);
     'ANSWER' KINDS[K + 1].ANSWERS;
   'END'
@@ -772,6 +941,7 @@
   'IF' ROUTINES[R].IS_MODULE 'THEN' 'REFUSE' WRONG(N.LINE, N.S + " is a module. It is used by setting its options");
   'IF' ROUTINES[R].IS_PROGRAM 'THEN' 'REFUSE' WRONG(N.LINE, N.S + " is the program itself, so it can't be called");
   COUNT_GIVEN(N, N.S, COUNT(ROUTINES[R].GIVEN));
+  'IF' COUNT(ROUTINES[R].OPENS) > 0 'THEN' 'ANSWER' GEN_FOR_KINDS(N, R);
   HAND_OVER(N, ROUTINES[R].GIVEN_KINDS, ROUTINES[R].GIVEN, "u_" + N.S);
   'ANSWER' ROUTINES[R].ANSWERS;
 'END'
@@ -858,7 +1028,10 @@
     'OF' NK.V_NAME, NK.V_FIELD, NK.V_PLACE 'THEN' 'BEGIN'
       'LET' R := NAMED_ROUTINE(N);
       'IF' R > 0 'THEN' 'BEGIN'
-        EMIT("\tleaq u_" + ROUTINES[R].NAME + "(%rip), %rax\n");
+        'IF' COUNT(ROUTINES[R].OPENS) > 0 'THEN' 'REFUSE' WRONG(N.LINE, N.S + " takes 'ANY' kind, so it can't be handed over by itself. Put it in a function that says which, as in 'FUNCTION'(A : 'TEXT') 'GIVES' "
+          + N.S + "(A)");
+        'IF' COUNT(INNERS) > 0 'THEN' 'BEGIN' 'LET' B := PLAIN_BLOCK("u_" + ROUTINES[R].NAME); EMIT("\tleaq " + B + "(%rip), %rax\n"); 'END'
+        'ELSE' EMIT("\tleaq u_" + ROUTINES[R].NAME + "(%rip), %rax\n");
         'ANSWER' ROUTINE_KIND('IF' ROUTINES[R].IS_FUNCTION 'THEN' 2 'ELSE' 1, ROUTINES[R].GIVEN_KINDS, ROUTINES[R].ANSWERS);
       'END'
       'LET' W := NAMED_POSITION(PLACE);
@@ -906,6 +1079,7 @@
     'OF' NK.V_FIT 'THEN' 'ANSWER' GEN_FIT(N);
     'OF' NK.V_EACH 'THEN' 'ANSWER' GEN_GATHERED(N);
     'OF' NK.V_ALTER 'THEN' 'ANSWER' GEN_ALTERED(N);
+    'OF' NK.V_FUNCTION 'THEN' 'ANSWER' GEN_INNER(N);
     'OF' NK.V_CHOICE 'THEN' 'BEGIN'
       'LET' L := NEW_LABELS(2);
       GEN_WANTED(N.LINE, N.A, K_TRUTH, "What follows 'IF'");

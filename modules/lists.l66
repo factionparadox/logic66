@@ -1,0 +1,43 @@
+-- Things to do with lists and tables of any kind. Making one from another needs none of
+-- these: that is what 'EACH' does.
+
+-- Everything in a list as one value: begin with FIRST, and have WITH_IT take in each in turn.
+-- FOLDED([1, 2, 3], 0, 'FUNCTION'(SO_FAR : 'NUMBER', N : 'NUMBER') 'GIVES' SO_FAR + N) is 6.
+'FUNCTION' FOLDED(L : 'LIST' 'OF' 'ANY' ITEM, FIRST : 'ANY' WHOLE, WITH_IT : 'FUNCTION'(WHOLE, ITEM) : WHOLE) : WHOLE;
+'BEGIN'
+  'FOR' 'EACH' I 'IN' L 'DO' FIRST := WITH_IT(FIRST, I);
+  'ANSWER' FIRST;
+'END'
+
+'FUNCTION' REVERSED(L : 'LIST' 'OF' 'ANY' ITEM) : 'LIST' 'OF' ITEM;
+'BEGIN'
+  'LET' OUT := 'LIST' 'OF' ITEM;
+  'FOR' I := 1 'TO' COUNT(L) 'DO' 'ADD' L[COUNT(L) + 1 - I] 'TO' OUT;
+  'ANSWER' OUT;
+'END'
+
+-- The list with every one of these left out.
+'FUNCTION' WITHOUT(L : 'LIST' 'OF' 'ANY' ITEM, THESE : 'LIST' 'OF' ITEM) : 'LIST' 'OF' ITEM;
+'BEGIN' 'ANSWER' 'EACH' I 'IN' L 'WHERE' 'NOT' (I 'IN' THESE); 'END'
+
+-- What is there more than once, only the first time.
+'FUNCTION' ONCE_EACH(L : 'LIST' 'OF' 'ANY' ITEM) : 'LIST' 'OF' ITEM;
+'BEGIN'
+  'LET' OUT := 'LIST' 'OF' ITEM;
+  'FOR' 'EACH' I 'IN' L 'DO' 'IF' 'NOT' (I 'IN' OUT) 'THEN' 'ADD' I 'TO' OUT;
+  'ANSWER' OUT;
+'END'
+
+-- Whether something is so of every item, or of at least one.
+'FUNCTION' ALL_ARE(L : 'LIST' 'OF' 'ANY' ITEM, IS_SO : 'FUNCTION'(ITEM) : 'TRUTH') : 'TRUTH';
+'BEGIN' 'FOR' 'EACH' I 'IN' L 'DO' 'IF' 'NOT' IS_SO(I) 'THEN' 'ANSWER' 'FALSE'; 'ANSWER' 'TRUE'; 'END'
+'FUNCTION' ONE_IS(L : 'LIST' 'OF' 'ANY' ITEM, IS_SO : 'FUNCTION'(ITEM) : 'TRUTH') : 'TRUTH';
+'BEGIN' 'FOR' 'EACH' I 'IN' L 'DO' 'IF' IS_SO(I) 'THEN' 'ANSWER' 'TRUE'; 'ANSWER' 'FALSE'; 'END'
+
+-- Two tables as one. Where both have a name, the second's value is the one that stays.
+'FUNCTION' BOTH(A : 'TABLE' 'OF' 'ANY' ITEM, B : 'TABLE' 'OF' ITEM) : 'TABLE' 'OF' ITEM;
+'BEGIN' 'FOR' 'EACH' N 'IN' B 'DO' A[N] := B[N]; 'ANSWER' A; 'END'
+
+-- What a table has under a name, or something else if it hasn't got it.
+'FUNCTION' FOUND_OR(T : 'TABLE' 'OF' 'ANY' ITEM, NAME : 'TEXT', OTHER : ITEM) : ITEM;
+'BEGIN' 'ANSWER' 'IF' NAME 'IN' T 'THEN' T[NAME] 'ELSE' OTHER; 'END'

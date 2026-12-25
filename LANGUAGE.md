@@ -176,6 +176,44 @@ B.DOES("now");
 
 It has to take and give exactly what its kind says. Something that is part of the language, such as `PRINT`, can't be handed over by itself, but a procedure that uses it can.
 
+### Functions made on the spot
+
+One can also be written where it is wanted, without a name:
+
+```
+'LET' LATER := 'FUNCTION'(N : 'NUMBER') 'GIVES' N + HOURS;
+
+UNITS := SORTED(UNITS, 'FUNCTION'(A : UNIT, B : UNIT) 'GIVES' A.SIZE < B.SIZE);
+
+BUTTON(LABEL := "Open", DOES := 'PROCEDURE'(T : 'TEXT') 'BEGIN' OPEN(FOLDER, T); 'END')
+```
+
+- After `'GIVES'` comes the answer, and its kind follows from that. For more than one step, give the kind, and then a block: `'FUNCTION'(A : 'TEXT') : 'NUMBER' 'BEGIN' ... 'END'`.
+- **It remembers what is around it.** `HOURS` and `FOLDER` are kept as they are when it is made, wherever it goes. What changes afterwards doesn't change it, and it can't change them.
+- A function can make and answer with another: `ADDER(5)(1)`.
+- Two are equal if they are from the same place in the program and remember the same.
+- C can be given one. It is then kept until the program ends, since C may call it at any time.
+
+### Any kind
+
+A function that does the same for every kind of value says so with `'ANY'` and a name for the kind:
+
+```
+'FUNCTION' REVERSED(L : 'LIST' 'OF' 'ANY' ITEM) : 'LIST' 'OF' ITEM;
+'BEGIN'
+  'LET' OUT := 'LIST' 'OF' ITEM;
+  'FOR' I := 1 'TO' COUNT(L) 'DO' 'ADD' L[COUNT(L) + 1 - I] 'TO' OUT;
+  'ANSWER' OUT;
+'END'
+```
+
+- **What it is given says what `ITEM` is,** each time it is called. Everything else that is an `ITEM` has to fit: `REVERSED([1, 2])` is a list of numbers.
+- It can use more than one: `'FUNCTION' FOLDED(L : 'LIST' 'OF' 'ANY' A, FIRST : 'ANY' B, F : 'FUNCTION'(B, A) : B) : B;`
+- It is checked for the kinds that it is used with, and not before. A report then says what they were.
+- It can't be handed over by itself, since nothing would say which kind is meant.
+
+`mondas/lists.l66` has the usual ones.
+
 ## 3. Logic and sums
 
 `'NOT'`, `'AND'` and `'OR'` work on truths only. `'AND'` and `'OR'` stop as soon as the answer is known.
@@ -669,7 +707,8 @@ A module can set another's options. The system runs first, then the modules, wit
 | `mondas/bus.l66` | The bus that services and programs ask each other for things over, and an answer for those that ask systemd-logind |
 | `mondas/bluetooth.l66` | Bluetooth, by BlueZ, as its own unit describes it |
 | `mondas/power.l66` | Slower and cooler on the battery, faster on the mains, by a rule |
-| `mondas/formats.l66` | Functions that write settings files: `INI`, `NAMES_AND_VALUES`, and `JSON_TABLE`, `JSON_LIST`, `JSON_TEXT` and `JSON_TRUTH` |
+| `mondas/formats.l66` | Functions for settings files: `INI`, `NAMES_AND_VALUES`, and `JSON_TABLE`, `JSON_LIST`, `JSON_TEXT` and `JSON_TRUTH`. `JSON_FROM` reads JSON |
+| `mondas/lists.l66` | Functions for lists and tables of any kind: `FOLDED`, `REVERSED`, `WITHOUT`, `ONCE_EACH`, `ALL_ARE`, `ONE_IS`, `BOTH` and `FOUND_OR` |
 | `mondas/readout.l66` | A readout of the machine beside the mark of Mondas, printed by fastfetch |
 
 ### The description
@@ -712,6 +751,17 @@ From then on `EXAMPLE` is that unit, wherever a unit can be named, even if nixpk
 - **Every download needs a checksum**, or it is rejected. `cybrpk` then says what the checksum of the download is.
 - **Only `'VERSION'` and `'SOURCE'` have to be there.** A program in LOGIC 66 needs nothing more: `'SOURCE' "hello.l66"`.
 - **Rust and Go** are `'NEEDS' RUST` and `'NEEDS' GO`. The libraries such a program is made of are fetched for it, and need nothing written about them.
+
+**One package can be made from another**, saying only what is different:
+
+```
+'PACKAGE' EXAMPLE_FAST 'FROM' EXAMPLE;
+  'PATCH'  "faster.patch";
+  'WITH'   "CFLAGS=-O3";
+'END'
+```
+
+A `'VERSION'`, a `'SOURCE'` or a `'BUILD'` takes the place of the other's. A `'PATCH'`, `'NEEDS'`, `'LIKE'` or `'WITH'` is added to them. If only the version changes, but the other's source names its own version, that is refused, as it would build the old one.
 
 To change a program that nixpkgs has, make a package with the same name:
 
@@ -777,7 +827,7 @@ Building the tool needs a C compiler and `make`. `make` builds it and cybrpk, an
 | 4 | The compiler rewritten in LOGIC 66, compiled by stage 1: `compiler/` | Done |
 | 5 | That compiler compiles itself twice, and the two results match byte for byte | Done: `tests/stages.sh` checks it |
 
-`l66` is the compiler in LOGIC 66. `make` uses the one in C, `stage1/l66.c`, once, to make the first copy of it, so that LOGIC 66 can always be started from nothing but a C compiler. Both make the very same program from the same words. The one in C stays as it is, so it doesn't know what came later, such as `'PACKAGE'` or a value inside text.
+`l66` is the compiler in LOGIC 66. `make` uses the one in C, `stage1/l66.c`, once, to make the first copy of it, so that LOGIC 66 can always be started from nothing but a C compiler. Both make the very same program from the same words. The one in C stays as it is, so it doesn't know what came later, such as `'PACKAGE'`, a value inside text or `'ANY'`.
 
 ## 10. Left out on purpose
 

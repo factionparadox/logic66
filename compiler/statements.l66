@@ -622,8 +622,8 @@
       'END'
       'ELSE' 'BEGIN'
         'IF' HERE_ANSWERS <> K_NONE 'THEN' 'REFUSE' WRONG(N.LINE, "A 'FUNCTION' has to give an 'ANSWER'");
-        'LET' CAN_LEAVE := HERE > 0;
-        'IF' CAN_LEAVE 'THEN' CAN_LEAVE := 'NOT' ROUTINES[HERE].IS_SYSTEM 'AND' 'NOT' ROUTINES[HERE].IS_MODULE;
+        'LET' CAN_LEAVE := HERE > 0 'OR' HERE_INNER;
+        'IF' CAN_LEAVE 'AND' 'NOT' HERE_INNER 'THEN' CAN_LEAVE := 'NOT' ROUTINES[HERE].IS_SYSTEM 'AND' 'NOT' ROUTINES[HERE].IS_MODULE;
         'IF' 'NOT' CAN_LEAVE 'THEN' 'REFUSE' WRONG(N.LINE, "Only a 'PROCEDURE' or a 'PROGRAM' can be left");
       'END'
       'IF' COUNT(GUARDS) > 0 'THEN' EMIT("\tmovq " + NUM(GUARDS[1]) + "(%rbp), %rcx\n\tmovq %rcx, rt_guard(%rip)\n");    -- leave every open 'ATTEMPT'
@@ -939,6 +939,9 @@
   HERE := PLACE;
   HERE_ANSWERS := R.ANSWERS;
   HERE_MODULE := 'IF' R.IS_MODULE 'THEN' R.NAME 'ELSE' "";
+  BOUND_NOW := R.BOUND;                                         -- what each 'ANY' is, in a copy for some kinds
+  KINDS_HERE := "";
+  'FOR' 'EACH' O 'IN' R.BOUND 'DO' 'IF' LENGTH(SAYS(R.BOUND[O])) < 300 'THEN' KINDS_HERE := KINDS_HERE + "\n               Here " + O + " is " + SAYS(R.BOUND[O]);
   'LET' SIZE := COUNT(R.GIVEN);
 
   OPEN_FRAME(R.NAME);

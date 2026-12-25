@@ -60,11 +60,73 @@
   'LET' W := 'IF' SORT = 2 'THEN' "a function" 'ELSE' "a procedure";
   'FOR' I := 1 'TO' COUNT(GIVEN) 'DO' W := W + ('IF' I > 1 'THEN' " and " 'ELSE' 'IF' SORT = 2 'THEN' " from " 'ELSE' " taking ") + SAYS(GIVEN[I]);
   'IF' SORT = 2 'THEN' W := W + " to " + SAYS(ANSWERS);
-  'LET' NEW := PLAIN_KIND(W, 'FALSE');
+  'LET' NEW := PLAIN_KIND(W, COUNT(INNERS) > 0);        -- blocks are held
   NEW.SORT := SORT;
   NEW.GIVEN := GIVEN;
   NEW.ANSWERS := ANSWERS;
   'ANSWER' ADD_KIND(NEW);
+'END'
+
+-- ---- Any kind ----
+--
+-- A function that takes 'ANY' ITEM is only a pattern. Each time it is called, the kinds of what
+-- it is given say what ITEM is, and it is made for those kinds the first time that they turn
+-- up. So nothing has to find out kinds while the program runs.
+
+-- What each such name is, in the copy that is being made.
+'FACT' BOUND_NOW := 'TABLE' 'OF' 'NUMBER';
+
+-- How a kind is named in a report, with those that are known already in their places.
+'FUNCTION' AS_WRITTEN(PLACE : 'NUMBER', BOUND : 'TABLE' 'OF' 'NUMBER') : 'TEXT';
+'BEGIN'
+  'LET' W := WRITTENS[PLACE];
+  'LET' OUT := "";
+  'FOR' I := 1 'TO' LENGTH(W.WRAPS) 'DO' OUT := OUT + ('IF' SLICE(W.WRAPS, I, 1) = "L" 'THEN' "a list of " 'ELSE' "a table of ");
+  'IF' W.SORT > 0 'THEN' 'BEGIN'
+    OUT := OUT + ('IF' W.SORT = 2 'THEN' "a function" 'ELSE' "a procedure");
+    'FOR' I := 1 'TO' COUNT(W.GIVEN) 'DO' OUT := OUT + ('IF' I > 1 'THEN' " and " 'ELSE' 'IF' W.SORT = 2 'THEN' " from " 'ELSE' " taking ") + AS_WRITTEN(W.GIVEN[I], BOUND);
+    'ANSWER' 'IF' W.SORT = 2 'THEN' OUT + " to " + AS_WRITTEN(W.ANSWERS, BOUND) 'ELSE' OUT;
+  'END'
+  'IF' W.NAME = "" 'THEN' 'ANSWER' OUT + ('IF' OUT = "" 'THEN' SAYS(W.PLAIN) 'ELSE' MANY(W.PLAIN));
+  'ANSWER' OUT + ('IF' W.NAME 'IN' BOUND 'THEN' ('IF' OUT = "" 'THEN' SAYS(BOUND[W.NAME]) 'ELSE' MANY(BOUND[W.NAME])) 'ELSE' W.NAME);
+'END'
+
+-- Does kind K fit what is written there? If so, KINDS_FIT has what every name in OPENS is, as
+-- far as this tells.
+'FACT' KINDS_FIT := 'TABLE' 'OF' 'NUMBER';
+'FUNCTION' FITS_KIND(PLACE : 'NUMBER', GOT : 'NUMBER', OPENS : 'LIST' 'OF' 'TEXT') : 'TRUTH';
+'BEGIN'
+  'LET' W := WRITTENS[PLACE];
+  'LET' K := GOT;
+  'FOR' I := 1 'TO' LENGTH(W.WRAPS) 'DO' 'BEGIN'
+    K := 'IF' SLICE(W.WRAPS, I, 1) = "L" 'THEN' ITEM_OF(K) 'ELSE' ENTRY_OF(K);
+    'IF' K = K_NONE 'THEN' 'ANSWER' 'FALSE';
+  'END'
+  'IF' W.NAME 'IN' OPENS 'THEN' 'BEGIN'
+    'IF' W.NAME 'IN' KINDS_FIT 'THEN' 'ANSWER' KINDS_FIT[W.NAME] = K;
+    KINDS_FIT[W.NAME] := K;
+    'ANSWER' 'TRUE';
+  'END'
+  'IF' W.SORT > 0 'THEN' 'BEGIN'
+    'LET' IS := KINDS[K + 1];
+    'IF' IS.SORT <> W.SORT 'OR' COUNT(IS.GIVEN) <> COUNT(W.GIVEN) 'THEN' 'ANSWER' 'FALSE';
+    'FOR' I := 1 'TO' COUNT(W.GIVEN) 'DO' 'IF' 'NOT' FITS_KIND(W.GIVEN[I], IS.GIVEN[I], OPENS) 'THEN' 'ANSWER' 'FALSE';
+    'ANSWER' W.SORT = 1 'OR' FITS_KIND('IF' W.SORT = 2 'THEN' W.ANSWERS 'ELSE' PLACE, IS.ANSWERS, OPENS);
+  'END'
+  W.WRAPS := "";
+  'ADD' W 'TO' WRITTENS;                        -- the same without its lists, to be looked up
+  'LET' PLAIN_ONE := FIND_KIND(COUNT(WRITTENS));
+  'TAKE' COUNT(WRITTENS) 'FROM' WRITTENS;
+  'ANSWER' PLAIN_ONE = K;
+'END'
+
+-- Whether every name in a kind as written is known, so that it can be looked up.
+'FUNCTION' ALL_BOUND(PLACE : 'NUMBER', OPENS : 'LIST' 'OF' 'TEXT', BOUND : 'TABLE' 'OF' 'NUMBER') : 'TRUTH';
+'BEGIN'
+  'LET' W := WRITTENS[PLACE];
+  'IF' W.NAME 'IN' OPENS 'AND' 'NOT' (W.NAME 'IN' BOUND) 'THEN' 'ANSWER' 'FALSE';
+  'FOR' 'EACH' G 'IN' W.GIVEN 'DO' 'IF' 'NOT' ALL_BOUND(G, OPENS, BOUND) 'THEN' 'ANSWER' 'FALSE';
+  'ANSWER' W.ANSWERS = 0 'OR' ALL_BOUND('IF' W.ANSWERS = 0 'THEN' PLACE 'ELSE' W.ANSWERS, OPENS, BOUND);
 'END'
 
 -- Look up a kind as it was written.
@@ -78,7 +140,8 @@
     K := ROUTINE_KIND(W.SORT, GIVEN, 'IF' W.ANSWERS > 0 'THEN' FIND_KIND(W.ANSWERS) 'ELSE' K_NONE);
   'END'
   'IF' W.NAME <> "" 'THEN' 'BEGIN'
-    'IF' W.NAME 'IN' RECORD_AT 'THEN' K := RECORDS[RECORD_AT[W.NAME]].KIND
+    'IF' W.NAME 'IN' BOUND_NOW 'THEN' K := BOUND_NOW[W.NAME]
+    'ELSE' 'IF' W.NAME 'IN' RECORD_AT 'THEN' K := RECORDS[RECORD_AT[W.NAME]].KIND
     'ELSE' 'IF' W.NAME 'IN' SWITCH_AT 'THEN' K := SWITCHES[SWITCH_AT[W.NAME]].KIND
     'ELSE' 'IF' W.NAME 'IN' HANDLE_AT 'THEN' K := HANDLES[HANDLE_AT[W.NAME]].KIND
     'ELSE' 'REFUSE' WRONG(W.LINE, 'IF' W.NAME 'IN' ROUTINE_AT 'OR' W.NAME 'IN' BUILT_IN 'THEN' W.NAME + " is not a kind of value" 'ELSE' "Nothing is called " + W.NAME);
@@ -117,7 +180,7 @@
     'FOR' 'EACH' W 'IN' RECORDS[I].FIELD_WRITTEN 'DO' 'BEGIN' 'LET' K := FIND_KIND(W); 'ADD' K 'TO' RECORDS[I].FIELD_KINDS; 'END'
   'END'
   'FOR' I := 1 'TO' COUNT(RECORDS) 'DO' 'BEGIN' LOOKED_IN := NO_NUMBERS; CHECK_ENDLESS(I, I); 'END'
-  'FOR' I := 1 'TO' COUNT(ROUTINES) 'DO' 'BEGIN'
+  'FOR' I := 1 'TO' COUNT(ROUTINES) 'DO' 'IF' COUNT(ROUTINES[I].OPENS) = 0 'THEN' 'BEGIN'
     SRC := ROUTINES[I].SRC_OF;
     'FOR' 'EACH' W 'IN' ROUTINES[I].GIVEN_WRITTEN 'DO' 'BEGIN' 'LET' K := FIND_KIND(W); 'ADD' K 'TO' ROUTINES[I].GIVEN_KINDS; 'END'
     'IF' ROUTINES[I].IS_FUNCTION 'THEN' ROUTINES[I].ANSWERS := FIND_KIND(ROUTINES[I].ANSWER_WRITTEN);

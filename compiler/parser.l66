@@ -125,6 +125,8 @@
 
 -- ---- Kinds, as they are written ----
 
+'FACT' OPENED_KINDS := 'LIST' 'OF' 'TEXT';      -- every 'ANY' so far in what a function is given
+
 -- Gives its place in WRITTENS.
 'FUNCTION' PARSE_KIND : 'NUMBER';
 'BEGIN'
@@ -151,6 +153,11 @@
     'END'
     'IF' W.SORT = 2 'THEN' 'BEGIN' EXPECT_SIGN(":"); W.ANSWERS := PARSE_KIND(); 'END'
     SHALLOWER();
+  'END'
+  -- 'ANY' ITEM: whatever kind is given, which goes by that name from then on.
+  'ELSE' 'IF' AFTER_NOW().KIND = TK.NAMED 'AND' TAKE_WORD("ANY") 'THEN' 'BEGIN'
+    W.NAME := PASS_WORD();
+    'IF' 'NOT' (W.NAME 'IN' OPENED_KINDS) 'THEN' 'ADD' W.NAME 'TO' OPENED_KINDS;
   'END'
   'ELSE' 'IF' NOW_NAME() 'THEN' W.NAME := PASS_WORD()
   'ELSE' 'REFUSE' WRONG(BLAME(), "Expected a kind of value but found " + FOUND_IT());
@@ -335,6 +342,41 @@
   'ANSWER' N;
 'END'
 
+-- A function made on the spot:
+--   'FUNCTION'(A : kind) 'GIVES' value
+--   'FUNCTION'(A : kind) : kind 'BEGIN' ... 'END'   or   'PROCEDURE'(A : kind) 'BEGIN' ... 'END'
+'FUNCTION' PARSE_INNER : 'NUMBER';
+'BEGIN'
+  'LET' N := NEW_NODE(NK.V_FUNCTION, NOW_LINE());
+  'LET' R := NEW_ROUTINE(NOW_LINE());
+  'LET' WAS_SEMI := SEMI;                       -- the statement around this isn't over yet
+  'LET' BODY := 0;
+  R.IS_FUNCTION := IS_KEY("FUNCTION");
+  SKIP();
+  'LET' OPENED := OPENED_KINDS;
+  OPENED_KINDS := NO_TEXTS;
+  R := WITH_GIVEN(R, 'FALSE');
+  'IF' COUNT(OPENED_KINDS) > 0 'THEN' 'REFUSE' WRONG(R.LINE, "Only a function with a name can take 'ANY' kind");
+  OPENED_KINDS := OPENED;
+  'IF' R.IS_FUNCTION 'AND' TAKE_WORD("GIVES") 'THEN' 'BEGIN'
+    BODY := NEW_NODE(NK.S_ANSWER, NOW_LINE());
+    'LET' WORTH := PARSE_VALUE();
+    NODES[BODY].A := WORTH;
+  'END'
+  'ELSE' 'BEGIN'
+    'IF' R.IS_FUNCTION 'THEN' 'BEGIN'
+      'IF' 'NOT' TAKE_SIGN(":") 'THEN' 'REFUSE' WRONG(BLAME(), "Expected 'GIVES', or : and the kind of the answer, but found " + FOUND_IT());
+      R.ANSWER_WRITTEN := PARSE_KIND();
+    'END'
+    BODY := PARSE_BLOCK();
+  'END'
+  NODES[N].A := BODY;
+  SEMI := WAS_SEMI;
+  'ADD' R 'TO' INNERS;
+  NODES[N].NUM := COUNT(INNERS);
+  'ANSWER' N;
+'END'
+
 -- The smallest parts of a value.
 'FUNCTION' PARSE_PART : 'NUMBER';
 'BEGIN'
@@ -369,6 +411,7 @@
     NODES[N].LIST_OF_IT := PARTS;
   'END'
   'ELSE' 'IF' IS_KEY("CASE") 'THEN' N := PARSE_CASE('TRUE')
+  'ELSE' 'IF' IS_KEY("FUNCTION") 'OR' IS_KEY("PROCEDURE") 'THEN' N := PARSE_INNER()
   'ELSE' 'IF' IS_KEY("LIST") 'OR' IS_KEY("TABLE") 'THEN' 'BEGIN'        -- an empty one
     N := NEW_NODE(NK.V_EMPTY, T.LINE);
     'LET' W := PARSE_KIND();
@@ -525,10 +568,23 @@
   WRITTEN_IN_FULL();
   SKIP();
   NODES[N].S := 'IF' T.KIND = TK.NAMED 'THEN' UNIT_NAME(T.S) 'ELSE' T.S;
-  EXPECT_SIGN(";");
   'LET' LAST := N;
   'LET' HAS_SOURCE := 'FALSE';
   'LET' HAS_VERSION := 'FALSE';
+  -- 'FROM' another package: this one is the same, except for what is said here.
+  'LET' LIKE_OTHER := TAKE_WORD("FROM");
+  'IF' LIKE_OTHER 'THEN' 'BEGIN'
+    'LET' O := NOW();
+    'IF' O.KIND <> TK.NAMED 'AND' O.KIND <> TK.WORDS 'THEN' 'REFUSE' WRONG(BLAME(), "Expected the name of another package but found " + SHOWN(O));
+    WRITTEN_IN_FULL();
+    SKIP();
+    LAST := NEW_NODE(NK.S_PACKAGE, O.LINE);
+    NODES[LAST].S := "FROM";
+    'LET' WHICH := [TEXT_NODE(O.LINE, 'IF' O.KIND = TK.NAMED 'THEN' UNIT_NAME(O.S) 'ELSE' O.S)];
+    NODES[LAST].LIST_OF_IT := WHICH;
+    NODES[N].C := LAST;
+  'END'
+  EXPECT_SIGN(";");
   'WHILE' 'NOT' TAKE_KEY("END") 'DO' 'BEGIN'
     'LET' LINE := NOW_LINE();
     'IF' IS_LAST() 'THEN' 'REFUSE' WRONG(NODES[N].LINE, "This 'PACKAGE' has no 'END'");
@@ -554,7 +610,7 @@
     'END'
     EXPECT_SIGN(";");
   'END'
-  'IF' 'NOT' HAS_VERSION 'OR' 'NOT' HAS_SOURCE 'THEN' 'REFUSE' WRONG(NODES[N].LINE, "A 'PACKAGE' needs a 'VERSION' and a 'SOURCE'");
+  'IF' 'NOT' LIKE_OTHER 'AND' ('NOT' HAS_VERSION 'OR' 'NOT' HAS_SOURCE) 'THEN' 'REFUSE' WRONG(NODES[N].LINE, "A 'PACKAGE' needs a 'VERSION' and a 'SOURCE'");
   'ANSWER' N;
 'END'
 
@@ -1116,7 +1172,7 @@
 'FUNCTION' NEW_ROUTINE(LINE : 'NUMBER') : ROUTINE;
 'BEGIN'
   'ANSWER' ROUTINE(NAME := "", SRC_OF := SRC, LINE := LINE, IS_PROGRAM := 'FALSE', IS_FUNCTION := 'FALSE', IS_SYSTEM := 'FALSE', IS_MODULE := 'FALSE', IS_EXTERNAL := 'FALSE',
-    C_DOES := "", C_TYPES := NO_TEXTS, GIVEN := NO_TEXTS, GIVEN_WRITTEN := NO_NUMBERS, GIVEN_KINDS := NO_NUMBERS, ANSWER_WRITTEN := 0, ANSWERS := 0, BODY := 0);
+    C_DOES := "", C_TYPES := NO_TEXTS, GIVEN := NO_TEXTS, GIVEN_WRITTEN := NO_NUMBERS, GIVEN_KINDS := NO_NUMBERS, ANSWER_WRITTEN := 0, ANSWERS := 0, BODY := 0, OPENS := NO_TEXTS, BOUND := NO_BOUND);
 'END'
 'PROCEDURE' ADD_ROUTINE(R : ROUTINE);
 'BEGIN' 'ADD' R 'TO' ROUTINES; ROUTINE_AT[R.NAME] := COUNT(ROUTINES); 'END'
@@ -1242,8 +1298,12 @@
     'IF' SRC > 1 'THEN' 'REFUSE' WRONG(R.LINE, "A file brought in by 'USE' can't hold a 'PROGRAM' or a 'SYSTEM'");
     'FOR' I := 1 'TO' COUNT(ROUTINES) 'DO' 'IF' ROUTINES[I].IS_PROGRAM 'THEN' 'REFUSE' WRONG(R.LINE, "A file can hold only one 'PROGRAM' or 'SYSTEM'");
   'END'
-  'IF' 'NOT' R.IS_PROGRAM 'AND' 'NOT' R.IS_MODULE 'THEN' R := WITH_GIVEN(R, 'FALSE');
-  'IF' R.IS_FUNCTION 'THEN' 'BEGIN' EXPECT_SIGN(":"); R.ANSWER_WRITTEN := PARSE_KIND(); 'END'
+  'IF' 'NOT' R.IS_PROGRAM 'AND' 'NOT' R.IS_MODULE 'THEN' 'BEGIN' OPENED_KINDS := NO_TEXTS; R := WITH_GIVEN(R, 'FALSE'); R.OPENS := OPENED_KINDS; 'END'
+  'IF' R.IS_FUNCTION 'THEN' 'BEGIN'
+    EXPECT_SIGN(":");
+    R.ANSWER_WRITTEN := PARSE_KIND();
+    'IF' OPENED_KINDS <> R.OPENS 'THEN' 'REFUSE' WRONG(R.LINE, "The kind of the answer has to follow from what is given, so it can't be 'ANY' other");
+  'END'
   EXPECT_SIGN(";");
   'WHILE' R.IS_MODULE 'AND' IS_KEY("OPTION") 'DO' PARSE_OPTION(R.NAME);
   R.BODY := 'IF' R.IS_SYSTEM 'THEN' PARSE_BODY(R.LINE, "SYSTEM") 'ELSE' 'IF' R.IS_MODULE 'THEN' PARSE_BODY(R.LINE, "MODULE") 'ELSE' PARSE_BLOCK();

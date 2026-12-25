@@ -98,7 +98,9 @@
     'LET' REG := REGS[TAKEN + 1];
     EMIT("\tmovq " + AT_PLACE(I - 1) + ", " + REG + "\n");
     'IF' EXTRA = 1 'THEN' EMIT("\tmovq (" + REG + "), " + REGS[TAKEN + 2] + "\n");
-    'IF' IS_HELD(K) 'THEN' EMIT("\taddq $8, " + REG + "\n");
+    -- C may call a procedure long after this, so what it is given is kept for good.
+    'IF' KINDS[K + 1].SORT > 0 'THEN' 'BEGIN' 'IF' IS_HELD(K) 'THEN' EMIT("\tmovq " + REG + ", %rax\n\tcall rt_retain\n"); 'END'
+    'ELSE' 'IF' IS_HELD(K) 'THEN' EMIT("\taddq $8, " + REG + "\n");
     TAKEN := TAKEN + 1 + EXTRA;
   'END'
   EMIT("\tandq $-16, %rsp\n\tcall x_" + R.NAME + "\n\tcall rt_after_c\n");
@@ -158,9 +160,14 @@
   'WHILE' I <= COUNT(ROUTINES) 'DO' 'BEGIN'
     'LET' R := ROUTINES[I];
     I := I + 1;
-    'IF' R.IS_EXTERNAL 'THEN' GEN_EXTERNAL(R) 'ELSE' GEN_ROUTINE(R, I - 1);
+    -- One that takes 'ANY' kind is only written for the kinds that turn up.
+    'IF' COUNT(R.OPENS) > 0 'THEN' 'BEGIN' 'END'
+    'ELSE' 'IF' R.IS_EXTERNAL 'THEN' GEN_EXTERNAL(R) 'ELSE' GEN_ROUTINE(R, I - 1);
     'IF' R.IS_PROGRAM 'THEN' 'BEGIN' EMIT("\t.set rt_main, u_" + R.NAME + "\n"); HAS_PROGRAM := 'TRUE'; HAS_SYSTEM := R.IS_SYSTEM; 'END'
   'END'
+  CODE := CODE + LATER;
+  LATER := NO_TEXTS;
+  'IF' COUNT(INNERS) > 0 'THEN' EMIT("\t.section .rodata\n\t.balign 8\nrt_remembers_none:\t.quad 1, -1\n\t.text\n");
   'IF' 'NOT' HAS_PROGRAM 'THEN' 'LEAVE';                        -- fine for check; build refuses it
   'IF' HAS_SYSTEM 'AND' WITH_C 'THEN' 'REFUSE' TROUBLE("a 'SYSTEM' only describes, so it can't use anything 'EXTERNAL'");
   'IF' 'NOT' HAS_SYSTEM 'AND' CONTAINS_SRC > 0 'THEN' 'BEGIN'

@@ -1,0 +1,14 @@
+{"columns": ["one", "£ £ 😀\n", -9223372036854775808, [], {}], "font": {"name": "Mondas \"Anchor\"", "scale": 1.5, "size": 12}, "off": null, "on": true}
+12 £ £ 😀
+
+JSON. Expected a value on line 1
+JSON. Expected a value on line 1
+JSON. Expected a colon after "a" on line 1
+JSON. Expected a comma or ] on line 2
+JSON. Expected a name in double quotes on line 1
+JSON. Expected a closing " for this text on line 1
+JSON. Expected the other half of a character on line 1
+JSON. Expected a value on line 1
+JSON. Expected the end on line 1
+JSON. Expected something else after a backslash on line 1
+JSON. Expected a value on line 1

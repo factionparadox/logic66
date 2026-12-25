@@ -292,6 +292,11 @@ rt_retain:
 # starting at %r8. That way, no depth of nesting can run out of stack.
 #
 # A record's shape is: how many fields, which of them are held, then -1.
+#
+# A procedure as a value is normally the address of its code. In a program that
+# has functions made on the spot, which remember what was around them, all are
+# blocks like records instead: the address of the code, and then what it
+# remembers. The code finds its block in %r10. RT_BLOCKS says so.
 rt_release:
 	testq %rax, %rax
 	je 9f
@@ -1541,7 +1546,9 @@ rt_equal:
 	testl %eax, %eax
 	je 8f
 	jmp 3b
-5:	xorl %r14d, %r14d		# a record: %r14 is the field
+5:	cmpq -16(%r12), %r13		# only functions of one kind can differ in shape
+	jne 8f
+	xorl %r14d, %r14d		# a record: %r14 is the field
 	addq $8, %r13			# %r13: which field is held next, or -1
 51:	movq -16(%rbx), %rdx
 	cmpq (%rdx), %r14
@@ -1699,7 +1706,12 @@ rt_sort:
 	xchgq %rax, %rcx
 33:	pushq %rax
 	pushq %rcx
+.ifdef RT_BLOCKS
+	movq %rdx, %r10
+	call *(%r10)
+.else
 	call *%rdx
+.endif
 	addq $16, %rsp
 	popq %rbx
 	testq %rax, %rax
@@ -3481,7 +3493,13 @@ l66_call:
 	pushq (%rdx,%rcx,8)
 	incq %rcx
 	jmp 1b
-2:	call *%rdi
+2:
+.ifdef RT_BLOCKS
+	movq %rdi, %r10
+	call *(%r10)
+.else
+	call *%rdi
+.endif
 	movq -72(%rbp), %rcx
 	movq %rcx, rt_guard(%rip)
 5:	movq -48(%rbp), %rcx

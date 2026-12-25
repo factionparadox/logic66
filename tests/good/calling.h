@@ -2,6 +2,8 @@
 #include <stdlib.h>
 
 struct counter { long value; };
+static void *kept;        /* for calling-inner.l66 */
+
 
 static struct counter *counter_new(long from)
 {
