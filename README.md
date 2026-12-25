@@ -40,4 +40,4 @@ make needs && make desktop
 cybrpk/cybrpk begin desktop && cybrpk/cybrpk switch && cybrpk/cybrpk vm
 ```
 
-That opens it in a window, as a virtual machine. `cybrpk/cybrpk image mondas.img` makes a disk image of the same thing for a USB stick, which starts a real computer: see [cybrpk](cybrpk/README.md#a-disk-that-starts-a-computer). The file is `~/mondas/system.l66`, everything it asks for goes in `~/cybrpk`, and nothing else on the computer is changed, apart from the packages that `make needs` installs.
+That opens it in a window, as a virtual machine. `cybrpk/cybrpk image mondas.img` makes a disk image of the same thing for a USB stick, which starts a real computer: see [cybrpk](cybrpk/README.md#a-disk-that-starts-a-computer). `cybrpk/cybrpk iso mondas.iso` makes [an ISO](cybrpk/README.md#an-iso) for any computer. The file is `~/mondas/system.l66`, everything it asks for goes in `~/cybrpk`, and nothing else on the computer is changed, apart from the packages that `make needs` installs.

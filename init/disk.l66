@@ -10,11 +10,16 @@
 --
 -- cybrpk image makes such a disk. The kernel is told which it is by its number, as
 -- mondas.disk=...
+--
+-- cybrpk iso makes one that can't be written on, for a disc or a USB stick, with all of
+-- that pressed into one file. The kernel is told which it is as mondas.disc=... Whatever
+-- is changed while it runs is kept in memory, over the top of it, and is gone afterwards.
 
 'USE' "../lib/screen.l66";
 'USE' "../lib/mark.l66";
 
 'LET' DISK_PLACE := "/disk";
+'LET' LIVE_PLACE := "/live";            -- for a disc: the disc, what is in its file, and the changes
 
 -- What follows NAME in a line of words, up to the next space, or "".
 'FUNCTION' WORD_AFTER(LINE : 'TEXT', NAME : 'TEXT') : 'TEXT';
@@ -42,14 +47,26 @@
   'ANSWER' NUMBER_OF_IT;
 'END'
 
--- The name in /dev of the disk with that number. One on a USB port takes a moment to
--- be noticed, so look again until it is there.
-'FUNCTION' FIND_DISK(WANTED : 'TEXT') : 'TEXT';
+-- Is NAME in /dev the disc with that number? A disc says what it is in its seventeenth
+-- piece of 2048 bytes: a mark after the first byte, and further in, 128 letters for the
+-- program that made it, where cybrpk iso puts the number.
+'FUNCTION' IS_DISC(NAME : 'BYTES', WANTED : 'TEXT') : 'TRUTH';
+'BEGIN'
+  'LET' HEAD := READ_PART(BYTES_OF("/dev/") + NAME, 32769, 2048);
+  'ANSWER' LENGTH(HEAD) = 2048 'AND' SLICE(HEAD, 2, 5) = BYTES_OF("CD001")
+    'AND' SLICE(HEAD, 575, LENGTH(WANTED)) = BYTES_OF(WANTED);
+'END'
+
+-- The name in /dev of the disk with that number, or of the disc if DISC. One on a USB
+-- port takes a moment to be noticed, so look again until it is there.
+'FUNCTION' FIND_DISK(WANTED : 'TEXT', DISC : 'TRUTH') : 'TEXT';
 'BEGIN'
   'FOR' GO := 1 'TO' 300 'DO' 'BEGIN'
     'FOR' 'EACH' NAME 'IN' NAMES_IN("/sys/class/block") 'DO'
       -- Some can't be read, such as a slot with no card in it.
-      'ATTEMPT' 'BEGIN' 'IF' DISK_NUMBER(NAME) = WANTED 'THEN' 'ANSWER' "/dev/" + TEXT_OF(NAME); 'END'
+      'ATTEMPT' 'BEGIN'
+        'IF' 'IF' DISC 'THEN' IS_DISC(NAME, WANTED) 'ELSE' DISK_NUMBER(NAME) = WANTED 'THEN' 'ANSWER' "/dev/" + TEXT_OF(NAME);
+      'END'
       'REFUSED' WHY 'DO' SAY("");
     'IF' GO = 20 'THEN' 'BEGIN' HEADING("MONDAS"); READING("Disk", "Waiting for it"); 'END'
     'LET' E := NEXT_EVENT(100);
@@ -153,12 +170,30 @@
 
 -- ---- Using it ----
 
--- Bring in the disk, and put each part of it where it is expected. The store and the
--- system can't be written in there; cybrpk, which changes them, uses the disk itself.
-'PROCEDURE' BRING_DISK(WANTED : 'TEXT');
+-- Have the disc be where the disk would be, as if it could be written on.
+'PROCEDURE' BRING_DISC(WANTED : 'TEXT');
+'BEGIN'
+  'LET' DISC := LIVE_PLACE + "/disc";
+  'LET' WHOLE := LIVE_PLACE + "/whole";
+  'LET' CHANGES := LIVE_PLACE + "/changes";
+  'FOR' 'EACH' FOLDER 'IN' [LIVE_PLACE, DISC, WHOLE, CHANGES] 'DO' MAKE_FOLDER(FOLDER);
+  MOUNT(FIND_DISK(WANTED, 'TRUE'), DISC, "iso9660", "ro");
+  MOUNT(DISC + "/mondas/whole", WHOLE, "squashfs", "ro");
+  MOUNT("changes", CHANGES, "tmpfs", "mode=755");
+  MAKE_FOLDER(CHANGES + "/kept");
+  MAKE_FOLDER(CHANGES + "/work");
+  -- Whoever uses the machine looks after it, as on a disk.
+  GIVE(CHANGES + "/kept", 1000, 100);
+  MOUNT("disc", DISK_PLACE, "overlay", "lowerdir=" + WHOLE + ",upperdir=" + CHANGES + "/kept,workdir=" + CHANGES + "/work");
+'END'
+
+-- Bring in the disk, or the disc, and put each part of it where it is expected. The store
+-- and the system can't be written in there; cybrpk, which changes them, uses the disk
+-- itself.
+'PROCEDURE' BRING_DISK(WANTED : 'TEXT', DISC : 'TRUTH');
 'BEGIN'
   'FOR' 'EACH' FOLDER 'IN' [DISK_PLACE, "/nix", "/system", "/home", "/lib", "/lib/modules"] 'DO' MAKE_FOLDER(FOLDER);
-  MOUNT(FIND_DISK(WANTED), DISK_PLACE, "ext4", "");
+  'IF' DISC 'THEN' BRING_DISC(WANTED) 'ELSE' MOUNT(FIND_DISK(WANTED, 'FALSE'), DISK_PLACE, "ext4", "");
   'LET' N := CHOSEN_SYSTEM();
   MOUNT(DISK_PLACE + "/nix", "/nix", "bind", "ro");
   MOUNT(DISK_PLACE + "/systems/" + TEXT_OF(N), "/system", "bind", "ro");

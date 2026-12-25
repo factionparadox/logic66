@@ -63,7 +63,7 @@ NEEDS = build-essential pkg-config libwlroots-0.18-dev libxcb1-dev libxcb-ewmh-d
 	libwayland-dev libwayland-bin wayland-protocols libxkbcommon-dev libfreetype-dev libfontconfig-dev libpng-dev zlib1g-dev libjpeg-dev libwebp-dev \
 	libsndfile1-dev libpulse-dev poppler-utils libdrm-dev libinput-dev \
 	libdbus-1-dev libcrypt-dev libegl-mesa0 libgl1-mesa-dri xkb-data xwayland foot grim \
-	mtools fdisk e2fsprogs kmod
+	mtools fdisk e2fsprogs kmod squashfs-tools xorriso
 needs:
 	sudo apt-get install -y $(NEEDS)
 

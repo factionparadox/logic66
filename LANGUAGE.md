@@ -468,7 +468,7 @@ These are for programs that look after others, such as init:
 | `GIVE(name, user, group)` | Makes a file or folder theirs, by their numbers |
 | `ALLOW(name, number)` | Says who may use a file, as `chmod` does: 448 is its 700 |
 | `SEND(number, signal)` | Sends a signal to a program, or to all of them for -1 |
-| `MOUNT(what, where, sort, options)` | Brings in a disk or a folder. Options that begin with `ro` make it read-only. The sort `bind` shows a folder in a second place, and `change` gives a place other options |
+| `MOUNT(what, where, sort, options)` | Brings in a disk or a folder. Options that begin with `ro` make it read-only. The sort `bind` shows a folder in a second place, and `change` gives a place other options. A file with a disk in it can be brought in too, to be read and not written |
 | `MOVE_ROOT(folder)` | Has what is mounted on that folder be the root of everything, for this program and those it starts |
 | `LOAD_MODULE(name)` | Gives the kernel a part of itself from a file |
 | `HOST_NAME(text)` | Names the computer |

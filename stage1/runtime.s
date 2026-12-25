@@ -116,6 +116,7 @@
 rt_signals:	.quad 0x10014A03	# SIGHUP, INT, USR1, USR2, TERM, CHLD and IO
 rt_here_name:	.asciz "."
 rt_root_name:	.asciz "/"
+rt_loop_control: .asciz "/dev/loop-control"
 rt_nothing:	.asciz "/dev/null"
 rt_self:	.asciz "/proc/self/exe"
 rt_path_name:	.ascii "PATH="
@@ -3318,7 +3319,8 @@ rt_send:
 # MOUNT(what, where, sort, options). Options are as the kernel takes them, and
 # may begin with "ro" for something that can only be read. The sort "bind"
 # makes a folder appear in a second place, and "change" gives one that is already
-# there other options.
+# there other options. What is brought in may also be a file with a disk in it, to
+# be read and not written.
 rt_mount:
 	pushq %rbx
 	pushq %r12
@@ -3370,8 +3372,10 @@ rt_mount:
 	movl $0x1021, %r10d
 	movl $165, %eax
 	syscall
-4:
-	movq %rax, %rcx
+4:	cmpq $-15, %rax			# ENOTBLK: it is a file, and not a disk
+	jne 5f
+	call rt_mount_file
+5:	movq %rax, %rcx
 	movq %rbx, %rax
 	popq %r14
 	popq %r13
@@ -3379,6 +3383,112 @@ rt_mount:
 	popq %rbx
 	testq %rcx, %rcx
 	js rt_file_trouble
+	ret
+
+# The same for a file with a disk in it, given as mount is: rdi, rsi, rdx, r10 and r8.
+# The kernel stands one of its loop devices in for the file, and lets go of that by
+# itself once nothing uses it. Gives what the kernel said, in rax.
+rt_mount_file:
+	pushq %rbx
+	pushq %rbp
+	pushq %r12
+	pushq %r13
+	pushq %r14
+	subq $256, %rsp			# 232 bytes of settings, or the device's name
+	movq %rsi, %r12			# where
+	movq %rdx, %r13			# its sort
+	movq %r10, %r14
+	orq $1, %r14			# only to be read
+	movl $0x80000, %esi		# to read, not for other programs
+	xorl %edx, %edx
+	movl $2, %eax			# open the file
+	syscall
+	movq %rax, %rbx
+	testq %rax, %rax
+	js 9f
+	leaq rt_loop_control(%rip), %rdi
+	movl $0x80002, %esi
+	movl $2, %eax			# open
+	syscall
+	testq %rax, %rax
+	js 8f
+	movq %rax, %rbp
+	movl %eax, %edi
+	movl $0x4C82, %esi		# LOOP_CTL_GET_FREE: the number of one that is free
+	movl $16, %eax			# ioctl
+	syscall
+	pushq %rax
+	movl %ebp, %edi
+	movl $3, %eax			# close
+	syscall
+	popq %rax
+	testq %rax, %rax
+	js 8f
+	# Its name: /dev/loop and the number, written from the end.
+	leaq 40(%rsp), %rdi
+	movb $0, (%rdi)
+	movl $10, %ecx
+1:	xorl %edx, %edx
+	divq %rcx
+	addb $'0', %dl
+	decq %rdi
+	movb %dl, (%rdi)
+	testq %rax, %rax
+	jne 1b
+	movabsq $0x6F6F6C2F7665642F, %rax	# "/dev/loo", and then "p"
+	movb $'p', -1(%rdi)
+	movq %rax, -9(%rdi)
+	subq $9, %rdi
+	movq %rdi, %rbp			# kept: the settings go elsewhere
+	movl $0x80000, %esi
+	xorl %edx, %edx
+	movl $2, %eax			# open the device
+	syscall
+	testq %rax, %rax
+	js 8f
+	pushq %rax
+	movl %eax, %edi
+	movl $0x4C00, %esi		# LOOP_SET_FD: this file
+	movq %rbx, %rdx
+	movl $16, %eax			# ioctl
+	syscall
+	testq %rax, %rax
+	js 7f
+	# LOOP_SET_STATUS64. All of its settings are 0 but for 4, at 52: let go by itself.
+	subq $232, %rsp
+	movq %rsp, %rdi
+	movl $29, %ecx
+	xorl %eax, %eax
+	rep stosq
+	movl $4, 52(%rsp)
+	movl 232(%rsp), %edi
+	movl $0x4C04, %esi
+	movq %rsp, %rdx
+	movl $16, %eax			# ioctl
+	syscall
+	addq $232, %rsp
+	movq %rbp, %rdi
+	movq %r12, %rsi
+	movq %r13, %rdx
+	movq %r14, %r10			# r8 is as it was
+	movl $165, %eax			# mount
+	syscall
+7:	popq %rdi			# the device
+	pushq %rax
+	movl $3, %eax			# close
+	syscall
+	popq %rax
+8:	pushq %rax
+	movl %ebx, %edi
+	movl $3, %eax			# close the file
+	syscall
+	popq %rax
+9:	addq $256, %rsp
+	popq %r14
+	popq %r13
+	popq %r12
+	popq %rbp
+	popq %rbx
 	ret
 
 # MOVE_ROOT(folder): have what is mounted on that folder be the root of everything, for

@@ -9,6 +9,9 @@
 -- is sent when it is started: a wireless card and a graphics card are of no use
 -- without. So a disk made here is sure to have what this computer needs, and may not
 -- have what another does.
+--
+-- An ISO is the same system for any computer: it has what every piece of hardware that
+-- the kernel knows is sent, and it can't be written on, so what is in it is pressed small.
 
 'USE' "virtual.l66";
 'USE' "clearing.l66";
@@ -19,6 +22,10 @@
 'LET' FOR_DISKS := ["nvme", "ahci", "sd_mod", "xhci-pci", "ehci-pci", "usb-storage", "uas", "vmd", "mmc_block", "sdhci-pci",
                   "virtio_pci", "virtio_blk", "virtio_scsi", "usbhid", "hid-generic", "atkbd", "i8042",
                   "crc32c_generic", "crc32c-intel", "ext4"];
+
+-- And what an ISO needs besides, to be read, to have its whole system in one file, and to
+-- seem as if it could be written on.
+'LET' FOR_DISCS := ["cdrom", "sr_mod", "isofs", "loop", "squashfs", "overlay"];
 
 'LET' MIB := 1_048_576;
 
@@ -65,8 +72,18 @@
   'ANSWER' FOUND;
 'END'
 
--- Copy what the parts of the kernel in use here ask for. Gives how many files.
-'FUNCTION' COPY_SENT(K : KERNEL, TO_HERE : 'TEXT') : 'NUMBER';
+-- What parts of the kernel ask to be sent, a line for each file. A part is given by its
+-- name, or by its file if it isn't this computer's kernel in use. One that isn't there
+-- says nothing.
+'FUNCTION' ASKED_FOR(K : KERNEL, PARTS : 'LIST' 'OF' 'TEXT') : 'LIST' 'OF' 'TEXT';
+'BEGIN'
+  'ATTEMPT' 'ANSWER' SPLIT(OUTPUT_OF(["modinfo", "-k", K.RELEASE, "-F", "firmware"] + PARTS), "\n")
+  'REFUSED' WHY 'DO' 'ANSWER' [];
+'END'
+
+-- Copy what the parts of the kernel ask for: those in use here, or every one there is
+-- with ALL. Gives how many files.
+'FUNCTION' COPY_SENT(K : KERNEL, TO_HERE : 'TEXT', ALL : 'TRUTH') : 'NUMBER';
 'BEGIN'
   'LET' FOLDER := SETTING_OR("CYBRPK_FIRMWARE", "/lib/firmware");
   MAKE_FOLDER(TO_HERE);
@@ -75,15 +92,23 @@
   'LET' IN_USE := SPLIT(SETTING_OR("CYBRPK_ALSO", ""), " ");
   'IF' EXISTS("/proc/modules") 'THEN' 'FOR' 'EACH' LINE 'IN' SPLIT(READ_FILE("/proc/modules"), "\n") 'DO'
     'IF' LINE <> "" 'THEN' 'ADD' SPLIT(LINE, " ")[1] 'TO' IN_USE;
-  'LET' WANTED := ["regulatory.db", "regulatory.db.p7s"];       -- what a wireless card may do in each country
-  'LET' SOUND := 'FALSE';
-  'FOR' 'EACH' NAME 'IN' IN_USE 'DO' 'BEGIN'
+  'LET' SOUND := ALL;
+  'LET' LINES := 'LIST' 'OF' 'TEXT';
+  'FOR' 'EACH' NAME 'IN' IN_USE 'DO' 'IF' NAME <> "" 'THEN' 'BEGIN'
     'IF' STARTS(NAME, "snd_sof") 'THEN' SOUND := 'TRUE';
-    'LET' SAID := "";
-    'IF' NAME <> "" 'THEN' 'ATTEMPT' SAID := OUTPUT_OF(["modinfo", "-k", K.RELEASE, "-F", "firmware", NAME]) 'REFUSED' WHY 'DO' SAID := "";
-    'FOR' 'EACH' LINE 'IN' SPLIT(SAID, "\n") 'DO'
-      'IF' LINE <> "" 'AND' 'NOT' (LINE 'IN' WANTED) 'AND' IS_SAFE_PATH(LINE) 'THEN' 'ADD' LINE 'TO' WANTED;
+    LINES := LINES + ASKED_FOR(K, [NAME]);
   'END'
+  'IF' ALL 'THEN' 'BEGIN'
+    'LET' SOME := 'LIST' 'OF' 'TEXT';
+    'FOR' 'EACH' LINE 'IN' SPLIT(READ_FILE(K.MODULES + "/modules.dep"), "\n") 'DO' 'BEGIN'
+      'IF' LINE <> "" 'THEN' 'ADD' K.MODULES + "/" + SPLIT(LINE, ":")[1] 'TO' SOME;
+      'IF' COUNT(SOME) = 300 'THEN' 'BEGIN' LINES := LINES + ASKED_FOR(K, SOME); SOME := []; 'END'
+    'END'
+    'IF' COUNT(SOME) > 0 'THEN' LINES := LINES + ASKED_FOR(K, SOME);
+  'END'
+  'LET' WANTED := ["regulatory.db", "regulatory.db.p7s"];       -- what a wireless card may do in each country
+  'FOR' 'EACH' LINE 'IN' LINES 'DO'
+    'IF' LINE <> "" 'AND' 'NOT' (LINE 'IN' WANTED) 'AND' IS_SAFE_PATH(LINE) 'THEN' 'ADD' LINE 'TO' WANTED;
   'LET' FILES := 'LIST' 'OF' 'TEXT';
   'FOR' 'EACH' W 'IN' WANTED 'DO' 'FOR' 'EACH' F 'IN' SENT_AS(FOLDER, W) 'DO' 'IF' 'NOT' (F 'IN' FILES) 'THEN' 'ADD' F 'TO' FILES;
   -- Sound on newer Intel computers asks for files by names it makes up as it goes.
@@ -103,7 +128,7 @@
 
 -- Lay out the disk in a folder. What is in the store already is only linked to, so
 -- that costs nothing.
-'PROCEDURE' LAY_OUT(P : PLACES, K : KERNEL, N : 'NUMBER', TREE : 'TEXT');
+'PROCEDURE' LAY_OUT(P : PLACES, K : KERNEL, N : 'NUMBER', TREE : 'TEXT', FOR_ALL : 'TRUTH');
 'BEGIN'
   CLEAR(TREE);
   'FOR' 'EACH' FOLDER 'IN' ["", "/nix", "/nix/store", "/systems", "/units", "/complete", "/made", "/work", "/home", "/kernel"] 'DO'
@@ -130,7 +155,7 @@
   MUST(["cp", "-r", "--no-preserve=ownership", "--", K.MODULES + "/.", TREE + "/kernel/modules"], K.MODULES + ". Can't be copied");
   -- Links to where the kernel was built, which isn't on the disk.
   'FOR' 'EACH' L 'IN' ["build", "source"] 'DO' CLEAR(TREE + "/kernel/modules/" + L);
-  READING("Hardware", TEXT_OF(COPY_SENT(K, TREE + "/kernel/firmware")) + " files that it is sent");
+  READING("Hardware", TEXT_OF(COPY_SENT(K, TREE + "/kernel/firmware", FOR_ALL)) + " files that it is sent");
 
   -- The person's folder, with the system's own file, so that it can be changed there.
   'LET' WHO := "";
@@ -144,7 +169,7 @@
     'FOR' 'EACH' GIVEN_NAME 'IN' NAMES_IN(FROM_HERE) 'DO' 'BEGIN'
       'LET' NAME := TEXT_OF(GIVEN_NAME);
       -- What isn't part of the description may be what a package is built from.
-      'IF' 'NOT' STARTS(NAME, ".") 'AND' 'NOT' ENDS(NAME, ".img") 'THEN'
+      'IF' 'NOT' STARTS(NAME, ".") 'AND' 'NOT' (ENDS(NAME, ".img") 'OR' ENDS(NAME, ".iso") 'OR' ENDS(NAME, ".part")) 'THEN'
         MUST(["cp", "-r", "--no-preserve=ownership", "--", FROM_HERE + "/" + NAME, ITS + "/" + NAME], NAME + ". Can't be copied");
     'END'
   'END'
@@ -157,8 +182,8 @@
 'FUNCTION' MIB_IN(FOLDER : 'TEXT') : 'NUMBER';
 'BEGIN' 'ANSWER' NUMBER_OF(SPLIT(OUTPUT_OF(["du", "-s", "--block-size=1M", "--", FOLDER]), "\t")[1]); 'END'
 
--- Make the image, with FREE GiB to spare for whatever is kept on it later.
-'PROCEDURE' MAKE_IMAGE(P : PLACES, IMAGE : 'TEXT', FREE : 'NUMBER');
+-- The number of the system in use, once it is sure that IMAGE can be made of it.
+'FUNCTION' READY_FOR(P : PLACES, IMAGE : 'TEXT', TOOLS : 'LIST' 'OF' 'TEXT') : 'NUMBER';
 'BEGIN'
   'LET' N := CURRENT(P);
   'IF' N = 0 'THEN' 'REFUSE' "No system yet; cybrpk switch makes one";
@@ -167,35 +192,53 @@
   -- It only ever makes a new file, so it can't be given a real disk by mistake.
   'IF' STARTS(IMAGE, "/dev/") 'THEN' 'REFUSE' IMAGE + ". Is a device; this makes a file";
   'IF' EXISTS(IMAGE) 'THEN' 'REFUSE' IMAGE + ". Already there";
-  'LET' STARTER := MONDAS_FOLDER() + "/boot/start.efi";
-  'IF' 'NOT' EXISTS(STARTER) 'THEN' 'REFUSE' STARTER + ". Not found; make desktop builds it";
-  'FOR' 'EACH' TOOL 'IN' ["mformat", "sfdisk", "mke2fs", "modinfo"] 'DO'
+  'IF' 'NOT' EXISTS(STARTER()) 'THEN' 'REFUSE' STARTER() + ". Not found; make desktop builds it";
+  'FOR' 'EACH' TOOL 'IN' TOOLS 'DO'
     'IF' COMMAND(["sh", "-c", "PATH=$PATH:/usr/sbin:/sbin command -v \"$1\" >/dev/null", "cybrpk", TOOL]) <> 0 'THEN'
       'REFUSE' TOOL + ". Not found; make needs installs it";
+  'ANSWER' N;
+'END'
 
+-- What the firmware runs.
+'FUNCTION' STARTER : 'TEXT';
+'BEGIN' 'ANSWER' MONDAS_FOLDER() + "/boot/start.efi"; 'END'
+
+-- Make the part for the firmware, of so many MiB: what it runs, the kernel, the archive
+-- and what the kernel is told. Gives its name.
+'FUNCTION' MAKE_FIRST(P : PLACES, K : KERNEL, ARCHIVE : 'TEXT', TOLD : 'TEXT', SIZE : 'NUMBER') : 'TEXT';
+'BEGIN'
+  'LET' LINE := P.ROOT + "/work/line";
+  WRITE_FILE(LINE, "quiet loglevel=3 net.ifnames=0 console=tty0 " + TOLD + COLOURS + "\n");
+  'LET' FIRST := P.ROOT + "/work/first";
+  CLEAR(FIRST);
+  MUST(["truncate", "-s", TEXT_OF(SIZE) + "M", FIRST], FIRST + ". Can't be made");
+  MUST(["mformat", "-i", FIRST, "-F", "-v", "MONDAS", "::"], "mformat. Failed");
+  MUST(["mmd", "-i", FIRST, "::/EFI", "::/EFI/BOOT", "::/mondas"], "mmd. Failed");
+  'LET' PUT := ["/EFI/BOOT/BOOTX64.EFI" : STARTER(), "/mondas/kernel" : K.FILE, "/mondas/archive" : ARCHIVE, "/mondas/line" : LINE];
+  'FOR' 'EACH' NAME 'IN' PUT 'DO' MUST(["mcopy", "-i", FIRST, PUT[NAME], "::" + NAME], PUT[NAME] + ". Can't be copied");
+  CLEAR(LINE);
+  'ANSWER' FIRST;
+'END'
+
+-- Make the image, with FREE GiB to spare for whatever is kept on it later.
+'PROCEDURE' MAKE_IMAGE(P : PLACES, IMAGE : 'TEXT', FREE : 'NUMBER');
+'BEGIN'
+  'LET' N := READY_FOR(P, IMAGE, ["mformat", "sfdisk", "mke2fs", "modinfo"]);
   'LET' K := FIND_KERNEL();
   HEADING("IMAGE");
   READING("System", TEXT_OF(N));
   READING("Kernel", K.RELEASE + ", borrowed from this computer");
   'LET' TREE := P.ROOT + "/work/disk";
-  LAY_OUT(P, K, N, TREE);
+  LAY_OUT(P, K, N, TREE, 'FALSE');
   'LET' DISK := TRIM(READ_FILE("/proc/sys/kernel/random/uuid"));
 
   -- The part for the firmware.
   'LET' ARCHIVE := MAKE_ARCHIVE(P, K, FOR_DISKS, 'FALSE');
-  'LET' LINE := P.ROOT + "/work/line";
-  WRITE_FILE(LINE, "quiet loglevel=3 net.ifnames=0 console=tty0 mondas.disk=" + DISK + COLOURS + "\n");
-  'LET' FIRST := P.ROOT + "/work/first";
-  CLEAR(FIRST);
   'LET' FIRST_SIZE := MIB_IN(K.FILE) + MIB_IN(ARCHIVE) + 64;    -- room for a larger kernel
   'LET' DISK_SIZE := MIB_IN(TREE);
   DISK_SIZE := DISK_SIZE + DISK_SIZE / 12 + 64 + FREE * 1024;
   READING("Size", SIZE_TEXT((FIRST_SIZE + DISK_SIZE + 2) * MIB) + ", with " + TEXT_OF(FREE) + " GiB free");
-  MUST(["truncate", "-s", TEXT_OF(FIRST_SIZE) + "M", FIRST], FIRST + ". Can't be made");
-  MUST(["mformat", "-i", FIRST, "-F", "-v", "MONDAS", "::"], "mformat. Failed");
-  MUST(["mmd", "-i", FIRST, "::/EFI", "::/EFI/BOOT", "::/mondas"], "mmd. Failed");
-  'LET' PUT := ["/EFI/BOOT/BOOTX64.EFI" : STARTER, "/mondas/kernel" : K.FILE, "/mondas/archive" : ARCHIVE, "/mondas/line" : LINE];
-  'FOR' 'EACH' NAME 'IN' PUT 'DO' MUST(["mcopy", "-i", FIRST, PUT[NAME], "::" + NAME], PUT[NAME] + ". Can't be copied");
+  'LET' FIRST := MAKE_FIRST(P, K, ARCHIVE, "mondas.disk=" + DISK, FIRST_SIZE);
 
   -- The whole, beginning with the list of its parts.
   'LET' HALF_MADE := IMAGE + ".part";
@@ -210,9 +253,60 @@
   -- Whoever uses the machine looks after it, so the disk is theirs, as this folder is.
   MUST(["sh", "-c", "PATH=$PATH:/usr/sbin:/sbin exec mke2fs \"$@\"", "cybrpk", "-q", "-F", "-t", "ext4", "-m", "1", "-L", "MONDAS", "-U", DISK, "-d", TREE,
         "-E", "root_owner=1000:100,offset=" + TEXT_OF((FIRST_SIZE + 1) * MIB), HALF_MADE, TEXT_OF(DISK_SIZE) + "M"], "mke2fs. Failed");
-  'FOR' 'EACH' LEFT_OVER 'IN' [TREE, FIRST, LINE, PARTS] 'DO' CLEAR(LEFT_OVER);
+  'FOR' 'EACH' LEFT_OVER 'IN' [TREE, FIRST, PARTS] 'DO' CLEAR(LEFT_OVER);
   MOVE(HALF_MADE, IMAGE);
   ANALYSIS("Done. Put it on a USB stick with any program that writes images, and start\n"
     + "               the computer from that. Everything on the stick is replaced, and\n"
     + "               Secure Boot has to be off");
+'END'
+
+-- ---- The disc ----
+
+-- Make an ISO: a disc's own way of keeping files, which a USB stick can have too. All of
+-- the system is one file on it, pressed small. The part for the firmware is another, and is
+-- named in both of the lists that firmware may look in, one for discs and one for disks, so
+-- the same ISO does for either.
+'PROCEDURE' MAKE_ISO(P : PLACES, IMAGE : 'TEXT');
+'BEGIN'
+  'LET' N := READY_FOR(P, IMAGE, ["mformat", "mksquashfs", "xorriso", "modinfo"]);
+  'LET' K := FIND_KERNEL();
+  HEADING("ISO");
+  READING("System", TEXT_OF(N));
+  READING("Kernel", K.RELEASE + ", borrowed from this computer");
+  'LET' TREE := P.ROOT + "/work/disk";
+  LAY_OUT(P, K, N, TREE, 'TRUE');
+
+  -- What is on the disc. Whoever uses the machine looks after it, so all of it is theirs.
+  'LET' ON_DISC := P.ROOT + "/work/disc";
+  CLEAR(ON_DISC);
+  MAKE_FOLDER(ON_DISC);
+  MAKE_FOLDER(ON_DISC + "/mondas");
+  READING("Pressing", SIZE_TEXT(MIB_IN(TREE) * MIB) + ", which takes some minutes");
+  MUST(["sh", "-c", "PATH=$PATH:/usr/sbin:/sbin exec mksquashfs \"$@\" >/dev/null", "cybrpk", TREE, ON_DISC + "/mondas/whole",
+        "-comp", "zstd", "-b", "512K", "-no-xattrs", "-force-uid", "1000", "-force-gid", "100", "-quiet", "-no-progress"], "mksquashfs. Failed");
+  CLEAR(TREE);
+
+  'LET' DISC := CAPITALS(TRIM(READ_FILE("/proc/sys/kernel/random/uuid")));      -- as a disc would have it
+  'LET' ARCHIVE := MAKE_ARCHIVE(P, K, FOR_DISKS + FOR_DISCS, 'FALSE');
+  -- It has to be of some size to be of the sort that all firmware reads.
+  'LET' FIRST_SIZE := MIB_IN(K.FILE) + MIB_IN(ARCHIVE) + 4;
+  'IF' FIRST_SIZE < 40 'THEN' FIRST_SIZE := 40;
+  MOVE(MAKE_FIRST(P, K, ARCHIVE, "mondas.disc=" + DISC, FIRST_SIZE), ON_DISC + "/mondas/first");
+
+  'LET' HALF_MADE := IMAGE + ".part";
+  CLEAR(HALF_MADE);
+  READING("Making", IMAGE);
+  -- The number that init looks for is where a disc says which program made it. A size of 1
+  -- for what firmware starts means all that follows, since the true one may not fit there.
+  -- What xorriso says is only shown if it fails.
+  MUST(["sh", "-c", "said=$(xorriso \"$@\" 2>&1) || { echo \"$said\" >&2; exit 1; }", "cybrpk",
+        "-as", "mkisofs", "-quiet", "-R", "-iso-level", "3", "-V", "MONDAS", "-A", DISC,
+        "-e", "mondas/first", "-no-emul-boot", "-boot-load-size", "1", "-efi-boot-part", "--efi-boot-image",
+        "-o", HALF_MADE, ON_DISC], "xorriso. Failed");
+  CLEAR(ON_DISC);
+  MOVE(HALF_MADE, IMAGE);
+  READING("Size", SIZE_TEXT(MIB_IN(IMAGE) * MIB));
+  ANALYSIS("Done. Put it on a USB stick with any program that writes images, or give it\n"
+    + "               to a virtual machine as its disc. It leaves the computer's own disk\n"
+    + "               alone, and keeps nothing once it is off. Secure Boot has to be off");
 'END'

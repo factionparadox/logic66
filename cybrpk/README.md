@@ -146,6 +146,18 @@ Sound goes to this computer's PipeWire or PulseAudio, if one of them is running.
 
 It needs `mtools`, `fdisk`, `e2fsprogs` and `kmod`, which `make needs` installs.
 
+## An ISO
+
+`cybrpk iso FILE` makes an ISO of the system in use. The same file does as a USB stick and as the disc of a virtual machine.
+
+- **It is for any computer.** It has whatever firmware any part of the kernel asks for, as far as this computer has it in `/lib/firmware`, and not only what the hardware here does.
+- **It keeps nothing.** What is changed while it runs, by `cybrpk switch` as well, is in memory, and is gone once it is off. A disk made by `cybrpk image` keeps things.
+- **It leaves the computer's own disk alone.** Nothing on that is used, and there is nothing here that installs.
+- **Whoever has the ISO can read all of it.** That takes in everything in `~/mondas`, but for names that begin with a dot. Look through that before giving it to anyone.
+- **It only ever makes a new file,** and it starts by UEFI with Secure Boot off, as an image does.
+
+It needs `squashfs-tools` and `xorriso` as well.
+
 ## Units made here
 
 `mondas-wc` isn't fetched. cybrpk makes it from the folder it is in: Mondas WC, files and edit, with the lettering, the names of the keys, and every library they need, copied from this computer. The compositor is linked again to look for those in the store and nowhere else, so nothing in the unit depends on where it runs. `make desktop` builds what it is made from.
@@ -285,4 +297,5 @@ With `CYBRPK_TEST_KERNEL` and `CYBRPK_TEST_MODULES` naming a kernel and its modu
 - Graphics drivers for programs run in the shell.
 - What programs in other languages fetch for themselves, such as Ruby and OCaml, and those in Java that are made with Gradle.
 - Recipes of nixpkgs for programs in JavaScript whose libraries yarn fetches, from its second version on.
-- Choosing a system when the machine starts.
+- A kernel of Mondas's own, in place of the one borrowed from the computer that makes the disk.
+- Installing it on a computer from the ISO.

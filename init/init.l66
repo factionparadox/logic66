@@ -110,7 +110,8 @@
 'PROCEDURE' BRING_SYSTEM;
 'BEGIN'
   'LET' DISK := WORD_AFTER(READ_FILE("/proc/cmdline"), "mondas.disk=");
-  'IF' DISK <> "" 'THEN' 'BEGIN' BRING_DISK(DISK); 'LEAVE'; 'END'
+  'LET' DISC := WORD_AFTER(READ_FILE("/proc/cmdline"), "mondas.disc=");
+  'IF' DISK + DISC <> "" 'THEN' 'BEGIN' BRING_DISK(DISK + DISC, DISC <> ""); 'LEAVE'; 'END'
   PLACE("nix", "/nix", "9p", "ro,trans=virtio,version=9p2000.L,msize=262144,cache=loose");
   PLACE("system", "/system", "9p", "ro,trans=virtio,version=9p2000.L,msize=262144,cache=loose");
   -- Where people's own files are kept, if somewhere is lent for that. If not, they

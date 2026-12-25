@@ -1029,6 +1029,25 @@ if [ -e ../boot/start.efi ] && command -v mformat sfdisk mke2fs debugfs modinfo 
     then pass; else fail "what is on the disk"; fi
     rm "$work/m.img" "$work/disk"
 fi
+# An ISO. What the firmware reads is a file on it, which both of its lists say the place of.
+if [ -e ../boot/start.efi ] && command -v mformat mksquashfs unsquashfs xorriso > /dev/null; then
+    echo "a/card.ko:" >> "$modules/modules.dep"; echo 7 > "$work/firmware/card/b-7.bin"
+    # This one is asked about files, many at a time, and not about a part by its name.
+    printf '#!/bin/sh\ncase "$*" in *"/a/card.ko"*) echo card/b-9.bin;; esac\n' > "$work/bin/modinfo"
+    says "an ISO"       0 "Done. Put it on"             env PATH="$work/bin:$PATH" CYBRPK_FIRMWARE="$work/firmware" "$cybrpk" iso "$work/m.iso"
+    says "nor over an ISO" 1 "Already there"            "$cybrpk" iso "$work/m.iso"
+    osirrox() { xorriso -osirrox on -indev "$work/m.iso" -extract "$1" "$2" > /dev/null 2>&1; }
+    osirrox /mondas/first "$work/first"; osirrox /mondas/whole "$work/whole"
+    disc=$(dd if="$work/m.iso" bs=1 skip=33342 count=36 status=none)
+    if mtype -i "$work/first" ::/mondas/line | grep -q "mondas.disc=$disc "; then pass; else fail "the kernel is told which disc"; fi
+    at=$(sfdisk -d "$work/m.iso" 2>/dev/null | sed -n 's/.*start= *\([0-9]*\),.*C12A7328.*/\1/p')
+    if [ -n "$at" ] && dd if="$work/m.iso" bs=512 skip="$at" count=80 status=none | cmp -s -n 40960 - "$work/first"
+    then pass; else fail "it can be a USB stick"; fi
+    unsquashfs -lln "$work/whole" > "$work/out" 2>&1
+    if grep -q "1000/100 .*/kernel/firmware/card/b-7.bin" "$work/out" && grep -q "/systems/$(cat "$root/current/number")/number" "$work/out"
+    then pass; else fail "what is on the disc"; fi
+    rm "$work/m.iso" "$work/first" "$work/whole"
+fi
 echo > "$modules/modules.builtin"
 says "kernel lacks a part" 1 "Has no virtio_pci"        "$cybrpk" vm
 unset CYBRPK_KERNEL CYBRPK_MODULES
