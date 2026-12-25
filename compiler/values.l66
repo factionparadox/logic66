@@ -728,7 +728,11 @@
 
 -- [] is of the kind that its place wants, when that is a list or a table.
 'PROCEDURE' EMPTY_IS(PLACE : 'NUMBER', K : 'NUMBER');
-'BEGIN' 'IF' NODES[PLACE].IS = NK.V_EMPTY 'AND' NODES[PLACE].NUM = 1 'AND' (ITEM_OF(K) > 0 'OR' ENTRY_OF(K) > 0) 'THEN' NODES[PLACE].WANTED := K; 'END'
+'BEGIN'
+  -- Either side of a choice goes to the same place.
+  'IF' NODES[PLACE].IS = NK.V_CHOICE 'THEN' 'BEGIN' EMPTY_IS(NODES[PLACE].B, K); EMPTY_IS(NODES[PLACE].C, K); 'END';
+  'IF' NODES[PLACE].IS = NK.CASES 'THEN' 'FOR' 'EACH' G 'IN' NODES[PLACE].LIST_OF_IT 'DO' EMPTY_IS(NODES[G].A, K);
+  'IF' NODES[PLACE].IS = NK.V_EMPTY 'AND' NODES[PLACE].NUM = 1 'AND' (ITEM_OF(K) > 0 'OR' ENTRY_OF(K) > 0) 'THEN' NODES[PLACE].WANTED := K; 'END'
 
 -- A value where the kind is known.
 'PROCEDURE' GEN_WANTED(LINE : 'NUMBER', PLACE : 'NUMBER', WANTED : 'NUMBER', WHERE : 'TEXT');

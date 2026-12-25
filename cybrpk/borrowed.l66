@@ -1,0 +1,369 @@
+-- Making a package from one that nixpkgs has: find its recipe, and put what that says in the
+-- place of a recipe of ours. See upstream.l66 for how it is read.
+--
+-- Which recipes are used is held still in the lock, as everything is: "from:nixpkgs" and the
+-- commit of nixpkgs, and then "from:" and a file of it, with its checksum.
+
+'USE' "cache.l66";
+'USE' "upstream.l66";
+'USE' "../lib/report.l66";
+
+'LET' RECIPES_AT := "https://raw.githubusercontent.com/NixOS/nixpkgs";
+
+'FACT' BORROWED := 'TABLE' 'OF' 'TEXT';                 -- what goes in the lock,
+'FACT' BORROWED_BEFORE := 'TABLE' 'OF' 'TEXT';          -- and what it had
+
+'FUNCTION' IS_HEX(T : 'TEXT', SIZE : 'NUMBER') : 'TRUTH';
+'BEGIN'
+  'FOR' I := 1 'TO' LENGTH(T) 'DO' 'BEGIN' 'LET' B := BYTE_AT(T, I); 'IF' 'NOT' ((B >= 48 'AND' B <= 57) 'OR' (B >= 97 'AND' B <= 102)) 'THEN' 'ANSWER' 'FALSE'; 'END'
+  'ANSWER' LENGTH(T) = SIZE;
+'END'
+
+-- The commit of nixpkgs that recipes come from: the one that the list of names was made of, so
+-- that both say the same of every program.
+'FUNCTION' COMMIT(P : PLACES) : 'TEXT';
+'BEGIN'
+  'IF' "nixpkgs" 'IN' BORROWED 'THEN' 'ANSWER' BORROWED["nixpkgs"];
+  'IF' "nixpkgs" 'IN' BORROWED_BEFORE 'THEN' BORROWED["nixpkgs"] := BORROWED_BEFORE["nixpkgs"]
+  'ELSE' 'BEGIN'
+    'LET' NEW := P.ROOT + "/work/commit";
+    'LET' PARTS := SPLIT(P.NAMES, "/");
+    PARTS[COUNT(PARTS)] := "git-revision";
+    DOWNLOAD(JOINED(PARTS, "/"), NEW);
+    'LET' C := TRIM(READ_FILE(NEW));
+    CLEAR(NEW);
+    'IF' 'NOT' IS_HEX(C, 40) 'THEN' 'REFUSE' "\(JOINED(PARTS, "/")). Isn't the name of a commit";
+    BORROWED["nixpkgs"] := C;
+  'END'
+  'ANSWER' BORROWED["nixpkgs"];
+'END'
+
+'FUNCTION' RECIPE_ADDRESS(P : PLACES, FILE : 'TEXT') : 'TEXT';
+'BEGIN' 'ANSWER' "\(SETTING_OR("CYBRPK_RECIPES", RECIPES_AT))/\(COMMIT(P))/\(FILE)"; 'END'
+
+-- Fetch a file of nixpkgs and give where it is kept, or "" if there is none of that name.
+'FUNCTION' NIXPKGS_FILE(P : PLACES, FILE : 'TEXT') : 'TEXT';
+'BEGIN'
+  'IF' FILE 'IN' BORROWED_BEFORE 'AND' 'NOT' (FILE 'IN' BORROWED) 'THEN' BORROWED[FILE] := BORROWED_BEFORE[FILE];
+  'IF' FILE 'IN' BORROWED 'THEN' 'IF' EXISTS("\(P.ROOT)/sources/\(BORROWED[FILE])") 'THEN' 'ANSWER' "\(P.ROOT)/sources/\(BORROWED[FILE])";
+  'LET' NEW := "\(P.ROOT)/work/recipe-file";
+  CLEAR(NEW);
+  -- One that isn't there is no fault: the next place is tried.
+  'LET' CODE := COMMAND(["curl", "--fail", "--silent", "--location", "--retry", "3", "--connect-timeout", "30", "--output", NEW, "--", RECIPE_ADDRESS(P, FILE)]);
+  'IF' CODE = 22 'OR' CODE = 37 'THEN' 'BEGIN' CLEAR(NEW); 'ANSWER' ""; 'END'
+  'IF' CODE <> 0 'THEN' 'REFUSE' "\(RECIPE_ADDRESS(P, FILE)). Not downloaded";
+  'LET' SUM := SUM_OF_FILE(NEW);
+  'IF' FILE 'IN' BORROWED 'THEN' 'IF' BORROWED[FILE] <> SUM 'THEN' 'REFUSE' "\(RECIPE_ADDRESS(P, FILE)). Checksum. False. The lock has \(BORROWED[FILE])";
+  BORROWED[FILE] := SUM;
+  MOVE(NEW, "\(P.ROOT)/sources/\(SUM)");
+  'ANSWER' "\(P.ROOT)/sources/\(SUM)";
+'END'
+
+-- Which file of nixpkgs has the recipe for a program. Most are in a folder by its own name, and
+-- the others are named in one long file. "" if it has none.
+'FUNCTION' RECIPE_FILE(P : PLACES, NAME : 'TEXT') : 'TEXT';
+'BEGIN'
+  'FOR' 'EACH' N 'IN' [NAME, "_\(NAME)"] 'DO' 'IF' LENGTH(N) >= 1 'THEN' 'BEGIN'
+    'LET' FILE := "pkgs/by-name/\(SMALL_LETTERS(SLICE(N, 1, 'IF' LENGTH(N) > 1 'THEN' 2 'ELSE' 1)))/\(N)/package.nix";
+    'IF' (N = NAME 'OR' IS_DIGIT(BYTE_AT(NAME, 1))) 'THEN' 'IF' NIXPKGS_FILE(P, FILE) <> "" 'THEN' 'ANSWER' FILE;
+  'END'
+  'LET' LONG := NIXPKGS_FILE(P, "pkgs/top-level/all-packages.nix");
+  'IF' LONG = "" 'THEN' 'ANSWER' "";
+  'LET' WHOLE := READ_FILE(LONG);
+  'LET' AT := FIND(WHOLE, "\n  \(NAME) = ", 1);
+  'IF' AT = 0 'THEN' 'ANSWER' "";
+  -- "callPackage ../tools/misc/x { }", perhaps with something before it.
+  'LET' LINE := SLICE(WHOLE, AT + 1, FIND(WHOLE + "\n", "\n", AT + 1) - AT - 1);
+  'LET' MARK := "allPackage ../";
+  'LET' FROM_HERE := FIND(LINE, MARK, 1);
+  'IF' FROM_HERE = 0 'THEN' 'ANSWER' "";
+  'LET' PLACE := SPLIT(SPLIT(SLICE(LINE, FROM_HERE + LENGTH(MARK), LENGTH(LINE) - FROM_HERE - LENGTH(MARK) + 1), " ")[1], ";")[1];
+  'ANSWER' "pkgs/\(PLACE)" + ('IF' ENDS(PLACE, ".nix") 'THEN' "" 'ELSE' "/default.nix");
+'END'
+
+-- ---- Where sources are ----
+
+-- What nixpkgs writes as mirror://gnu/ and the like.
+'LET' MIRRORS := ["alsa" : "https://www.alsa-project.org/files/pub/", "apache" : "https://archive.apache.org/dist/", "cpan" : "https://cpan.metacpan.org/", "debian" : "https://deb.debian.org/debian/",
+  "gcc" : "https://gcc.gnu.org/pub/gcc/", "gnome" : "https://download.gnome.org/", "gnu" : "https://ftpmirror.gnu.org/", "gnupg" : "https://gnupg.org/ftp/gcrypt/", "ibiblioPubLinux" : "https://www.ibiblio.org/pub/Linux/",
+  "kde" : "https://cdn.download.kde.org/", "kernel" : "https://cdn.kernel.org/pub/", "maven" : "https://repo1.maven.org/maven2/", "mozilla" : "https://archive.mozilla.org/pub/", "openbsd" : "https://cdn.openbsd.org/pub/OpenBSD/",
+  "pypi" : "https://files.pythonhosted.org/packages/source/", "qt" : "https://download.qt.io/", "samba" : "https://www.samba.org/ftp/", "savannah" : "https://download.savannah.nongnu.org/releases/",
+  "sourceforge" : "https://downloads.sourceforge.net/", "xfce" : "https://archive.xfce.org/", "xorg" : "https://xorg.freedesktop.org/releases/"];
+'FUNCTION' WITHOUT_MIRROR(ADDRESS : 'TEXT') : 'TEXT';
+'BEGIN'
+  'IF' 'NOT' STARTS(ADDRESS, "mirror://") 'THEN' 'ANSWER' ADDRESS;
+  'LET' P := SPLIT(ADDRESS, "/");
+  'IF' COUNT(P) < 4 'OR' 'NOT' (P[3] 'IN' MIRRORS) 'THEN' 'ANSWER' ADDRESS;
+  'ANSWER' MIRRORS[P[3]] + JOINED(SLICE(P, 4, COUNT(P) - 3), "/");
+'END'
+
+-- ---- What an archive holds ----
+--
+-- For an archive that a site makes when it is asked, nixpkgs has no checksum of the archive, since
+-- that can change, but one of everything that is in it: the files are written one
+-- after another in one certain way, and the checksum is of that.
+
+'FACT' TREE_OUT := BYTES_OF("");
+'FACT' TREE_PARTS := 0;
+'FUNCTION' TREE_LENGTH(N : 'NUMBER') : 'BYTES';
+'BEGIN'
+  'LET' OUT := BYTES_OF("");
+  'FOR' I := 1 'TO' 8 'DO' 'BEGIN' OUT := OUT + BYTE(N 'MOD' 256); N := N / 256; 'END'
+  'ANSWER' OUT;
+'END'
+-- A length, that many bytes, and zeros up to the next eight.
+'PROCEDURE' TREE_PUT(B : 'BYTES');
+'BEGIN'
+  TREE_OUT := TREE_OUT + TREE_LENGTH(LENGTH(B)) + B;
+  'IF' LENGTH(B) 'MOD' 8 > 0 'THEN' TREE_OUT := TREE_OUT + SLICE(TREE_LENGTH(0), 1, 8 - LENGTH(B) 'MOD' 8);
+'END'
+'PROCEDURE' TREE_WORDS(L : 'LIST' 'OF' 'TEXT');
+'BEGIN' 'FOR' 'EACH' W 'IN' L 'DO' TREE_PUT(BYTES_OF(W)); 'END'
+
+-- One thing in the tree. Its name has a zero byte in it wherever there is a slash, so that putting
+-- the names in order puts what is in a folder straight after that folder.
+'RECORD' TREE_THING;
+  NAME  : 'BYTES';
+  SORT  : 'NUMBER';             -- 100 a folder, 102 a file, 108 a link: letters of find
+  RUNS  : 'TRUTH';
+  LEADS : 'BYTES';
+'END'
+
+-- The checksum of what is in a folder, in hexadecimal. ASIDE is a folder that can be used meanwhile.
+'FUNCTION' TREE_SUM(FOLDER : 'TEXT', ASIDE : 'TEXT') : 'TEXT';
+'BEGIN'
+  CLEAR(ASIDE);
+  MAKE_FOLDER(ASIDE);
+  MUST(["sh", "-c", "find \"$1\" -mindepth 1 -printf '%P\\0%y\\0%m\\0%l\\0' > \"$2\"", "cybrpk", FOLDER, "\(ASIDE)/list"], "\(FOLDER). Can't be looked through");
+  'LET' LIST_OF_IT := READ_BYTES("\(ASIDE)/list");
+  'LET' THINGS := 'LIST' 'OF' TREE_THING;
+  'LET' FOUR := 'LIST' 'OF' 'BYTES';
+  'LET' BEGINS := 1;
+  'FOR' I := 1 'TO' LENGTH(LIST_OF_IT) 'DO' 'IF' BYTE_AT(LIST_OF_IT, I) = 0 'THEN' 'BEGIN'
+    'ADD' SLICE(LIST_OF_IT, BEGINS, I - BEGINS) 'TO' FOUR;
+    BEGINS := I + 1;
+    'IF' COUNT(FOUR) = 4 'THEN' 'BEGIN'
+      'LET' KEY := BYTES_OF("");
+      'LET' FROM_HERE := 1;
+      'FOR' K := 1 'TO' LENGTH(FOUR[1]) 'DO' 'IF' BYTE_AT(FOUR[1], K) = 47 'THEN' 'BEGIN' KEY := KEY + SLICE(FOUR[1], FROM_HERE, K - FROM_HERE) + BYTE(0); FROM_HERE := K + 1; 'END'
+      KEY := KEY + SLICE(FOUR[1], FROM_HERE, LENGTH(FOUR[1]) - FROM_HERE + 1);
+      -- The owner's right to run it is the one that counts: the first digit of three is odd.
+      'LET' MODE := FOUR[3];
+      'ADD' TREE_THING(NAME := KEY, SORT := BYTE_AT(FOUR[2], 1), RUNS := LENGTH(MODE) >= 3 'AND' BYTE_AT(MODE, 'IF' LENGTH(MODE) >= 3 'THEN' LENGTH(MODE) - 2 'ELSE' 1) 'MOD' 2 = 1, LEADS := FOUR[4]) 'TO' THINGS;
+      FOUR := [];
+    'END'
+  'END'
+  THINGS := SORTED(THINGS, 'FUNCTION'(A : TREE_THING, B : TREE_THING) 'GIVES' A.NAME < B.NAME);
+
+  TREE_OUT := BYTES_OF("");
+  TREE_PARTS := 0;
+  TREE_WORDS(["nix-archive-1", "(", "type", "directory"]);
+  'LET' OPENED := 'LIST' 'OF' 'BYTES';          -- the folders that it is inside of
+  'FOR' 'EACH' T 'IN' THINGS 'DO' 'BEGIN'
+    'LET' INSIDE := 'FALSE';
+    'WHILE' COUNT(OPENED) > 0 'AND' 'NOT' INSIDE 'DO' 'BEGIN'
+      'LET' F := OPENED[COUNT(OPENED)] + BYTE(0);
+      'IF' LENGTH(T.NAME) > LENGTH(F) 'THEN' INSIDE := SLICE(T.NAME, 1, LENGTH(F)) = F;
+      'IF' 'NOT' INSIDE 'THEN' 'BEGIN' TREE_WORDS([")", ")"]); 'TAKE' COUNT(OPENED) 'FROM' OPENED; 'END'
+    'END'
+    'LET' SKIPS := 'IF' COUNT(OPENED) = 0 'THEN' 0 'ELSE' LENGTH(OPENED['IF' COUNT(OPENED) = 0 'THEN' 1 'ELSE' COUNT(OPENED)]) + 1;
+    TREE_WORDS(["entry", "(", "name"]);
+    TREE_PUT(SLICE(T.NAME, SKIPS + 1, LENGTH(T.NAME) - SKIPS));
+    TREE_WORDS(["node", "(", "type"]);
+    'CASE' T.SORT
+      'OF' 100 'THEN' 'BEGIN' TREE_WORDS(["directory"]); 'ADD' T.NAME 'TO' OPENED; 'END'
+      'OF' 108 'THEN' 'BEGIN' TREE_WORDS(["symlink", "target"]); TREE_PUT(T.LEADS); TREE_WORDS([")", ")"]); 'END'
+      'OF' 102 'THEN' 'BEGIN'
+        TREE_WORDS(["regular"]);
+        'IF' T.RUNS 'THEN' TREE_WORDS(["executable", ""]);
+        TREE_WORDS(["contents"]);
+        'LET' PLACE := BYTES_OF("\(FOLDER)/");
+        'LET' FROM_HERE := 1;
+        'FOR' K := 1 'TO' LENGTH(T.NAME) 'DO' 'IF' BYTE_AT(T.NAME, K) = 0 'THEN' 'BEGIN' PLACE := PLACE + SLICE(T.NAME, FROM_HERE, K - FROM_HERE) + BYTES_OF("/"); FROM_HERE := K + 1; 'END'
+        TREE_PUT(READ_BYTES(PLACE + SLICE(T.NAME, FROM_HERE, LENGTH(T.NAME) - FROM_HERE + 1)));
+        TREE_WORDS([")", ")"]);
+      'END'
+      'OTHERWISE' 'REFUSE' "\(FOLDER). Holds something that is no file, folder or link";
+    'END'
+    -- It is put down piece by piece, so that a large one doesn't have to fit in memory.
+    'IF' LENGTH(TREE_OUT) > 8000000 'THEN' TREE_DOWN(ASIDE);
+  'END'
+  'FOR' 'EACH' F 'IN' OPENED 'DO' TREE_WORDS([")", ")"]);
+  TREE_WORDS([")"]);
+  TREE_DOWN(ASIDE);
+  'LET' SUM := SLICE(OUTPUT_OF(["sh", "-c", "cd \"$1\" && cat part-* | sha256sum", "cybrpk", ASIDE]), 1, 64);
+  CLEAR(ASIDE);
+  'ANSWER' SUM;
+'END'
+'PROCEDURE' TREE_DOWN(ASIDE : 'TEXT');
+'BEGIN'
+  TREE_PARTS := TREE_PARTS + 1;
+  WRITE_FILE("\(ASIDE)/part-\(100000 + TREE_PARTS)", TREE_OUT);
+  TREE_OUT := BYTES_OF("");
+'END'
+
+-- The same for an archive. It is unpacked shut off from everything else, and the one folder that
+-- most of them hold doesn't count.
+'FUNCTION' ARCHIVE_SUM(P : PLACES, ARCHIVE : 'TEXT', NAME : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' ROOM := "\(P.ROOT)/work/unpacked";
+  CLEAR(ROOM);
+  MAKE_FOLDER(ROOM);
+  MUST(["bwrap", "--unshare-all", "--die-with-parent", "--ro-bind", "/", "/", "--dev", "/dev", "--bind", ROOM, ROOM, "--chdir", ROOM, "--", "sh", "-c",
+    "case $2 in *.zip) unzip -q \"$1\";; *) tar -xf \"$1\" --no-same-owner;; esac && chmod -R u+rwX .", "cybrpk", ARCHIVE, SMALL_LETTERS(NAME)], "\(NAME). Can't be unpacked");
+  'LET' INSIDE := NAMES_IN(ROOM);
+  'LET' TOP := ROOM;
+  'IF' COUNT(INSIDE) = 1 'THEN' 'IF' ABOUT("\(ROOM)/\(TEXT_OF(INSIDE[1]))")[1] = 2 'THEN' TOP := "\(ROOM)/\(TEXT_OF(INSIDE[1]))";
+  'LET' SUM := TREE_SUM(TOP, "\(P.ROOT)/work/tree");
+  CLEAR(ROOM);
+  'ANSWER' SUM;
+'END'
+
+-- ---- From theirs to ours ----
+
+-- What one of theirs comes to. The files are of nixpkgs itself, and go with the source.
+'RECORD' LOAN;
+  VERSION : 'TEXT';
+  SOURCE  : 'TEXT';
+  SUM     : 'TEXT';             -- as SUM_IN_HEX takes it, with "tree:" before it if it is of what the source holds
+  UNIT_IS : 'TEXT';             -- what nixpkgs calls its own unit of it
+  FILES   : 'LIST' 'OF' 'TEXT';
+  PATCHES : 'LIST' 'OF' 'TEXT';
+  NEEDS   : 'LIST' 'OF' 'TEXT'; -- units that have to be there,
+  SOFT    : 'LIST' 'OF' 'TEXT'; -- and those that it may be possible to do without
+  SCRIPT  : 'TEXT';             -- the rest of it, for build.sh
+  LOST    : 'TEXT';             -- why that can't be followed, or ""
+'END'
+
+-- Tools of nixpkgs that build.sh has functions for, or that make no difference to what comes of it.
+'LET' DONE_HERE := ["makeWrapper", "makeBinaryWrapper", "installShellFiles", "versionCheckHook", "writableTmpDirAsHomeHook", "udevCheckHook", "validatePkgConfig", "updateAutotoolsGnuConfigScriptsHook", "copyDesktopItems",
+  "desktopToDarwinBundle", "rustPlatform.cargoSetupHook", "rustPlatform.cargoBuildHook", "rustPlatform.cargoInstallHook", "rustPlatform.cargoCheckHook", "cargo", "rustc", "go", "nix-update-script", "installFonts", "findXMLCatalogs", "patchelf", "stdenv.cc"];
+-- What goes by another name as a unit, or is several.
+'LET' UNITS_FOR := ["pkg-config" : ["pkg-config-wrapper"], "autoreconfHook" : ["autoconf", "automake", "libtool", "gettext"], "autoreconfHook269" : ["autoconf", "automake", "libtool", "gettext"], "python3Packages.python" : ["python3"],
+  "gitMinimal" : ["git-minimal"], "docbook_xsl" : ["docbook-xsl-nons"], "gfortran" : ["gfortran-wrapper"], "runtimeShell" : ["bash"], "util-linux" : ["util-linux-minimal"], "bash" : ["bash"]];
+
+-- The name of a unit for one of theirs: "libxml2.dev" is "libxml2=dev".
+'FUNCTION' UNIT_FOR(NAME : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' BARE := 'IF' STARTS(NAME, "pkgs.") 'THEN' SLICE(NAME, 6, LENGTH(NAME) - 5) 'ELSE' NAME;
+  'IF' BARE 'IN' UNITS_FOR 'THEN' 'ANSWER' UNITS_FOR[BARE][1];
+  'LET' P := SPLIT(BARE, ".");
+  'LET' LAST := P[COUNT(P)];
+  'IF' COUNT(P) > 1 'AND' LAST = "outPath" 'THEN' 'ANSWER' UNIT_FOR(SLICE(BARE, 1, LENGTH(BARE) - 8));
+  'IF' COUNT(P) > 1 'AND' LAST 'IN' ["dev", "out", "bin", "lib", "man", "doc", "data"] 'THEN' 'ANSWER' UNIT_FOR(SLICE(BARE, 1, LENGTH(BARE) - LENGTH(LAST) - 1)) + ('IF' LAST = "out" 'OR' LAST = "bin" 'THEN' "" 'ELSE' "=\(LAST)");
+  -- xorg.libX11 is one of a collection. Anything else after a dot is something about a unit.
+  'IF' COUNT(P) = 2 'AND' (ENDS(P[1], "Packages") 'OR' P[1] 'IN' ["xorg", "gst_all_1", "qt5", "qt6", "libsForQt5", "llvmPackages"]) 'THEN' 'ANSWER' LAST;
+  'ANSWER' 'IF' COUNT(P) = 1 'THEN' BARE 'ELSE' "";
+'END'
+
+-- Text for the shell, in single quotes. Where the program itself is going is $OUT, a file of nixpkgs is where it
+-- will be, and a unit is marked as those in a 'BUILD' are.
+'FACT' LOAN_FILES := 'LIST' 'OF' 'TEXT';
+'FACT' LOAN_NEEDS := 'LIST' 'OF' 'TEXT';
+'FUNCTION' FOR_SHELL(T : 'TEXT', FOLDER : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' OUT := "";
+  'LET' P := SPLIT(T, CHARACTER(1));
+  'FOR' I := 1 'TO' COUNT(P) 'DO' 'BEGIN'
+    'LET' PIECE := P[I];
+    'IF' I 'MOD' 2 = 0 'AND' STARTS(PIECE, "file ") 'THEN' 'BEGIN'
+      'LET' FILE := IN_FOLDER(FOLDER, SLICE(PIECE, 6, LENGTH(PIECE) - 5));
+      'IF' 'NOT' (FILE 'IN' LOAN_FILES) 'THEN' 'ADD' FILE 'TO' LOAN_FILES;
+      'LET' N := 0;
+      'FOR' K := 1 'TO' COUNT(LOAN_FILES) 'DO' 'IF' LOAN_FILES[K] = FILE 'THEN' N := K;
+      'LET' NAMES := SPLIT(FILE, "/");
+      OUT := OUT + "/build/sources/\(N + 1)/\(NAMES[COUNT(NAMES)])";
+    'END'
+    'ELSE' 'IF' I 'MOD' 2 = 0 'THEN' 'BEGIN'
+      -- "unit " and its name, or "exe " for the program that it is there for. Only the unit itself
+      -- can say which that is, so build.sh finds it.
+      'LET' PROGRAM_OF := STARTS(PIECE, "exe ");
+      'LET' SKIPS := 'IF' PROGRAM_OF 'THEN' 4 'ELSE' 5;
+      'LET' THEIRS := SLICE(PIECE, SKIPS + 1, LENGTH(PIECE) - SKIPS);
+      'LET' SHELL_IS := THEIRS = "runtimeShell" 'OR' THEIRS = "stdenv.shell" 'OR' THEIRS = "stdenvNoCC.shell";
+      'LET' UNIT_IS := 'IF' SHELL_IS 'THEN' "bash" 'ELSE' 'IF' THEIRS = "stdenv.cc" 'THEN' "gcc-wrapper" 'ELSE' 'IF' THEIRS = "python3.interpreter" 'THEN' "python3" 'ELSE' UNIT_FOR(THEIRS);
+      'IF' UNIT_IS = "" 'THEN' 'REFUSE' THEIRS;
+      'IF' 'NOT' (UNIT_IS 'IN' LOAN_NEEDS) 'THEN' 'ADD' UNIT_IS 'TO' LOAN_NEEDS;
+      'LET' MARK := "\(CHARACTER(1))unit \(UNIT_IS)\(CHARACTER(1))";
+      'IF' PROGRAM_OF 'AND' UNIT_IS = "gcc-wrapper" 'THEN' OUT := OUT + MARK + "/bin/cc"
+      'ELSE' 'IF' PROGRAM_OF 'THEN' OUT := OUT + "'\"$(program_of \(MARK))\"'"
+      'ELSE' OUT := OUT + MARK + ('IF' SHELL_IS 'THEN' "/bin/bash" 'ELSE' 'IF' THEIRS = "python3.interpreter" 'THEN' "/bin/python3" 'ELSE' "");
+    'END'
+    'ELSE' OUT := OUT + JOINED(SPLIT(PIECE, "'"), "'\\''");
+  'END'
+  'ANSWER' "'" + JOINED(SPLIT(OUT, CHARACTER(2)), "'\"$OUT\"'") + "'";
+'END'
+
+-- ./x and ../y/x, from a folder of nixpkgs.
+'FUNCTION' IN_FOLDER(FOLDER : 'TEXT', PATH : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' OUT := 'LIST' 'OF' 'TEXT';
+  'FOR' 'EACH' S 'IN' SPLIT("\(FOLDER)/\(PATH)", "/") 'DO'
+    'IF' S = ".." 'THEN' 'BEGIN' 'IF' COUNT(OUT) = 0 'THEN' 'REFUSE' PATH; 'TAKE' COUNT(OUT) 'FROM' OUT; 'END'
+    'ELSE' 'IF' S <> "." 'AND' S <> "" 'THEN' 'ADD' S 'TO' OUT;
+  'ANSWER' JOINED(OUT, "/");
+'END'
+
+'FUNCTION' BORROW(P : PLACES, NAME : 'TEXT') : LOAN;
+'BEGIN'
+  'LET' FILE := RECIPE_FILE(P, NAME);
+  'IF' FILE = "" 'THEN' 'REFUSE' "\(NAME) isn't a 'PACKAGE' here, and nixpkgs has no recipe called that";
+  'LET' KEPT := NIXPKGS_FILE(P, FILE);
+  'IF' KEPT = "" 'THEN' 'REFUSE' "\(NAME). \(FILE) isn't in nixpkgs";
+  'LET' U := UPSTREAM(NAME := "", VERSION := "", MADE_BY := "", ADDRESSES := [], SUM := "", UNPACKED := 'FALSE', LISTS := 'TABLE' 'OF' 'LIST' 'OF' 'TEXT', SAYS := 'TABLE' 'OF' 'TEXT', AROUND := 'TABLE' 'OF' 'TEXT', LOST := 'TABLE' 'OF' 'TEXT');
+  'ATTEMPT' U := UPSTREAM_IN(READ_FILE(KEPT)) 'REFUSED' WHY 'DO' 'REFUSE' "\(NAME). nixpkgs' recipe can't be read. \(WHY)";
+  'ANSWER' LOAN_FROM(U, SLICE(FILE, 1, LENGTH(FILE) - LENGTH(SPLIT(FILE, "/")[COUNT(SPLIT(FILE, "/"))]) - 1));
+'END'
+
+-- FOLDER is where in nixpkgs the recipe is.
+'FUNCTION' LOAN_FROM(U : UPSTREAM, FOLDER : 'TEXT') : LOAN;
+'BEGIN'
+  'LET' L := LOAN(VERSION := U.VERSION, SOURCE := "", SUM := "", UNIT_IS := U.NAME, FILES := [], PATCHES := [], NEEDS := [], SOFT := [], SCRIPT := "", LOST := "");
+  LOAN_FILES := [];
+  LOAN_NEEDS := [];
+  'IF' COUNT(U.ADDRESSES) > 0 'AND' 'NOT' ("src" 'IN' U.LOST) 'THEN' 'BEGIN'
+    L.SOURCE := WITHOUT_MIRROR(U.ADDRESSES[1]);
+    L.SUM := ('IF' U.UNPACKED 'THEN' "tree:" 'ELSE' "") + U.SUM;
+  'END'
+  -- What can't be followed, all of it, so that nobody has to find out one thing at a time.
+  'LET' LOST := 'LIST' 'OF' 'TEXT';
+  'IF' 'NOT' (U.MADE_BY 'IN' ["mkDerivation", "buildRustPackage", "buildGoModule", "buildGoLatestModule"]) 'THEN' 'ADD' "it is made by \(U.MADE_BY)" 'TO' LOST;
+  'FOR' 'EACH' K 'IN' U.LOST 'DO' 'IF' 'NOT' (K 'IN' ["version", "pname", "src", "buildInputs", "propagatedBuildInputs"]) 'THEN' 'ADD' "\(K) depends on \(U.LOST[K])" 'TO' LOST;
+  'FOR' 'EACH' K 'IN' ["unpackPhase", "patchPhase", "fixupPhase", "setSourceRoot", "postUnpack"] 'DO' 'IF' K 'IN' U.SAYS 'THEN' 'ADD' "it has a \(K) of its own" 'TO' LOST;
+
+  -- What it is built with.
+  'IF' U.MADE_BY = "buildRustPackage" 'THEN' L.NEEDS := ["rust"];
+  'IF' STARTS(U.MADE_BY, "buildGo") 'THEN' L.NEEDS := ["go"];
+  'FOR' 'EACH' LIST_IS 'IN' ["nativeBuildInputs", "buildInputs", "propagatedBuildInputs"] 'DO' 'IF' LIST_IS 'IN' U.LISTS 'THEN' 'FOR' 'EACH' T 'IN' U.LISTS[LIST_IS] 'DO' 'BEGIN'
+    -- Each is one thing, or several in a list of its own.
+    'LET' PIECES := SPLIT(T, CHARACTER(1));
+    'FOR' I := 1 'TO' COUNT(PIECES) / 2 'DO' 'BEGIN'
+      'LET' THEIRS := SLICE(PIECES[2 * I], 6, LENGTH(PIECES[2 * I]) - 5);
+      'IF' THEIRS 'IN' DONE_HERE 'THEN' 'BEGIN' 'END'
+      'ELSE' 'IF' LIST_IS = "nativeBuildInputs" 'AND' (THEIRS 'IN' UNITS_FOR) 'THEN' L.NEEDS := L.NEEDS + UNITS_FOR[THEIRS]
+      -- A hook changes how it is built, so one that isn't known can't be left out.
+      'ELSE' 'IF' LIST_IS = "nativeBuildInputs" 'AND' (FIND(THEIRS, "Hook", 1) > 0 'OR' ENDS(THEIRS, "hook") 'OR' STARTS(LAST_NAME(THEIRS), "wrap")) 'THEN' 'ADD' "it is built with \(LAST_NAME(THEIRS))" 'TO' LOST
+      'ELSE' 'IF' UNIT_FOR(THEIRS) <> "" 'AND' 'NOT' (UNIT_FOR(THEIRS) 'IN' L.SOFT) 'THEN' 'ADD' UNIT_FOR(THEIRS) 'TO' L.SOFT;
+    'END'
+  'END'
+
+  -- And how. The names are nixpkgs' own, as build.sh has them too.
+  'LET' S := "made_by=\(U.MADE_BY)\n";
+  'ATTEMPT' 'BEGIN'
+    'FOR' 'EACH' K 'IN' U.LISTS 'DO' 'IF' 'NOT' (K 'IN' ["nativeBuildInputs", "buildInputs", "propagatedBuildInputs", "patches"]) 'THEN'
+      S := S + "\(K)=(\(JOINED('EACH' T 'IN' U.LISTS[K] 'GIVES' FOR_SHELL(T, FOLDER), " ")))\n";
+    'FOR' 'EACH' K 'IN' U.SAYS 'DO' S := S + "\(K)=\(FOR_SHELL(U.SAYS[K], FOLDER))\n";
+    'FOR' 'EACH' K 'IN' U.AROUND 'DO' S := S + "export \(K)=\(FOR_SHELL(U.AROUND[K], FOLDER))\n";
+  'END' 'REFUSED' WHY 'DO' 'ADD' "it uses \(WHY)" 'TO' LOST;
+  'IF' "nativeBuildInputs" 'IN' U.LISTS 'THEN' 'FOR' 'EACH' T 'IN' U.LISTS["nativeBuildInputs"] 'DO' 'IF' FIND(T, "unit autoreconfHook", 1) > 0 'THEN' S := S + "autoreconf=1\n";
+  'IF' "patches" 'IN' U.LISTS 'THEN' 'FOR' 'EACH' T 'IN' U.LISTS["patches"] 'DO' 'BEGIN'
+    'LET' PIECES := SPLIT(T, CHARACTER(1));
+    'IF' COUNT(PIECES) = 3 'AND' STARTS(PIECES['IF' COUNT(PIECES) = 3 'THEN' 2 'ELSE' 1], "file ") 'THEN' 'ADD' IN_FOLDER(FOLDER, SLICE(PIECES[2], 6, LENGTH(PIECES[2]) - 5)) 'TO' L.PATCHES
+    'ELSE' 'ADD' "one of its patches comes from somewhere else" 'TO' LOST;
+  'END'
+  L.FILES := LOAN_FILES;
+  'FOR' 'EACH' N 'IN' LOAN_NEEDS 'DO' 'IF' 'NOT' (N 'IN' L.NEEDS) 'THEN' 'ADD' N 'TO' L.NEEDS;
+  L.SCRIPT := S;
+  L.LOST := JOINED(LOST, "; ");
+  'ANSWER' L;
+'END'

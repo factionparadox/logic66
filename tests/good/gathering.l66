@@ -17,6 +17,8 @@
   PRINT(WRITTEN_OUT('EACH' U 'IN' UNITS 'WHERE' U.SIZE < 5 'EACH' N 'IN' U.NEEDS 'GIVES' N : U.NAME));
   PRINT(WRITTEN_OUT('EACH' U 'IN' UNITS 'GIVES' ('EACH' N 'IN' U.NEEDS 'GIVES' LENGTH(N))));
   PRINT(TEXT_OF(COUNT(SORTED('EACH' N 'IN' NAMES 'GIVES' N + N) + ["x"])));
+  -- [] is of the kind that is wanted, also on one side of a choice.
+  PRINT(JOINED('IF' COUNT(NAMES) = 0 'THEN' [] 'ELSE' 'CASE' COUNT(NAMES) 'OF' 1 'THEN' [] 'OTHERWISE' SLICE(NAMES, 1, 1) 'END', " "));
   -- What refuses half-way leaves nothing behind.
   'FOR' I := 1 'TO' 20000 'DO' 'ATTEMPT' PRINT(JOINED('EACH' N 'IN' NAMES 'GIVES' WHAT_FAILS(N), "")) 'REFUSED' WHY 'DO' 'IF' I = 20000 'THEN' PRINT(WHY);
 'END'

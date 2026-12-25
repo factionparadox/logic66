@@ -223,7 +223,6 @@
       'END'
       'ELSE' 'REFUSE' FILE + ". Is a 'PROGRAM', not a 'SYSTEM'";
     'END'
-  JOIN_BASES();
   'FOR' 'EACH' F 'IN' FACTS 'DO' 'IF' IS_FOR_ENCLOSE(F) 'THEN'
     WISHES := WITH_WISH(WISHES, WISH(NAME := "mondas-keepers", WHERE := F.WHERE, SHOWN := 'FALSE'));
   'ANSWER' DESCRIPTION(WISHES := WISHES, FILES := FILES, SERVICES := SERVICES, FACTS := FACTS);
@@ -243,6 +242,14 @@
 'BEGIN'
   READ_PEOPLE(FILE);
   BUILDING_BEFORE := 'TABLE' 'OF' 'TEXT';
+  BORROWED_BEFORE := 'TABLE' 'OF' 'TEXT';
+  -- "from:" and a file of nixpkgs that a recipe is in, with its checksum, or its commit.
+  'IF' EXISTS(FILE) 'THEN' 'FOR' 'EACH' LINE 'IN' SPLIT(READ_FILE(FILE), "\n") 'DO' 'IF' STARTS(LINE, "from:") 'THEN' 'BEGIN'
+    'LET' W := SPLIT(SLICE(LINE, 6, LENGTH(LINE) - 5), " ");
+    'IF' COUNT(W) <> 2 'THEN' 'REFUSE' FILE + ". Damaged";
+    'IF' 'NOT' IS_HEX(W[2], 'IF' W[1] = "nixpkgs" 'THEN' 40 'ELSE' 64) 'THEN' 'REFUSE' FILE + ". Damaged";
+    BORROWED_BEFORE[W[1]] := W[2];
+  'END'
   'IF' EXISTS(FILE) 'THEN' 'FOR' 'EACH' LINE 'IN' SPLIT(READ_FILE(FILE), "\n") 'DO' 'IF' STARTS(LINE, "for:") 'THEN' 'BEGIN'
     'LET' W := SPLIT(SLICE(LINE, 5, LENGTH(LINE) - 4), " ");
     'IF' COUNT(W) <> 2 'THEN' 'REFUSE' FILE + ". Damaged";
@@ -263,13 +270,14 @@
 'END'
 -- No unit has a : in its name, so these lines can't be taken for one.
 'FUNCTION' IS_ABOUT_ELSE(LINE : 'TEXT') : 'TRUTH';
-'BEGIN' 'ANSWER' STARTS(LINE, "person:") 'OR' STARTS(LINE, "group:") 'OR' STARTS(LINE, "for:"); 'END'
+'BEGIN' 'ANSWER' STARTS(LINE, "person:") 'OR' STARTS(LINE, "group:") 'OR' STARTS(LINE, "for:") 'OR' STARTS(LINE, "from:"); 'END'
 'PROCEDURE' WRITE_LOCK(CHOICES : 'LIST' 'OF' CHOICE);
 'BEGIN'
   'LET' FILE := LOCK_FILE();
   WRITE_CHOICES(FILE + ".part", CHOICES);
   'LET' WHOLE := READ_FILE(FILE + ".part");
   'FOR' 'EACH' W 'IN' PEOPLE 'DO' WHOLE := WHOLE + JOINED(SPLIT(W, " "), ":") + " " + TEXT_OF(PEOPLE[W]) + "\n";
+  'FOR' 'EACH' B 'IN' BORROWED 'DO' WHOLE := WHOLE + "from:" + B + " " + BORROWED[B] + "\n";
   'FOR' 'EACH' B 'IN' FOR_BUILDING 'DO' WHOLE := WHOLE + "for:" + B + " " + FOR_BUILDING[B] + "\n";
   WRITE_FILE(FILE + ".part", WHOLE);
   MOVE(FILE + ".part", FILE);
@@ -748,7 +756,7 @@
   'LET' LOCKED := 'LIST' 'OF' CHOICE;
   'IF' 'NOT' FRESH 'THEN' LOCKED := READ_CHOICES(LOCK_FILE());
   READ_LOCK(LOCK_FILE());
-  'IF' FRESH 'THEN' BUILDING_BEFORE := 'TABLE' 'OF' 'TEXT';
+  'IF' FRESH 'THEN' 'BEGIN' BUILDING_BEFORE := 'TABLE' 'OF' 'TEXT'; BORROWED_BEFORE := 'TABLE' 'OF' 'TEXT'; 'END'
   'IF' FRESH 'THEN' GET_NAMES(P);
 
   -- Settle what each name stands for.

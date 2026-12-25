@@ -1,0 +1,11 @@
+-- Print what language.nix says, once it is worked out.
+'USE' "../upstream.l66";
+'PROGRAM' READING;
+'BEGIN'
+  'LET' U := UPSTREAM_IN('FILE' "language.nix");
+  -- What cybrpk puts in later is marked with bytes that can't be seen.
+  PRINT(JOINED(SPLIT(JOINED(SPLIT(WRITTEN_OUT(U), "\" + CHARACTER(1) + \""), "<>"), "\" + CHARACTER(2) + \""), "<OUT>"));
+  'FOR' 'EACH' BAD 'IN' ["{", "{ a = 1; }", "x: y: z", "''open", "{ stdenv }: stdenv.mkDerivation { a = ; }", "let a = a; in a", "{ f }: f { }", "1 }", "{ stdenv }: stdenv.mkDerivation (x: x)"] 'DO'
+    'ATTEMPT' PRINT("read \(UPSTREAM_IN(BAD).NAME)") 'REFUSED' WHY 'DO' PRINT("\(BAD)   \(WHY)");
+  PRINT(WRITTEN_OUT('EACH' P 'IN' ["1.10 1.9", "2.0pre1 2.0", "1.0 1.0.1", "1.0a 1.0b", "3 3", "1.0-2 1.0-10"] 'GIVES' VERSIONS_COMPARED(SPLIT(P, " ")[1], SPLIT(P, " ")[2])));
+'END'

@@ -1,0 +1,58 @@
+UPSTREAM(
+  NAME := "sample",
+  VERSION := "1.20.3",
+  MADE_BY := "mkDerivation",
+  ADDRESSES := ["https://github.com/some-one/sample/archive/refs/tags/v1.20.3.tar.gz"],
+  SUM := "sha256-fa/99w43gaeNK4XTTHJvE8dCkg0fHYsAyZ6NzTDCK+s=",
+  UNPACKED := 'TRUE',
+  LISTS := [
+    "buildInputs" : [
+      "<>unit zlib<>",
+      "<>unit libxml2<>",
+      "<>unit python3<>"
+    ],
+    "cmakeFlags" : [
+      "-DA:BOOL=TRUE",
+      "-DB:STRING=c d",
+      "-DOUT=<OUT>/x",
+      "-DV=1.20",
+      "-DDEV=<>unit libxml2.dev<>/include"
+    ],
+    "configureFlags" : [
+      "--disable-x",
+      "--with-z=<>unit zlib.dev<>"
+    ],
+    "makeFlags" : [
+      "SHELL=<>unit runtimeShell<>",
+      "N=p!,q!",
+      "R=1_20_3"
+    ],
+    "mesonFlags" : ["-Da=1", "-Dc=1", "-Ddocs=disabled"],
+    "nativeBuildInputs" : [
+      "<>unit pkg-config<>",
+      "<>unit helper<>"
+    ],
+    "patches" : [
+      "<>file ./first.patch<>",
+      "<>file ../shared/second.patch<>"
+    ]
+  ],
+  SAYS := [
+    "installPhase" : "runHook preInstall\ninstall -D sample $out/bin/sample\nmakeWrapper <>exe jdk<> $out/bin/other --set HERE <>file ./data.txt<>\nrunHook postInstall\n",
+    "postPatch" : "one ${kept} $$ ''quoted'' \t|\n  two some-one \"2\"\n\nthree \\\n    extra <>unit zlib<>/lib \n",
+    "preConfigure" : "a \"b\" ${c} $d\nx-usual-true\nab",
+    "sourceRoot" : "source/part"
+  ],
+  AROUND := ["NIX_CFLAGS_COMPILE" : "-O3"],
+  LOST := ["postInstall" : "version of helper"]
+)
+{   Expected a name but found the end
+{ a = 1; }   It isn't a program's
+x: y: z   It isn't a program's
+''open   Some text has no end
+{ stdenv }: stdenv.mkDerivation { a = ; }   Expected a value but found ;
+let a = a; in a   It can't be worked out: depends on itself
+{ f }: f { }   It can't be worked out: f of something
+1 }   There is a } too many
+{ stdenv }: stdenv.mkDerivation (x: x)   It can't be worked out: depends on itself
+[1, -1, -1, -1, 0, -1]

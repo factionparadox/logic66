@@ -3,7 +3,7 @@
 
 Usage: keepers/tests/run.py   (from anywhere; make first)
 """
-import fnmatch, os, random, socket, struct, subprocess, sys, tempfile, time
+import atexit, fnmatch, os, random, socket, struct, subprocess, sys, tempfile, time
 
 here = os.path.dirname(os.path.abspath(__file__))
 top = os.path.dirname(os.path.dirname(here))
@@ -91,6 +91,7 @@ check("no key", tried("code", "KEY_NONSENSE"), ["-1"])
 # ---- Seats. Without a console of its own it can give none, but it must not be fooled.
 at = work + "/seat"
 seats = subprocess.Popen([top + "/keepers/seats"], env={**os.environ, "SEATD_SOCK": at}, stdout=subprocess.PIPE, text=True)
+atexit.register(seats.kill)             # whatever happens here, it doesn't outlive this
 for _ in range(100):
     if os.path.exists(at):
         break
@@ -101,7 +102,12 @@ if os.geteuid() == 0:
     def comes():
         s = socket.socket(socket.AF_UNIX)
         s.settimeout(3)
-        s.connect(at)
+        for _ in range(200):            # a crowd may be more than can wait at the door
+            try:
+                s.connect(at)
+                break
+            except BlockingIOError:
+                time.sleep(0.01)
         return s
 
     def says(s, what, more=b""):

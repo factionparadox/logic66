@@ -358,10 +358,81 @@ describe "'CONTAINS' NEWER; 'PACKAGE' BASE; 'VERSION' \"1.5\"; 'SOURCE' \"https:
 says "the old source"   1 "it still has the source of 1.5" "$cybrpk" switch yes
 describe "'CONTAINS' NEWER; 'PACKAGE' BASE; 'VERSION' \"1.5\"; 'SOURCE' \"/1.5/base-1.5.2.tar\"; 'END' 'PACKAGE' NEWER 'FROM' BASE; 'VERSION' \"1.6\"; 'END'"
 says "another version's" 1 "Not found"                 "$cybrpk" switch yes
-describe "'CONTAINS' NEWER; 'PACKAGE' NEWER 'FROM' HELLO; 'VERSION' \"1.6\"; 'END'"
-says "from what isn't one" 1 "hello isn't a 'PACKAGE' here" "$cybrpk" switch yes
 describe "'CONTAINS' NEWER; 'PACKAGE' NEWER 'FROM' OTHER; 'END' 'PACKAGE' OTHER 'FROM' NEWER; 'END'"
 says "from each other"  1 "in a circle: newer, other, newer" "$cybrpk" switch yes
+# One made from a program that nixpkgs has. This is a small nixpkgs, with recipes in its language.
+says "it reads that language" 0 "the same" sh -c '"$0" run tests/reading.l66 > "$1" && cmp "$1" tests/reading.txt && echo the same' "${L66:-../l66}" "$work/read"
+commit=0123456789abcdef0123456789abcdef01234567; echo $commit > "$work/cache/git-revision"
+theirs=$work/nixpkgs/$commit/pkgs; CYBRPK_RECIPES="file://$work/nixpkgs"; export CYBRPK_RECIPES
+mkdir -p "$theirs/by-name/bo/borrowed" "$theirs/by-name/od/odd" "$theirs/top-level" "$theirs/tools/older" "$work/tree/tree-1/a b/deep" "$work/tree/tree-1/a.c" "$work/tree/tree-1/empty"
+( cd "$work/tree/tree-1" && echo inside > file && printf '#!/bin/sh\necho ran\n' > run && chmod 755 run && chmod 644 file && ln -s ../file "a b/link" && printf 12345678 > "a b/deep/eight" && : > a.c/none
+  chmod 644 "a b/deep/eight" a.c/none; cd .. && tar -cf ../tree.tar tree-1 )
+cat > "$theirs/by-name/bo/borrowed/package.nix" <<S
+{ lib, stdenv, fetchzip, parted, installShellFiles, makeWrapper, nowhere, runtimeShell }:
+stdenv.mkDerivation (finalAttrs: {
+  pname = "borrowed";
+  version = "3.1";
+  src = fetchzip {
+    url = "file://$work/tree.tar";
+    # What nix itself makes of it.
+    hash = "sha256-fa/99w43gaeNK4XTTHJvE8dCkg0fHYsAyZ6NzTDCK+s=";
+  };
+  patches = [ ./theirs.patch ];
+  postPatch = ''
+    substituteInPlace run --replace-fail "ran" "ran & \${finalAttrs.version}, 'quoted'"
+  '';
+  nativeBuildInputs = [ installShellFiles makeWrapper ];
+  buildInputs = [ parted nowhere ];
+  dontConfigure = true;
+  dontBuild = true;
+  installPhase = ''
+    runHook preInstall
+    installBin run
+    echo ".TH" > page; installManPage --name borrowed.1 page
+    installShellCompletion --cmd borrowed --bash <(echo complete)
+    makeWrapper \$out/bin/run \$out/bin/wrapped --set COLOUR "blue ink" --add-flags "--one"
+    cp file \${./extra.txt} \$out
+    echo "\$LIBRARY_PATH" > \$out/paths
+    runHook postInstall
+  '';
+  env.KIND_OF = "a setting";
+  postInstall = "echo \${runtimeShell} \$KIND_OF > \$out/after";
+})
+S
+printf -- '--- a/file\n+++ b/file\n@@ -1 +1,2 @@\n inside\n+theirs\n' > "$theirs/by-name/bo/borrowed/theirs.patch"
+echo extra > "$theirs/by-name/bo/borrowed/extra.txt"
+printf -- '--- a/file\n+++ b/file\n@@ -1,2 +1,3 @@\n inside\n theirs\n+ours\n' > "$at/ours.patch"
+echo '{ stdenv, fetchurl, wrapGAppsHook3, python3Packages }: stdenv.mkDerivation { pname = "odd"; version = "1"; src = fetchurl { url = "https://x/y"; hash = "sha256-fa/99w43gaeNK4XTTHJvE8dCkg0fHYsAyZ6NzTDCK+s="; }; nativeBuildInputs = [ wrapGAppsHook3 ]; buildPhase = "${python3Packages.x.version}"; }' > "$theirs/by-name/od/odd/package.nix"
+printf 'self: {\n  older = callPackage ../tools/older { };\n}\n' > "$theirs/top-level/all-packages.nix"
+sed "s/borrowed/older/; s/fa.99w/fb\/99w/; s/\[ .\/theirs.patch \]/[ ]/; s/\\\${.\/extra.txt}//" "$theirs/by-name/bo/borrowed/package.nix" > "$theirs/tools/older/default.nix"
+describe "'CONTAINS' BORROWED; 'PACKAGE' BORROWED 'FROM' BORROWED; 'PATCH' \"ours.patch\"; 'END'"
+says "from nixpkgs"     0 "Built.     borrowed-3.1"     "$cybrpk" switch yes
+unit=$(echo "$root"/nix/store/*-borrowed-3.1)
+says "both patches"     0 "inside theirs ours"          sh -c 'echo $(cat "$0")' "$unit/file"
+says "changed as it says" 0 "ran & 3.1, 'quoted'"       cat "$unit/bin/run"
+holds "a manual"        "$unit/share/man/man1/borrowed.1" ".TH"
+holds "words to finish" "$unit/share/bash-completion/completions/borrowed.bash" "complete"
+holds "a wrapper"       "$unit/bin/wrapped"             "export COLOUR=blue\\ ink"
+holds "that runs it"    "$unit/bin/wrapped"             "/bin/run --one \"\$@\""
+holds "a file of theirs" "$unit/extra.txt"              "extra"
+holds "a library it names" "$unit/paths"                "-parted-3/lib"
+holds "after that"      "$unit/after"                   "/bin/bash a setting"
+says "its commit is locked" 0 "from:nixpkgs $commit"    cat "$lock"
+says "and its recipe"   0 "from:pkgs/by-name/bo/borrowed/package.nix " cat "$lock"
+says "it stays so"      0 "already matches"             "$cybrpk" switch
+echo fedcba9876543210fedcba9876543210fedcba98 > "$work/cache/git-revision"
+says "until it is told" 0 "already matches"             "$cybrpk" switch
+echo $commit > "$work/cache/git-revision"
+echo "# changed" >> "$theirs/by-name/bo/borrowed/package.nix"; "$cybrpk" clear yes > /dev/null; rm "$root"/sources/*
+says "one that has changed" 1 "Checksum. False. The lock has" "$cybrpk" switch
+describe "'CONTAINS' OLDER; 'PACKAGE' OLDER 'FROM' OLDER; 'END'"
+says "another tree"     1 "What it holds isn't what nixpkgs had" "$cybrpk" switch yes
+describe "'CONTAINS' MINE; 'PACKAGE' MINE 'FROM' OLDER; 'SOURCE' \"tool\"; 'BUILD' \"cp tool.sh \$OUT/mine\"; 'END'"
+says "only its version" 0 "Built.     mine-3.1"         "$cybrpk" switch yes
+describe "'CONTAINS' ODD; 'PACKAGE' ODD 'FROM' ODD; 'END'"
+says "what can't be followed" 1 "buildPhase depends on version of python3Packages.x; it is built with wrapGAppsHook3" "$cybrpk" switch yes
+describe "'CONTAINS' NEWER; 'PACKAGE' NEWER 'FROM' MISSING; 'END'"
+says "from nothing"     1 "missing isn't a 'PACKAGE' here, and nixpkgs has no recipe called that" "$cybrpk" switch yes
 # Libraries that Rust and Go look for by themselves. This stands in for the network: it
 # reads the orders that curl would, and has only what is in the folder.
 mkdir -p "$work/net" "$work/pbin" "$work/pack/tiny-1.0.0+x" "$at/rusty" "$at/goes"

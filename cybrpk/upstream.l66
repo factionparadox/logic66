@@ -1,0 +1,147 @@
+-- What a recipe of nixpkgs says, in our own words: where the source of a program is, and how
+-- it is built.
+
+'USE' "nix.l66";
+
+-- Everything that was found. What couldn't be worked out is in LOST, by the name that the
+-- recipe has for it, with why.
+'RECORD' UPSTREAM;
+  NAME    : 'TEXT';
+  VERSION : 'TEXT';
+  MADE_BY : 'TEXT';             -- mkDerivation, buildRustPackage or the like
+  ADDRESSES : 'LIST' 'OF' 'TEXT';       -- of the source: any of these will do
+  SUM     : 'TEXT';             -- as it is written there, such as "sha256-..."
+  UNPACKED : 'TRUTH';           -- whether that is of the source once it is unpacked
+  LISTS   : 'TABLE' 'OF' 'LIST' 'OF' 'TEXT';    -- cmakeFlags, buildInputs and so on
+  SAYS    : 'TABLE' 'OF' 'TEXT';        -- postPatch, installPhase and so on
+  AROUND  : 'TABLE' 'OF' 'TEXT';        -- what every step has in its surroundings
+  LOST    : 'TABLE' 'OF' 'TEXT';
+'END'
+
+-- What of a recipe matters here.
+'LET' UPSTREAM_LISTS := ["nativeBuildInputs", "buildInputs", "propagatedBuildInputs", "configureFlags", "cmakeFlags", "mesonFlags", "makeFlags", "buildFlags", "installFlags", "patches", "cargoBuildFlags",
+  "buildFeatures", "cargoBuildFeatures", "ldflags", "tags", "subPackages", "installTargets", "patchFlags"];
+'LET' UPSTREAM_TEXTS := ["unpackPhase", "patchPhase", "configurePhase", "buildPhase", "installPhase", "fixupPhase", "prePatch", "postPatch", "preConfigure", "postConfigure", "preBuild", "postBuild", "preInstall", "postInstall",
+  "preFixup", "postFixup", "postUnpack", "sourceRoot", "setSourceRoot", "buildAndTestSubdir", "cargoRoot", "modRoot", "buildNoDefaultFeatures", "dontConfigure", "dontBuild", "dontUnpack", "dontInstall", "configureScript",
+  "makefile", "mesonBuildType", "cmakeBuildType", "cmakeDir", "NIX_CFLAGS_COMPILE", "NIX_LDFLAGS", "CGO_ENABLED"];
+
+-- Read a recipe: WORDS is the file. Refuses if it isn't for a program at all.
+'FUNCTION' UPSTREAM_IN(WORDS : 'TEXT') : UPSTREAM;
+'BEGIN'
+  NIX_NODES := [];
+  HEAP := [];
+  SCOPES := [];
+  NIX_STEPS := 0;
+  NIX_INSIDE := 0;
+  'LET' OUT := UPSTREAM(NAME := "", VERSION := "", MADE_BY := "", ADDRESSES := [], SUM := "", UNPACKED := 'FALSE', LISTS := 'TABLE' 'OF' 'LIST' 'OF' 'TEXT', SAYS := 'TABLE' 'OF' 'TEXT', AROUND := 'TABLE' 'OF' 'TEXT', LOST := 'TABLE' 'OF' 'TEXT');
+  'LET' V := WORKS_OUT(READ_NIX(WORDS), 0);
+  -- It asks for what it uses by name, and is given the names. What it has a usual value for is
+  -- a choice that it leaves open, and that is what it chooses.
+  'IF' V.SORT = NIX_SORT.IS_FUNCTION 'THEN' 'BEGIN'
+    'LET' F := NIX_NODES[V.N];
+    'LET' GIVEN := 'TABLE' 'OF' 'NUMBER';
+    'FOR' I := 1 'TO' COUNT(F.NAMES) 'DO' 'IF' F.KIDS[I + 1] = 0 'THEN' GIVEN[F.NAMES[I]] := KNOWN_IS(NIX_THING(F.NAMES[I]));
+    V := CALLED_WITH(V, KNOWN_IS(NIX_NOTHING 'WITH' (SORT := NIX_SORT.IS_SET, SET := GIVEN)));
+  'END'
+  'IF' V.SORT = NIX_SORT.IS_UNKNOWN 'THEN' 'REFUSE' "It can't be worked out: \(V.T)";
+  'IF' V.SORT <> NIX_SORT.IS_SET 'THEN' 'REFUSE' "It isn't a program's";
+  'IF' 'NOT' ("__made" 'IN' V.SET) 'THEN' 'REFUSE' "It isn't a program's";
+  OUT.MADE_BY := GOT(V.SET["__made"]).T;
+  'LET' W := NIX_ASKED(V, "version");
+  'IF' W.SORT = NIX_SORT.IS_TEXT 'THEN' OUT.VERSION := W.T 'ELSE' OUT.LOST["version"] := W.T;
+  W := NIX_ASKED(V, "pname");
+  'IF' W.SORT = NIX_SORT.IS_TEXT 'THEN' OUT.NAME := W.T 'ELSE' OUT.LOST["pname"] := W.T;
+  OUT := WITH_SOURCE(OUT, NIX_ASKED(V, "src"));
+
+  'FOR' 'EACH' NAME 'IN' UPSTREAM_LISTS 'DO' 'BEGIN'
+    'LET' L := NIX_ASKED(V, NAME);
+    'IF' L.SORT = NIX_SORT.IS_LIST 'THEN' 'BEGIN'
+      'LET' ALL := 'LIST' 'OF' 'TEXT';
+      'FOR' 'EACH' I 'IN' L.ITEMS 'DO' 'BEGIN'
+        'LET' IT := GOT(I);
+        'IF' IT.SORT = NIX_SORT.IS_LIST 'THEN' IT := AS_TEXT(IT, 'TRUE')
+        'ELSE' 'IF' IT.SORT <> NIX_SORT.IS_NOTHING 'THEN' IT := AS_TEXT(IT, 'TRUE');
+        'IF' IT.SORT = NIX_SORT.IS_UNKNOWN 'THEN' OUT.LOST[NAME] := IT.T
+        'ELSE' 'IF' IT.SORT = NIX_SORT.IS_TEXT 'THEN' 'ADD' IT.T 'TO' ALL;
+      'END'
+      OUT.LISTS[NAME] := ALL;
+    'END'
+    'ELSE' 'IF' L.SORT = NIX_SORT.IS_TEXT 'THEN' OUT.LISTS[NAME] := [L.T]
+    'ELSE' 'IF' L.SORT <> NIX_SORT.IS_NOTHING 'THEN' OUT.LOST[NAME] := L.T;
+  'END'
+  'FOR' 'EACH' NAME 'IN' UPSTREAM_TEXTS 'DO' 'BEGIN'
+    'LET' T := NIX_ASKED(V, NAME);
+    'IF' T.SORT <> NIX_SORT.IS_NOTHING 'THEN' 'BEGIN'
+      T := AS_TEXT(T, 'TRUE');
+      'IF' T.SORT = NIX_SORT.IS_UNKNOWN 'THEN' OUT.LOST[NAME] := T.T 'ELSE' 'IF' T.T <> "" 'THEN' OUT.SAYS[NAME] := T.T;
+    'END'
+  'END'
+  'LET' E := NIX_ASKED(V, "env");
+  'IF' E.SORT = NIX_SORT.IS_SET 'THEN' 'FOR' 'EACH' NAME 'IN' E.SET 'DO' 'BEGIN'
+    'LET' T := AS_TEXT(GOT(E.SET[NAME]), 'TRUE');
+    'IF' T.SORT = NIX_SORT.IS_UNKNOWN 'THEN' OUT.LOST[NAME] := T.T 'ELSE' OUT.AROUND[NAME] := T.T;
+  'END'
+  'ELSE' 'IF' E.SORT <> NIX_SORT.IS_NOTHING 'THEN' OUT.LOST["env"] := E.T;
+  'ANSWER' OUT;
+'END'
+
+-- A part of a set, or nothing if it hasn't got that.
+'FUNCTION' NIX_ASKED(V : NIX_VALUE_OF, NAME : 'TEXT') : NIX_VALUE_OF;
+'BEGIN'
+  'IF' V.SORT = NIX_SORT.IS_SET 'THEN' 'IF' NAME 'IN' V.SET 'THEN' 'ANSWER' GOT(V.SET[NAME]);
+  'ANSWER' NIX_NOTHING;
+'END'
+-- The same as text, or "" if it hasn't got that or it can't be known.
+'FUNCTION' NIX_ASKED_TEXT(V : NIX_VALUE_OF, NAME : 'TEXT') : 'TEXT';
+'BEGIN' 'LET' W := AS_TEXT(NIX_ASKED(V, NAME), 'TRUE'); 'ANSWER' 'IF' W.SORT = NIX_SORT.IS_TEXT 'THEN' W.T 'ELSE' ""; 'END'
+
+-- Where the source is: every way of fetching comes to an address, and a checksum either of what is
+-- there or of what it holds.
+'FUNCTION' WITH_SOURCE(SO_FAR : UPSTREAM, V : NIX_VALUE_OF) : UPSTREAM;
+'BEGIN'
+  'LET' OUT := SO_FAR;
+  'IF' V.SORT <> NIX_SORT.IS_SET 'THEN' 'BEGIN' OUT.LOST["src"] := 'IF' V.SORT = NIX_SORT.IS_NOTHING 'THEN' "it has none" 'ELSE' V.T; 'ANSWER' OUT; 'END'
+  'LET' BY := NIX_ASKED_TEXT(V, "__fetch");
+  'LET' OWNER := NIX_ASKED_TEXT(V, "owner");
+  'LET' REPO := NIX_ASKED_TEXT(V, "repo");
+  'LET' TAG := NIX_ASKED_TEXT(V, "tag");
+  'LET' REV := 'IF' TAG <> "" 'THEN' "refs/tags/\(TAG)" 'ELSE' NIX_ASKED_TEXT(V, "rev");
+  'LET' DOMAIN := NIX_ASKED_TEXT(V, "domain");
+  'FOR' 'EACH' K 'IN' ["hash", "sha256", "outputHash", "sha512"] 'DO' 'IF' OUT.SUM = "" 'THEN' OUT.SUM := NIX_ASKED_TEXT(V, K);
+  OUT.UNPACKED := BY <> "fetchurl" 'AND' BY <> "fetchPypi";
+  -- Those that are more than an address: a clone with what else is in it, or a change to it.
+  'FOR' 'EACH' K 'IN' ["fetchSubmodules", "leaveDotGit", "deepClone", "forceFetchGit", "sparseCheckout", "postFetch", "rootDir", "fetchLFS", "postCheckout", "private"] 'DO'
+    'IF' NIX_ASKED_TEXT(V, K) <> "" 'THEN' 'BEGIN' OUT.LOST["src"] := "it is fetched with \(K)"; 'ANSWER' OUT; 'END'
+  'LET' AT := "";
+  'CASE' BY
+    'OF' "fetchurl", "fetchzip" 'THEN' 'BEGIN'
+      AT := NIX_ASKED_TEXT(V, "url");
+      'IF' AT = "" 'THEN' 'BEGIN'
+        'LET' L := NIX_ASKED(V, "urls");
+        'IF' L.SORT = NIX_SORT.IS_LIST 'THEN' 'FOR' 'EACH' I 'IN' L.ITEMS 'DO' 'BEGIN' 'LET' W := AS_TEXT(GOT(I), 'FALSE'); 'IF' W.SORT = NIX_SORT.IS_TEXT 'THEN' 'ADD' W.T 'TO' OUT.ADDRESSES; 'END'
+      'END'
+      'IF' BY = "fetchzip" 'AND' NIX_ASKED(V, "stripRoot").SORT = NIX_SORT.IS_TRUTH 'AND' NIX_ASKED(V, "stripRoot").N = 0 'THEN' 'BEGIN' OUT.LOST["src"] := "it is fetched with stripRoot"; 'ANSWER' OUT; 'END'
+    'END'
+    'OF' "fetchFromGitHub" 'THEN' 'IF' OWNER <> "" 'AND' REPO <> "" 'AND' REV <> "" 'THEN' AT := "https://\('IF' DOMAIN = "" 'THEN' "github.com" 'ELSE' DOMAIN)/\(OWNER)/\(REPO)/archive/\(REV).tar.gz";
+    'OF' "fetchFromCodeberg", "fetchFromGitea", "fetchFromForgejo" 'THEN' 'IF' OWNER <> "" 'AND' REPO <> "" 'AND' REV <> "" 'THEN'
+      AT := "https://\('IF' DOMAIN = "" 'THEN' "codeberg.org" 'ELSE' DOMAIN)/\(OWNER)/\(REPO)/archive/\(REV).tar.gz";
+    'OF' "fetchFromGitLab" 'THEN' 'IF' REPO <> "" 'AND' REV <> "" 'THEN' 'BEGIN'
+      'LET' GROUP := NIX_ASKED_TEXT(V, "group");
+      'LET' WHOLE := ('IF' GROUP = "" 'THEN' "" 'ELSE' "\(GROUP)/") + ('IF' OWNER = "" 'THEN' "" 'ELSE' "\(OWNER)/") + REPO;
+      AT := "https://\('IF' DOMAIN = "" 'THEN' "gitlab.com" 'ELSE' DOMAIN)/api/v4/projects/\(JOINED(SPLIT(WHOLE, "/"), "%2F"))/repository/archive.tar.gz?sha=\(JOINED(SPLIT(JOINED(SPLIT(REV, "+"), "%2B"), "/"), "%2F"))";
+    'END';
+    'OF' "fetchFromSourcehut" 'THEN' 'IF' OWNER <> "" 'AND' REPO <> "" 'AND' REV <> "" 'THEN' AT := "https://git.\('IF' DOMAIN = "" 'THEN' "sr.ht" 'ELSE' DOMAIN)/\(OWNER)/\(REPO)/archive/\(REV).tar.gz";
+    'OF' "fetchFromBitbucket" 'THEN' 'IF' OWNER <> "" 'AND' REPO <> "" 'AND' REV <> "" 'THEN' AT := "https://bitbucket.org/\(OWNER)/\(REPO)/get/\(REV).tar.gz";
+    'OF' "fetchCrate" 'THEN' 'BEGIN'
+      'LET' NAME := 'IF' NIX_ASKED_TEXT(V, "pname") = "" 'THEN' NIX_ASKED_TEXT(V, "crateName") 'ELSE' NIX_ASKED_TEXT(V, "pname");
+      'LET' VERSION := NIX_ASKED_TEXT(V, "version");
+      'IF' NAME <> "" 'AND' VERSION <> "" 'THEN' AT := "https://static.crates.io/crates/\(NAME)/\(NAME)-\(VERSION).crate";
+    'END'
+    'OTHERWISE' 'BEGIN' OUT.LOST["src"] := 'IF' BY = "" 'THEN' "it comes from somewhere else" 'ELSE' "it is fetched by \(BY)"; 'ANSWER' OUT; 'END'
+  'END'
+  'IF' AT <> "" 'THEN' OUT.ADDRESSES := [AT];
+  'IF' COUNT(OUT.ADDRESSES) = 0 'THEN' OUT.LOST["src"] := "its address"
+  'ELSE' 'IF' OUT.SUM = "" 'THEN' OUT.LOST["src"] := "it has no checksum"
+  'ELSE' 'FOR' 'EACH' A 'IN' OUT.ADDRESSES 'DO' 'IF' FIND(A, CHARACTER(1), 1) > 0 'THEN' OUT.LOST["src"] := "its address";
+  'ANSWER' OUT;
+'END'

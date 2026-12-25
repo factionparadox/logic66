@@ -11,6 +11,7 @@
 
 'USE' "own.l66";
 'USE' "libraries.l66";
+'USE' "borrowed.l66";
 
 'RECORD' RECIPE;
   NAME    : 'TEXT';
@@ -24,6 +25,9 @@
   AROUND  : 'LIST' 'OF' 'TEXT';
   WHERE   : 'TEXT';             -- such as "system.l66, line 12"
   BASE    : 'TEXT';             -- the package that this one is made from, until they are joined
+  SOFT    : 'LIST' 'OF' 'TEXT'; -- needs that it is built without if nixpkgs has none by that name
+  SCRIPT  : 'TEXT';             -- how nixpkgs builds it, if it is one of theirs: see borrowed.l66
+  LENT    : 'TRUTH';            -- whether what it needs was found there, and not said by anyone
 'END'
 
 -- A recipe once it is known exactly what goes into it.
@@ -56,7 +60,7 @@
 'FUNCTION' RECIPE_FROM(PARTS : 'LIST' 'OF' 'TEXT') : RECIPE;
 'BEGIN'
   'LET' R := RECIPE(NAME := PARTS[4], VERSION := "", SOURCES := 'LIST' 'OF' 'TEXT', SUMS := 'LIST' 'OF' 'TEXT', PATCHES := 0, NEEDS := 'LIST' 'OF' 'TEXT', LIKE := 'LIST' 'OF' 'TEXT', STEPS := 'LIST' 'OF' 'TEXT',
-                  AROUND := 'LIST' 'OF' 'TEXT', WHERE := PARTS[2] + ", line " + PARTS[3], BASE := "");
+                  AROUND := 'LIST' 'OF' 'TEXT', WHERE := PARTS[2] + ", line " + PARTS[3], BASE := "", SOFT := [], SCRIPT := "", LENT := 'FALSE');
   'LET' PATCHES := 'LIST' 'OF' 'TEXT';
   'LET' PATCH_SUMS := 'LIST' 'OF' 'TEXT';
   'LET' LAST := "";
@@ -110,12 +114,12 @@
 -- A package that is made from another, with what that one says and this one doesn't. A version,
 -- the sources and the steps take the place of the other's. Whatever else is said is added.
 -- AFTER is every name on the way here, since going round in a circle would never end.
-'FUNCTION' WITH_BASE(R : RECIPE, AFTER : 'LIST' 'OF' 'TEXT') : RECIPE;
+'FUNCTION' WITH_BASE(P : PLACES, R : RECIPE, AFTER : 'LIST' 'OF' 'TEXT') : RECIPE;
 'BEGIN'
   'IF' R.BASE = "" 'THEN' 'ANSWER' R;
   'IF' R.NAME 'IN' AFTER 'THEN' 'REFUSE' R.WHERE + ". These packages are made from each other, in a circle: " + JOINED(AFTER + [R.NAME], ", ");
-  'IF' 'NOT' (R.BASE 'IN' RECIPES) 'THEN' 'REFUSE' R.WHERE + ". " + R.BASE + " isn't a 'PACKAGE' here, so nothing can be made from it. A unit from nixpkgs comes without its recipe: see 'LIKE'";
-  'LET' B := WITH_BASE(RECIPES[R.BASE], AFTER + [R.NAME]);
+  -- One that isn't here is nixpkgs' own, and so is one made from something of its own name.
+  'LET' B := 'IF' R.BASE 'IN' RECIPES 'AND' R.BASE <> R.NAME 'THEN' WITH_BASE(P, RECIPES[R.BASE], AFTER + [R.NAME]) 'ELSE' THEIRS(P, R);
   'LET' OWN := COUNT(R.SOURCES) - R.PATCHES;
   'LET' ITS := COUNT(B.SOURCES) - B.PATCHES;
   'IF' OWN = 0 'AND' R.VERSION <> "" 'AND' R.VERSION <> B.VERSION 'THEN' 'FOR' 'EACH' S 'IN' SLICE(B.SOURCES, 1, ITS) 'DO'
@@ -125,7 +129,9 @@
   R.SUMS := ('IF' OWN = 0 'THEN' SLICE(B.SUMS, 1, ITS) 'ELSE' SLICE(R.SUMS, 1, OWN)) + SLICE(B.SUMS, ITS + 1, B.PATCHES) + SLICE(R.SUMS, OWN + 1, R.PATCHES);
   R.SOURCES := ('IF' OWN = 0 'THEN' SLICE(B.SOURCES, 1, ITS) 'ELSE' SLICE(R.SOURCES, 1, OWN)) + SLICE(B.SOURCES, ITS + 1, B.PATCHES) + SLICE(R.SOURCES, OWN + 1, R.PATCHES);
   R.PATCHES := B.PATCHES + R.PATCHES;
-  'IF' COUNT(R.STEPS) = 0 'THEN' R.STEPS := B.STEPS;
+  'IF' COUNT(R.STEPS) = 0 'THEN' 'BEGIN' R.STEPS := B.STEPS; R.SCRIPT := B.SCRIPT; 'END'
+  R.SOFT := B.SOFT;
+  R.LENT := B.LENT;
   R.NEEDS := B.NEEDS + R.NEEDS;
   R.LIKE := B.LIKE + R.LIKE;
   R.AROUND := B.AROUND + R.AROUND;
@@ -133,12 +139,28 @@
   'ANSWER' R;
 'END'
 
--- Do that for all of them, once they are all known.
-'PROCEDURE' JOIN_BASES;
+-- A recipe of nixpkgs as one of ours. R is what it is wanted for: what that says for itself
+-- doesn't have to be found there.
+'FUNCTION' THEIRS(P : PLACES, R : RECIPE) : RECIPE;
 'BEGIN'
-  'LET' DONE := RECIPES;
-  'FOR' 'EACH' NAME 'IN' RECIPES 'DO' DONE[NAME] := WITH_BASE(RECIPES[NAME], []);
-  RECIPES := DONE;
+  'LET' OWN_SOURCE := COUNT(R.SOURCES) > R.PATCHES;
+  'LET' L := LOAN(VERSION := "", SOURCE := "", SUM := "", UNIT_IS := "", FILES := [], PATCHES := [], NEEDS := [], SOFT := [], SCRIPT := "", LOST := "");
+  READING("Recipe", R.BASE + ", from nixpkgs");
+  'ATTEMPT' L := BORROW(P, R.BASE) 'REFUSED' WHY 'DO' 'REFUSE' R.WHERE + ". " + WHY;
+  'LET' HELP := ". Say it here, or take it from the start: LANGUAGE.md, section 6";
+  'IF' L.VERSION = "" 'AND' R.VERSION = "" 'THEN' 'REFUSE' "\(R.WHERE). nixpkgs' recipe for \(R.BASE) doesn't say plainly which 'VERSION' it is\(HELP)";
+  'IF' L.SOURCE = "" 'AND' 'NOT' OWN_SOURCE 'THEN' 'REFUSE' "\(R.WHERE). nixpkgs' recipe for \(R.BASE) has a source that can't be fetched here\(HELP)";
+  'IF' L.LOST <> "" 'AND' COUNT(R.STEPS) = 0 'THEN' 'REFUSE' "\(R.WHERE). nixpkgs' recipe for \(R.BASE) can't be followed all the way: \(L.LOST). With a 'BUILD' of its own it can be made";
+  'LET' OUT := RECIPE(NAME := R.BASE, VERSION := L.VERSION, SOURCES := [L.SOURCE], SUMS := [""], PATCHES := COUNT(L.PATCHES), NEEDS := L.NEEDS, LIKE := 'IF' L.UNIT_IS = "" 'THEN' [] 'ELSE' [L.UNIT_IS], STEPS := [], AROUND := [],
+                      WHERE := R.WHERE, BASE := "", SOFT := L.SOFT, SCRIPT := L.SCRIPT, LENT := 'TRUE');
+  'IF' L.SUM <> "" 'AND' 'NOT' OWN_SOURCE 'THEN' OUT.SUMS := ['IF' STARTS(L.SUM, "tree:") 'THEN' "tree-" + SUM_IN_HEX(SLICE(L.SUM, 6, LENGTH(L.SUM) - 5), R.WHERE) 'ELSE' SUM_IN_HEX(L.SUM, R.WHERE)];
+  -- Its own files come after the source, and its patches last.
+  'FOR' 'EACH' F 'IN' L.FILES + L.PATCHES 'DO' 'BEGIN'
+    'IF' NIXPKGS_FILE(P, F) = "" 'THEN' 'REFUSE' "\(R.WHERE). \(F) isn't in nixpkgs";
+    'ADD' RECIPE_ADDRESS(P, F) 'TO' OUT.SOURCES;
+    'ADD' BORROWED[F] 'TO' OUT.SUMS;
+  'END'
+  'ANSWER' OUT;
 'END'
 
 -- A checksum in any of the ways that people write a SHA-256: 64 hexadecimal digits, the 52
@@ -223,18 +245,20 @@
 'BEGIN'
   'IF' 'NOT' IS_FAR(SOURCE) 'THEN' 'BEGIN' MUST(["cp", "-r", "--no-preserve=ownership", "--", NEAR_SOURCE(SOURCE), TO_HERE], SOURCE + ". Can't be copied"); 'LEAVE'; 'END'
   'LET' KEPT := P.ROOT + "/sources/" + SUM;
+  -- nixpkgs says of some what they hold, and not what they are.
+  'LET' BY_TREE := STARTS(SUM, "tree-");
   'IF' 'NOT' EXISTS(KEPT) 'THEN' 'BEGIN'
     READING("Fetching", SOURCE);
     'LET' NEW := P.ROOT + "/work/source";
     DOWNLOAD(SOURCE, NEW);
-    'LET' FOUND := SUM_OF_FILE(NEW);
+    'LET' FOUND := 'IF' BY_TREE 'THEN' "tree-" + ARCHIVE_SUM(P, NEW, SOURCE_NAME(SOURCE)) 'ELSE' SUM_OF_FILE(NEW);
     'IF' FOUND <> SUM 'THEN' 'BEGIN'
       CLEAR(NEW);
-      'REFUSE' SOURCE + ". Checksum. False. It is sha256:" + FOUND;
+      'REFUSE' SOURCE + ". Checksum. False. " + ('IF' BY_TREE 'THEN' "What it holds isn't what nixpkgs had" 'ELSE' "It is sha256:" + FOUND);
     'END'
     MOVE(NEW, KEPT);
   'END'
-  'IF' SUM_OF_FILE(KEPT) <> SUM 'THEN' 'BEGIN' CLEAR(KEPT); 'REFUSE' SOURCE + ". What was kept of it is damaged; run this again to fetch it anew"; 'END'
+  'IF' ('IF' BY_TREE 'THEN' "tree-" + ARCHIVE_SUM(P, KEPT, SOURCE_NAME(SOURCE)) 'ELSE' SUM_OF_FILE(KEPT)) <> SUM 'THEN' 'BEGIN' CLEAR(KEPT); 'REFUSE' SOURCE + ". What was kept of it is damaged; run this again to fetch it anew"; 'END'
   MUST(["cp", "--", KEPT, TO_HERE], SOURCE + ". Can't be copied");
 'END'
 
@@ -313,11 +337,34 @@
   'ANSWER' LETTERS_OF(SUM_OF_FILE(P.ROOT + "/work/recipe"));
 'END'
 
+-- The unit of a name if nixpkgs has one, or else "". The lock remembers that there was none.
+'FUNCTION' FOUND_SOFTLY(P : PLACES, N : 'TEXT') : 'TEXT';
+'BEGIN'
+  'IF' N 'IN' FOR_BUILDING 'THEN' 'ANSWER' 'IF' FOR_BUILDING[N] = "none" 'THEN' "" 'ELSE' FOR_BUILDING[N];
+  'IF' N 'IN' BUILDING_BEFORE 'THEN' 'BEGIN' FOR_BUILDING[N] := BUILDING_BEFORE[N]; 'ANSWER' FOUND_SOFTLY(P, N); 'END'
+  'LET' OUT := "";
+  'IF' IS_UNIT_NAME(N) 'THEN' 'ATTEMPT' OUT := SETTLED_FOR(P, N) 'REFUSED' WHY 'DO' 'BEGIN'
+    'IF' 'NOT' ENDS(WHY, ". Unknown") 'THEN' 'REFUSE' WHY;     -- the network, and not the name
+    OUT := "";
+    FOR_BUILDING[N] := "none";
+  'END';
+  'ANSWER' OUT;
+'END'
+-- Whether one of these is the unit of that name, in any version.
+'FUNCTION' HAS_UNIT(UNITS : 'LIST' 'OF' 'TEXT', NAME : 'TEXT') : 'TRUTH';
+'BEGIN'
+  'FOR' 'EACH' U 'IN' UNITS 'DO' 'BEGIN'
+    'LET' PLAIN_ONE := 'IF' IS_STORE_NAME(U) 'THEN' PLAIN_NAME(U) 'ELSE' U;
+    'IF' STARTS(PLAIN_ONE, NAME + "-") 'AND' LENGTH(PLAIN_ONE) > LENGTH(NAME) + 1 'THEN' 'IF' IS_DIGIT(BYTE_AT(PLAIN_ONE, LENGTH(NAME) + 2)) 'THEN' 'ANSWER' 'TRUE';
+  'END'
+  'ANSWER' 'FALSE';
+'END'
+
 -- Work out what NAME is to be built from, and everything of ours that it needs first.
 'FUNCTION' PLANNED(P : PLACES, NAME : 'TEXT') : 'TEXT';
 'BEGIN'
   'IF' NAME 'IN' PLANS 'THEN' 'ANSWER' PLANS[NAME].STORE_NAME;
-  'LET' R := RECIPES[NAME];
+  'LET' R := WITH_BASE(P, RECIPES[NAME], []);
   'IF' NAME 'IN' BEING_PLANNED 'THEN' 'REFUSE' R.WHERE + ". These need each other, in a circle: " + JOINED(BEING_PLANNED, ", ");
   'ADD' NAME 'TO' BEING_PLANNED;
   'LET' SUMS := 'LIST' 'OF' 'TEXT';
@@ -338,11 +385,20 @@
     -- The place of a unit in a step becomes the place that it has.
     'LET' MARK := CHARACTER(1) + "unit " + N + CHARACTER(1);
     'FOR' I := 1 'TO' COUNT(R.STEPS) 'DO' R.STEPS[I] := JOINED(SPLIT(R.STEPS[I], MARK), "/nix/store/" + FOUND[1]);
+    R.SCRIPT := JOINED(SPLIT(R.SCRIPT, MARK), "/nix/store/" + FOUND[1]);
     'FOR' I := 1 'TO' COUNT(R.AROUND) 'DO' R.AROUND[I] := JOINED(SPLIT(R.AROUND[I], MARK), "/nix/store/" + FOUND[1]);
     'FOR' 'EACH' F 'IN' FOUND 'DO' 'IF' F <> "" 'AND' 'NOT' (F 'IN' INPUTS) 'THEN' 'ADD' F 'TO' INPUTS;
   'END'
-  'FOR' 'EACH' N 'IN' R.LIKE 'DO' 'ATTEMPT' 'FOR' 'EACH' F 'IN' NEEDS_LIKE(P, N) 'DO' 'IF' 'NOT' (F 'IN' INPUTS) 'THEN' 'ADD' F 'TO' INPUTS
+  'FOR' 'EACH' N 'IN' R.LIKE 'DO' 'IF' R.LENT 'AND' FOUND_SOFTLY(P, N) = "" 'THEN' READING("Passed over", N + ", which isn't among nixpkgs' units, so its libraries have to be named")
+  'ELSE' 'ATTEMPT' 'FOR' 'EACH' F 'IN' NEEDS_LIKE(P, N) 'DO' 'IF' 'NOT' (F 'IN' INPUTS) 'THEN' 'ADD' F 'TO' INPUTS
     'REFUSED' WHY 'DO' 'REFUSE' R.WHERE + ". " + WHY;
+  -- What nixpkgs' recipe names besides. What the unit itself needs is there by now, and what has
+  -- another name as a unit isn't found by this one.
+  'FOR' 'EACH' N 'IN' R.SOFT 'DO' 'IF' 'NOT' HAS_UNIT(INPUTS, N) 'THEN' 'BEGIN'
+    'LET' F := FOUND_SOFTLY(P, N);
+    'IF' F = "" 'THEN' READING("Passed over", N + ", which has another name here")
+    'ELSE' 'FOR' 'EACH' G 'IN' [F, DEV_PART(P, N)] 'DO' 'IF' G <> "" 'AND' 'NOT' (G 'IN' INPUTS) 'THEN' 'ADD' G 'TO' INPUTS;
+  'END'
   'LET' TOOLS := 'LIST' 'OF' 'TEXT';
   'IF' SEARCHES_ALOUD 'THEN' 'FOR' 'EACH' T 'IN' TOOL_NAMES() 'DO' 'IF' SEARCHES_ALOUD 'AND' 'NOT' (T 'IN' FOR_BUILDING) 'AND' 'NOT' (T 'IN' BUILDING_BEFORE) 'THEN' 'BEGIN'
     READING("Search", "a compiler, and what goes with it");
@@ -352,7 +408,7 @@
   SEARCHES_ALOUD := 'TRUE';
   -- How it is done counts as well, since that is in the script.
   'LET' WHOLE := JOINED(["package " + NAME, "patches " + TEXT_OF(R.PATCHES), "version " + R.VERSION, "sources " + JOINED(SUMS, " ")] + R.SOURCES + ["inputs " + JOINED(INPUTS, " "), "tools " + JOINED(TOOLS, " ")]
-                      + R.STEPS + ["around"] + R.AROUND, "\n") + "\n";
+                      + R.STEPS + ["around"] + R.AROUND + ('IF' R.SCRIPT = "" 'THEN' [] 'ELSE' ["script", R.SCRIPT]), "\n") + "\n";
   'LET' STORE_NAME := LETTERS_FOR(P, WHOLE + SCRIPT) + "-" + NAME + "-" + R.VERSION;
   PLANS[NAME] := PLAN(OF_IT := R, STORE_NAME := STORE_NAME, INPUTS := INPUTS, TOOLS := TOOLS, SUMS := SUMS, BUILT_FROM := WHOLE);
   'ADD' NAME 'TO' ORDER_OF_PLANS;
@@ -458,6 +514,7 @@
   CLEAR(MADE);
   'FOR' 'EACH' F 'IN' [MADE, ROOM, ROOM + "/sources", ROOM + "/steps", ROOM + "/home", ROOM + "/tmp"] 'DO' MAKE_FOLDER(F);
   WRITE_FILE(ROOM + "/build.sh", SCRIPT);
+  'IF' R.SCRIPT <> "" 'THEN' WRITE_FILE(ROOM + "/upstream", R.SCRIPT);
   'LET' AROUND := 'LIST' 'OF' 'TEXT';
   'LET' PATCHES := "";
   'FOR' I := 1 'TO' COUNT(R.SOURCES) 'DO' 'BEGIN'

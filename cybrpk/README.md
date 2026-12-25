@@ -180,7 +180,18 @@ If what is to be built is in a folder of the source, `'WITH' "FOLDER=its/name"` 
 - A library that comes straight from a git repository is refused, as nothing says what it should be.
 - Programs in Go are built without C. `'WITH' "CGO_ENABLED=1"` allows it.
 
-**Changing a program that nixpkgs has.** Units come finished, without the recipe they were made by, so the source has to be given. `'PATCH'` changes it, and `'LIKE'` asks for what nixpkgs' own unit needs when it runs, with the parts to build with. What that was only built with, such as meson, can't be seen in it, and goes in `'NEEDS'`. A package with the same name takes its place everywhere, in the ready modules too.
+**Changing a program that nixpkgs has.** `'PACKAGE' FOOT 'FROM' FOOT;` begins with nixpkgs' own recipe, and changes only what is said after it. A package with the same name takes its place everywhere, in the ready modules too.
+
+- **Where the recipe comes from.** It is fetched from nixpkgs' source on GitHub, at the commit that the list of names was made of. The lock keeps the commit, and a checksum of every file that was used. `cybrpk update` moves on to the newest.
+- **How it is read.** `nix.l66` reads the language that nixpkgs is written in, as far as recipes for programs need it. Nothing of Nix has to be installed, and a recipe is never run: it is only worked out.
+- **What is taken from it:** the version, the source and its checksum, patches that are kept in nixpkgs, what it is built with, the options, and the steps before, in place of and after the usual ones. What it needs to run is taken from nixpkgs' finished unit, as `'LIKE'` does.
+- **How the source is proved.** For most, nixpkgs' checksum is of what an archive holds and not of the archive, since a site can press the same files differently each time. It is worked out here in the same way.
+- **What can't be followed is refused, all of it at once,** with the reasons. That is so for programs in Python or JavaScript, for those whose source needs git, for patches that nixpkgs fetches from elsewhere, and for some of its tools, such as the one that prepares programs for GNOME. Of the recipes in nixpkgs' main collection, a little over half can be followed all the way.
+- **Anything can be said here instead.** With a `'BUILD'` of its own, only the version, the source and what it needs are taken from the recipe. A `'VERSION'` and a `'SOURCE'` make another version.
+
+If nixpkgs has no unit under a name that the recipe uses, that is passed over, and said. If it turns out to be needed, add it to `'NEEDS'` under the name that `cybrpk` knows.
+
+Without a recipe, the source has to be given. `'LIKE'` then asks for what nixpkgs' own unit needs when it runs, with the parts to build with. What that was only built with, such as meson, can't be seen in it, and goes in `'NEEDS'`.
 
 To change only the files of a finished unit there is no need to build it: `'BUILD'` can copy it, from `PLACE_OF(HELLO)`, and alter the copy.
 
@@ -243,6 +254,7 @@ Units from nixpkgs expect to live in `/nix/store`. `cybrpk try` uses `bwrap` to 
 | `CYBRPK_SOUND` | How `cybrpk vm` plays sound, in QEMU's words; `none` for not at all |
 | `CYBRPK_CACHE` | `https://cache.nixos.org` |
 | `CYBRPK_NAMES` | `https://channels.nixos.org/nixos-unstable/store-paths.xz` |
+| `CYBRPK_RECIPES` | `https://raw.githubusercontent.com/NixOS/nixpkgs`, where recipes are, under the name of a commit |
 | `CYBRPK_TOOLS` | The units that every package is built with: a compiler and the usual commands |
 | `CYBRPK_KEY` | The public key of `cache.nixos.org` |
 
@@ -256,6 +268,5 @@ With `CYBRPK_TEST_KERNEL` and `CYBRPK_TEST_MODULES` naming a kernel and its modu
 
 - Graphics drivers for programs run in the shell.
 - Libraries in Rust that come from git, and what programs in other languages, such as JavaScript and Python, fetch for themselves.
-- Removing systems and units that are no longer wanted.
-- Users, choosing a system when the machine starts, and a kernel of its own.
-- Starting from a real disk.
+- Recipes of nixpkgs whose source needs git, and those for GNOME, Qt, Python and JavaScript programs.
+- Choosing a system when the machine starts.

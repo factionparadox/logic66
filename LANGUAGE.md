@@ -763,17 +763,15 @@ From then on `EXAMPLE` is that unit, wherever a unit can be named, even if nixpk
 
 A `'VERSION'`, a `'SOURCE'` or a `'BUILD'` takes the place of the other's. A `'PATCH'`, `'NEEDS'`, `'LIKE'` or `'WITH'` is added to them. If only the version changes, but the other's source names its own version, that is refused, as it would build the old one.
 
-To change a program that nixpkgs has, make a package with the same name:
+**A program that nixpkgs has** can be the other one. Its name is enough:
 
 ```
-'PACKAGE' HEXYL;
-  'VERSION'  "0.16.0";
-  'SOURCE'   "https://github.com/sharkdp/hexyl/archive/refs/tags/v0.16.0.tar.gz"
-             'CHECKSUM' "sha256:...";
-  'PATCH'    "larger.patch";
-  'NEEDS'    RUST;
+'PACKAGE' FOOT 'FROM' FOOT;
+  'PATCH' "larger.patch";
 'END'
 ```
+
+`cybrpk` finds nixpkgs' own recipe for it, and takes from that where the source is, its checksum, what it is built with, its patches and its steps. With the same name, it takes the place of nixpkgs' own wherever that is asked for. Not every recipe can be followed: `cybrpk/README.md` says which can, and any clause given here is used in place of the recipe's.
 
 `cybrpk/README.md` says what a package finds around it while it is built.
 

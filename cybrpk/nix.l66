@@ -1,0 +1,1149 @@
+-- Reading the language of nixpkgs, as far as its recipes for single programs need it.
+--
+-- A recipe there is a function: it takes the things that it uses, such as a compiler and some
+-- libraries, and gives a set that says where the source is and how it is built. Here
+-- it is given only their names. Whatever then depends on more than a name can't be worked
+-- out, and comes to IS_UNKNOWN, with why. Nothing refuses because of that: most of what
+-- a recipe says is still there, and recipe.l66 decides what it can do without.
+--
+-- Nix works things out only when they are asked for, so what isn't asked for yet is kept as a
+-- piece of the program and the names around it, in a place in HEAP.
+
+'USE' "../lib/text.l66";
+
+-- ---- Words ----
+
+-- CODE is a sign or a keyword, and TEXT_BEGINS to TEXT_ENDS is some text with PIECEs and, between
+-- VALUE_BEGINS and VALUE_ENDS, words of the language again. What S and N say depends on that.
+'SWITCH' NIX_WORD := NAME, NUMBER_IS, CODE, TEXT_BEGINS, PIECE, FIXED_PIECE, VALUE_BEGINS, VALUE_ENDS, TEXT_ENDS, FILE_ENDS;
+'RECORD' NIX_TOKEN;
+  IS : NIX_WORD;
+  S  : 'TEXT';                  -- of a TEXT_BEGINS: "text", "lines" or "path"
+'END'
+'FACT' NIX_TOKENS := 'LIST' 'OF' NIX_TOKEN;
+'FACT' NIX_WORDS := "";                         -- what is being read
+'FACT' NIX_AT := 1;                             -- and how far that has come
+
+'PROCEDURE' NIX_ADD(IS : NIX_WORD, S : 'TEXT');
+'BEGIN' 'ADD' NIX_TOKEN(IS := IS, S := S) 'TO' NIX_TOKENS; 'END'
+
+-- The byte so many places on, or 0 after the end.
+'FUNCTION' NIX_BYTE(ON : 'NUMBER') : 'NUMBER';
+'BEGIN' 'ANSWER' 'IF' NIX_AT + ON <= LENGTH(NIX_WORDS) 'THEN' BYTE_AT(NIX_WORDS, NIX_AT + ON) 'ELSE' 0; 'END'
+
+'FUNCTION' IS_ALPHA(B : 'NUMBER') : 'TRUTH';
+'BEGIN' 'ANSWER' (B >= 97 'AND' B <= 122) 'OR' (B >= 65 'AND' B <= 90) 'OR' B = 95; 'END'
+'FUNCTION' IS_DIGIT(B : 'NUMBER') : 'TRUTH';
+'BEGIN' 'ANSWER' B >= 48 'AND' B <= 57; 'END'
+-- Letters, digits and . _ - + can be in a path, between the slashes.
+'FUNCTION' IS_IN_PATH(B : 'NUMBER') : 'TRUTH';
+'BEGIN' 'ANSWER' IS_ALPHA(B) 'OR' IS_DIGIT(B) 'OR' B = 46 'OR' B = 45 'OR' B = 43; 'END'
+
+-- Does a path begin here? It does if there is a slash after what can be in one, and then
+-- something else that can be, or a value.
+'FUNCTION' PATH_BEGINS : 'TRUTH';
+'BEGIN'
+  'LET' I := 0;
+  'IF' NIX_BYTE(0) = 126 'THEN' I := 1;         -- ~/
+  'WHILE' IS_IN_PATH(NIX_BYTE(I)) 'DO' I := I + 1;
+  'ANSWER' NIX_BYTE(I) = 47 'AND' (IS_IN_PATH(NIX_BYTE(I + 1)) 'OR' (NIX_BYTE(I + 1) = 36 'AND' NIX_BYTE(I + 2) = 123));
+'END'
+
+-- Cut up everything to the end, or to a } that was not opened here.
+'PROCEDURE' LEX_NIX(DEEP : 'NUMBER');
+'BEGIN'
+  'LET' OPENED := 0;
+  'IF' DEEP > 60 'THEN' 'REFUSE' "Nested too deeply";
+  'WHILE' 'TRUE' 'DO' 'BEGIN'
+    'LET' B := NIX_BYTE(0);
+    'LET' C := NIX_BYTE(1);
+    'IF' B = 0 'THEN' 'LEAVE'
+    'ELSE' 'IF' B = 32 'OR' B = 10 'OR' B = 9 'OR' B = 13 'THEN' NIX_AT := NIX_AT + 1
+    'ELSE' 'IF' B = 35 'THEN' 'WHILE' NIX_BYTE(0) <> 10 'AND' NIX_BYTE(0) <> 0 'DO' NIX_AT := NIX_AT + 1
+    'ELSE' 'IF' B = 47 'AND' C = 42 'THEN' 'BEGIN'
+      'LET' ENDS_AT := FIND(NIX_WORDS, "*/", NIX_AT + 2);
+      'IF' ENDS_AT = 0 'THEN' 'REFUSE' "A comment has no end";
+      NIX_AT := ENDS_AT + 2;
+    'END'
+    'ELSE' 'IF' B = 34 'THEN' LEX_NIX_TEXT(DEEP)
+    'ELSE' 'IF' B = 39 'AND' C = 39 'THEN' LEX_NIX_LINES(DEEP)
+    'ELSE' 'IF' PATH_BEGINS() 'THEN' LEX_NIX_PATH(DEEP)
+    'ELSE' 'IF' IS_ALPHA(B) 'THEN' 'BEGIN'
+      'LET' I := 1;
+      'WHILE' IS_ALPHA(NIX_BYTE(I)) 'OR' IS_DIGIT(NIX_BYTE(I)) 'OR' NIX_BYTE(I) = 45 'OR' (NIX_BYTE(I) = 39 'AND' NIX_BYTE(I + 1) <> 39) 'DO' I := I + 1;
+      'LET' W := SLICE(NIX_WORDS, NIX_AT, I);
+      -- An address without quotes, as old recipes have them.
+      'IF' NIX_BYTE(I) = 58 'AND' NIX_BYTE(I + 1) = 47 'AND' NIX_BYTE(I + 2) = 47 'THEN' 'BEGIN'
+        'WHILE' NIX_BYTE(I) > 32 'AND' NIX_BYTE(I) <> 59 'AND' NIX_BYTE(I) <> 41 'DO' I := I + 1;
+        NIX_ADD(NIX_WORD.TEXT_BEGINS, "text");
+        NIX_ADD(NIX_WORD.PIECE, SLICE(NIX_WORDS, NIX_AT, I));
+        NIX_ADD(NIX_WORD.TEXT_ENDS, "");
+      'END'
+      'ELSE' NIX_ADD('IF' W 'IN' ["let", "in", "with", "rec", "inherit", "if", "then", "else", "assert", "or"] 'THEN' NIX_WORD.CODE 'ELSE' NIX_WORD.NAME, W);
+      NIX_AT := NIX_AT + I;
+    'END'
+    'ELSE' 'IF' IS_DIGIT(B) 'THEN' 'BEGIN'
+      'LET' I := 1;
+      'WHILE' IS_DIGIT(NIX_BYTE(I)) 'OR' (NIX_BYTE(I) = 46 'AND' IS_DIGIT(NIX_BYTE(I + 1))) 'DO' I := I + 1;
+      NIX_ADD(NIX_WORD.NUMBER_IS, SLICE(NIX_WORDS, NIX_AT, I));
+      NIX_AT := NIX_AT + I;
+    'END'
+    'ELSE' 'BEGIN'                              -- signs, the longest that fits
+      'IF' B > 126 'THEN' 'REFUSE' "A sign that isn't known";
+      'LET' TWO := 'IF' C > 0 'AND' C < 127 'THEN' CHARACTER(B) + CHARACTER(C) 'ELSE' CHARACTER(B);
+      'LET' SIGN := 'IF' TWO = ".." 'AND' NIX_BYTE(2) = 46 'THEN' "..." 'ELSE' 'IF' TWO 'IN' ["${", "->", "||", "&&", "==", "!=", "<=", ">=", "//", "++"] 'THEN' TWO 'ELSE' CHARACTER(B);
+      'IF' SIGN = "{" 'OR' SIGN = "${" 'THEN' OPENED := OPENED + 1;
+      'IF' SIGN = "}" 'THEN' 'BEGIN' 'IF' OPENED = 0 'THEN' 'LEAVE'; OPENED := OPENED - 1; 'END'
+      NIX_ADD(NIX_WORD.CODE, SIGN);
+      NIX_AT := NIX_AT + LENGTH(SIGN);
+    'END'
+  'END'
+'END'
+
+-- ${ value }, in some text.
+'PROCEDURE' LEX_NIX_VALUE(DEEP : 'NUMBER');
+'BEGIN'
+  NIX_AT := NIX_AT + 2;
+  NIX_ADD(NIX_WORD.VALUE_BEGINS, "");
+  LEX_NIX(DEEP + 1);
+  'IF' NIX_BYTE(0) <> 125 'THEN' 'REFUSE' "A value in some text has no end";
+  NIX_AT := NIX_AT + 1;
+  NIX_ADD(NIX_WORD.VALUE_ENDS, "");
+'END'
+
+'PROCEDURE' LEX_NIX_TEXT(DEEP : 'NUMBER');
+'BEGIN'
+  NIX_ADD(NIX_WORD.TEXT_BEGINS, "text");
+  NIX_AT := NIX_AT + 1;
+  'LET' S := "";
+  'LET' BEGINS := NIX_AT;
+  'WHILE' NIX_BYTE(0) <> 34 'DO' 'BEGIN'
+    'LET' B := NIX_BYTE(0);
+    'IF' B = 0 'THEN' 'REFUSE' "Some text has no end";
+    'IF' B = 92 'THEN' 'BEGIN'
+      'LET' C := NIX_BYTE(1);
+      S := S + SLICE(NIX_WORDS, BEGINS, NIX_AT - BEGINS) + ('CASE' C 'OF' 110 'THEN' "\n" 'OF' 116 'THEN' "\t" 'OF' 114 'THEN' CHARACTER(13) 'OTHERWISE' "" 'END');
+      BEGINS := NIX_AT + ('IF' C 'IN' [110, 116, 114] 'THEN' 2 'ELSE' 1);
+      NIX_AT := NIX_AT + 2;
+    'END'
+    'ELSE' 'IF' B = 36 'AND' NIX_BYTE(1) = 123 'THEN' 'BEGIN'
+      NIX_ADD(NIX_WORD.PIECE, S + SLICE(NIX_WORDS, BEGINS, NIX_AT - BEGINS));
+      LEX_NIX_VALUE(DEEP);
+      S := "";
+      BEGINS := NIX_AT;
+    'END'
+    'ELSE' NIX_AT := NIX_AT + ('IF' B = 36 'AND' NIX_BYTE(1) = 36 'THEN' 2 'ELSE' 1);   -- $${ is no value
+  'END'
+  NIX_ADD(NIX_WORD.PIECE, S + SLICE(NIX_WORDS, BEGINS, NIX_AT - BEGINS));
+  NIX_ADD(NIX_WORD.TEXT_ENDS, "");
+  NIX_AT := NIX_AT + 1;
+'END'
+
+-- ''text of several lines''. How far it is indented is taken off when all of it is there: see
+-- WITHOUT_INDENT. What is escaped doesn't count as indentation, so it is a piece of its own.
+'PROCEDURE' LEX_NIX_LINES(DEEP : 'NUMBER');
+'BEGIN'
+  NIX_ADD(NIX_WORD.TEXT_BEGINS, "lines");
+  NIX_AT := NIX_AT + 2;
+  'LET' I := 0;                                 -- nothing but spaces after it doesn't count
+  'WHILE' NIX_BYTE(I) = 32 'DO' I := I + 1;
+  'IF' NIX_BYTE(I) = 10 'THEN' NIX_AT := NIX_AT + I + 1;
+  'LET' BEGINS := NIX_AT;
+  'LET' MORE := 'TRUE';
+  'WHILE' MORE 'DO' 'BEGIN'
+    'LET' B := NIX_BYTE(0);
+    'LET' C := NIX_BYTE(1);
+    'IF' B = 0 'THEN' 'REFUSE' "Some text has no end";
+    'LET' STOPS := (B = 39 'AND' C = 39) 'OR' (B = 36 'AND' C = 123);
+    'IF' STOPS 'AND' NIX_AT > BEGINS 'THEN' NIX_ADD(NIX_WORD.PIECE, SLICE(NIX_WORDS, BEGINS, NIX_AT - BEGINS));
+    'IF' B = 36 'AND' C = 123 'THEN' LEX_NIX_VALUE(DEEP)
+    'ELSE' 'IF' STOPS 'THEN' 'BEGIN'
+      'LET' D := NIX_BYTE(2);
+      'IF' D = 39 'THEN' 'BEGIN' NIX_ADD(NIX_WORD.FIXED_PIECE, "''"); NIX_AT := NIX_AT + 3; 'END'
+      'ELSE' 'IF' D = 36 'THEN' 'BEGIN' NIX_ADD(NIX_WORD.FIXED_PIECE, "$"); NIX_AT := NIX_AT + 3; 'END'
+      'ELSE' 'IF' D = 92 'THEN' 'BEGIN'
+        'LET' E := NIX_BYTE(3);
+        NIX_ADD(NIX_WORD.FIXED_PIECE, 'CASE' E 'OF' 110 'THEN' "\n" 'OF' 116 'THEN' "\t" 'OF' 114 'THEN' CHARACTER(13) 'OTHERWISE' SLICE(NIX_WORDS, NIX_AT + 3, 1) 'END');
+        NIX_AT := NIX_AT + 4;
+      'END'
+      'ELSE' 'BEGIN' NIX_AT := NIX_AT + 2; MORE := 'FALSE'; 'END'
+    'END'
+    'ELSE' NIX_AT := NIX_AT + ('IF' B = 36 'AND' C = 36 'THEN' 2 'ELSE' 1);
+    'IF' STOPS 'THEN' BEGINS := NIX_AT;
+  'END'
+  NIX_ADD(NIX_WORD.TEXT_ENDS, "");
+'END'
+
+'PROCEDURE' LEX_NIX_PATH(DEEP : 'NUMBER');
+'BEGIN'
+  NIX_ADD(NIX_WORD.TEXT_BEGINS, "path");
+  'LET' BEGINS := NIX_AT;
+  'LET' MORE := 'TRUE';
+  'WHILE' MORE 'DO' 'BEGIN'
+    'LET' B := NIX_BYTE(0);
+    'IF' B = 36 'AND' NIX_BYTE(1) = 123 'THEN' 'BEGIN'
+      NIX_ADD(NIX_WORD.PIECE, SLICE(NIX_WORDS, BEGINS, NIX_AT - BEGINS));
+      LEX_NIX_VALUE(DEEP);
+      BEGINS := NIX_AT;
+    'END'
+    'ELSE' 'IF' IS_IN_PATH(B) 'OR' B = 126 'OR' (B = 47 'AND' (IS_IN_PATH(NIX_BYTE(1)) 'OR' NIX_BYTE(1) = 36)) 'THEN' NIX_AT := NIX_AT + 1
+    'ELSE' MORE := 'FALSE';
+  'END'
+  NIX_ADD(NIX_WORD.PIECE, SLICE(NIX_WORDS, BEGINS, NIX_AT - BEGINS));
+  NIX_ADD(NIX_WORD.TEXT_ENDS, "");
+'END'
+
+-- ---- The tree ----
+
+-- What each has in S, NAMES and KIDS is beside it.
+'SWITCH' NIX_DOES := A_NAME,    -- S
+  A_NUMBER,                     -- S, as it is written
+  A_TEXT,                       -- S is "text" or "path". The kids are A_PIECE or any value
+  A_PIECE,                      -- S
+  A_LIST,                       -- the kids
+  A_SET,                        -- a kid for each of NAMES. S is "rec" if they can see each other
+  AN_OUTER,                     -- S, looked for outside the set that this is in: 'inherit' x
+  A_FUNCTION,                   -- S is the name it takes, and the kid what it does. With N = 1 it takes
+                                -- a set: NAMES are in that, with a kid for each after the first, or 0
+  A_CALL,                       -- a function and what it is given
+  A_PART,                       -- a kid's part by the name S, or that the second kid gives if S is "",
+                                -- and the third kid if there is none, or 0
+  HAS_PART,                     -- the same as a truth
+  LET_IN,                       -- names as in A_SET, and last what they are for
+  WITH_IN,                      -- a set, and what can see its parts
+  A_CHOICE,                     -- if, then and else
+  A_SIGN;                       -- S, with one or two kids
+'RECORD' NIX_NODE;
+  DOES  : NIX_DOES;
+  S     : 'TEXT';
+  N     : 'NUMBER';
+  NAMES : 'LIST' 'OF' 'TEXT';
+  KIDS  : 'LIST' 'OF' 'NUMBER';
+'END'
+'FACT' NIX_NODES := 'LIST' 'OF' NIX_NODE;
+'FACT' NIX_PLACE := 1;                          -- in NIX_TOKENS
+'FACT' NIX_DEPTH := 0;
+
+'FUNCTION' NIX_NEW(DOES : NIX_DOES, S : 'TEXT', KIDS : 'LIST' 'OF' 'NUMBER') : 'NUMBER';
+'BEGIN' 'ADD' NIX_NODE(DOES := DOES, S := S, N := 0, NAMES := [], KIDS := KIDS) 'TO' NIX_NODES; 'ANSWER' COUNT(NIX_NODES); 'END'
+
+'FUNCTION' NIX_NOW : NIX_TOKEN;
+'BEGIN' 'ANSWER' NIX_TOKENS[NIX_PLACE]; 'END'
+-- So many after this one. There are always a few more after the last.
+'FUNCTION' NIX_NEXT(ON : 'NUMBER') : NIX_TOKEN;
+'BEGIN' 'ANSWER' NIX_TOKENS['IF' NIX_PLACE + ON > COUNT(NIX_TOKENS) 'THEN' COUNT(NIX_TOKENS) 'ELSE' NIX_PLACE + ON]; 'END'
+'FUNCTION' IS_CODE(T : NIX_TOKEN, S : 'TEXT') : 'TRUTH';
+'BEGIN' 'ANSWER' T.IS = NIX_WORD.CODE 'AND' T.S = S; 'END'
+'FUNCTION' NIX_TAKES(S : 'TEXT') : 'TRUTH';
+'BEGIN' 'IF' 'NOT' IS_CODE(NIX_NOW(), S) 'THEN' 'ANSWER' 'FALSE'; NIX_PLACE := NIX_PLACE + 1; 'ANSWER' 'TRUE'; 'END'
+'PROCEDURE' NIX_WANTS(S : 'TEXT');
+'BEGIN' 'IF' 'NOT' NIX_TAKES(S) 'THEN' 'REFUSE' "Expected \(S) but found \(NIX_NOW().S)"; 'END'
+'FUNCTION' NIX_NAME_HERE : 'TEXT';
+'BEGIN'
+  'LET' T := NIX_NOW();
+  -- "or" is a name too, except after a part of something.
+  'IF' T.IS <> NIX_WORD.NAME 'AND' 'NOT' IS_CODE(T, "or") 'THEN' 'REFUSE' "Expected a name but found \(T.S)";
+  NIX_PLACE := NIX_PLACE + 1;
+  'ANSWER' T.S;
+'END'
+
+-- Read all of a file. Gives its node.
+'FUNCTION' READ_NIX(WORDS : 'TEXT') : 'NUMBER';
+'BEGIN'
+  NIX_WORDS := WORDS;
+  NIX_AT := 1;
+  NIX_TOKENS := [];
+  LEX_NIX(1);
+  'IF' NIX_BYTE(0) <> 0 'THEN' 'REFUSE' "There is a } too many";
+  NIX_ADD(NIX_WORD.FILE_ENDS, "the end");
+  NIX_PLACE := 1;
+  NIX_DEPTH := 0;
+  'LET' N := NIX_VALUE();
+  'IF' NIX_NOW().IS <> NIX_WORD.FILE_ENDS 'THEN' 'REFUSE' "Expected the end but found \(NIX_NOW().S)";
+  'ANSWER' N;
+'END'
+
+-- Anything at all.
+'FUNCTION' NIX_VALUE : 'NUMBER';
+'BEGIN'
+  NIX_DEPTH := NIX_DEPTH + 1;
+  'IF' NIX_DEPTH > 300 'THEN' 'REFUSE' "Nested too deeply";
+  'LET' N := NIX_VALUE_ITSELF();
+  NIX_DEPTH := NIX_DEPTH - 1;
+  'ANSWER' N;
+'END'
+'FUNCTION' NIX_VALUE_ITSELF : 'NUMBER';
+'BEGIN'
+  'LET' T := NIX_NOW();
+  'IF' NIX_TAKES("let") 'THEN' 'BEGIN'
+    'LET' N := NIX_BINDINGS(NIX_DOES.LET_IN, "in");
+    'LET' FOR_IT := NIX_VALUE();
+    'ADD' FOR_IT 'TO' NIX_NODES[N].KIDS;
+    'ANSWER' N;
+  'END'
+  'IF' NIX_TAKES("with") 'THEN' 'BEGIN' 'LET' A := NIX_VALUE(); NIX_WANTS(";"); 'ANSWER' NIX_NEW(NIX_DOES.WITH_IN, "", [A, NIX_VALUE()]); 'END'
+  'IF' NIX_TAKES("assert") 'THEN' 'BEGIN' 'LET' A := NIX_VALUE(); NIX_WANTS(";"); 'ANSWER' NIX_VALUE(); 'END'     -- taken to hold
+  'IF' NIX_TAKES("if") 'THEN' 'BEGIN'
+    'LET' A := NIX_VALUE();
+    NIX_WANTS("then");
+    'LET' B := NIX_VALUE();
+    NIX_WANTS("else");
+    'ANSWER' NIX_NEW(NIX_DOES.A_CHOICE, "", [A, B, NIX_VALUE()]);
+  'END'
+  -- x: value, or x@{ ... }: value
+  'IF' T.IS = NIX_WORD.NAME 'AND' (IS_CODE(NIX_NEXT(1), ":") 'OR' IS_CODE(NIX_NEXT(1), "@")) 'THEN' 'BEGIN'
+    NIX_PLACE := NIX_PLACE + 1;
+    'IF' NIX_TAKES("@") 'THEN' 'ANSWER' NIX_TAKES_SET(T.S);
+    NIX_WANTS(":");
+    'ANSWER' NIX_NEW(NIX_DOES.A_FUNCTION, T.S, [NIX_VALUE()]);
+  'END'
+  'IF' IS_CODE(T, "{") 'THEN' 'BEGIN'
+    'LET' A := NIX_NEXT(1);
+    'LET' B := NIX_NEXT(2);
+    'IF' IS_CODE(A, "...") 'OR' (IS_CODE(A, "}") 'AND' (IS_CODE(B, ":") 'OR' IS_CODE(B, "@"))) 'OR' (A.IS = NIX_WORD.NAME 'AND' (IS_CODE(B, ",") 'OR' IS_CODE(B, "?") 'OR' (IS_CODE(B, "}")
+      'AND' (IS_CODE(NIX_NEXT(3), ":") 'OR' IS_CODE(NIX_NEXT(3), "@"))))) 'THEN' 'ANSWER' NIX_TAKES_SET("");
+  'END'
+  'ANSWER' NIX_JOINED(1);
+'END'
+
+-- { a, b ? value, ... }: value
+'FUNCTION' NIX_TAKES_SET(WHOLE_IS : 'TEXT') : 'NUMBER';
+'BEGIN'
+  'LET' N := NIX_NEW(NIX_DOES.A_FUNCTION, WHOLE_IS, [0]);
+  NIX_NODES[N].N := 1;
+  NIX_WANTS("{");
+  'WHILE' 'NOT' NIX_TAKES("}") 'DO' 'BEGIN'
+    'IF' 'NOT' NIX_TAKES("...") 'THEN' 'BEGIN'
+      'ADD' NIX_NAME_HERE() 'TO' NIX_NODES[N].NAMES;
+      'LET' USUAL := 'IF' NIX_TAKES("?") 'THEN' NIX_VALUE() 'ELSE' 0;
+      'ADD' USUAL 'TO' NIX_NODES[N].KIDS;
+    'END'
+    'IF' 'NOT' IS_CODE(NIX_NOW(), "}") 'THEN' NIX_WANTS(",");
+  'END'
+  'IF' NIX_TAKES("@") 'THEN' NIX_NODES[N].S := NIX_NAME_HERE();
+  NIX_WANTS(":");
+  'LET' DOES := NIX_VALUE();
+  NIX_NODES[N].KIDS[1] := DOES;
+  'ANSWER' N;
+'END'
+
+-- Values with signs between them. Each level binds tighter than the one before it.
+'LET' NIX_SIGNS := [["->"], ["||"], ["&&"], ["==", "!="], ["<", ">", "<=", ">="], ["//"], ["!"], ["+", "-"], ["*", "/"], ["++"], ["?"], ["-"]];
+'FUNCTION' NIX_JOINED(LEVEL : 'NUMBER') : 'NUMBER';
+'BEGIN'
+  'IF' LEVEL > COUNT(NIX_SIGNS) 'THEN' 'ANSWER' NIX_CALLED();
+  'LET' T := NIX_NOW();
+  'IF' LEVEL = 7 'OR' LEVEL = 12 'THEN' 'BEGIN'                 -- ! and - come before what they are for
+    'IF' 'NOT' NIX_TAKES(NIX_SIGNS[LEVEL][1]) 'THEN' 'ANSWER' NIX_JOINED(LEVEL + 1);
+    'ANSWER' NIX_NEW(NIX_DOES.A_SIGN, T.S, [NIX_JOINED(LEVEL)]);
+  'END'
+  'LET' A := NIX_JOINED(LEVEL + 1);
+  T := NIX_NOW();
+  'WHILE' T.IS = NIX_WORD.CODE 'AND' T.S 'IN' NIX_SIGNS[LEVEL] 'DO' 'BEGIN'
+    NIX_PLACE := NIX_PLACE + 1;
+    'IF' LEVEL = 11 'THEN' 'BEGIN'                              -- a.b ? c.d
+      'LET' FIRST := 'TRUE';
+      'WHILE' FIRST 'OR' NIX_TAKES(".") 'DO' 'BEGIN'
+        -- Of several, each but the last has to be there to look further.
+        A := NIX_PART_OF(A);
+        FIRST := 'FALSE';
+      'END'
+      NIX_NODES[A].DOES := NIX_DOES.HAS_PART;
+    'END'
+    -- ->, // and ++ go together from the right.
+    'ELSE' A := NIX_NEW(NIX_DOES.A_SIGN, T.S, [A, NIX_JOINED('IF' LEVEL = 1 'OR' LEVEL = 6 'OR' LEVEL = 10 'THEN' LEVEL 'ELSE' LEVEL + 1)]);
+    T := NIX_NOW();
+  'END'
+  'ANSWER' A;
+'END'
+
+-- Does something begin here that a function can be given?
+'FUNCTION' NIX_SIMPLE_NEXT : 'TRUTH';
+'BEGIN'
+  'LET' T := NIX_NOW();
+  'ANSWER' T.IS 'IN' [NIX_WORD.NAME, NIX_WORD.NUMBER_IS, NIX_WORD.TEXT_BEGINS] 'OR' (T.IS = NIX_WORD.CODE 'AND' T.S 'IN' ["(", "[", "{", "rec"]);
+'END'
+'FUNCTION' NIX_CALLED : 'NUMBER';
+'BEGIN'
+  'LET' A := NIX_WITH_PARTS();
+  'WHILE' NIX_SIMPLE_NEXT() 'DO' A := NIX_NEW(NIX_DOES.A_CALL, "", [A, NIX_WITH_PARTS()]);
+  'ANSWER' A;
+'END'
+
+-- The part of A that is named next.
+'FUNCTION' NIX_PART_OF(A : 'NUMBER') : 'NUMBER';
+'BEGIN'
+  'LET' T := NIX_NOW();
+  'IF' NIX_TAKES("${") 'THEN' 'BEGIN' 'LET' NAME := NIX_VALUE(); NIX_WANTS("}"); 'ANSWER' NIX_NEW(NIX_DOES.A_PART, "", [A, NAME, 0]); 'END'
+  'IF' T.IS = NIX_WORD.TEXT_BEGINS 'THEN' 'ANSWER' NIX_NEW(NIX_DOES.A_PART, "", [A, NIX_TEXT(), 0]);
+  'ANSWER' NIX_NEW(NIX_DOES.A_PART, NIX_NAME_HERE(), [A, 0, 0]);
+'END'
+
+-- a.b.c, and a.b or value
+'FUNCTION' NIX_WITH_PARTS : 'NUMBER';
+'BEGIN'
+  'LET' A := NIX_SIMPLE();
+  'LET' STEPS := 'LIST' 'OF' 'NUMBER';
+  'WHILE' NIX_TAKES(".") 'DO' 'BEGIN' A := NIX_PART_OF(A); 'ADD' A 'TO' STEPS; 'END'
+  'IF' COUNT(STEPS) > 0 'THEN' 'IF' NIX_TAKES("or") 'THEN' 'BEGIN'
+    -- If any step isn't there, it is this instead.
+    'LET' OTHER := NIX_WITH_PARTS();
+    'FOR' 'EACH' S 'IN' STEPS 'DO' NIX_NODES[S].KIDS[3] := OTHER;
+  'END'
+  'ANSWER' A;
+'END'
+
+'FUNCTION' NIX_SIMPLE : 'NUMBER';
+'BEGIN'
+  'LET' T := NIX_NOW();
+  'CASE' T.IS
+    'OF' NIX_WORD.NAME 'THEN' 'BEGIN' NIX_PLACE := NIX_PLACE + 1; 'ANSWER' NIX_NEW(NIX_DOES.A_NAME, T.S, []); 'END'
+    'OF' NIX_WORD.NUMBER_IS 'THEN' 'BEGIN' NIX_PLACE := NIX_PLACE + 1; 'ANSWER' NIX_NEW(NIX_DOES.A_NUMBER, T.S, []); 'END'
+    'OF' NIX_WORD.TEXT_BEGINS 'THEN' 'ANSWER' NIX_TEXT();
+    'OTHERWISE' 'BEGIN' 'END'
+  'END'
+  'IF' NIX_TAKES("(") 'THEN' 'BEGIN' 'LET' N := NIX_VALUE(); NIX_WANTS(")"); 'ANSWER' N; 'END'
+  'IF' NIX_TAKES("[") 'THEN' 'BEGIN'
+    'LET' KIDS := 'LIST' 'OF' 'NUMBER';
+    'WHILE' 'NOT' NIX_TAKES("]") 'DO' 'ADD' NIX_WITH_PARTS() 'TO' KIDS;
+    'ANSWER' NIX_NEW(NIX_DOES.A_LIST, "", KIDS);
+  'END'
+  'LET' IS_REC := NIX_TAKES("rec");
+  'IF' NIX_TAKES("{") 'THEN' 'BEGIN'
+    'LET' N := NIX_BINDINGS(NIX_DOES.A_SET, "}");
+    'IF' IS_REC 'THEN' NIX_NODES[N].S := "rec";
+    'ANSWER' N;
+  'END'
+  'REFUSE' "Expected a value but found \(T.S)";
+'END'
+
+-- name = value; and inherit, up to ENDS.
+'FUNCTION' NIX_BINDINGS(DOES : NIX_DOES, ENDS_WITH : 'TEXT') : 'NUMBER';
+'BEGIN'
+  'LET' N := NIX_NEW(DOES, "", []);
+  'WHILE' 'NOT' NIX_TAKES(ENDS_WITH) 'DO' 'BEGIN'
+    'IF' NIX_TAKES("inherit") 'THEN' 'BEGIN'
+      'LET' FROM_IT := 0;
+      'IF' NIX_TAKES("(") 'THEN' 'BEGIN' FROM_IT := NIX_VALUE(); NIX_WANTS(")"); 'END'
+      'WHILE' 'NOT' NIX_TAKES(";") 'DO' 'BEGIN'
+        'LET' NAME := 'IF' NIX_NOW().IS = NIX_WORD.TEXT_BEGINS 'THEN' NIX_NODES[NIX_NODES[NIX_TEXT()].KIDS[1]].S 'ELSE' NIX_NAME_HERE();
+        NIX_BIND(N, NAME, 'IF' FROM_IT = 0 'THEN' NIX_NEW(NIX_DOES.AN_OUTER, NAME, []) 'ELSE' NIX_NEW(NIX_DOES.A_PART, NAME, [FROM_IT, 0, 0]));
+      'END'
+    'END'
+    'ELSE' 'BEGIN'
+      -- a.b.c = value is the same as a = { b = { c = value; }; }
+      'LET' PATH := 'LIST' 'OF' 'TEXT';
+      'LET' FIRST := 'TRUE';
+      'LET' SURE := 'TRUE';
+      'WHILE' FIRST 'OR' NIX_TAKES(".") 'DO' 'BEGIN'
+        FIRST := 'FALSE';
+        'IF' NIX_NOW().IS = NIX_WORD.TEXT_BEGINS 'THEN' 'BEGIN'
+          'LET' T := NIX_NODES[NIX_TEXT()];
+          SURE := SURE 'AND' COUNT(T.KIDS) = 1;
+          'ADD' ('IF' COUNT(T.KIDS) = 0 'THEN' "" 'ELSE' NIX_NODES[T.KIDS[1]].S) 'TO' PATH;
+        'END'
+        'ELSE' 'IF' NIX_TAKES("${") 'THEN' 'BEGIN' 'IF' NIX_VALUE() > 0 'THEN' SURE := 'FALSE'; NIX_WANTS("}"); 'END'
+        'ELSE' 'ADD' NIX_NAME_HERE() 'TO' PATH;
+      'END'
+      NIX_WANTS("=");
+      'LET' V := NIX_VALUE();
+      NIX_WANTS(";");
+      -- One whose name has to be worked out is left out. No recipe has been seen to need it.
+      'IF' SURE 'THEN' 'BEGIN'
+        'LET' INTO := N;
+        'FOR' I := 1 'TO' COUNT(PATH) - 1 'DO' 'BEGIN'
+          'LET' THERE := 0;
+          'FOR' K := 1 'TO' COUNT(NIX_NODES[INTO].NAMES) 'DO' 'IF' NIX_NODES[INTO].NAMES[K] = PATH[I] 'THEN' THERE := NIX_NODES[INTO].KIDS[K];
+          'IF' THERE > 0 'THEN' 'IF' NIX_NODES[THERE].DOES <> NIX_DOES.A_SET 'THEN' THERE := 0;
+          'IF' THERE = 0 'THEN' 'BEGIN' THERE := NIX_NEW(NIX_DOES.A_SET, "", []); NIX_BIND(INTO, PATH[I], THERE); 'END'
+          INTO := THERE;
+        'END'
+        NIX_BIND(INTO, PATH[COUNT(PATH)], V);
+      'END'
+    'END'
+  'END'
+  'ANSWER' N;
+'END'
+'PROCEDURE' NIX_BIND(N : 'NUMBER', NAME : 'TEXT', V : 'NUMBER');
+'BEGIN' 'ADD' NAME 'TO' NIX_NODES[N].NAMES; 'ADD' V 'TO' NIX_NODES[N].KIDS; 'END'
+
+'FUNCTION' NIX_TEXT : 'NUMBER';
+'BEGIN'
+  'LET' SORT := NIX_NOW().S;
+  'LET' N := NIX_NEW(NIX_DOES.A_TEXT, 'IF' SORT = "path" 'THEN' "path" 'ELSE' "text", []);
+  'LET' KIDS := 'LIST' 'OF' 'NUMBER';
+  'LET' LOOSE := 'LIST' 'OF' 'TRUTH';           -- which are pieces whose indentation may go
+  NIX_PLACE := NIX_PLACE + 1;
+  'WHILE' NIX_NOW().IS <> NIX_WORD.TEXT_ENDS 'DO' 'BEGIN'
+    'LET' T := NIX_NOW();
+    NIX_PLACE := NIX_PLACE + 1;
+    'IF' T.IS = NIX_WORD.VALUE_BEGINS 'THEN' 'BEGIN'
+      'ADD' NIX_VALUE() 'TO' KIDS;
+      'IF' NIX_NOW().IS <> NIX_WORD.VALUE_ENDS 'THEN' 'REFUSE' "Expected } but found \(NIX_NOW().S)";
+      NIX_PLACE := NIX_PLACE + 1;
+    'END'
+    'ELSE' 'ADD' NIX_NEW(NIX_DOES.A_PIECE, T.S, []) 'TO' KIDS;
+    'ADD' T.IS = NIX_WORD.PIECE 'TO' LOOSE;
+  'END'
+  NIX_PLACE := NIX_PLACE + 1;
+  'IF' SORT = "lines" 'THEN' WITHOUT_INDENT(KIDS, LOOSE);
+  NIX_NODES[N].KIDS := KIDS;
+  'ANSWER' N;
+'END'
+
+-- Take off every line of ''text'' as many spaces as the line has that is indented the least. A
+-- line with nothing but spaces on it isn't asked.
+'PROCEDURE' WITHOUT_INDENT(KIDS : 'LIST' 'OF' 'NUMBER', LOOSE : 'LIST' 'OF' 'TRUTH');
+'BEGIN'
+  'LET' LEAST := 1000000;
+  'LET' HERE := 0;
+  'LET' AT_START := 'TRUE';
+  'FOR' I := 1 'TO' COUNT(KIDS) 'DO'
+    'IF' 'NOT' LOOSE[I] 'THEN' 'BEGIN' 'IF' AT_START 'THEN' 'BEGIN' AT_START := 'FALSE'; 'IF' HERE < LEAST 'THEN' LEAST := HERE; 'END' 'END'
+    'ELSE' 'BEGIN'
+      'LET' S := NIX_NODES[KIDS[I]].S;
+      'FOR' K := 1 'TO' LENGTH(S) 'DO' 'BEGIN'
+        'LET' B := BYTE_AT(S, K);
+        'IF' B = 10 'THEN' 'BEGIN' AT_START := 'TRUE'; HERE := 0; 'END'
+        'ELSE' 'IF' AT_START 'AND' B = 32 'THEN' HERE := HERE + 1
+        'ELSE' 'IF' AT_START 'THEN' 'BEGIN' AT_START := 'FALSE'; 'IF' HERE < LEAST 'THEN' LEAST := HERE; 'END'
+      'END'
+    'END'
+  AT_START := 'TRUE';
+  HERE := 0;
+  'FOR' I := 1 'TO' COUNT(KIDS) 'DO'
+    'IF' 'NOT' LOOSE[I] 'THEN' 'BEGIN' AT_START := 'FALSE'; HERE := 0; 'END'
+    'ELSE' 'BEGIN'
+      'LET' S := NIX_NODES[KIDS[I]].S;
+      'LET' OUT := "";
+      'LET' BEGINS := 1;
+      'FOR' K := 1 'TO' LENGTH(S) 'DO' 'BEGIN'
+        'LET' B := BYTE_AT(S, K);
+        'IF' B = 10 'THEN' 'BEGIN' AT_START := 'TRUE'; HERE := 0; 'END'
+        'ELSE' 'IF' AT_START 'AND' B = 32 'THEN' 'BEGIN'
+          'IF' HERE < LEAST 'THEN' 'BEGIN' OUT := OUT + SLICE(S, BEGINS, K - BEGINS); BEGINS := K + 1; 'END'
+          HERE := HERE + 1;
+        'END'
+        'ELSE' AT_START := 'FALSE';
+      'END'
+      OUT := OUT + SLICE(S, BEGINS, LENGTH(S) - BEGINS + 1);
+      -- The closing quotes may be on a line of their own.
+      'IF' I = COUNT(KIDS) 'THEN' 'BEGIN'
+        'LET' K := LENGTH(OUT);
+        'WHILE' K > 0 'AND' BYTE_AT(" " + OUT, K + 1) = 32 'DO' K := K - 1;
+        'IF' K > 0 'THEN' 'IF' BYTE_AT(OUT, K) = 10 'THEN' OUT := SLICE(OUT, 1, K);
+      'END'
+      NIX_NODES[KIDS[I]].S := OUT;
+    'END'
+'END'
+
+-- ---- Values ----
+
+-- IS_THING is something that is only a name here, such as zlib, lib.optional or stdenv.cc: its
+-- parts are things as well. IS_WAITING is one of those that takes several values and hasn't
+-- got them all yet.
+'SWITCH' NIX_SORT := IS_UNKNOWN, IS_NOTHING, IS_TRUTH, IS_NUMBER, IS_TEXT, IS_PATH, IS_LIST, IS_SET, IS_FUNCTION, IS_THING, IS_WAITING;
+'RECORD' NIX_VALUE_OF;
+  SORT  : NIX_SORT;
+  N     : 'NUMBER';             -- a truth is 0 or 1. Of a function, its node
+  T     : 'TEXT';               -- text, a path, a thing's name, or why it is unknown
+  ITEMS : 'LIST' 'OF' 'NUMBER'; -- of a list, and what a function in waiting has: places in HEAP
+  SET   : 'TABLE' 'OF' 'NUMBER';
+  AROUND : 'NUMBER';            -- of a function: its scope
+'END'
+'RECORD' NIX_LATER;             -- a place in HEAP
+  NODE   : 'NUMBER';            -- what to work out,
+  AROUND : 'NUMBER';            -- with which names,
+  STATE  : 'NUMBER';            -- 0 not yet, 1 going on, 2 done
+  IT     : NIX_VALUE_OF;
+'END'
+'RECORD' NIX_SCOPE;
+  NAMES : 'TABLE' 'OF' 'NUMBER';        -- places in HEAP
+  FROM_IT : 'NUMBER';                   -- or for a 'with', the place of its set
+  OUTER : 'NUMBER';                     -- 0 for none
+'END'
+'FACT' HEAP := 'LIST' 'OF' NIX_LATER;
+'FACT' SCOPES := 'LIST' 'OF' NIX_SCOPE;
+'FACT' NIX_STEPS := 0;                  -- how much has been done, so that nothing goes on for ever
+'FACT' NIX_INSIDE := 0;
+
+'LET' NIX_NOTHING := NIX_VALUE_OF(SORT := NIX_SORT.IS_NOTHING, N := 0, T := "", ITEMS := 'LIST' 'OF' 'NUMBER', SET := 'TABLE' 'OF' 'NUMBER', AROUND := 0);
+'FUNCTION' UNKNOWN(WHY : 'TEXT') : NIX_VALUE_OF;
+'BEGIN' 'ANSWER' NIX_NOTHING 'WITH' (SORT := NIX_SORT.IS_UNKNOWN, T := WHY); 'END'
+'FUNCTION' NIX_TRUTH(IS_SO : 'TRUTH') : NIX_VALUE_OF;
+'BEGIN' 'ANSWER' NIX_NOTHING 'WITH' (SORT := NIX_SORT.IS_TRUTH, N := 'IF' IS_SO 'THEN' 1 'ELSE' 0); 'END'
+'FUNCTION' NIX_WORDS_OF(T : 'TEXT') : NIX_VALUE_OF;
+'BEGIN' 'ANSWER' NIX_NOTHING 'WITH' (SORT := NIX_SORT.IS_TEXT, T := T); 'END'
+'FUNCTION' NIX_THING(NAME : 'TEXT') : NIX_VALUE_OF;
+'BEGIN' 'ANSWER' NIX_NOTHING 'WITH' (SORT := NIX_SORT.IS_THING, T := NAME); 'END'
+'FUNCTION' NIX_ITEMS(L : 'LIST' 'OF' 'NUMBER') : NIX_VALUE_OF;
+'BEGIN' 'ANSWER' NIX_NOTHING 'WITH' (SORT := NIX_SORT.IS_LIST, ITEMS := L); 'END'
+'FUNCTION' NIX_COUNT_OF(N : 'NUMBER') : NIX_VALUE_OF;
+'BEGIN' 'ANSWER' NIX_NOTHING 'WITH' (SORT := NIX_SORT.IS_NUMBER, N := N); 'END'
+
+'FUNCTION' LATER_IS(NODE : 'NUMBER', AROUND : 'NUMBER') : 'NUMBER';
+'BEGIN' 'ADD' NIX_LATER(NODE := NODE, AROUND := AROUND, STATE := 0, IT := NIX_NOTHING) 'TO' HEAP; 'ANSWER' COUNT(HEAP); 'END'
+'FUNCTION' KNOWN_IS(V : NIX_VALUE_OF) : 'NUMBER';
+'BEGIN' 'ADD' NIX_LATER(NODE := 0, AROUND := 0, STATE := 2, IT := V) 'TO' HEAP; 'ANSWER' COUNT(HEAP); 'END'
+'FUNCTION' SCOPE_IS(NAMES : 'TABLE' 'OF' 'NUMBER', OUTER : 'NUMBER') : 'NUMBER';
+'BEGIN' 'ADD' NIX_SCOPE(NAMES := NAMES, FROM_IT := 0, OUTER := OUTER) 'TO' SCOPES; 'ANSWER' COUNT(SCOPES); 'END'
+
+-- What is in a place, worked out now if it hasn't been.
+'FUNCTION' GOT(PLACE : 'NUMBER') : NIX_VALUE_OF;
+'BEGIN'
+  'IF' HEAP[PLACE].STATE = 2 'THEN' 'ANSWER' HEAP[PLACE].IT;
+  'IF' HEAP[PLACE].STATE = 1 'THEN' 'ANSWER' UNKNOWN("depends on itself");
+  HEAP[PLACE].STATE := 1;
+  'LET' V := WORKS_OUT(HEAP[PLACE].NODE, HEAP[PLACE].AROUND);
+  HEAP[PLACE].IT := V;
+  HEAP[PLACE].STATE := 2;
+  'ANSWER' V;
+'END'
+
+-- ---- Working out ----
+
+'LET' NIX_BUILT_IN := ["toString", "map", "import", "baseNameOf", "dirOf", "throw", "abort", "removeAttrs", "placeholder", "isNull"];
+
+'FUNCTION' NIX_NAMED(NAME : 'TEXT', AROUND : 'NUMBER') : NIX_VALUE_OF;
+'BEGIN'
+  'LET' S := AROUND;
+  'WHILE' S > 0 'DO' 'BEGIN' 'IF' NAME 'IN' SCOPES[S].NAMES 'THEN' 'ANSWER' GOT(SCOPES[S].NAMES[NAME]); S := SCOPES[S].OUTER; 'END'
+  'IF' NAME = "true" 'OR' NAME = "false" 'THEN' 'ANSWER' NIX_TRUTH(NAME = "true");
+  'IF' NAME = "null" 'THEN' 'ANSWER' NIX_NOTHING;
+  'IF' NAME = "builtins" 'THEN' 'ANSWER' NIX_THING("lib");       -- lib has all of them that matter here
+  'IF' NAME 'IN' NIX_BUILT_IN 'THEN' 'ANSWER' NIX_THING("lib." + NAME);
+  -- Only then what a 'with' brings, the innermost first.
+  S := AROUND;
+  'WHILE' S > 0 'DO' 'BEGIN'
+    'IF' SCOPES[S].FROM_IT > 0 'THEN' 'BEGIN'
+      'LET' V := GOT(SCOPES[S].FROM_IT);
+      'IF' V.SORT = NIX_SORT.IS_THING 'THEN' 'ANSWER' NIX_THING("\(V.T).\(NAME)");
+      'IF' V.SORT = NIX_SORT.IS_SET 'THEN' 'IF' NAME 'IN' V.SET 'THEN' 'ANSWER' GOT(V.SET[NAME]);
+    'END'
+    S := SCOPES[S].OUTER;
+  'END'
+  'ANSWER' UNKNOWN("nothing is called \(NAME)");
+'END'
+
+'FUNCTION' WORKS_OUT(NODE : 'NUMBER', AROUND : 'NUMBER') : NIX_VALUE_OF;
+'BEGIN'
+  NIX_STEPS := NIX_STEPS + 1;
+  'IF' NIX_STEPS > 400000 'OR' NIX_INSIDE > 700 'THEN' 'ANSWER' UNKNOWN("takes too much working out");
+  NIX_INSIDE := NIX_INSIDE + 1;
+  'LET' V := WORKS_OUT_ITSELF(NODE, AROUND);
+  NIX_INSIDE := NIX_INSIDE - 1;
+  'ANSWER' V;
+'END'
+'FUNCTION' WORKS_OUT_ITSELF(NODE : 'NUMBER', AROUND : 'NUMBER') : NIX_VALUE_OF;
+'BEGIN'
+  'LET' N := NIX_NODES[NODE];
+  'CASE' N.DOES
+    'OF' NIX_DOES.A_NAME, NIX_DOES.AN_OUTER 'THEN' 'ANSWER' NIX_NAMED(N.S, AROUND);
+    'OF' NIX_DOES.A_NUMBER 'THEN' 'BEGIN'
+      'IF' FIND(N.S, ".", 1) > 0 'OR' LENGTH(N.S) > 18 'THEN' 'ANSWER' UNKNOWN("a number that isn't whole");
+      'ANSWER' NIX_COUNT_OF(NUMBER_OF(N.S));
+    'END'
+    'OF' NIX_DOES.A_PIECE 'THEN' 'ANSWER' NIX_WORDS_OF(N.S);
+    'OF' NIX_DOES.A_TEXT 'THEN' 'BEGIN'
+      'LET' OUT := "";
+      'FOR' 'EACH' K 'IN' N.KIDS 'DO' 'IF' NIX_NODES[K].DOES = NIX_DOES.A_PIECE 'THEN' OUT := OUT + NIX_NODES[K].S
+      'ELSE' 'BEGIN'
+        'LET' V := AS_TEXT(WORKS_OUT(K, AROUND), 'FALSE');
+        'IF' V.SORT = NIX_SORT.IS_UNKNOWN 'THEN' 'ANSWER' V;
+        OUT := OUT + V.T;
+      'END'
+      'ANSWER' NIX_WORDS_OF(OUT) 'WITH' (SORT := 'IF' N.S = "path" 'THEN' NIX_SORT.IS_PATH 'ELSE' NIX_SORT.IS_TEXT);
+    'END'
+    'OF' NIX_DOES.A_LIST 'THEN' 'ANSWER' NIX_ITEMS('EACH' K 'IN' N.KIDS 'GIVES' LATER_IS(K, AROUND));
+    'OF' NIX_DOES.A_SET, NIX_DOES.LET_IN 'THEN' 'BEGIN'
+      'LET' SEES := N.S = "rec" 'OR' N.DOES = NIX_DOES.LET_IN;
+      'LET' INSIDE := 'IF' SEES 'THEN' SCOPE_IS('TABLE' 'OF' 'NUMBER', AROUND) 'ELSE' AROUND;
+      'LET' SET := 'TABLE' 'OF' 'NUMBER';
+      'FOR' I := 1 'TO' COUNT(N.NAMES) 'DO' SET[N.NAMES[I]] := LATER_IS(N.KIDS[I], 'IF' NIX_NODES[N.KIDS[I]].DOES = NIX_DOES.AN_OUTER 'THEN' AROUND 'ELSE' INSIDE);
+      'IF' SEES 'THEN' SCOPES[INSIDE].NAMES := SET;
+      'IF' N.DOES = NIX_DOES.LET_IN 'THEN' 'ANSWER' WORKS_OUT(N.KIDS[COUNT(N.KIDS)], INSIDE);
+      'ANSWER' NIX_NOTHING 'WITH' (SORT := NIX_SORT.IS_SET, SET := SET);
+    'END'
+    'OF' NIX_DOES.A_FUNCTION 'THEN' 'ANSWER' NIX_NOTHING 'WITH' (SORT := NIX_SORT.IS_FUNCTION, N := NODE, AROUND := AROUND);
+    'OF' NIX_DOES.A_CALL 'THEN' 'ANSWER' CALLED_WITH(WORKS_OUT(N.KIDS[1], AROUND), LATER_IS(N.KIDS[2], AROUND));
+    'OF' NIX_DOES.A_PART, NIX_DOES.HAS_PART 'THEN' 'BEGIN'
+      'LET' V := WORKS_OUT(N.KIDS[1], AROUND);
+      'LET' NAME := N.S;
+      'IF' NAME = "" 'THEN' 'BEGIN'
+        'LET' W := WORKS_OUT(N.KIDS[2], AROUND);
+        'IF' W.SORT <> NIX_SORT.IS_TEXT 'THEN' 'ANSWER' UNKNOWN(W.T);
+        NAME := W.T;
+      'END'
+      'IF' N.DOES = NIX_DOES.HAS_PART 'THEN' 'ANSWER' 'IF' V.SORT = NIX_SORT.IS_SET 'THEN' NIX_TRUTH(NAME 'IN' V.SET) 'ELSE' 'IF' V.SORT = NIX_SORT.IS_NOTHING 'THEN' NIX_TRUTH('FALSE')
+        'ELSE' UNKNOWN("whether \(V.T) has \(NAME)");
+      'LET' P := PART_OF(V, NAME);
+      'IF' P.SORT = NIX_SORT.IS_UNKNOWN 'AND' V.SORT = NIX_SORT.IS_SET 'AND' N.KIDS[3] > 0 'THEN' 'IF' 'NOT' (NAME 'IN' V.SET) 'THEN' 'ANSWER' WORKS_OUT(N.KIDS[3], AROUND);
+      'ANSWER' P;
+    'END'
+    'OF' NIX_DOES.WITH_IN 'THEN' 'BEGIN'
+      'LET' S := SCOPE_IS('TABLE' 'OF' 'NUMBER', AROUND);
+      'LET' FROM_IT := LATER_IS(N.KIDS[1], AROUND);
+      SCOPES[S].FROM_IT := FROM_IT;
+      'ANSWER' WORKS_OUT(N.KIDS[2], S);
+    'END'
+    'OF' NIX_DOES.A_CHOICE 'THEN' 'BEGIN'
+      'LET' V := WORKS_OUT(N.KIDS[1], AROUND);
+      'IF' V.SORT <> NIX_SORT.IS_TRUTH 'THEN' 'ANSWER' UNKNOWN(V.T);
+      'ANSWER' WORKS_OUT(N.KIDS['IF' V.N = 1 'THEN' 2 'ELSE' 3], AROUND);
+    'END'
+    'OF' NIX_DOES.A_SIGN 'THEN' 'ANSWER' SIGN_WORKED(N, AROUND);
+  'END'
+'END'
+
+-- V as text. Inside other text a path or a thing is where that is: a thing goes in as cybrpk
+-- marks a unit that is to be put in later, and OF_ALL allows what toString does besides.
+'FUNCTION' AS_TEXT(V : NIX_VALUE_OF, OF_ALL : 'TRUTH') : NIX_VALUE_OF;
+'BEGIN'
+  'CASE' V.SORT
+    'OF' NIX_SORT.IS_TEXT, NIX_SORT.IS_UNKNOWN 'THEN' 'ANSWER' V;
+    'OF' NIX_SORT.IS_PATH 'THEN' 'ANSWER' NIX_WORDS_OF("\(CHARACTER(1))file \(V.T)\(CHARACTER(1))");
+    'OF' NIX_SORT.IS_THING 'THEN' 'ANSWER' 'IF' STARTS(V.T, "lib.") 'THEN' UNKNOWN(V.T) 'ELSE' NIX_WORDS_OF("\(CHARACTER(1))unit \(V.T)\(CHARACTER(1))");
+    'OF' NIX_SORT.IS_NUMBER 'THEN' 'ANSWER' NIX_WORDS_OF(TEXT_OF(V.N));
+    'OF' NIX_SORT.IS_NOTHING 'THEN' 'IF' OF_ALL 'THEN' 'ANSWER' NIX_WORDS_OF("");
+    'OF' NIX_SORT.IS_TRUTH 'THEN' 'IF' OF_ALL 'THEN' 'ANSWER' NIX_WORDS_OF('IF' V.N = 1 'THEN' "1" 'ELSE' "");
+    'OF' NIX_SORT.IS_SET 'THEN' 'BEGIN'                          -- the package itself, or one of its sources
+      'IF' "__toString" 'IN' V.SET 'THEN' 'ANSWER' UNKNOWN("a set that is text");
+      'IF' "__fetch" 'IN' V.SET 'THEN' 'ANSWER' UNKNOWN("where a source is");
+      'IF' "__made" 'IN' V.SET 'THEN' 'ANSWER' NIX_WORDS_OF(CHARACTER(2));
+    'END'
+    'OF' NIX_SORT.IS_LIST 'THEN' 'IF' OF_ALL 'THEN' 'BEGIN'
+      'LET' OUT := "";
+      'FOR' I := 1 'TO' COUNT(V.ITEMS) 'DO' 'BEGIN'
+        'LET' W := AS_TEXT(GOT(V.ITEMS[I]), 'TRUE');
+        'IF' W.SORT = NIX_SORT.IS_UNKNOWN 'THEN' 'ANSWER' W;
+        OUT := OUT + ('IF' I > 1 'THEN' " " 'ELSE' "") + W.T;
+      'END'
+      'ANSWER' NIX_WORDS_OF(OUT);
+    'END'
+    'OF' NIX_SORT.IS_FUNCTION, NIX_SORT.IS_WAITING 'THEN' 'BEGIN' 'END'
+  'END'
+  'ANSWER' UNKNOWN("what has no text");
+'END'
+
+-- What is known of the machine that things are built on and for.
+'LET' NIX_SYSTEM := ["system" : "x86_64-linux", "config" : "x86_64-unknown-linux-gnu", "linuxArch" : "x86_64", "extensions.executable" : "", "extensions.sharedLibrary" : ".so", "extensions.staticLibrary" : ".a",
+  "extensions.library" : ".so", "libDir" : "lib64", "parsed.cpu.name" : "x86_64", "parsed.kernel.name" : "linux", "uname.system" : "Linux", "uname.processor" : "x86_64", "node.arch" : "x64", "node.platform" : "linux",
+  "go.GOARCH" : "amd64", "go.GOOS" : "linux", "rust.rustcTarget" : "x86_64-unknown-linux-gnu", "rust.rustcTargetSpec" : "x86_64-unknown-linux-gnu", "rust.cargoShortTarget" : "x86_64-unknown-linux-gnu"];
+'LET' NIX_IS_SO := ["isLinux", "isx86_64", "isx86", "is64bit", "isGnu", "isUnix", "isElf", "isLittleEndian", "hasSharedLibraries"];
+
+'FUNCTION' PART_OF(V : NIX_VALUE_OF, NAME : 'TEXT') : NIX_VALUE_OF;
+'BEGIN'
+  'IF' V.SORT = NIX_SORT.IS_SET 'THEN' 'BEGIN'
+    'IF' NAME 'IN' V.SET 'THEN' 'ANSWER' GOT(V.SET[NAME]);
+    'IF' "__made" 'IN' V.SET 'THEN' 'BEGIN'
+      'IF' NAME = "finalPackage" 'THEN' 'ANSWER' V;
+      -- Everything goes in one folder here, and not in several as nixpkgs has it.
+      'IF' NAME 'IN' ["out", "bin", "dev", "lib", "man", "doc", "data"] 'THEN' 'ANSWER' NIX_WORDS_OF(CHARACTER(2));
+    'END'
+    'ANSWER' UNKNOWN("nothing here is called \(NAME)");
+  'END'
+  'IF' V.SORT = NIX_SORT.IS_THING 'THEN' 'BEGIN'
+    'FOR' 'EACH' M 'IN' ["stdenv.hostPlatform.", "stdenv.buildPlatform.", "stdenv.targetPlatform.", "stdenvNoCC.hostPlatform.", "stdenvNoCC.buildPlatform.", "stdenv."] 'DO' 'BEGIN'
+      'LET' FULL := "\(V.T).\(NAME)";
+      'IF' STARTS(FULL, M) 'THEN' 'BEGIN'
+        'LET' WHAT := SLICE(FULL, LENGTH(M) + 1, LENGTH(FULL) - LENGTH(M));
+        'IF' WHAT 'IN' NIX_SYSTEM 'THEN' 'ANSWER' NIX_WORDS_OF(NIX_SYSTEM[WHAT]);
+        'IF' STARTS(NAME, "is") 'OR' NAME 'IN' NIX_IS_SO 'THEN' 'ANSWER' NIX_TRUTH(NAME 'IN' NIX_IS_SO);
+      'END'
+    'END'
+    'IF' NAME = "targetPrefix" 'AND' STARTS(V.T, "stdenv") 'THEN' 'ANSWER' NIX_WORDS_OF("");
+    'IF' ENDS(V.T, ".cc") 'AND' STARTS(NAME, "is") 'THEN' 'ANSWER' NIX_TRUTH(NAME = "isGNU");
+    -- Nobody has set anything about nixpkgs itself.
+    'IF' V.T = "config" 'THEN' 'ANSWER' NIX_TRUTH('FALSE');
+    -- What isn't a name but something about a package can't be known.
+    'IF' NAME 'IN' ["version", "src", "pname", "name", "meta", "passthru", "patches"] 'AND' 'NOT' STARTS(V.T, "lib") 'THEN' 'ANSWER' UNKNOWN("\(NAME) of \(V.T)");
+    'ANSWER' NIX_THING("\(V.T).\(NAME)");
+  'END'
+  'IF' V.SORT = NIX_SORT.IS_UNKNOWN 'THEN' 'ANSWER' V;
+  'ANSWER' UNKNOWN("\(NAME) of what has no parts");
+'END'
+
+-- ---- Signs ----
+
+'FUNCTION' SIGN_WORKED(N : NIX_NODE, AROUND : 'NUMBER') : NIX_VALUE_OF;
+'BEGIN'
+  'LET' A := WORKS_OUT(N.KIDS[1], AROUND);
+  'IF' COUNT(N.KIDS) = 1 'THEN' 'BEGIN'
+    'IF' N.S = "!" 'AND' A.SORT = NIX_SORT.IS_TRUTH 'THEN' 'ANSWER' NIX_TRUTH(A.N = 0);
+    'IF' N.S = "-" 'AND' A.SORT = NIX_SORT.IS_NUMBER 'THEN' 'ANSWER' NIX_COUNT_OF(-A.N);
+    'ANSWER' UNKNOWN(A.T);
+  'END'
+  -- These may be decided by their first half.
+  'IF' N.S 'IN' ["&&", "||", "->"] 'THEN' 'BEGIN'
+    'IF' A.SORT = NIX_SORT.IS_TRUTH 'THEN' 'BEGIN'
+      'IF' N.S = "&&" 'AND' A.N = 0 'THEN' 'ANSWER' A;
+      'IF' N.S = "||" 'AND' A.N = 1 'THEN' 'ANSWER' A;
+      'IF' N.S = "->" 'AND' A.N = 0 'THEN' 'ANSWER' NIX_TRUTH('TRUE');
+    'END'
+    'LET' B := WORKS_OUT(N.KIDS[2], AROUND);
+    'IF' A.SORT = NIX_SORT.IS_TRUTH 'THEN' 'ANSWER' 'IF' B.SORT = NIX_SORT.IS_TRUTH 'THEN' B 'ELSE' UNKNOWN(B.T);
+    'IF' B.SORT = NIX_SORT.IS_TRUTH 'AND' ((N.S = "&&" 'AND' B.N = 0) 'OR' (N.S = "||" 'AND' B.N = 1)) 'THEN' 'ANSWER' B;
+    'ANSWER' UNKNOWN(A.T);
+  'END'
+  'LET' B := WORKS_OUT(N.KIDS[2], AROUND);
+  -- Whether something is null can be known without knowing what it is.
+  'IF' N.S = "==" 'OR' N.S = "!=" 'THEN' 'BEGIN'
+    'LET' SAME := 'FALSE';
+    'IF' (A.SORT = NIX_SORT.IS_NOTHING 'AND' B.SORT = NIX_SORT.IS_THING) 'OR' (B.SORT = NIX_SORT.IS_NOTHING 'AND' A.SORT = NIX_SORT.IS_THING) 'THEN' SAME := 'FALSE'
+    'ELSE' 'IF' A.SORT 'IN' [NIX_SORT.IS_UNKNOWN, NIX_SORT.IS_THING, NIX_SORT.IS_WAITING] 'THEN' 'ANSWER' UNKNOWN(A.T)
+    'ELSE' 'IF' B.SORT 'IN' [NIX_SORT.IS_UNKNOWN, NIX_SORT.IS_THING, NIX_SORT.IS_WAITING] 'THEN' 'ANSWER' UNKNOWN(B.T)
+    'ELSE' 'IF' A.SORT <> B.SORT 'THEN' SAME := 'FALSE'
+    'ELSE' 'IF' A.SORT 'IN' [NIX_SORT.IS_LIST, NIX_SORT.IS_SET] 'THEN' 'BEGIN'
+      'LET' SIZE := COUNT(A.ITEMS) + COUNT(A.SET);
+      'IF' SIZE <> COUNT(B.ITEMS) + COUNT(B.SET) 'THEN' SAME := 'FALSE' 'ELSE' 'IF' SIZE = 0 'THEN' SAME := 'TRUE' 'ELSE' 'ANSWER' UNKNOWN("whether two of these are the same");
+    'END'
+    'ELSE' SAME := A.N = B.N 'AND' A.T = B.T;
+    'ANSWER' NIX_TRUTH(SAME = (N.S = "=="));
+  'END'
+  'IF' N.S = "++" 'THEN' 'BEGIN'
+    'IF' A.SORT = NIX_SORT.IS_LIST 'AND' B.SORT = NIX_SORT.IS_LIST 'THEN' 'ANSWER' NIX_ITEMS(A.ITEMS + B.ITEMS);
+    -- Half of a list is worth having: what is missing is in it as something unknown.
+    'IF' A.SORT = NIX_SORT.IS_LIST 'THEN' 'ANSWER' NIX_ITEMS(A.ITEMS + [KNOWN_IS(UNKNOWN(B.T))]);
+    'IF' B.SORT = NIX_SORT.IS_LIST 'THEN' 'ANSWER' NIX_ITEMS([KNOWN_IS(UNKNOWN(A.T))] + B.ITEMS);
+    'ANSWER' UNKNOWN(A.T);
+  'END'
+  'IF' N.S = "//" 'THEN' 'BEGIN'
+    'IF' A.SORT <> NIX_SORT.IS_SET 'THEN' 'ANSWER' UNKNOWN(A.T);
+    'IF' B.SORT <> NIX_SORT.IS_SET 'THEN' 'ANSWER' UNKNOWN(B.T);
+    'FOR' 'EACH' K 'IN' B.SET 'DO' A.SET[K] := B.SET[K];
+    'ANSWER' A;
+  'END'
+  'IF' N.S = "+" 'AND' A.SORT = NIX_SORT.IS_PATH 'AND' B.SORT 'IN' [NIX_SORT.IS_TEXT, NIX_SORT.IS_PATH] 'THEN' 'ANSWER' A 'WITH' (T := A.T + B.T);
+  'IF' A.SORT = NIX_SORT.IS_NUMBER 'AND' B.SORT = NIX_SORT.IS_NUMBER 'THEN' 'CASE' N.S
+    'OF' "+" 'THEN' 'ANSWER' NIX_COUNT_OF(A.N + B.N);
+    'OF' "-" 'THEN' 'ANSWER' NIX_COUNT_OF(A.N - B.N);
+    'OF' "*" 'THEN' 'ANSWER' NIX_COUNT_OF(A.N * B.N);
+    'OF' "/" 'THEN' 'IF' B.N <> 0 'THEN' 'ANSWER' NIX_COUNT_OF(A.N / B.N);
+    'OF' "<" 'THEN' 'ANSWER' NIX_TRUTH(A.N < B.N);
+    'OF' ">" 'THEN' 'ANSWER' NIX_TRUTH(A.N > B.N);
+    'OF' "<=" 'THEN' 'ANSWER' NIX_TRUTH(A.N <= B.N);
+    'OF' ">=" 'THEN' 'ANSWER' NIX_TRUTH(A.N >= B.N);
+    'OTHERWISE' 'BEGIN' 'END'
+  'END'
+  'IF' N.S = "+" 'THEN' 'BEGIN'
+    A := AS_TEXT(A, 'FALSE');
+    'IF' A.SORT = NIX_SORT.IS_UNKNOWN 'THEN' 'ANSWER' A;
+    B := AS_TEXT(B, 'FALSE');
+    'IF' B.SORT = NIX_SORT.IS_UNKNOWN 'THEN' 'ANSWER' B;
+    'ANSWER' NIX_WORDS_OF(A.T + B.T);
+  'END'
+  'ANSWER' UNKNOWN("\(A.T)\(B.T)");
+'END'
+
+-- ---- Calls ----
+
+'FUNCTION' CALLED_WITH(F : NIX_VALUE_OF, GIVEN : 'NUMBER') : NIX_VALUE_OF;
+'BEGIN'
+  'IF' F.SORT = NIX_SORT.IS_FUNCTION 'THEN' 'BEGIN'
+    'LET' N := NIX_NODES[F.N];
+    'LET' NAMES := 'TABLE' 'OF' 'NUMBER';
+    'IF' N.S <> "" 'THEN' NAMES[N.S] := GIVEN;
+    'LET' S := SCOPE_IS(NAMES, F.AROUND);
+    'IF' N.N = 1 'THEN' 'BEGIN'                 -- it takes a set, and wants what is in that
+      'LET' V := GOT(GIVEN);
+      'FOR' I := 1 'TO' COUNT(N.NAMES) 'DO' 'BEGIN'
+        'LET' NAME := N.NAMES[I];
+        'LET' THERE := V.SORT = NIX_SORT.IS_SET;
+        'IF' THERE 'THEN' THERE := NAME 'IN' V.SET;
+        NAMES[NAME] := 'IF' THERE 'THEN' V.SET[NAME] 'ELSE' 'IF' N.KIDS[I + 1] > 0 'THEN' LATER_IS(N.KIDS[I + 1], S) 'ELSE' KNOWN_IS(UNKNOWN("\(NAME) wasn't given"));
+      'END'
+      SCOPES[S].NAMES := NAMES;
+    'END'
+    'ANSWER' WORKS_OUT(N.KIDS[1], S);
+  'END'
+  'IF' F.SORT = NIX_SORT.IS_THING 'OR' F.SORT = NIX_SORT.IS_WAITING 'THEN' 'BEGIN'
+    'LET' ALL := F.ITEMS + [GIVEN];
+    'LET' WANTS := THING_TAKES(F.T);
+    'IF' WANTS = 0 'THEN' 'ANSWER' UNKNOWN("\(F.T) of something");
+    'IF' COUNT(ALL) < WANTS 'THEN' 'ANSWER' F 'WITH' (SORT := NIX_SORT.IS_WAITING, ITEMS := ALL);
+    'ANSWER' THING_DOES(F.T, ALL);
+  'END'
+  'IF' F.SORT = NIX_SORT.IS_SET 'THEN' 'IF' "__functor" 'IN' F.SET 'THEN' 'ANSWER' UNKNOWN("a set that is called");
+  'ANSWER' UNKNOWN(F.T);
+'END'
+
+-- How many values each of lib's functions takes. The last part of the name is enough to know
+-- them by.
+'LET' LIB_TAKES := ["optional" : 2, "optionals" : 2, "optionalString" : 2, "optionalAttrs" : 2, "concatStringsSep" : 2, "concatStrings" : 1, "concatMapStringsSep" : 3, "concatMapStrings" : 2, "concatLines" : 1,
+  "versionAtLeast" : 2, "versionOlder" : 2, "compareVersions" : 2, "major" : 1, "minor" : 1, "majorMinor" : 1, "patch" : 1, "replaceStrings" : 3, "removePrefix" : 2, "removeSuffix" : 2, "hasPrefix" : 2, "hasSuffix" : 2,
+  "hasInfix" : 2, "toLower" : 1, "toUpper" : 1, "splitString" : 2, "splitVersion" : 1, "head" : 1, "last" : 1, "tail" : 1, "init" : 1, "elemAt" : 2, "length" : 1, "elem" : 2, "take" : 2, "map" : 2, "concatMap" : 2, "flatten" : 1, "concatLists" : 1, "filter" : 2,
+  "enableFeature" : 2, "enableFeatureAs" : 3, "withFeature" : 2, "withFeatureAs" : 3, "mesonBool" : 2, "mesonEnable" : 2, "mesonOption" : 2, "cmakeBool" : 2, "cmakeFeature" : 2, "cmakeOptionType" : 3, "boolToString" : 1, "boolToYesNo" : 1, "toString" : 1,
+  "escapeShellArg" : 1, "escapeShellArgs" : 1, "toShellVar" : 2, "makeBinPath" : 1, "makeLibraryPath" : 1, "getExe" : 1, "getExe'" : 2, "getBin" : 1, "getLib" : 1, "getDev" : 1, "getInclude" : 1, "getMan" : 1, "getOutput" : 2, "id" : 1, "const" : 2,
+  "placeholder" : 1, "stringLength" : 1, "substring" : 3, "isString" : 1, "isNull" : 1, "attrNames" : 1, "attrValues" : 1, "mapAttrsToList" : 2, "removeAttrs" : 2, "genAttrs" : 2, "recursiveUpdate" : 2, "warn" : 2, "throwIf" : 3, "throwIfNot" : 3, "trace" : 2, "baseNameOf" : 1,
+  "assertMsg" : 2, "fix" : 1, "recurseIntoAttrs" : 1, "dontDistribute" : 1, "lowPrio" : 1, "hiPrio" : 1, "teams" : 0, "concat" : 2, "foldl'" : 3, "range" : 2, "reverseList" : 1, "pipe" : 2, "remove" : 2, "unique" : 1, "importJSON" : 1, "fakeHash" : 0, "cleanSource" : 1, "availableOn" : 2];
+'LET' NIX_FETCHES := ["fetchurl", "fetchzip", "fetchFromGitHub", "fetchFromGitLab", "fetchFromGitea", "fetchFromForgejo", "fetchFromCodeberg", "fetchFromSourcehut", "fetchFromBitbucket", "fetchFromSavannah", "fetchFromRepoOrCz", "fetchCrate",
+  "fetchgit", "fetchpatch", "fetchpatch2", "fetchPypi", "fetchgit", "fetchsvn", "fetchhg", "fetchCargoVendor", "fetchNpmDeps", "fetchTarball", "fetchDebianPatch", "requireFile"];
+-- What makes a package. The last part of the name says which way.
+'LET' NIX_MAKES := ["mkDerivation", "buildRustPackage", "buildGoModule", "buildGoLatestModule", "buildPythonApplication", "buildPythonPackage", "buildNpmPackage", "buildDotnetModule", "buildDunePackage", "buildPerlPackage", "buildRubyGem"];
+
+'FUNCTION' LAST_NAME(NAME : 'TEXT') : 'TEXT';
+'BEGIN' 'LET' P := SPLIT(NAME, "."); 'ANSWER' P[COUNT(P)]; 'END'
+
+-- What makes a package, by the last part of its name, or "". One for each version of Go is the
+-- same as the one without.
+'FUNCTION' MAKER(LAST : 'TEXT') : 'TEXT';
+'BEGIN' 'ANSWER' 'IF' STARTS(LAST, "buildGo") 'AND' ENDS(LAST, "Module") 'THEN' "buildGoModule" 'ELSE' 'IF' LAST 'IN' NIX_MAKES 'THEN' LAST 'ELSE' ""; 'END'
+
+'FUNCTION' THING_TAKES(NAME : 'TEXT') : 'NUMBER';
+'BEGIN'
+  'LET' LAST := LAST_NAME(NAME);
+  'IF' STARTS(NAME, "lib.") 'AND' LAST 'IN' LIB_TAKES 'THEN' 'ANSWER' LIB_TAKES[LAST];
+  'IF' LAST 'IN' NIX_FETCHES 'OR' MAKER(LAST) <> "" 'THEN' 'ANSWER' 1;
+  'IF' LAST 'IN' ["canExecute", "emulatorAvailable", "emulator"] 'THEN' 'ANSWER' 1;     -- of a platform: it is always this machine
+  'IF' LAST = "override" 'OR' LAST = "overrideAttrs" 'THEN' 'ANSWER' 1;         -- buildGoModule.override { ... }
+  'ANSWER' 0;
+'END'
+
+-- The digits and the words of a version, as nixpkgs splits them to compare.
+'FUNCTION' VERSION_PARTS(V : 'TEXT') : 'LIST' 'OF' 'TEXT';
+'BEGIN'
+  'LET' OUT := 'LIST' 'OF' 'TEXT';
+  'LET' I := 1;
+  'WHILE' I <= LENGTH(V) 'DO' 'BEGIN'
+    'LET' B := BYTE_AT(V, I);
+    'IF' B = 46 'OR' B = 45 'THEN' I := I + 1
+    'ELSE' 'BEGIN'
+      'LET' K := I;
+      'WHILE' K <= LENGTH(V) 'AND' BYTE_AT(V + ".", K) <> 46 'AND' BYTE_AT(V + ".", K) <> 45 'AND' IS_DIGIT(BYTE_AT(V + ".", K)) = IS_DIGIT(B) 'DO' K := K + 1;
+      'ADD' SLICE(V, I, K - I) 'TO' OUT;
+      I := K;
+    'END'
+  'END'
+  'ANSWER' OUT;
+'END'
+'FUNCTION' ONLY_DIGITS(T : 'TEXT') : 'TRUTH';
+'BEGIN' 'FOR' I := 1 'TO' LENGTH(T) 'DO' 'IF' 'NOT' IS_DIGIT(BYTE_AT(T, I)) 'THEN' 'ANSWER' 'FALSE'; 'ANSWER' T <> "" 'AND' LENGTH(T) < 19; 'END'
+-- Below 0 if A is the older, and above it if B is.
+'FUNCTION' VERSIONS_COMPARED(A : 'TEXT', B : 'TEXT') : 'NUMBER';
+'BEGIN'
+  'LET' P := VERSION_PARTS(A);
+  'LET' Q := VERSION_PARTS(B);
+  'FOR' I := 1 'TO' ('IF' COUNT(P) > COUNT(Q) 'THEN' COUNT(P) 'ELSE' COUNT(Q)) 'DO' 'BEGIN'
+    'LET' X := 'IF' I <= COUNT(P) 'THEN' P[I] 'ELSE' "";
+    'LET' Y := 'IF' I <= COUNT(Q) 'THEN' Q[I] 'ELSE' "";
+    'IF' X <> Y 'THEN' 'BEGIN'
+      'IF' ONLY_DIGITS(X) 'AND' ONLY_DIGITS(Y) 'THEN' 'BEGIN' 'IF' NUMBER_OF(X) <> NUMBER_OF(Y) 'THEN' 'ANSWER' 'IF' NUMBER_OF(X) < NUMBER_OF(Y) 'THEN' -1 'ELSE' 1; 'END'
+      'ELSE' 'IF' X = "" 'AND' ONLY_DIGITS(Y) 'THEN' 'ANSWER' -1
+      'ELSE' 'IF' Y = "" 'AND' ONLY_DIGITS(X) 'THEN' 'ANSWER' 1
+      'ELSE' 'IF' X = "pre" 'THEN' 'ANSWER' -1
+      'ELSE' 'IF' Y = "pre" 'THEN' 'ANSWER' 1
+      'ELSE' 'IF' ONLY_DIGITS(Y) 'THEN' 'ANSWER' -1
+      'ELSE' 'IF' ONLY_DIGITS(X) 'THEN' 'ANSWER' 1
+      'ELSE' 'ANSWER' 'IF' X < Y 'THEN' -1 'ELSE' 1;
+    'END'
+  'END'
+  'ANSWER' 0;
+'END'
+
+-- One of those above, with everything that it takes.
+'FUNCTION' THING_DOES(NAME : 'TEXT', G : 'LIST' 'OF' 'NUMBER') : NIX_VALUE_OF;
+'BEGIN'
+  'LET' LAST := LAST_NAME(NAME);
+  'IF' LAST = "override" 'OR' LAST = "overrideAttrs" 'THEN' 'ANSWER' NIX_THING(SLICE(NAME, 1, LENGTH(NAME) - LENGTH(LAST) - 1));
+  'IF' LAST 'IN' ["canExecute", "emulatorAvailable"] 'THEN' 'ANSWER' NIX_TRUTH('TRUE');
+  'IF' LAST = "availableOn" 'THEN' 'ANSWER' NIX_TRUTH('TRUE');
+  'IF' LAST = "emulator" 'THEN' 'ANSWER' NIX_WORDS_OF("");
+  'LET' A := GOT(G[1]);
+  'IF' LAST 'IN' NIX_FETCHES 'AND' 'NOT' STARTS(NAME, "lib.") 'THEN' 'BEGIN'
+    'IF' A.SORT <> NIX_SORT.IS_SET 'THEN' 'ANSWER' UNKNOWN("what \(LAST) is given");
+    A.SET["__fetch"] := KNOWN_IS(NIX_WORDS_OF(LAST));
+    -- What others may ask of a source.
+    'IF' 'NOT' ("name" 'IN' A.SET) 'AND' LAST <> "fetchurl" 'THEN' A.SET["name"] := KNOWN_IS(NIX_WORDS_OF("source"));
+    'IF' "tag" 'IN' A.SET 'AND' 'NOT' ("rev" 'IN' A.SET) 'THEN' 'BEGIN' 'LET' TAG := GOT(A.SET["tag"]); 'IF' TAG.SORT = NIX_SORT.IS_TEXT 'THEN' A.SET["rev"] := KNOWN_IS(NIX_WORDS_OF("refs/tags/\(TAG.T)")); 'END'
+    'ANSWER' A;
+  'END'
+  'IF' MAKER(LAST) <> "" 'THEN' 'BEGIN'
+    -- What it is given may be a function of the package that comes of it.
+    'LET' WHOLE := KNOWN_IS(UNKNOWN("the package itself"));
+    'IF' A.SORT = NIX_SORT.IS_FUNCTION 'THEN' 'BEGIN' HEAP[WHOLE].STATE := 1; A := CALLED_WITH(A, WHOLE); 'END'
+    'IF' A.SORT <> NIX_SORT.IS_SET 'THEN' 'ANSWER' UNKNOWN(A.T);
+    A.SET["__made"] := KNOWN_IS(NIX_WORDS_OF(MAKER(LAST)));
+    HEAP[WHOLE].IT := A;
+    HEAP[WHOLE].STATE := 2;
+    'ANSWER' A;
+  'END'
+  'LET' B := 'IF' COUNT(G) > 1 'THEN' GOT(G[2]) 'ELSE' NIX_NOTHING;
+
+  -- Those that need only their first to be known.
+  'IF' LAST 'IN' ["optional", "optionals", "optionalString", "optionalAttrs"] 'THEN' 'BEGIN'
+    'IF' A.SORT <> NIX_SORT.IS_TRUTH 'THEN' 'ANSWER' UNKNOWN(A.T);
+    'IF' A.N = 1 'THEN' 'ANSWER' 'IF' LAST = "optional" 'THEN' NIX_ITEMS([G[2]]) 'ELSE' B;
+    'ANSWER' 'CASE' LAST 'OF' "optionalString" 'THEN' NIX_WORDS_OF("") 'OF' "optionalAttrs" 'THEN' NIX_NOTHING 'WITH' (SORT := NIX_SORT.IS_SET) 'OTHERWISE' NIX_ITEMS([]) 'END';
+  'END'
+  'CASE' LAST
+    'OF' "id", "recurseIntoAttrs", "dontDistribute", "lowPrio", "hiPrio", "const", "cleanSource" 'THEN' 'ANSWER' A;
+    'OF' "warn", "trace" 'THEN' 'ANSWER' B;
+    'OF' "assertMsg" 'THEN' 'ANSWER' A;
+    'OF' "throwIf", "throwIfNot" 'THEN' 'ANSWER' GOT(G[3]);
+    'OF' "toString" 'THEN' 'ANSWER' AS_TEXT(A, 'TRUE');
+    'OF' "isNull" 'THEN' 'ANSWER' 'IF' A.SORT = NIX_SORT.IS_UNKNOWN 'THEN' A 'ELSE' NIX_TRUTH(A.SORT = NIX_SORT.IS_NOTHING);
+    'OF' "isString" 'THEN' 'ANSWER' 'IF' A.SORT = NIX_SORT.IS_UNKNOWN 'THEN' A 'ELSE' NIX_TRUTH(A.SORT = NIX_SORT.IS_TEXT);
+    'OF' "getBin", "getLib", "getDev", "getInclude", "getMan" 'THEN' 'ANSWER' 'IF' A.SORT = NIX_SORT.IS_THING 'THEN' NIX_THING("\(A.T).\(["getBin" : "bin", "getLib" : "lib", "getDev" : "dev", "getInclude" : "dev", "getMan" : "man"][LAST])") 'ELSE' A;
+    'OF' "getExe" 'THEN' 'ANSWER' 'IF' A.SORT = NIX_SORT.IS_THING 'THEN' NIX_WORDS_OF("\(CHARACTER(1))exe \(A.T)\(CHARACTER(1))") 'ELSE' UNKNOWN("which program is meant");
+    'OF' "getExe'" 'THEN' 'BEGIN'
+      'LET' W := AS_TEXT(A, 'FALSE');
+      'IF' W.SORT = NIX_SORT.IS_UNKNOWN 'OR' B.SORT <> NIX_SORT.IS_TEXT 'THEN' 'ANSWER' UNKNOWN(W.T);
+      'ANSWER' NIX_WORDS_OF("\(W.T)/bin/\(B.T)");
+    'END'
+    'OF' "getOutput" 'THEN' 'ANSWER' 'IF' B.SORT = NIX_SORT.IS_THING 'THEN' NIX_THING("\(B.T).\(A.T)") 'ELSE' B;
+    'OF' "placeholder" 'THEN' 'ANSWER' NIX_WORDS_OF(CHARACTER(2));       -- everything goes in $OUT
+    'OF' "map", "concatMap", "concatMapStrings", "filter" 'THEN' 'BEGIN'
+      'IF' B.SORT <> NIX_SORT.IS_LIST 'THEN' 'ANSWER' UNKNOWN(B.T);
+      'LET' OUT := 'LIST' 'OF' 'NUMBER';
+      'FOR' 'EACH' I 'IN' B.ITEMS 'DO' 'BEGIN'
+        'LET' V := CALLED_WITH(A, I);
+        'IF' LAST = "concatMap" 'AND' V.SORT = NIX_SORT.IS_LIST 'THEN' OUT := OUT + V.ITEMS
+        'ELSE' 'IF' LAST = "filter" 'THEN' 'BEGIN' 'IF' V.SORT <> NIX_SORT.IS_TRUTH 'THEN' 'ANSWER' UNKNOWN(V.T); 'IF' V.N = 1 'THEN' 'ADD' I 'TO' OUT; 'END'
+        'ELSE' 'ADD' KNOWN_IS(V) 'TO' OUT;
+      'END'
+      'ANSWER' 'IF' LAST = "concatMapStrings" 'THEN' TOGETHER(OUT, "") 'ELSE' NIX_ITEMS(OUT);
+    'END'
+    'OF' "concatMapStringsSep" 'THEN' 'BEGIN'
+      'LET' L := GOT(G[3]);
+      'IF' L.SORT <> NIX_SORT.IS_LIST 'OR' A.SORT <> NIX_SORT.IS_TEXT 'THEN' 'ANSWER' UNKNOWN("\(L.T)\(A.T)");
+      'ANSWER' TOGETHER('EACH' I 'IN' L.ITEMS 'GIVES' KNOWN_IS(CALLED_WITH(B, I)), A.T);
+    'END'
+    'OF' "concatStringsSep" 'THEN' 'ANSWER' 'IF' A.SORT = NIX_SORT.IS_TEXT 'AND' B.SORT = NIX_SORT.IS_LIST 'THEN' TOGETHER(B.ITEMS, A.T) 'ELSE' UNKNOWN(B.T);
+    'OF' "concatStrings" 'THEN' 'ANSWER' 'IF' A.SORT = NIX_SORT.IS_LIST 'THEN' TOGETHER(A.ITEMS, "") 'ELSE' UNKNOWN(A.T);
+    'OF' "concatLines" 'THEN' 'ANSWER' 'IF' A.SORT = NIX_SORT.IS_LIST 'THEN' TOGETHER(A.ITEMS + [KNOWN_IS(NIX_WORDS_OF(""))], "\n") 'ELSE' UNKNOWN(A.T);
+    'OF' "makeBinPath", "makeLibraryPath" 'THEN' 'BEGIN'
+      'IF' A.SORT <> NIX_SORT.IS_LIST 'THEN' 'ANSWER' UNKNOWN(A.T);
+      'LET' OUT := 'LIST' 'OF' 'NUMBER';
+      'FOR' 'EACH' I 'IN' A.ITEMS 'DO' 'BEGIN'
+        'LET' V := AS_TEXT(GOT(I), 'FALSE');
+        'IF' V.SORT = NIX_SORT.IS_UNKNOWN 'THEN' 'ANSWER' V;
+        'IF' V.T <> "" 'THEN' 'ADD' KNOWN_IS(NIX_WORDS_OF(V.T + ('IF' LAST = "makeBinPath" 'THEN' "/bin" 'ELSE' "/lib"))) 'TO' OUT;
+      'END'
+      'ANSWER' TOGETHER(OUT, ":");
+    'END'
+    'OF' "head", "last" 'THEN' 'ANSWER' 'IF' COUNT(A.ITEMS) = 0 'THEN' UNKNOWN(A.T) 'ELSE' GOT(A.ITEMS['IF' LAST = "head" 'THEN' 1 'ELSE' COUNT(A.ITEMS)]);
+    'OF' "tail", "init" 'THEN' 'ANSWER' 'IF' COUNT(A.ITEMS) = 0 'THEN' UNKNOWN(A.T) 'ELSE' NIX_ITEMS(SLICE(A.ITEMS, 'IF' LAST = "tail" 'THEN' 2 'ELSE' 1, COUNT(A.ITEMS) - 1));
+    'OF' "reverseList" 'THEN' 'ANSWER' 'IF' A.SORT <> NIX_SORT.IS_LIST 'THEN' UNKNOWN(A.T) 'ELSE' NIX_ITEMS(SORTED(A.ITEMS, 'FUNCTION'(X : 'NUMBER', Y : 'NUMBER') 'GIVES' X > Y));
+    'OF' "elemAt" 'THEN' 'ANSWER' 'IF' A.SORT <> NIX_SORT.IS_LIST 'OR' B.SORT <> NIX_SORT.IS_NUMBER 'OR' B.N < 0 'OR' B.N >= COUNT(A.ITEMS) 'THEN' UNKNOWN(A.T) 'ELSE' GOT(A.ITEMS[B.N + 1]);
+    'OF' "length" 'THEN' 'ANSWER' 'IF' A.SORT <> NIX_SORT.IS_LIST 'THEN' UNKNOWN(A.T) 'ELSE' NIX_COUNT_OF(COUNT(A.ITEMS));
+    'OF' "take" 'THEN' 'ANSWER' 'IF' B.SORT <> NIX_SORT.IS_LIST 'OR' A.SORT <> NIX_SORT.IS_NUMBER 'THEN' UNKNOWN(B.T) 'ELSE' NIX_ITEMS(SLICE(B.ITEMS, 1, 'IF' A.N < COUNT(B.ITEMS) 'THEN' A.N 'ELSE' COUNT(B.ITEMS)));
+    'OF' "concatLists", "flatten" 'THEN' 'BEGIN'
+      'IF' A.SORT <> NIX_SORT.IS_LIST 'THEN' 'ANSWER' UNKNOWN(A.T);
+      'LET' OUT := 'LIST' 'OF' 'NUMBER';
+      'FOR' 'EACH' I 'IN' A.ITEMS 'DO' 'BEGIN' 'LET' V := GOT(I); 'IF' V.SORT = NIX_SORT.IS_LIST 'THEN' OUT := OUT + V.ITEMS 'ELSE' 'ADD' I 'TO' OUT; 'END'
+      'ANSWER' NIX_ITEMS(OUT);
+    'END'
+    'OF' "elem" 'THEN' 'BEGIN'
+      'IF' B.SORT <> NIX_SORT.IS_LIST 'OR' A.SORT <> NIX_SORT.IS_TEXT 'THEN' 'ANSWER' UNKNOWN("\(A.T)\(B.T)");
+      'FOR' 'EACH' I 'IN' B.ITEMS 'DO' 'IF' GOT(I).SORT = NIX_SORT.IS_TEXT 'AND' GOT(I).T = A.T 'THEN' 'ANSWER' NIX_TRUTH('TRUE');
+      'ANSWER' NIX_TRUTH('FALSE');
+    'END'
+    'OF' "attrNames" 'THEN' 'ANSWER' 'IF' A.SORT <> NIX_SORT.IS_SET 'THEN' UNKNOWN(A.T) 'ELSE' NIX_ITEMS('EACH' K 'IN' A.SET 'GIVES' KNOWN_IS(NIX_WORDS_OF(K)));
+    'OF' "attrValues" 'THEN' 'ANSWER' 'IF' A.SORT <> NIX_SORT.IS_SET 'THEN' UNKNOWN(A.T) 'ELSE' NIX_ITEMS('EACH' K 'IN' A.SET 'GIVES' A.SET[K]);
+    'OF' "mapAttrsToList" 'THEN' 'ANSWER' 'IF' B.SORT <> NIX_SORT.IS_SET 'THEN' UNKNOWN(B.T) 'ELSE' NIX_ITEMS('EACH' K 'IN' B.SET 'GIVES' KNOWN_IS(CALLED_WITH(CALLED_WITH(A, KNOWN_IS(NIX_WORDS_OF(K))), B.SET[K])));
+    'OF' "removeAttrs" 'THEN' 'BEGIN'
+      'IF' A.SORT <> NIX_SORT.IS_SET 'OR' B.SORT <> NIX_SORT.IS_LIST 'THEN' 'ANSWER' UNKNOWN(A.T);
+      'FOR' 'EACH' I 'IN' B.ITEMS 'DO' 'IF' GOT(I).T 'IN' A.SET 'THEN' 'TAKE' GOT(I).T 'FROM' A.SET;
+      'ANSWER' A;
+    'END'
+    'OF' "boolToString", "boolToYesNo" 'THEN' 'ANSWER' 'IF' A.SORT <> NIX_SORT.IS_TRUTH 'THEN' UNKNOWN(A.T) 'ELSE' NIX_WORDS_OF('IF' LAST = "boolToYesNo" 'THEN' ('IF' A.N = 1 'THEN' "yes" 'ELSE' "no") 'ELSE' TRUTH_WORD(A));
+    'OF' "importJSON", "range", "foldl'", "pipe", "genAttrs", "recursiveUpdate", "fix", "concat", "remove", "unique", "toShellVar" 'THEN' 'ANSWER' UNKNOWN(NAME);
+    'OTHERWISE' 'BEGIN' 'END'
+  'END'
+
+  -- Options for the usual ways to build. The truth is first in some, and last in others.
+  'IF' LAST 'IN' ["enableFeature", "enableFeatureAs", "withFeature", "withFeatureAs"] 'THEN' 'BEGIN'
+    'IF' A.SORT <> NIX_SORT.IS_TRUTH 'OR' B.SORT <> NIX_SORT.IS_TEXT 'THEN' 'ANSWER' UNKNOWN("\(A.T)\(B.T)");
+    'LET' C := 'IF' COUNT(G) = 3 'THEN' AS_TEXT(GOT(G[3]), 'FALSE') 'ELSE' NIX_WORDS_OF("");
+    'IF' C.SORT = NIX_SORT.IS_UNKNOWN 'AND' A.N = 1 'THEN' 'ANSWER' C;
+    'LET' WORD := 'IF' STARTS(LAST, "enable") 'THEN' ('IF' A.N = 1 'THEN' "enable" 'ELSE' "disable") 'ELSE' 'IF' A.N = 1 'THEN' "with" 'ELSE' "without";
+    'ANSWER' NIX_WORDS_OF("--\(WORD)-\(B.T)" + ('IF' COUNT(G) = 3 'AND' A.N = 1 'THEN' "=\(C.T)" 'ELSE' ""));
+  'END'
+  'IF' LAST 'IN' ["mesonBool", "mesonEnable", "cmakeBool"] 'THEN' 'BEGIN'
+    'IF' A.SORT <> NIX_SORT.IS_TEXT 'OR' B.SORT <> NIX_SORT.IS_TRUTH 'THEN' 'ANSWER' UNKNOWN(B.T);
+    'ANSWER' NIX_WORDS_OF('CASE' LAST 'OF' "mesonBool" 'THEN' "-D\(A.T)=\(TRUTH_WORD(B))" 'OF' "mesonEnable" 'THEN' "-D\(A.T)=\('IF' B.N = 1 'THEN' "enabled" 'ELSE' "disabled")" 'OTHERWISE' "-D\(A.T):BOOL=\('IF' B.N = 1 'THEN' "TRUE" 'ELSE' "FALSE")" 'END');
+  'END'
+  'IF' LAST 'IN' ["mesonOption", "cmakeFeature"] 'THEN' 'BEGIN'
+    'LET' W := AS_TEXT(B, 'FALSE');
+    'IF' A.SORT <> NIX_SORT.IS_TEXT 'OR' W.SORT = NIX_SORT.IS_UNKNOWN 'THEN' 'ANSWER' UNKNOWN(W.T);
+    'ANSWER' NIX_WORDS_OF("-D\(A.T)\('IF' LAST = "cmakeFeature" 'THEN' ":STRING" 'ELSE' "")=\(W.T)");
+  'END'
+  'IF' LAST = "cmakeOptionType" 'THEN' 'BEGIN'
+    'LET' W := AS_TEXT(GOT(G[3]), 'FALSE');
+    'IF' W.SORT = NIX_SORT.IS_UNKNOWN 'THEN' 'ANSWER' W;
+    'ANSWER' NIX_WORDS_OF("-D\(B.T):\(CAPITALS(A.T))=\(W.T)");
+  'END'
+  'IF' LAST = "escapeShellArg" 'THEN' 'BEGIN'
+    'LET' W := AS_TEXT(A, 'TRUE');
+    'IF' W.SORT = NIX_SORT.IS_UNKNOWN 'THEN' 'ANSWER' W;
+    'LET' PLAIN_ONE := W.T <> "";
+    'FOR' I := 1 'TO' LENGTH(W.T) 'DO' 'BEGIN' 'LET' B8 := BYTE_AT(W.T, I); 'IF' 'NOT' IS_IN_PATH(B8) 'AND' FIND("@%:,/=", CHARACTER(B8 'MOD' 128), 1) = 0 'THEN' PLAIN_ONE := 'FALSE'; 'END'
+    'ANSWER' 'IF' PLAIN_ONE 'THEN' W 'ELSE' NIX_WORDS_OF("'\(JOINED(SPLIT(W.T, "'"), "'\\''"))'");
+  'END'
+  'IF' LAST = "escapeShellArgs" 'THEN' 'ANSWER' 'IF' A.SORT <> NIX_SORT.IS_LIST 'THEN' UNKNOWN(A.T) 'ELSE' TOGETHER('EACH' I 'IN' A.ITEMS 'GIVES' KNOWN_IS(THING_DOES("lib.escapeShellArg", [I])), " ");
+
+  -- The rest are for text.
+  'IF' LAST = "baseNameOf" 'THEN' 'BEGIN' 'IF' A.SORT 'IN' [NIX_SORT.IS_TEXT, NIX_SORT.IS_PATH] 'THEN' 'BEGIN' 'LET' P := SPLIT(A.T, "/"); 'ANSWER' NIX_WORDS_OF(P[COUNT(P)]); 'END' 'END'
+  'IF' LAST = "substring" 'THEN' 'BEGIN'
+    'LET' C := GOT(G[3]);
+    'IF' A.SORT <> NIX_SORT.IS_NUMBER 'OR' B.SORT <> NIX_SORT.IS_NUMBER 'OR' C.SORT <> NIX_SORT.IS_TEXT 'THEN' 'ANSWER' UNKNOWN(C.T);
+    'IF' A.N >= LENGTH(C.T) 'THEN' 'ANSWER' NIX_WORDS_OF("");
+    'ANSWER' NIX_WORDS_OF(SLICE(C.T, A.N + 1, 'IF' B.N < 0 'OR' A.N + B.N > LENGTH(C.T) 'THEN' LENGTH(C.T) - A.N 'ELSE' B.N));
+  'END'
+  'IF' LAST = "replaceStrings" 'THEN' 'BEGIN'
+    'LET' C := GOT(G[3]);
+    'IF' A.SORT <> NIX_SORT.IS_LIST 'OR' B.SORT <> NIX_SORT.IS_LIST 'OR' C.SORT <> NIX_SORT.IS_TEXT 'OR' COUNT(A.ITEMS) <> COUNT(B.ITEMS) 'THEN' 'ANSWER' UNKNOWN(C.T);
+    'LET' OUT := "";
+    'LET' I := 1;
+    'WHILE' I <= LENGTH(C.T) 'DO' 'BEGIN'       -- at each place, the first of them that is there
+      'LET' FOUND := 0;
+      'FOR' K := 1 'TO' COUNT(A.ITEMS) 'DO' 'IF' FOUND = 0 'THEN' 'BEGIN'
+        'LET' W := GOT(A.ITEMS[K]);
+        'IF' W.SORT <> NIX_SORT.IS_TEXT 'OR' W.T = "" 'OR' GOT(B.ITEMS[K]).SORT <> NIX_SORT.IS_TEXT 'THEN' 'ANSWER' UNKNOWN(W.T);
+        'IF' FIND(C.T, W.T, I) = I 'THEN' FOUND := K;
+      'END'
+      'IF' FOUND > 0 'THEN' 'BEGIN' OUT := OUT + GOT(B.ITEMS[FOUND]).T; I := I + LENGTH(GOT(A.ITEMS[FOUND]).T); 'END'
+      'ELSE' 'BEGIN' 'LET' SIZE := 1; 'WHILE' I + SIZE <= LENGTH(C.T) 'AND' BYTE_AT(C.T + " ", I + SIZE) / 64 = 2 'DO' SIZE := SIZE + 1; OUT := OUT + SLICE(C.T, I, SIZE); I := I + SIZE; 'END'
+    'END'
+    'ANSWER' NIX_WORDS_OF(OUT);
+  'END'
+  'IF' A.SORT <> NIX_SORT.IS_TEXT 'THEN' 'ANSWER' UNKNOWN(A.T);
+  'IF' COUNT(G) > 1 'AND' B.SORT <> NIX_SORT.IS_TEXT 'THEN' 'ANSWER' UNKNOWN(B.T);
+  'CASE' LAST
+    'OF' "versionAtLeast" 'THEN' 'ANSWER' NIX_TRUTH(VERSIONS_COMPARED(A.T, B.T) >= 0);
+    'OF' "versionOlder" 'THEN' 'ANSWER' NIX_TRUTH(VERSIONS_COMPARED(A.T, B.T) < 0);
+    'OF' "compareVersions" 'THEN' 'ANSWER' NIX_COUNT_OF(VERSIONS_COMPARED(A.T, B.T));
+    'OF' "major", "minor", "patch", "majorMinor" 'THEN' 'BEGIN'
+      'LET' P := VERSION_PARTS(A.T);
+      'LET' WANTS := 'CASE' LAST 'OF' "major" 'THEN' 1 'OF' "patch" 'THEN' 3 'OTHERWISE' 2 'END';
+      'IF' COUNT(P) < WANTS 'THEN' 'ANSWER' UNKNOWN("\(LAST) of \(A.T)");
+      'ANSWER' NIX_WORDS_OF('IF' LAST = "majorMinor" 'THEN' "\(P[1]).\(P[2])" 'ELSE' P[WANTS]);
+    'END'
+    'OF' "splitVersion" 'THEN' 'ANSWER' NIX_ITEMS('EACH' W 'IN' VERSION_PARTS(A.T) 'GIVES' KNOWN_IS(NIX_WORDS_OF(W)));
+    'OF' "splitString" 'THEN' 'ANSWER' NIX_ITEMS('EACH' W 'IN' SPLIT(B.T, A.T) 'GIVES' KNOWN_IS(NIX_WORDS_OF(W)));
+    'OF' "removePrefix" 'THEN' 'ANSWER' 'IF' STARTS(B.T, A.T) 'THEN' NIX_WORDS_OF(SLICE(B.T, LENGTH(A.T) + 1, LENGTH(B.T) - LENGTH(A.T))) 'ELSE' B;
+    'OF' "removeSuffix" 'THEN' 'ANSWER' 'IF' ENDS(B.T, A.T) 'THEN' NIX_WORDS_OF(SLICE(B.T, 1, LENGTH(B.T) - LENGTH(A.T))) 'ELSE' B;
+    'OF' "hasPrefix" 'THEN' 'ANSWER' NIX_TRUTH(STARTS(B.T, A.T));
+    'OF' "hasSuffix" 'THEN' 'ANSWER' NIX_TRUTH(ENDS(B.T, A.T));
+    'OF' "hasInfix" 'THEN' 'ANSWER' NIX_TRUTH(FIND(B.T, A.T, 1) > 0);
+    'OF' "toLower" 'THEN' 'ANSWER' NIX_WORDS_OF(SMALL_LETTERS(A.T));
+    'OF' "toUpper" 'THEN' 'ANSWER' NIX_WORDS_OF(CAPITALS(A.T));
+    'OF' "stringLength" 'THEN' 'ANSWER' NIX_COUNT_OF(LENGTH(A.T));
+    'OTHERWISE' 'ANSWER' UNKNOWN(NAME);
+  'END'
+'END'
+
+'FUNCTION' TRUTH_WORD(V : NIX_VALUE_OF) : 'TEXT';
+'BEGIN' 'ANSWER' 'IF' V.N = 1 'THEN' "true" 'ELSE' "false"; 'END'
+
+-- Several texts as one.
+'FUNCTION' TOGETHER(ITEMS : 'LIST' 'OF' 'NUMBER', BETWEEN : 'TEXT') : NIX_VALUE_OF;
+'BEGIN'
+  'LET' OUT := "";
+  'FOR' I := 1 'TO' COUNT(ITEMS) 'DO' 'BEGIN'
+    'LET' V := AS_TEXT(GOT(ITEMS[I]), 'FALSE');
+    'IF' V.SORT = NIX_SORT.IS_UNKNOWN 'THEN' 'ANSWER' V;
+    OUT := OUT + ('IF' I > 1 'THEN' BETWEEN 'ELSE' "") + V.T;
+  'END'
+  'ANSWER' NIX_WORDS_OF(OUT);
+'END'

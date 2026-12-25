@@ -6,6 +6,7 @@
 # leads to more than is needed.
 set -eo pipefail
 shopt -s nullglob
+shopt -u patsub_replacement 2> /dev/null || true      # an & in what takes the place of something is only that
 
 # ---- Everything that was asked for ----
 
@@ -33,18 +34,157 @@ export CC="${CC:-cc}" CXX="${CXX:-c++}"
 has() { type -P "$1" > /dev/null; }
 needs() { has "$1" || { echo "It is built with $1, which isn't here: add $2 to 'NEEDS'"; exit 1; }; }
 
+# ---- As nixpkgs builds it ----
+
+# For a package made from one of nixpkgs', /build/upstream has what its recipe says, under
+# the names that it has there: some steps as text, and lists of options. The words those steps
+# are written with come from nixpkgs too, and these do the same as far as is needed here.
+
+out=$OUT; dev=$OUT; bin=$OUT; lib=$OUT; man=$OUT; doc=$OUT; prefix=$OUT; src=$SOURCE_1
+NIX_BUILD_TOP=/build outputs=out outputBin=out outputDev=out outputLib=out pname=$NAME version=$VERSION NIX_BUILD_CORES=$CORES
+export out dev bin lib man doc prefix src NIX_BUILD_TOP pname version NIX_BUILD_CORES
+theirs=
+# Which program a unit is there for: the one with its name, or else the only one.
+program_of() {
+    local name=${1##*/} all
+    name=${name#*-}; name=${name%%-[0-9]*}
+    if [ -x "$1/bin/$name" ]; then echo "$1/bin/$name"; return; fi
+    all=("$1"/bin/*)
+    [ ${#all[@]} -eq 1 ] || { echo "Which program of $name is meant can't be told" >&2; return 1; }
+    echo "${all[0]}"
+}
+[ ! -f /build/upstream ] || { theirs=1; . /build/upstream; }
+
+runHook() { local step=$1; if declare -F "$step" > /dev/null; then "$step"; elif [ -n "${!step:-}" ]; then echo "+ $step"; eval "${!step}"; fi; }
+nixLog() { :; }; nixInfoLog() { :; }; nixWarnLog() { :; }; nixErrorLog() { echo "$*" >&2; }
+echoCmd() { :; }; stripDebugFlags=; moveToOutput() { :; }; addToSearchPath() { :; }; concatTo() { :; }
+# In place of a text in a file, another. --replace-fail has to find it.
+substituteInPlace() {
+    local files=() f text from to how
+    while [ $# -gt 0 ] && [[ "$1" != --* ]]; do files+=("$1"); shift; done
+    for f in "${files[@]}"; do
+        [ -f "$f" ] || { echo "substituteInPlace: $f isn't there"; return 1; }
+        text=$(cat "$f"; echo x); text=${text%x}
+        set -- "$@" --end
+        while [ "$1" != --end ]; do
+            how=$1; shift
+            case "$how" in
+                --replace|--replace-fail|--replace-warn|--replace-quiet) from=$1 to=$2; set -- "${@:3}" "$how" "$from" "$to";;
+                --subst-var) from="@$1@" to=${!1}; set -- "${@:2}" "$how" "$1";;
+                --subst-var-by) from="@$1@" to=$2; set -- "${@:3}" "$how" "$1" "$2";;
+                *) echo "substituteInPlace: $how isn't known"; return 1;;
+            esac
+            if [[ "$text" == *"$from"* ]]; then text=${text//"$from"/"$to"}
+            elif [ "$how" = --replace-fail ]; then echo "substituteInPlace: $f has no $from"; return 1
+            fi
+        done
+        shift                               # --end
+        printf '%s' "$text" > "$f"
+    done
+}
+substitute() { local from=$1 to=$2; shift 2; [ "$from" = "$to" ] || cp --no-preserve=mode "$from" "$to"; substituteInPlace "$to" "$@"; }
+substituteAll() {
+    local v words=()
+    for v in $(compgen -v | grep -E '^[a-z]'); do words+=(--subst-var "$v"); done
+    substitute "$1" "$2" "${words[@]}"
+}
+substituteAllInPlace() { substituteAll "$1" "$1"; }
+installBin() { install -Dm755 -t "$OUT/bin" "$@"; }
+installManPage() {
+    local name= f n
+    while [ $# -gt 0 ]; do
+        case "$1" in --name) name=$2; shift 2; continue;; --) shift; continue;; esac
+        f=$1 n=${name:-${1##*/}} name=
+        case "${n%.gz}" in *.[1-9]*) ;; *) echo "installManPage: $n doesn't say which section"; return 1;; esac
+        local section=${n%.gz}; section=${section##*.}
+        mkdir -p "$OUT/share/man/man${section:0:1}"; cat "$f" > "$OUT/share/man/man${section:0:1}/$n"
+        shift
+    done
+}
+installShellCompletion() {
+    local shell= name= cmd= n
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --cmd) cmd=$2; shift 2; continue;; --name) name=$2; shift 2; continue;;
+            --bash|--zsh|--fish|--nushell) shell=${1#--}; shift; continue;; --) shift; continue;;
+        esac
+        local kind=$shell
+        if [ -z "$kind" ]; then case "$1" in *.bash) kind=bash;; *.fish) kind=fish;; *.zsh|*/_*|_*) kind=zsh;; *) echo "installShellCompletion: $1 is for no known shell"; return 1;; esac; fi
+        n=$name
+        if [ -z "$n" ] && [ -n "$cmd" ]; then case $kind in zsh) n=_$cmd;; fish) n=$cmd.fish;; nushell) n=$cmd.nu;; *) n=$cmd.bash;; esac; fi
+        n=${n:-${1##*/}} name=
+        case $kind in
+            bash) n=$OUT/share/bash-completion/completions/$n;; fish) n=$OUT/share/fish/vendor_completions.d/$n;; nushell) n=$OUT/share/nushell/vendor/autoload/$n;;
+            zsh) case "$n" in _*) ;; *) n=_${n%.zsh};; esac; n=$OUT/share/zsh/site-functions/$n;;
+        esac
+        mkdir -p "${n%/*}"; cat "$1" > "$n"
+        shift
+    done
+}
+# A script that starts a program with something around it.
+makeWrapper() {
+    local program=$1 to=$2 words= after= name='"$0"' v; shift 2
+    [ -x "$program" ] || { echo "makeWrapper: $program isn't there to run"; return 1; }
+    mkdir -p "${to%/*}"
+    {
+        echo "#!$SHELL"
+        while [ $# -gt 0 ]; do
+            case "$1" in
+                --set) printf 'export %s=%q\n' "$2" "$3"; shift 3;;
+                --set-default) printf 'export %s="${%s-%s}"\n' "$2" "$2" "$(printf %s "$3" | sed 's/[\\"$`]/\\&/g')"; shift 3;;
+                --unset) echo "unset $2"; shift 2;;
+                --prefix) printf 'export %s=%q"${%s:+%q$%s}"\n' "$2" "$4" "$2" "$3" "$2"; shift 4;;
+                --suffix) printf 'export %s="${%s:+$%s%s}"%q\n' "$2" "$2" "$2" "$3" "$4"; shift 4;;
+                --prefix-each|--suffix-each) echo "makeWrapper: $1 isn't known" >&2; return 1;;
+                --run) echo "$2"; shift 2;;
+                --chdir) printf 'cd %q\n' "$2"; shift 2;;
+                --add-flags) words="$words $2"; shift 2;;
+                --append-flags) after="$after $2"; shift 2;;
+                --add-flag) words="$words $(printf %q "$2")"; shift 2;;
+                --append-flag) after="$after $(printf %q "$2")"; shift 2;;
+                --argv0) name=$(printf %q "$2"); shift 2;;
+                --inherit-argv0|--resolve-argv0) shift;;
+                *) echo "makeWrapper: $1 isn't known" >&2; return 1;;
+            esac
+        done
+        echo "exec -a $name $program$words \"\$@\"$after"
+    } > "$to.new" && mv "$to.new" "$to" && chmod +x "$to"
+}
+makeBinaryWrapper() { makeWrapper "$@"; }; makeShellWrapper() { makeWrapper "$@"; }
+wrapProgram() { local p=$1 hidden=${1%/*}/.${1##*/}-wrapped; shift; while [ -e "$hidden" ]; do hidden=${hidden}_; done; mv "$p" "$hidden"; makeWrapper "$hidden" "$p" "$@"; }
+wrapProgramShell() { wrapProgram "$@"; }; wrapProgramBinary() { wrapProgram "$@"; }
+patchShebangs() {
+    local f
+    while [ $# -gt 0 ]; do case "$1" in --*) shift;; *) while IFS= read -r -d '' f; do [ ! -x "$f" ] || fix_script "$f"; done < <(find "$1" -type f -print0); shift;; esac; done
+}
+# A script goes by where a program is on most systems. Say where it is in this one.
+fix_script() {
+    local line program first rest name more place
+    [ "$(head -c 2 "$1" | tr -d '\0')" = "#!" ] || return 0
+    IFS= read -r line < "$1" || true
+    read -r program first rest <<< "${line#\#!}"
+    if [ "${program##*/}" = env ] && [ -n "$first" ]; then name=$first; more=$rest; else name=${program##*/}; more="$first${rest:+ $rest}"; fi
+    case "$program" in /nix/store/*) return 0;; esac
+    if place=$(type -P "$name"); then
+        place=$(readlink -f "$(dirname "$place")")/$name
+        { printf '#!%s\n' "$place${more:+ $more}"; tail -n +2 "$1"; } > /build/tmp/script
+        cat /build/tmp/script > "$1"
+    fi
+}
+
 # ---- The source ----
 
 # The first is what is built. It may be a folder, an archive, or a single file.
 if [ "$1" = look ]; then
 mkdir -p /build/source
 cd /build/source
-if [ -d "$SOURCE_1" ]; then
+if [ -n "${dontUnpack:-}" ]; then :
+elif [ -d "$SOURCE_1" ]; then
     cp -r "$SOURCE_1/." .
 else
     case "$SOURCE_1" in
         *.zip) needs unzip UNZIP; unzip -q "$SOURCE_1";;
-        *.tar|*.tar.*|*.tgz|*.tbz2|*.txz|*.tzst) tar -xf "$SOURCE_1" --no-same-owner;;
+        *.tar|*.tar.*|*.tgz|*.tbz2|*.txz|*.tzst|*.crate) tar -xf "$SOURCE_1" --no-same-owner;;
         *) cp "$SOURCE_1" .;;
     esac
     # Most archives hold one folder with everything in it.
@@ -52,12 +192,17 @@ else
     if [ ${#all[@]} -eq 1 ] && [ -d "${all[0]}" ]; then cd "${all[0]}"; fi
 fi
 chmod -R u+w .
+# Its first folder is the source itself, by whatever name.
+if [[ "${sourceRoot:-}" == */* ]]; then cd "${sourceRoot#*/}"; fi
+[ -z "$theirs" ] || runHook prePatch
 for p in $PATCHES; do
     echo "+ patch ${p##*/}"
     patch -p1 -i "$p"
 done
+[ -z "$theirs" ] || runHook postPatch
+pwd > /build/top
 # What is to be built can be in a folder of it.
-cd "${FOLDER:-.}"
+cd "${FOLDER:-${cargoRoot:-${modRoot:-.}}}"
 pwd > /build/where
 # Lists of libraries, from the source or beside it. Some sources have them all in a folder called
 # vendor, and for Rust say so in settings of their own, as that name is used for other things.
@@ -101,6 +246,86 @@ build_l66() {
     done
 }
 
+# What nixpkgs' own way of building does, in its order.
+build_theirs() {
+    local flags=() tags_are= f p build=
+    cd "$(</build/top)"
+    export NIX_CFLAGS_COMPILE NIX_LDFLAGS
+    [ -z "${autoreconf:-}" ] || autoreconf -fi
+    releaseDir=$(</build/where)/target/release tmpDir=$releaseDir
+    export releaseDir
+    runHook preConfigure
+    if [ -n "${configurePhase:-}" ]; then echo "+ configurePhase"; eval "$configurePhase"
+    elif [ -n "${dontConfigure:-}" ]; then :
+    elif [ "$made_by" != mkDerivation ]; then :
+    elif has cmake && [ -f "${cmakeDir:+$cmakeDir/}CMakeLists.txt" ]; then
+        cmake -S "${cmakeDir:-.}" -B build $(! has ninja || echo -GNinja) -DCMAKE_BUILD_TYPE="${cmakeBuildType:-Release}" -DCMAKE_INSTALL_PREFIX="$OUT" -DCMAKE_INSTALL_LIBDIR=lib \
+            -DCMAKE_INSTALL_RPATH_USE_LINK_PATH=ON -DBUILD_TESTING=OFF -DCMAKE_POLICY_VERSION_MINIMUM=3.5 "${cmakeFlags[@]}"
+        cd build
+    elif has meson && [ -f meson.build ]; then
+        meson setup build --prefix="$OUT" --libdir=lib --buildtype="${mesonBuildType:-release}" --wrap-mode=nodownload "${mesonFlags[@]}"
+        cd build
+    elif [ -n "${configureScript:-}" ] || [ -x configure ] || [ -f configure ]; then
+        f=${configureScript:-./configure}
+        if [ -f "$f" ]; then chmod +x "$f"; fix_script "$f"; fi
+        $f --prefix="$OUT" "${configureFlags[@]}"
+    fi
+    runHook postConfigure
+    if [ -n "${buildPhase:-}" ]; then echo "+ buildPhase"; eval "$buildPhase"
+    elif [ -n "${dontBuild:-}" ]; then runHook preBuild; runHook postBuild
+    else
+        runHook preBuild
+        case "$made_by" in
+            buildRustPackage)
+                [ -z "${buildAndTestSubdir:-}" ] || cd "$buildAndTestSubdir"
+                flags=(); for f in "${buildFeatures[@]}" "${cargoBuildFeatures[@]}"; do flags+=("--features=$f"); done
+                [ -z "${buildNoDefaultFeatures:-}" ] || flags+=(--no-default-features)
+                cargo build --release --frozen "${flags[@]}" "${cargoBuildFlags[@]}"
+                [ -z "${buildAndTestSubdir:-}" ] || cd "$(</build/top)";;
+            buildGoModule)
+                cd "$(</build/where)"
+                for f in "${tags[@]}"; do tags_are="$tags_are${tags_are:+,}$f"; done
+                mkdir -p /build/go
+                # Every program in it, unless it says which.
+                if [ ${#subPackages[@]} -eq 0 ]; then
+                    go list ${tags_are:+-tags "$tags_are"} -f '{{if eq .Name "main"}}{{.ImportPath}}{{end}}' ./... > /build/tmp/programs
+                    mapfile -t subPackages < <(grep . /build/tmp/programs)
+                fi
+                for f in "${subPackages[@]}"; do
+                    case "$f" in .|./*|*.*/*) ;; *) f=./$f;; esac
+                    go build ${tags_are:+-tags "$tags_are"} -ldflags="-buildid= ${ldflags[*]}" -o /build/go/ "$f"
+                done
+                cd "$(</build/top)";;
+            *)
+                if [ -f build.ninja ]; then ninja -j "$CORES"
+                elif [ -f "${makefile:-Makefile}" ] || [ -f makefile ] || [ -f GNUmakefile ]; then make ${makefile:+-f "$makefile"} -j "$CORES" SHELL="$SHELL" "${makeFlags[@]}" "${buildFlags[@]}"
+                fi;;
+        esac
+        runHook postBuild
+    fi
+    if [ -n "${installPhase:-}" ]; then echo "+ installPhase"; eval "$installPhase"
+    elif [ -n "${dontInstall:-}" ]; then :
+    else
+        runHook preInstall
+        case "$made_by" in
+            buildRustPackage)
+                p=$(</build/where)/target/release
+                for f in "$p"/*; do
+                    [ -f "$f" ] && [ -x "$f" ] || continue
+                    case "$f" in *.so) install -Dm755 -t "$OUT/lib" "$f";; *) installBin "$f";; esac
+                done;;
+            buildGoModule) installBin /build/go/*;;
+            *)
+                if [ -f build.ninja ]; then ninja "${installTargets[@]:-install}"
+                elif [ -f "${makefile:-Makefile}" ] || [ -f makefile ] || [ -f GNUmakefile ]; then make ${makefile:+-f "$makefile"} SHELL="$SHELL" "${makeFlags[@]}" "${installFlags[@]}" "${installTargets[@]:-install}"
+                fi;;
+        esac
+        runHook postInstall
+    fi
+    runHook preFixup
+    runHook postFixup
+}
+
 steps=(/build/steps/*)
 if [ ${#steps[@]} -gt 0 ]; then
     # All in the one shell, so that each goes on where the last left off.
@@ -108,6 +333,8 @@ if [ ${#steps[@]} -gt 0 ]; then
         echo "+ $(<"$step")"
         . "$step"
     done
+elif [ -n "$theirs" ]; then
+    build_theirs
 elif [ -f meson.build ]; then
     needs meson MESON; needs ninja NINJA
     meson setup /build/out --prefix="$OUT" --libdir=lib --buildtype=release --wrap-mode=nodownload
@@ -161,16 +388,6 @@ while IFS= read -r -d '' f; do
         [ ! -w "$f" ] && chmod u+w "$f"
         ! has strip || strip -S -p "$f" 2> /dev/null || true
         ! has patchelf || patchelf --print-rpath "$f" > /dev/null 2>&1 && patchelf --shrink-rpath --allowed-rpath-prefixes /nix/store "$f" 2> /dev/null || true
-    elif [ -x "$f" ] && [ "$(head -c 2 "$f" | tr -d '\0')" = "#!" ]; then
-        # A script goes by where a program is on most systems. Say where it is in this one.
-        IFS= read -r line < "$f" || true
-        read -r program first rest <<< "${line#\#!}"
-        if [ "${program##*/}" = env ] && [ -n "$first" ]; then name=$first; more=$rest; else name=${program##*/}; more="$first${rest:+ $rest}"; fi
-        case "$program" in /nix/store/*) continue;; esac
-        if place=$(type -P "$name"); then
-            place=$(readlink -f "$(dirname "$place")")/$name
-            { printf '#!%s\n' "$place${more:+ $more}"; tail -n +2 "$f"; } > /build/tmp/script
-            cat /build/tmp/script > "$f"
-        fi
+    elif [ -x "$f" ]; then fix_script "$f"
     fi
 done < <(find "$OUT" -type f -print0)
