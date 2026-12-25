@@ -16,6 +16,7 @@ It takes units from nixpkgs, proves them, and builds whole systems from a descri
 | `cybrpk vm [here]` | Starts the system in a virtual machine, in a window or in this terminal |
 | `cybrpk shell [NAME ...]` | Opens a shell with the system's programs, and any units named |
 | `cybrpk try NAME ...` | Runs one program shut off from everything, handing it any words that follow |
+| `cybrpk build NAME` | Builds one package from its source, and changes nothing else |
 | `cybrpk fetch NAME` | Gets one unit, outside any system |
 | `cybrpk names` | Gets the newest list of names |
 
@@ -157,7 +158,7 @@ Its 32 letters stand for everything it was made from, so changing any of that an
 
 ## Packages
 
-A `'PACKAGE'` in the system's file is built here, from its source: LANGUAGE.md, section 6, has how it is written. `switch` builds whatever the system asks for and hasn't got. `cybrpk build NAME` builds one and changes nothing else, and then `cybrpk try NAME` runs it.
+A `'PACKAGE'` in the system's file is built here, from its source: LANGUAGE.md, section 6, has how it is written. `switch` builds whatever the system asks for and hasn't got. `cybrpk build NAME` builds one and changes nothing else, and then `cybrpk try NAME` runs it. If the file has no package called that, it builds nixpkgs' own from its recipe, which shows whether that can be done.
 
 **It is shut off while it is built.** There is no network, nothing of yours, and no unit but those it asked for and the usual tools: nixpkgs' own compiler, make, and what goes with them. So it can't come to depend on something by accident. The first build fetches those tools, which is a few hundred megabytes.
 
@@ -184,9 +185,12 @@ If what is to be built is in a folder of the source, `'WITH' "FOLDER=its/name"` 
 
 - **Where the recipe comes from.** It is fetched from nixpkgs' source on GitHub, at the commit that the list of names was made of. The lock keeps the commit, and a checksum of every file that was used. `cybrpk update` moves on to the newest.
 - **How it is read.** `nix.l66` reads the language that nixpkgs is written in, as far as recipes for programs need it. Nothing of Nix has to be installed, and a recipe is never run: it is only worked out.
-- **What is taken from it:** the version, the source and its checksum, patches that are kept in nixpkgs, what it is built with, the options, and the steps before, in place of and after the usual ones. What it needs to run is taken from nixpkgs' finished unit, as `'LIKE'` does.
+- **What is taken from it:** the version, the source and its checksum, patches, anything else that it fetches, what it is built with, the options, and the steps before, in place of and after the usual ones. What it needs to run is taken from nixpkgs' finished unit, as `'LIKE'` does.
 - **How the source is proved.** For most, nixpkgs' checksum is of what an archive holds and not of the archive, since a site can press the same files differently each time. It is worked out here in the same way.
-- **What can't be followed is refused, all of it at once,** with the reasons. That is so for programs in Python or JavaScript, for those whose source needs git, for patches that nixpkgs fetches from elsewhere, and for some of its tools, such as the one that prepares programs for GNOME. Of the recipes in nixpkgs' main collection, a little over half can be followed all the way.
+- **Patches from elsewhere.** A site can write around a patch what it likes, so nixpkgs keeps a checksum of only the changes, in order. `patches.l66` tidies one to the same bytes, and that is what is proved and kept.
+- **Programs with windows.** One made with GTK or Qt has to be told where its settings, pictures and parts are. As in nixpkgs, it is started by a script that says so, and the program itself is beside that, under a name that begins with a dot.
+- **What things are called.** A recipe's name for a library isn't always its unit's: `gtk3` is in `gtk+3`. `theirs.txt` has those. Names that nixpkgs gives to one version of several, such as `python3`, are read from nixpkgs itself.
+- **What can't be followed is refused, all of it at once,** with the reasons. That is so for programs in Python or JavaScript, for those whose source needs git, for patches that are undone and not made, and for programs that come finished, which nixpkgs alters to run. Of the recipes in nixpkgs' main collection, nearly two in three can be followed all the way.
 - **Anything can be said here instead.** With a `'BUILD'` of its own, only the version, the source and what it needs are taken from the recipe. A `'VERSION'` and a `'SOURCE'` make another version.
 
 If nixpkgs has no unit under a name that the recipe uses, that is passed over, and said. If it turns out to be needed, add it to `'NEEDS'` under the name that `cybrpk` knows.
@@ -268,5 +272,5 @@ With `CYBRPK_TEST_KERNEL` and `CYBRPK_TEST_MODULES` naming a kernel and its modu
 
 - Graphics drivers for programs run in the shell.
 - Libraries in Rust that come from git, and what programs in other languages, such as JavaScript and Python, fetch for themselves.
-- Recipes of nixpkgs whose source needs git, and those for GNOME, Qt, Python and JavaScript programs.
+- Recipes of nixpkgs whose source needs git, and those for Python and JavaScript programs.
 - Choosing a system when the machine starts.

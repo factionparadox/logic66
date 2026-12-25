@@ -44,7 +44,9 @@ UPSTREAM(
     "sourceRoot" : "source/part"
   ],
   AROUND := ["NIX_CFLAGS_COMPILE" : "-O3"],
-  LOST := ["postInstall" : "version of helper"]
+  LOST := ["postInstall" : "version of helper"],
+  MORE := [],
+  FILLED := []
 )
 {   Expected a name but found the end
 { a = 1; }   It isn't a program's

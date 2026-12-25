@@ -3,6 +3,18 @@
 
 'USE' "nix.l66";
 
+-- Something else that is fetched: a patch, or another source.
+'RECORD' UPSTREAM_FILE;
+  ADDRESS  : 'TEXT';
+  SUM      : 'TEXT';
+  UNPACKED : 'TRUTH';
+'END'
+-- And a file with names in it, each of which something takes the place of.
+'RECORD' UPSTREAM_FILLED;
+  FILE  : 'TEXT';               -- with a mark in it, as all of these can have
+  WORTH : 'TABLE' 'OF' 'TEXT';
+'END'
+
 -- Everything that was found. What couldn't be worked out is in LOST, by the name that the
 -- recipe has for it, with why.
 'RECORD' UPSTREAM;
@@ -16,14 +28,16 @@
   SAYS    : 'TABLE' 'OF' 'TEXT';        -- postPatch, installPhase and so on
   AROUND  : 'TABLE' 'OF' 'TEXT';        -- what every step has in its surroundings
   LOST    : 'TABLE' 'OF' 'TEXT';
+  MORE    : 'LIST' 'OF' UPSTREAM_FILE;  -- what else is fetched. In a text, it is "source " and which of these,
+  FILLED  : 'LIST' 'OF' UPSTREAM_FILLED;        -- or "filled " and which of these
 'END'
 
 -- What of a recipe matters here.
 'LET' UPSTREAM_LISTS := ["nativeBuildInputs", "buildInputs", "propagatedBuildInputs", "configureFlags", "cmakeFlags", "mesonFlags", "makeFlags", "buildFlags", "installFlags", "patches", "cargoBuildFlags",
-  "buildFeatures", "cargoBuildFeatures", "ldflags", "tags", "subPackages", "installTargets", "patchFlags"];
+  "qmakeFlags", "qtWrapperArgs", "buildFeatures", "cargoBuildFeatures", "ldflags", "tags", "subPackages", "installTargets", "patchFlags"];
 'LET' UPSTREAM_TEXTS := ["unpackPhase", "patchPhase", "configurePhase", "buildPhase", "installPhase", "fixupPhase", "prePatch", "postPatch", "preConfigure", "postConfigure", "preBuild", "postBuild", "preInstall", "postInstall",
   "preFixup", "postFixup", "postUnpack", "sourceRoot", "setSourceRoot", "buildAndTestSubdir", "cargoRoot", "modRoot", "buildNoDefaultFeatures", "dontConfigure", "dontBuild", "dontUnpack", "dontInstall", "configureScript",
-  "makefile", "mesonBuildType", "cmakeBuildType", "cmakeDir", "NIX_CFLAGS_COMPILE", "NIX_LDFLAGS", "CGO_ENABLED"];
+  "dontWrapGApps", "dontWrapQtApps", "dontUseQmakeConfigure", "dontUseCmakeConfigure", "dontUseMesonConfigure", "mesonAutoFeatures", "makefile", "mesonBuildType", "cmakeBuildType", "cmakeDir", "NIX_CFLAGS_COMPILE", "NIX_LDFLAGS", "CGO_ENABLED"];
 
 -- Read a recipe: WORDS is the file. Refuses if it isn't for a program at all.
 'FUNCTION' UPSTREAM_IN(WORDS : 'TEXT') : UPSTREAM;
@@ -33,7 +47,7 @@
   SCOPES := [];
   NIX_STEPS := 0;
   NIX_INSIDE := 0;
-  'LET' OUT := UPSTREAM(NAME := "", VERSION := "", MADE_BY := "", ADDRESSES := [], SUM := "", UNPACKED := 'FALSE', LISTS := 'TABLE' 'OF' 'LIST' 'OF' 'TEXT', SAYS := 'TABLE' 'OF' 'TEXT', AROUND := 'TABLE' 'OF' 'TEXT', LOST := 'TABLE' 'OF' 'TEXT');
+  'LET' OUT := UPSTREAM(NAME := "", VERSION := "", MADE_BY := "", ADDRESSES := [], SUM := "", UNPACKED := 'FALSE', LISTS := 'TABLE' 'OF' 'LIST' 'OF' 'TEXT', SAYS := 'TABLE' 'OF' 'TEXT', AROUND := 'TABLE' 'OF' 'TEXT', LOST := 'TABLE' 'OF' 'TEXT', MORE := [], FILLED := []);
   'LET' V := WORKS_OUT(READ_NIX(WORDS), 0);
   -- It asks for what it uses by name, and is given the names. What it has a usual value for is
   -- a choice that it leaves open, and that is what it chooses.
@@ -61,27 +75,76 @@
         'LET' IT := GOT(I);
         'IF' IT.SORT = NIX_SORT.IS_LIST 'THEN' IT := AS_TEXT(IT, 'TRUE')
         'ELSE' 'IF' IT.SORT <> NIX_SORT.IS_NOTHING 'THEN' IT := AS_TEXT(IT, 'TRUE');
+        'IF' IT.SORT = NIX_SORT.IS_TEXT 'THEN' 'BEGIN' OUT := WITH_MARKS(OUT, NAME, IT.T); IT.T := MARKS_SETTLED; 'END'
         'IF' IT.SORT = NIX_SORT.IS_UNKNOWN 'THEN' OUT.LOST[NAME] := IT.T
         'ELSE' 'IF' IT.SORT = NIX_SORT.IS_TEXT 'THEN' 'ADD' IT.T 'TO' ALL;
       'END'
       OUT.LISTS[NAME] := ALL;
     'END'
-    'ELSE' 'IF' L.SORT = NIX_SORT.IS_TEXT 'THEN' OUT.LISTS[NAME] := [L.T]
+    'ELSE' 'IF' L.SORT = NIX_SORT.IS_TEXT 'THEN' 'BEGIN' OUT := WITH_MARKS(OUT, NAME, L.T); OUT.LISTS[NAME] := [MARKS_SETTLED]; 'END'
     'ELSE' 'IF' L.SORT <> NIX_SORT.IS_NOTHING 'THEN' OUT.LOST[NAME] := L.T;
   'END'
   'FOR' 'EACH' NAME 'IN' UPSTREAM_TEXTS 'DO' 'BEGIN'
     'LET' T := NIX_ASKED(V, NAME);
     'IF' T.SORT <> NIX_SORT.IS_NOTHING 'THEN' 'BEGIN'
       T := AS_TEXT(T, 'TRUE');
-      'IF' T.SORT = NIX_SORT.IS_UNKNOWN 'THEN' OUT.LOST[NAME] := T.T 'ELSE' 'IF' T.T <> "" 'THEN' OUT.SAYS[NAME] := T.T;
+      'IF' T.SORT = NIX_SORT.IS_UNKNOWN 'THEN' OUT.LOST[NAME] := T.T 'ELSE' 'IF' T.T <> "" 'THEN' 'BEGIN' OUT := WITH_MARKS(OUT, NAME, T.T); OUT.SAYS[NAME] := MARKS_SETTLED; 'END'
     'END'
   'END'
   'LET' E := NIX_ASKED(V, "env");
   'IF' E.SORT = NIX_SORT.IS_SET 'THEN' 'FOR' 'EACH' NAME 'IN' E.SET 'DO' 'BEGIN'
     'LET' T := AS_TEXT(GOT(E.SET[NAME]), 'TRUE');
-    'IF' T.SORT = NIX_SORT.IS_UNKNOWN 'THEN' OUT.LOST[NAME] := T.T 'ELSE' OUT.AROUND[NAME] := T.T;
+    'IF' T.SORT = NIX_SORT.IS_UNKNOWN 'THEN' OUT.LOST[NAME] := T.T 'ELSE' 'BEGIN' OUT := WITH_MARKS(OUT, NAME, T.T); OUT.AROUND[NAME] := MARKS_SETTLED; 'END'
   'END'
   'ELSE' 'IF' E.SORT <> NIX_SORT.IS_NOTHING 'THEN' OUT.LOST["env"] := E.T;
+  'ANSWER' OUT;
+'END'
+
+-- A text with sources and filled files in it, once those have places in OUT. NAME is where in the
+-- recipe it is. The text goes in MARKS_SETTLED.
+'FACT' MARKS_SETTLED := "";
+'FUNCTION' WITH_MARKS(SO_FAR : UPSTREAM, NAME : 'TEXT', T : 'TEXT') : UPSTREAM;
+'BEGIN'
+  'LET' OUT := SO_FAR;
+  'LET' P := SPLIT(T, CHARACTER(1));
+  'FOR' I := 1 'TO' COUNT(P) / 2 'DO' 'BEGIN'
+    'LET' IT := P[2 * I];
+    'IF' STARTS(IT, "source ") 'THEN' 'BEGIN'
+      'LET' S := WITH_SOURCE(OUT 'WITH' (ADDRESSES := [], SUM := "", UNPACKED := 'FALSE', LOST := 'TABLE' 'OF' 'TEXT'), GOT(NUMBER_OF(SLICE(IT, 8, LENGTH(IT) - 7))));
+      'IF' "src" 'IN' S.LOST 'OR' COUNT(S.ADDRESSES) = 0 'THEN' 'BEGIN'
+        OUT.LOST[NAME] := "something else that is fetched: \('IF' "src" 'IN' S.LOST 'THEN' S.LOST["src"] 'ELSE' "its address")";
+        MARKS_SETTLED := "";
+        'ANSWER' OUT;
+      'END'
+      'LET' F := UPSTREAM_FILE(ADDRESS := S.ADDRESSES[1], SUM := S.SUM, UNPACKED := S.UNPACKED);
+      'LET' WHICH := -1;                        -- 0 is the program's own source
+      'IF' COUNT(OUT.ADDRESSES) > 0 'THEN' 'IF' OUT.ADDRESSES[1] = F.ADDRESS 'THEN' WHICH := 0;
+      'FOR' K := 1 'TO' COUNT(OUT.MORE) 'DO' 'IF' OUT.MORE[K].ADDRESS = F.ADDRESS 'THEN' WHICH := K;
+      'IF' WHICH < 0 'THEN' 'BEGIN' 'ADD' F 'TO' OUT.MORE; WHICH := COUNT(OUT.MORE); 'END'
+      P[2 * I] := "source \(WHICH)";
+    'END'
+    'ELSE' 'IF' STARTS(IT, "filled ") 'THEN' 'BEGIN'
+      'LET' V := GOT(NUMBER_OF(SLICE(IT, 8, LENGTH(IT) - 7)));
+      'LET' FILE := AS_TEXT(GOT(V.SET["__fills"]), 'FALSE');
+      'IF' FILE.SORT = NIX_SORT.IS_UNKNOWN 'THEN' 'BEGIN' OUT.LOST[NAME] := FILE.T; MARKS_SETTLED := ""; 'ANSWER' OUT; 'END'
+      OUT := WITH_MARKS(OUT, NAME, FILE.T);
+      'LET' F := UPSTREAM_FILLED(FILE := MARKS_SETTLED, WORTH := 'TABLE' 'OF' 'TEXT');
+      'LET' WORTH := GOT(V.SET["__with"]).SET;
+      'FOR' 'EACH' K 'IN' WORTH 'DO' 'BEGIN'
+        'LET' W := GOT(WORTH[K]);
+        -- One that is nothing is left as it is.
+        'IF' W.SORT <> NIX_SORT.IS_NOTHING 'THEN' 'BEGIN'
+          W := AS_TEXT(W, 'TRUE');
+          'IF' W.SORT = NIX_SORT.IS_UNKNOWN 'THEN' 'BEGIN' OUT.LOST[NAME] := W.T; MARKS_SETTLED := ""; 'ANSWER' OUT; 'END'
+          OUT := WITH_MARKS(OUT, NAME, W.T);
+          F.WORTH[K] := MARKS_SETTLED;
+        'END'
+      'END'
+      'ADD' F 'TO' OUT.FILLED;
+      P[2 * I] := "filled \(COUNT(OUT.FILLED))";
+    'END'
+  'END'
+  MARKS_SETTLED := JOINED(P, CHARACTER(1));
   'ANSWER' OUT;
 'END'
 
@@ -94,6 +157,14 @@
 -- The same as text, or "" if it hasn't got that or it can't be known.
 'FUNCTION' NIX_ASKED_TEXT(V : NIX_VALUE_OF, NAME : 'TEXT') : 'TEXT';
 'BEGIN' 'LET' W := AS_TEXT(NIX_ASKED(V, NAME), 'TRUE'); 'ANSWER' 'IF' W.SORT = NIX_SORT.IS_TEXT 'THEN' W.T 'ELSE' ""; 'END'
+
+-- Whether it says something there, known or not: nothing, "" and false are as if it didn't.
+'FUNCTION' IS_SAID(V : NIX_VALUE_OF, NAME : 'TEXT') : 'TRUTH';
+'BEGIN'
+  'LET' W := NIX_ASKED(V, NAME);
+  'IF' W.SORT = NIX_SORT.IS_TRUTH 'THEN' 'ANSWER' W.N = 1;
+  'ANSWER' W.SORT <> NIX_SORT.IS_NOTHING 'AND' 'NOT' (W.SORT = NIX_SORT.IS_TEXT 'AND' W.T = "");
+'END'
 
 -- Where the source is: every way of fetching comes to an address, and a checksum either of what is
 -- there or of what it holds.
@@ -108,10 +179,11 @@
   'LET' REV := 'IF' TAG <> "" 'THEN' "refs/tags/\(TAG)" 'ELSE' NIX_ASKED_TEXT(V, "rev");
   'LET' DOMAIN := NIX_ASKED_TEXT(V, "domain");
   'FOR' 'EACH' K 'IN' ["hash", "sha256", "outputHash", "sha512"] 'DO' 'IF' OUT.SUM = "" 'THEN' OUT.SUM := NIX_ASKED_TEXT(V, K);
-  OUT.UNPACKED := BY <> "fetchurl" 'AND' BY <> "fetchPypi";
+  'LET' IS_PATCH := BY 'IN' ["fetchpatch", "fetchpatch2", "fetchDebianPatch"];
+  OUT.UNPACKED := BY <> "fetchurl" 'AND' BY <> "fetchPypi" 'AND' 'NOT' IS_PATCH;
   -- Those that are more than an address: a clone with what else is in it, or a change to it.
   'FOR' 'EACH' K 'IN' ["fetchSubmodules", "leaveDotGit", "deepClone", "forceFetchGit", "sparseCheckout", "postFetch", "rootDir", "fetchLFS", "postCheckout", "private"] 'DO'
-    'IF' NIX_ASKED_TEXT(V, K) <> "" 'THEN' 'BEGIN' OUT.LOST["src"] := "it is fetched with \(K)"; 'ANSWER' OUT; 'END'
+    'IF' IS_SAID(V, K) 'THEN' 'BEGIN' OUT.LOST["src"] := "it is fetched with \(K)"; 'ANSWER' OUT; 'END'
   'LET' AT := "";
   'CASE' BY
     'OF' "fetchurl", "fetchzip" 'THEN' 'BEGIN'
@@ -121,6 +193,19 @@
         'IF' L.SORT = NIX_SORT.IS_LIST 'THEN' 'FOR' 'EACH' I 'IN' L.ITEMS 'DO' 'BEGIN' 'LET' W := AS_TEXT(GOT(I), 'FALSE'); 'IF' W.SORT = NIX_SORT.IS_TEXT 'THEN' 'ADD' W.T 'TO' OUT.ADDRESSES; 'END'
       'END'
       'IF' BY = "fetchzip" 'AND' NIX_ASKED(V, "stripRoot").SORT = NIX_SORT.IS_TRUTH 'AND' NIX_ASKED(V, "stripRoot").N = 0 'THEN' 'BEGIN' OUT.LOST["src"] := "it is fetched with stripRoot"; 'ANSWER' OUT; 'END'
+    'END'
+    'OF' "fetchpatch", "fetchpatch2" 'THEN' 'BEGIN'
+      AT := NIX_ASKED_TEXT(V, "url");
+      'LET' L := NIX_ASKED(V, "urls");
+      'IF' AT = "" 'AND' L.SORT = NIX_SORT.IS_LIST 'THEN' 'IF' COUNT(L.ITEMS) > 0 'THEN' AT := AS_TEXT(GOT(L.ITEMS[1]), 'FALSE').T;
+    'END'
+    'OF' "fetchDebianPatch" 'THEN' 'BEGIN'
+      -- It is by the first letter of its name, or the first four if it is a library.
+      'LET' NAME := NIX_ASKED_TEXT(V, "pname");
+      'LET' MADE := NIX_ASKED_TEXT(V, "debianRevision");
+      'LET' AREA := NIX_ASKED_TEXT(V, "area");
+      'IF' LENGTH(NAME) > 4 'AND' NIX_ASKED_TEXT(V, "version") <> "" 'AND' NIX_ASKED_TEXT(V, "patch") <> "" 'THEN'
+        AT := "https://sources.debian.org/data/\('IF' AREA = "" 'THEN' "main" 'ELSE' AREA)/\(SLICE(NAME, 1, 'IF' STARTS(NAME, "lib") 'THEN' 4 'ELSE' 1))/\(NAME)/\(NIX_ASKED_TEXT(V, "version"))\('IF' MADE = "" 'THEN' "" 'ELSE' "-\(MADE)")/debian/patches/\(NIX_ASKED_TEXT(V, "patch"))";
     'END'
     'OF' "fetchFromGitHub" 'THEN' 'IF' OWNER <> "" 'AND' REPO <> "" 'AND' REV <> "" 'THEN' AT := "https://\('IF' DOMAIN = "" 'THEN' "github.com" 'ELSE' DOMAIN)/\(OWNER)/\(REPO)/archive/\(REV).tar.gz";
     'OF' "fetchFromCodeberg", "fetchFromGitea", "fetchFromForgejo" 'THEN' 'IF' OWNER <> "" 'AND' REPO <> "" 'AND' REV <> "" 'THEN'
@@ -139,9 +224,41 @@
     'END'
     'OTHERWISE' 'BEGIN' OUT.LOST["src"] := 'IF' BY = "" 'THEN' "it comes from somewhere else" 'ELSE' "it is fetched by \(BY)"; 'ANSWER' OUT; 'END'
   'END'
+  'IF' IS_PATCH 'AND' AT <> "" 'THEN' 'BEGIN'
+    'LET' HOW := HOW_TIDIED(V, BY = "fetchpatch2");
+    'IF' HOW = "" 'THEN' 'BEGIN' OUT.LOST["src"] := "a patch that is changed in a way that isn't known here"; 'ANSWER' OUT; 'END'
+    AT := AT + HOW;
+  'END'
   'IF' AT <> "" 'THEN' OUT.ADDRESSES := [AT];
   'IF' COUNT(OUT.ADDRESSES) = 0 'THEN' OUT.LOST["src"] := "its address"
   'ELSE' 'IF' OUT.SUM = "" 'THEN' OUT.LOST["src"] := "it has no checksum"
   'ELSE' 'FOR' 'EACH' A 'IN' OUT.ADDRESSES 'DO' 'IF' FIND(A, CHARACTER(1), 1) > 0 'THEN' OUT.LOST["src"] := "its address";
+  'ANSWER' OUT;
+'END'
+
+-- What is done to a patch once it is fetched, written after its address as a browser would
+-- write a place in a page: "#tidied", and then what is wanted of it. patches.l66 does it. "" is
+-- something that it can't do.
+'FUNCTION' HOW_TIDIED(V : NIX_VALUE_OF, SECOND : 'TRUTH') : 'TEXT';
+'BEGIN'
+  'LET' OUT := 'IF' SECOND 'THEN' "#tidied2" 'ELSE' "#tidied";
+  'FOR' 'EACH' K 'IN' ["decode", "postFetch", "revert"] 'DO' 'IF' IS_SAID(V, K) 'THEN' 'ANSWER' "";
+  'FOR' 'EACH' K 'IN' ["stripLen", "relative", "extraPrefix"] 'DO' 'BEGIN'
+    'LET' W := NIX_ASKED(V, K);
+    'IF' W.SORT <> NIX_SORT.IS_NOTHING 'THEN' 'BEGIN'
+      W := AS_TEXT(W, 'FALSE');
+      'IF' W.SORT = NIX_SORT.IS_UNKNOWN 'OR' FIND(W.T, "&", 1) > 0 'THEN' 'ANSWER' "";
+      OUT := OUT + "&\(K)=\(W.T)";
+    'END'
+  'END'
+  'FOR' 'EACH' K 'IN' ["excludes", "includes", "hunks"] 'DO' 'BEGIN'
+    'LET' W := NIX_ASKED(V, K);
+    'IF' W.SORT = NIX_SORT.IS_LIST 'THEN' 'FOR' 'EACH' I 'IN' W.ITEMS 'DO' 'BEGIN'
+      'LET' T := AS_TEXT(GOT(I), 'FALSE');
+      'IF' T.SORT = NIX_SORT.IS_UNKNOWN 'OR' FIND(T.T, "&", 1) > 0 'THEN' 'ANSWER' "";
+      OUT := OUT + "&\(K)=\(T.T)";
+    'END'
+    'ELSE' 'IF' W.SORT <> NIX_SORT.IS_NOTHING 'THEN' 'ANSWER' "";
+  'END'
   'ANSWER' OUT;
 'END'

@@ -708,7 +708,8 @@
     'OF' NIX_SORT.IS_TRUTH 'THEN' 'IF' OF_ALL 'THEN' 'ANSWER' NIX_WORDS_OF('IF' V.N = 1 'THEN' "1" 'ELSE' "");
     'OF' NIX_SORT.IS_SET 'THEN' 'BEGIN'                          -- the package itself, or one of its sources
       'IF' "__toString" 'IN' V.SET 'THEN' 'ANSWER' UNKNOWN("a set that is text");
-      'IF' "__fetch" 'IN' V.SET 'THEN' 'ANSWER' UNKNOWN("where a source is");
+      'IF' "__fetch" 'IN' V.SET 'THEN' 'ANSWER' NIX_WORDS_OF("\(CHARACTER(1))source \(KNOWN_IS(V))\(CHARACTER(1))");
+      'IF' "__fills" 'IN' V.SET 'THEN' 'ANSWER' NIX_WORDS_OF("\(CHARACTER(1))filled \(KNOWN_IS(V))\(CHARACTER(1))");
       'IF' "__made" 'IN' V.SET 'THEN' 'ANSWER' NIX_WORDS_OF(CHARACTER(2));
     'END'
     'OF' NIX_SORT.IS_LIST 'THEN' 'IF' OF_ALL 'THEN' 'BEGIN'
@@ -789,7 +790,9 @@
   -- Whether something is null can be known without knowing what it is.
   'IF' N.S = "==" 'OR' N.S = "!=" 'THEN' 'BEGIN'
     'LET' SAME := 'FALSE';
-    'IF' (A.SORT = NIX_SORT.IS_NOTHING 'AND' B.SORT = NIX_SORT.IS_THING) 'OR' (B.SORT = NIX_SORT.IS_NOTHING 'AND' A.SORT = NIX_SORT.IS_THING) 'THEN' SAME := 'FALSE'
+    -- What it is built on, and what it is built for, are both this kind of computer.
+    'IF' A.SORT = NIX_SORT.IS_THING 'AND' B.SORT = NIX_SORT.IS_THING 'AND' STARTS(A.T, "stdenv") 'AND' STARTS(B.T, "stdenv") 'AND' ENDS(A.T, "Platform") 'AND' ENDS(B.T, "Platform") 'THEN' SAME := 'TRUE'
+    'ELSE' 'IF' (A.SORT = NIX_SORT.IS_NOTHING 'AND' B.SORT = NIX_SORT.IS_THING) 'OR' (B.SORT = NIX_SORT.IS_NOTHING 'AND' A.SORT = NIX_SORT.IS_THING) 'THEN' SAME := 'FALSE'
     'ELSE' 'IF' A.SORT 'IN' [NIX_SORT.IS_UNKNOWN, NIX_SORT.IS_THING, NIX_SORT.IS_WAITING] 'THEN' 'ANSWER' UNKNOWN(A.T)
     'ELSE' 'IF' B.SORT 'IN' [NIX_SORT.IS_UNKNOWN, NIX_SORT.IS_THING, NIX_SORT.IS_WAITING] 'THEN' 'ANSWER' UNKNOWN(B.T)
     'ELSE' 'IF' A.SORT <> B.SORT 'THEN' SAME := 'FALSE'
@@ -895,6 +898,7 @@
   'IF' STARTS(NAME, "lib.") 'AND' LAST 'IN' LIB_TAKES 'THEN' 'ANSWER' LIB_TAKES[LAST];
   'IF' LAST 'IN' NIX_FETCHES 'OR' MAKER(LAST) <> "" 'THEN' 'ANSWER' 1;
   'IF' LAST 'IN' ["canExecute", "emulatorAvailable", "emulator"] 'THEN' 'ANSWER' 1;     -- of a platform: it is always this machine
+  'IF' NAME 'IN' ["replaceVars", "pkgs.replaceVars"] 'THEN' 'ANSWER' 2;
   'IF' LAST = "override" 'OR' LAST = "overrideAttrs" 'THEN' 'ANSWER' 1;         -- buildGoModule.override { ... }
   'ANSWER' 0;
 'END'
@@ -968,6 +972,11 @@
     'ANSWER' A;
   'END'
   'LET' B := 'IF' COUNT(G) > 1 'THEN' GOT(G[2]) 'ELSE' NIX_NOTHING;
+  -- A file with each @name@ in it filled in.
+  'IF' LAST = "replaceVars" 'THEN' 'BEGIN'
+    'IF' B.SORT <> NIX_SORT.IS_SET 'THEN' 'ANSWER' UNKNOWN(B.T);
+    'ANSWER' NIX_NOTHING 'WITH' (SORT := NIX_SORT.IS_SET, SET := ["__fills" : G[1], "__with" : G[2]]);
+  'END'
 
   -- Those that need only their first to be known.
   'IF' LAST 'IN' ["optional", "optionals", "optionalString", "optionalAttrs"] 'THEN' 'BEGIN'

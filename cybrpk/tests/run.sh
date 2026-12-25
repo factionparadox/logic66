@@ -313,7 +313,6 @@ describe "'CONTAINS' HELLO; $(thing "'CHECKSUM' \"sha256:$sum\"" "echo so; exit 
 says "not asked for"    0 "Units.     1"                "$cybrpk" switch yes
 says "one by itself"    1 "it ended with 3. All of what it said is in" "$cybrpk" build thing
 says "what it said"     0 "+ echo so; exit 3"           cat "$root/logs/thing"
-says "not a package"    1 "Isn't a 'PACKAGE'"           "$cybrpk" build hello
 refuses "round and round" "in a circle: one, two"       "'CONTAINS' ONE; 'PACKAGE' ONE; 'VERSION' \"1\"; 'SOURCE' \"tool\"; 'NEEDS' TWO; 'END' 'PACKAGE' TWO; 'VERSION' \"1\"; 'SOURCE' \"tool\"; 'NEEDS' ONE; 'END'"
 refuses "a bad version" "Not a version: new"            "'PACKAGE' ONE; 'VERSION' \"new\"; 'SOURCE' \"tool\"; 'END'"
 refuses "a bad checksum" "Not a SHA-256 checksum: md5"  "'PACKAGE' ONE; 'VERSION' \"1\"; 'SOURCE' \"https://x/y\" 'CHECKSUM' \"md5\"; 'END'"
@@ -402,8 +401,8 @@ S
 printf -- '--- a/file\n+++ b/file\n@@ -1 +1,2 @@\n inside\n+theirs\n' > "$theirs/by-name/bo/borrowed/theirs.patch"
 echo extra > "$theirs/by-name/bo/borrowed/extra.txt"
 printf -- '--- a/file\n+++ b/file\n@@ -1,2 +1,3 @@\n inside\n theirs\n+ours\n' > "$at/ours.patch"
-echo '{ stdenv, fetchurl, wrapGAppsHook3, python3Packages }: stdenv.mkDerivation { pname = "odd"; version = "1"; src = fetchurl { url = "https://x/y"; hash = "sha256-fa/99w43gaeNK4XTTHJvE8dCkg0fHYsAyZ6NzTDCK+s="; }; nativeBuildInputs = [ wrapGAppsHook3 ]; buildPhase = "${python3Packages.x.version}"; }' > "$theirs/by-name/od/odd/package.nix"
-printf 'self: {\n  older = callPackage ../tools/older { };\n}\n' > "$theirs/top-level/all-packages.nix"
+echo '{ stdenv, fetchurl, autoPatchelfHook, python3Packages }: stdenv.mkDerivation { pname = "odd"; version = "1"; src = fetchurl { url = "https://x/y"; hash = "sha256-fa/99w43gaeNK4XTTHJvE8dCkg0fHYsAyZ6NzTDCK+s="; }; nativeBuildInputs = [ autoPatchelfHook ]; buildPhase = "${python3Packages.x.version}"; }' > "$theirs/by-name/od/odd/package.nix"
+printf 'self: {\n  setter_any = setter;\n  older = callPackage ../tools/older { };\n}\n' > "$theirs/top-level/all-packages.nix"
 sed "s/borrowed/older/; s/fa.99w/fb\/99w/; s/\[ .\/theirs.patch \]/[ ]/; s/\\\${.\/extra.txt}//" "$theirs/by-name/bo/borrowed/package.nix" > "$theirs/tools/older/default.nix"
 describe "'CONTAINS' BORROWED; 'PACKAGE' BORROWED 'FROM' BORROWED; 'PATCH' \"ours.patch\"; 'END'"
 says "from nixpkgs"     0 "Built.     borrowed-3.1"     "$cybrpk" switch yes
@@ -423,6 +422,10 @@ says "it stays so"      0 "already matches"             "$cybrpk" switch
 echo fedcba9876543210fedcba9876543210fedcba98 > "$work/cache/git-revision"
 says "until it is told" 0 "already matches"             "$cybrpk" switch
 echo $commit > "$work/cache/git-revision"
+describe "'CONTAINS' TWO;"
+says "one that isn't in the file" 0 "Built.     borrowed-3.1" "$cybrpk" build borrowed
+says "nor anywhere"     1 "cybrpk build. missing isn't a 'PACKAGE' here, and nixpkgs has no recipe" "$cybrpk" build missing
+describe "'CONTAINS' BORROWED; 'PACKAGE' BORROWED 'FROM' BORROWED; 'PATCH' \"ours.patch\"; 'END'"
 echo "# changed" >> "$theirs/by-name/bo/borrowed/package.nix"; "$cybrpk" clear yes > /dev/null; rm "$root"/sources/*
 says "one that has changed" 1 "Checksum. False. The lock has" "$cybrpk" switch
 describe "'CONTAINS' OLDER; 'PACKAGE' OLDER 'FROM' OLDER; 'END'"
@@ -430,7 +433,52 @@ says "another tree"     1 "What it holds isn't what nixpkgs had" "$cybrpk" switc
 describe "'CONTAINS' MINE; 'PACKAGE' MINE 'FROM' OLDER; 'SOURCE' \"tool\"; 'BUILD' \"cp tool.sh \$OUT/mine\"; 'END'"
 says "only its version" 0 "Built.     mine-3.1"         "$cybrpk" switch yes
 describe "'CONTAINS' ODD; 'PACKAGE' ODD 'FROM' ODD; 'END'"
-says "what can't be followed" 1 "buildPhase depends on version of python3Packages.x; it is built with wrapGAppsHook3" "$cybrpk" switch yes
+says "what can't be followed" 1 "buildPhase depends on version of python3Packages.x; it is built with autoPatchelfHook" "$cybrpk" switch yes
+# One with a window, with patches from elsewhere, one that names are filled in in, and another source.
+mkdir -p "$theirs/by-name/wi/windowed"; cp "$work/tree.tar" "$work/again.tar"
+printf 'From: someone\nSubject: a change\n\n---\n run | 2 +-\n\ndiff --git a/a.c/new b/a.c/new\nnew file mode 100644\n--- /dev/null\n+++ b/a.c/new\n@@ -0,0 +1 @@\n+new\ndiff --git a/run b/run\nindex 12..34 100755\n--- a/run\n+++ b/run\n@@ -1,2 +1,3 @@ whatever git says here\n #!/bin/sh\n echo ran\n+echo fetched\ndiff --git a/file b/file\n--- a/file\n+++ b/file\n@@ -1 +1,2 @@\n inside\n+left out\n-- \n2.50\n' > "$work/far.patch"
+# What nixpkgs keeps of that, by hand: only the changes, in order, and not those to file.
+far=$(printf -- '--- a/run\n+++ b/run\n@@ -1,2 +1,3 @@\n #!/bin/sh\n echo ran\n+echo fetched\n--- /dev/null\n+++ b/a.c/new\n@@ -0,0 +1 @@\n+new\n' | sha256sum | cut -c1-64)
+cat > "$theirs/by-name/wi/windowed/package.nix" <<S
+{ stdenv, lib, fetchzip, fetchpatch, replaceVars, wrapGAppsHook3, setter_any }:
+let extra = fetchzip { url = "file://$work/again.tar"; hash = "sha256-fa/99w43gaeNK4XTTHJvE8dCkg0fHYsAyZ6NzTDCK+s="; };
+in stdenv.mkDerivation (finalAttrs: {
+  pname = "windowed"; version = "4";
+  src = fetchzip { url = "file://$work/tree.tar"; hash = "sha256-fa/99w43gaeNK4XTTHJvE8dCkg0fHYsAyZ6NzTDCK+s="; };
+  patches = [
+    (fetchpatch { url = "file://$work/far.patch"; hash = "sha256:$far"; excludes = [ "file" ]; })
+    (replaceVars ./filled.patch { setter = setter_any; nothing = null; })
+  ];
+  nativeBuildInputs = [ wrapGAppsHook3 ];
+  buildInputs = [ setter_any ];
+  postUnpack = "echo \$sourceRoot > /build/tmp/root";
+  buildPhase = "true";
+  installPhase = ''
+    mkdir -p \$out/bin \$out/share/glib-2.0/schemas
+    cp run \$out/bin/windowed; cp file \$src/run \$out; cp /build/tmp/root \$out/root
+    cat "\${extra}/a b/deep/eight" > \$out/eight
+    echo mine > \$out/share/glib-2.0/schemas/mine.xml
+  '';
+  preFixup = "gappsWrapperArgs+=(--set COLOUR blue)";
+})
+S
+printf -- '--- a/file\n+++ b/file\n@@ -1 +1,2 @@\n inside\n+@setter@ @nothing@\n' > "$theirs/by-name/wi/windowed/filled.patch"
+describe "'CONTAINS' WINDOWED; 'PACKAGE' WINDOWED 'FROM' WINDOWED; 'END'"
+says "with a window"    0 "Built.     windowed-4"       "$cybrpk" switch yes
+unit=$(echo "$root"/nix/store/*-windowed-4)
+holds "a patch from elsewhere" "$unit/bin/.windowed-wrapped" "echo fetched"
+if grep -q "left out" "$unit/file"; then cp "$unit/file" "$work/out"; fail "without what isn't wanted"; else pass; fi
+holds "a name filled in" "$unit/file"                   "-setter-2 @nothing@"
+holds "its source as it was" "$unit/run"                "echo ran"
+holds "another source"  "$unit/eight"                   "12345678"
+holds "beside its source" "$unit/root"                  "tree-1"
+holds "its settings"    "$unit/share/gsettings-schemas/windowed-4/glib-2.0/schemas/mine.xml" "mine"
+holds "are found"       "$unit/bin/windowed"            "-windowed-4/share/gsettings-schemas/windowed-4"
+holds "and those of others" "$unit/bin/windowed"        "-setter-2/share/gsettings-schemas/setter-2"
+holds "a way to keep them" "$unit/bin/windowed"         "-setter-2/lib/gio/modules"
+holds "what it says itself" "$unit/bin/windowed"        "export COLOUR=blue"
+describe "'CONTAINS' WINDOWED; 'PACKAGE' WINDOWED 'FROM' WINDOWED; 'BUILD' \"cp \$SOURCE_1 \$OUT\"; 'END'"
+says "steps of its own" 0 "Passed over. nixpkgs' own patches for windowed" "$cybrpk" switch yes
 describe "'CONTAINS' NEWER; 'PACKAGE' NEWER 'FROM' MISSING; 'END'"
 says "from nothing"     1 "missing isn't a 'PACKAGE' here, and nixpkgs has no recipe called that" "$cybrpk" switch yes
 # Libraries that Rust and Go look for by themselves. This stands in for the network: it

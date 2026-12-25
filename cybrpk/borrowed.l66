@@ -227,8 +227,9 @@
   SOURCE  : 'TEXT';
   SUM     : 'TEXT';             -- as SUM_IN_HEX takes it, with "tree:" before it if it is of what the source holds
   UNIT_IS : 'TEXT';             -- what nixpkgs calls its own unit of it
-  FILES   : 'LIST' 'OF' 'TEXT';
+  FILES   : 'LIST' 'OF' 'TEXT'; -- by their places in nixpkgs, or their addresses if they are from somewhere else.
   PATCHES : 'LIST' 'OF' 'TEXT';
+  SUMS    : 'TABLE' 'OF' 'TEXT';        -- Those have a checksum, as SUM is
   NEEDS   : 'LIST' 'OF' 'TEXT'; -- units that have to be there,
   SOFT    : 'LIST' 'OF' 'TEXT'; -- and those that it may be possible to do without
   SCRIPT  : 'TEXT';             -- the rest of it, for build.sh
@@ -237,10 +238,36 @@
 
 -- Tools of nixpkgs that build.sh has functions for, or that make no difference to what comes of it.
 'LET' DONE_HERE := ["makeWrapper", "makeBinaryWrapper", "installShellFiles", "versionCheckHook", "writableTmpDirAsHomeHook", "udevCheckHook", "validatePkgConfig", "updateAutotoolsGnuConfigScriptsHook", "copyDesktopItems",
-  "desktopToDarwinBundle", "rustPlatform.cargoSetupHook", "rustPlatform.cargoBuildHook", "rustPlatform.cargoInstallHook", "rustPlatform.cargoCheckHook", "cargo", "rustc", "go", "nix-update-script", "installFonts", "findXMLCatalogs", "patchelf", "stdenv.cc"];
+  "wrapGAppsHook3", "wrapGAppsHook4", "wrapGAppsHook", "wrapGAppsNoGuiHook", "rustPlatform.bindgenHook", "desktopToDarwinBundle", "rustPlatform.cargoSetupHook", "rustPlatform.cargoBuildHook", "rustPlatform.cargoInstallHook", "rustPlatform.cargoCheckHook", "cargo", "rustc", "go", "nix-update-script", "installFonts", "findXMLCatalogs", "patchelf", "stdenv.cc"];
 -- What goes by another name as a unit, or is several.
 'LET' UNITS_FOR := ["pkg-config" : ["pkg-config-wrapper"], "autoreconfHook" : ["autoconf", "automake", "libtool", "gettext"], "autoreconfHook269" : ["autoconf", "automake", "libtool", "gettext"], "python3Packages.python" : ["python3"],
   "gitMinimal" : ["git-minimal"], "docbook_xsl" : ["docbook-xsl-nons"], "gfortran" : ["gfortran-wrapper"], "runtimeShell" : ["bash"], "util-linux" : ["util-linux-minimal"], "bash" : ["bash"]];
+
+-- What it calls some by is only another name: "python3 = python314;" is a line in its longest file. That
+-- changes from one nixpkgs to the next, so it is read from the one that is used. What the unit
+-- of each is called is in theirs.txt.
+'FACT' OTHER_NAMES := 'TABLE' 'OF' 'TEXT';
+'FACT' UNIT_NAMES := 'TABLE' 'OF' 'TEXT';
+'PROCEDURE' READ_OTHER_NAMES(LONG : 'TEXT');
+'BEGIN'
+  'FOR' 'EACH' L 'IN' SPLIT(LONG, "\n") 'DO' 'IF' STARTS(L, "  ") 'AND' ENDS(L, ";") 'THEN' 'BEGIN'
+    'LET' P := SPLIT(SLICE(L, 3, LENGTH(L) - 3), " ");
+    'IF' COUNT(P) = 3 'THEN' 'IF' P[2] = "=" 'AND' IS_WORD(P[1]) 'AND' IS_WORD(P[3]) 'THEN' OTHER_NAMES[P[1]] := P[3];
+  'END'
+'END'
+-- A name in that language, and not a number, a text or something in brackets.
+'FUNCTION' IS_WORD(T : 'TEXT') : 'TRUTH';
+'BEGIN'
+  'FOR' I := 1 'TO' LENGTH(T) 'DO' 'IF' 'NOT' (IS_ALPHA(BYTE_AT(T, I)) 'OR' (I > 1 'AND' (IS_DIGIT(BYTE_AT(T, I)) 'OR' BYTE_AT(T, I) = 45 'OR' BYTE_AT(T, I) = 39))) 'THEN' 'ANSWER' 'FALSE';
+  'ANSWER' T <> "" 'AND' 'NOT' (T 'IN' ["null", "true", "false"]);
+'END'
+'FUNCTION' UNIT_NAME(NAME : 'TEXT') : 'TEXT';
+'BEGIN'
+  'IF' COUNT(UNIT_NAMES) = 0 'THEN' 'FOR' 'EACH' L 'IN' SPLIT('FILE' "theirs.txt", "\n") 'DO' 'IF' L <> "" 'AND' 'NOT' STARTS(L, "#") 'THEN' 'BEGIN' 'LET' P := SPLIT(L, " "); UNIT_NAMES[P[1]] := P[2]; 'END'
+  'LET' N := NAME;
+  'FOR' I := 1 'TO' 5 'DO' 'IF' N 'IN' OTHER_NAMES 'THEN' N := OTHER_NAMES[N];
+  'ANSWER' 'IF' N 'IN' UNIT_NAMES 'THEN' UNIT_NAMES[N] 'ELSE' N;
+'END'
 
 -- The name of a unit for one of theirs: "libxml2.dev" is "libxml2=dev".
 'FUNCTION' UNIT_FOR(NAME : 'TEXT') : 'TEXT';
@@ -249,17 +276,65 @@
   'IF' BARE 'IN' UNITS_FOR 'THEN' 'ANSWER' UNITS_FOR[BARE][1];
   'LET' P := SPLIT(BARE, ".");
   'LET' LAST := P[COUNT(P)];
+  -- There are two of everything in Qt, with the same names.
+  'IF' COUNT(P) = 2 'AND' STARTS(LAST, "qt") 'AND' QT_OF(BARE) > 0 'THEN' 'ANSWER' "\(LAST)@\(QT_OF(BARE))";
   'IF' COUNT(P) > 1 'AND' LAST = "outPath" 'THEN' 'ANSWER' UNIT_FOR(SLICE(BARE, 1, LENGTH(BARE) - 8));
   'IF' COUNT(P) > 1 'AND' LAST 'IN' ["dev", "out", "bin", "lib", "man", "doc", "data"] 'THEN' 'ANSWER' UNIT_FOR(SLICE(BARE, 1, LENGTH(BARE) - LENGTH(LAST) - 1)) + ('IF' LAST = "out" 'OR' LAST = "bin" 'THEN' "" 'ELSE' "=\(LAST)");
   -- xorg.libX11 is one of a collection. Anything else after a dot is something about a unit.
   'IF' COUNT(P) = 2 'AND' (ENDS(P[1], "Packages") 'OR' P[1] 'IN' ["xorg", "gst_all_1", "qt5", "qt6", "libsForQt5", "llvmPackages"]) 'THEN' 'ANSWER' LAST;
-  'ANSWER' 'IF' COUNT(P) = 1 'THEN' BARE 'ELSE' "";
+  'ANSWER' 'IF' COUNT(P) = 1 'THEN' UNIT_NAME(BARE) 'ELSE' "";
+'END'
+
+-- Which Qt something of theirs is for, or 0 if its name doesn't say.
+'FUNCTION' QT_OF(NAME : 'TEXT') : 'NUMBER';
+'BEGIN'
+  'CASE' SPLIT(NAME, ".")[1]
+    'OF' "qt5", "libsForQt5" 'THEN' 'ANSWER' 5;
+    'OF' "qt6", "qt6Packages", "kdePackages" 'THEN' 'ANSWER' 6;
+    'OTHERWISE' 'ANSWER' 0;
+  'END'
+'END'
+
+-- What a source is called once it is there to build from.
+'FUNCTION' SOURCE_NAME(SOURCE : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' PARTS := SPLIT(SPLIT(SPLIT(SOURCE, "?")[1], "#")[1], "/");
+  'LET' NAME := PARTS[COUNT(PARTS)];
+  'ANSWER' 'IF' IS_UNIT_NAME(NAME) 'THEN' NAME 'ELSE' "source";
 'END'
 
 -- Text for the shell, in single quotes. Where the program itself is going is $OUT, a file of nixpkgs is where it
 -- will be, and a unit is marked as those in a 'BUILD' are.
 'FACT' LOAN_FILES := 'LIST' 'OF' 'TEXT';
 'FACT' LOAN_NEEDS := 'LIST' 'OF' 'TEXT';
+'FACT' LOAN_SUMS := 'TABLE' 'OF' 'TEXT';                 -- for those files that are from somewhere else
+'FACT' LOAN_MORE := 'LIST' 'OF' UPSTREAM_FILE;           -- what "source 1" and so on are
+-- Where a file will be. One that is a whole tree is unpacked: see build.sh.
+'FUNCTION' LOAN_PLACE(FILE : 'TEXT') : 'TEXT';
+'BEGIN'
+  'IF' 'NOT' (FILE 'IN' LOAN_FILES) 'THEN' 'ADD' FILE 'TO' LOAN_FILES;
+  'LET' N := 0;
+  'FOR' K := 1 'TO' COUNT(LOAN_FILES) 'DO' 'IF' LOAN_FILES[K] = FILE 'THEN' N := K;
+  'IF' FILE 'IN' LOAN_SUMS 'THEN' 'IF' STARTS(LOAN_SUMS[FILE], "tree:") 'THEN' 'ANSWER' "/build/trees/\(N + 1)";
+  'ANSWER' "/build/sources/\(N + 1)/\(SOURCE_NAME(FILE))";
+'END'
+-- Where a file will be once names are filled in in it. It keeps its own name.
+'FACT' LOAN_FILLED := 'LIST' 'OF' UPSTREAM_FILLED;
+'FUNCTION' FILLED_PLACE(WHICH : 'NUMBER') : 'TEXT';
+'BEGIN'
+  'LET' MARK := SPLIT(LOAN_FILLED[WHICH].FILE, CHARACTER(1));
+  'LET' PARTS := SPLIT('IF' COUNT(MARK) = 3 'THEN' MARK[2] + MARK[3] 'ELSE' "", "/");
+  'LET' NAME := PARTS[COUNT(PARTS)];
+  'ANSWER' "/build/filled/\(WHICH)/\('IF' IS_UNIT_NAME(NAME) 'THEN' NAME 'ELSE' "file")";
+'END'
+-- The address of one from somewhere else, once its checksum is noted.
+'FUNCTION' LOAN_ADDRESS(WHICH : 'NUMBER') : 'TEXT';
+'BEGIN'
+  'LET' F := LOAN_MORE[WHICH];
+  'LET' A := WITHOUT_MIRROR(F.ADDRESS);
+  LOAN_SUMS[A] := ('IF' F.UNPACKED 'THEN' "tree:" 'ELSE' "") + F.SUM;
+  'ANSWER' A;
+'END'
 'FUNCTION' FOR_SHELL(T : 'TEXT', FOLDER : 'TEXT') : 'TEXT';
 'BEGIN'
   'LET' OUT := "";
@@ -267,13 +342,13 @@
   'FOR' I := 1 'TO' COUNT(P) 'DO' 'BEGIN'
     'LET' PIECE := P[I];
     'IF' I 'MOD' 2 = 0 'AND' STARTS(PIECE, "file ") 'THEN' 'BEGIN'
-      'LET' FILE := IN_FOLDER(FOLDER, SLICE(PIECE, 6, LENGTH(PIECE) - 5));
-      'IF' 'NOT' (FILE 'IN' LOAN_FILES) 'THEN' 'ADD' FILE 'TO' LOAN_FILES;
-      'LET' N := 0;
-      'FOR' K := 1 'TO' COUNT(LOAN_FILES) 'DO' 'IF' LOAN_FILES[K] = FILE 'THEN' N := K;
-      'LET' NAMES := SPLIT(FILE, "/");
-      OUT := OUT + "/build/sources/\(N + 1)/\(NAMES[COUNT(NAMES)])";
+      OUT := OUT + LOAN_PLACE(IN_FOLDER(FOLDER, SLICE(PIECE, 6, LENGTH(PIECE) - 5)));
     'END'
+    'ELSE' 'IF' I 'MOD' 2 = 0 'AND' STARTS(PIECE, "source ") 'THEN' 'BEGIN'
+      'LET' WHICH := NUMBER_OF(SLICE(PIECE, 8, LENGTH(PIECE) - 7));
+      OUT := OUT + ('IF' WHICH = 0 'THEN' "'\"$src\"'" 'ELSE' LOAN_PLACE(LOAN_ADDRESS(WHICH)));
+    'END'
+    'ELSE' 'IF' I 'MOD' 2 = 0 'AND' STARTS(PIECE, "filled ") 'THEN' OUT := OUT + FILLED_PLACE(NUMBER_OF(SLICE(PIECE, 8, LENGTH(PIECE) - 7)))
     'ELSE' 'IF' I 'MOD' 2 = 0 'THEN' 'BEGIN'
       -- "unit " and its name, or "exe " for the program that it is there for. Only the unit itself
       -- can say which that is, so build.sh finds it.
@@ -281,7 +356,7 @@
       'LET' SKIPS := 'IF' PROGRAM_OF 'THEN' 4 'ELSE' 5;
       'LET' THEIRS := SLICE(PIECE, SKIPS + 1, LENGTH(PIECE) - SKIPS);
       'LET' SHELL_IS := THEIRS = "runtimeShell" 'OR' THEIRS = "stdenv.shell" 'OR' THEIRS = "stdenvNoCC.shell";
-      'LET' UNIT_IS := 'IF' SHELL_IS 'THEN' "bash" 'ELSE' 'IF' THEIRS = "stdenv.cc" 'THEN' "gcc-wrapper" 'ELSE' 'IF' THEIRS = "python3.interpreter" 'THEN' "python3" 'ELSE' UNIT_FOR(THEIRS);
+      'LET' UNIT_IS := 'IF' SHELL_IS 'THEN' "bash" 'ELSE' 'IF' THEIRS = "stdenv.cc" 'THEN' "gcc-wrapper" 'ELSE' 'IF' THEIRS = "python3.interpreter" 'THEN' UNIT_NAME("python3") 'ELSE' UNIT_FOR(THEIRS);
       'IF' UNIT_IS = "" 'THEN' 'REFUSE' THEIRS;
       'IF' 'NOT' (UNIT_IS 'IN' LOAN_NEEDS) 'THEN' 'ADD' UNIT_IS 'TO' LOAN_NEEDS;
       'LET' MARK := "\(CHARACTER(1))unit \(UNIT_IS)\(CHARACTER(1))";
@@ -310,7 +385,9 @@
   'IF' FILE = "" 'THEN' 'REFUSE' "\(NAME) isn't a 'PACKAGE' here, and nixpkgs has no recipe called that";
   'LET' KEPT := NIXPKGS_FILE(P, FILE);
   'IF' KEPT = "" 'THEN' 'REFUSE' "\(NAME). \(FILE) isn't in nixpkgs";
-  'LET' U := UPSTREAM(NAME := "", VERSION := "", MADE_BY := "", ADDRESSES := [], SUM := "", UNPACKED := 'FALSE', LISTS := 'TABLE' 'OF' 'LIST' 'OF' 'TEXT', SAYS := 'TABLE' 'OF' 'TEXT', AROUND := 'TABLE' 'OF' 'TEXT', LOST := 'TABLE' 'OF' 'TEXT');
+  'LET' LONG := NIXPKGS_FILE(P, "pkgs/top-level/all-packages.nix");
+  'IF' LONG <> "" 'THEN' READ_OTHER_NAMES(READ_FILE(LONG));
+  'LET' U := UPSTREAM(NAME := "", VERSION := "", MADE_BY := "", ADDRESSES := [], SUM := "", UNPACKED := 'FALSE', LISTS := 'TABLE' 'OF' 'LIST' 'OF' 'TEXT', SAYS := 'TABLE' 'OF' 'TEXT', AROUND := 'TABLE' 'OF' 'TEXT', LOST := 'TABLE' 'OF' 'TEXT', MORE := [], FILLED := []);
   'ATTEMPT' U := UPSTREAM_IN(READ_FILE(KEPT)) 'REFUSED' WHY 'DO' 'REFUSE' "\(NAME). nixpkgs' recipe can't be read. \(WHY)";
   'ANSWER' LOAN_FROM(U, SLICE(FILE, 1, LENGTH(FILE) - LENGTH(SPLIT(FILE, "/")[COUNT(SPLIT(FILE, "/"))]) - 1));
 'END'
@@ -318,8 +395,11 @@
 -- FOLDER is where in nixpkgs the recipe is.
 'FUNCTION' LOAN_FROM(U : UPSTREAM, FOLDER : 'TEXT') : LOAN;
 'BEGIN'
-  'LET' L := LOAN(VERSION := U.VERSION, SOURCE := "", SUM := "", UNIT_IS := U.NAME, FILES := [], PATCHES := [], NEEDS := [], SOFT := [], SCRIPT := "", LOST := "");
+  'LET' L := LOAN(VERSION := U.VERSION, SOURCE := "", SUM := "", UNIT_IS := U.NAME, FILES := [], PATCHES := [], SUMS := 'TABLE' 'OF' 'TEXT', NEEDS := [], SOFT := [], SCRIPT := "", LOST := "");
   LOAN_FILES := [];
+  LOAN_SUMS := 'TABLE' 'OF' 'TEXT';
+  LOAN_MORE := U.MORE;
+  LOAN_FILLED := U.FILLED;
   LOAN_NEEDS := [];
   'IF' COUNT(U.ADDRESSES) > 0 'AND' 'NOT' ("src" 'IN' U.LOST) 'THEN' 'BEGIN'
     L.SOURCE := WITHOUT_MIRROR(U.ADDRESSES[1]);
@@ -329,9 +409,12 @@
   'LET' LOST := 'LIST' 'OF' 'TEXT';
   'IF' 'NOT' (U.MADE_BY 'IN' ["mkDerivation", "buildRustPackage", "buildGoModule", "buildGoLatestModule"]) 'THEN' 'ADD' "it is made by \(U.MADE_BY)" 'TO' LOST;
   'FOR' 'EACH' K 'IN' U.LOST 'DO' 'IF' 'NOT' (K 'IN' ["version", "pname", "src", "buildInputs", "propagatedBuildInputs"]) 'THEN' 'ADD' "\(K) depends on \(U.LOST[K])" 'TO' LOST;
-  'FOR' 'EACH' K 'IN' ["unpackPhase", "patchPhase", "fixupPhase", "setSourceRoot", "postUnpack"] 'DO' 'IF' K 'IN' U.SAYS 'THEN' 'ADD' "it has a \(K) of its own" 'TO' LOST;
+  'FOR' 'EACH' K 'IN' ["setSourceRoot"] 'DO' 'IF' K 'IN' U.SAYS 'THEN' 'ADD' "it has a \(K) of its own" 'TO' LOST;
 
-  -- What it is built with.
+  -- The first of these three among what it is built with is the one that sets it up.
+  'LET' SETS_UP := "";
+  -- What it is built with, and those of nixpkgs' hooks that build.sh knows.
+  'LET' HOOKS := 'LIST' 'OF' 'TEXT';
   'IF' U.MADE_BY = "buildRustPackage" 'THEN' L.NEEDS := ["rust"];
   'IF' STARTS(U.MADE_BY, "buildGo") 'THEN' L.NEEDS := ["go"];
   'FOR' 'EACH' LIST_IS 'IN' ["nativeBuildInputs", "buildInputs", "propagatedBuildInputs"] 'DO' 'IF' LIST_IS 'IN' U.LISTS 'THEN' 'FOR' 'EACH' T 'IN' U.LISTS[LIST_IS] 'DO' 'BEGIN'
@@ -339,7 +422,18 @@
     'LET' PIECES := SPLIT(T, CHARACTER(1));
     'FOR' I := 1 'TO' COUNT(PIECES) / 2 'DO' 'BEGIN'
       'LET' THEIRS := SLICE(PIECES[2 * I], 6, LENGTH(PIECES[2 * I]) - 5);
-      'IF' THEIRS 'IN' DONE_HERE 'THEN' 'BEGIN' 'END'
+      'LET' HOOK := LAST_NAME(THEIRS);
+      'IF' THEIRS 'IN' ["cmake", "meson"] 'THEN' SETS_UP := THEIRS;
+      'IF' STARTS(HOOK, "wrapGApps") 'AND' 'NOT' (HOOK 'IN' HOOKS) 'THEN' 'BEGIN'
+        -- Pictures for its buttons, and somewhere to keep its settings.
+        L.SOFT := L.SOFT + ('IF' HOOK = "wrapGAppsNoGuiHook" 'THEN' ["dconf=lib"] 'ELSE' ["librsvg", "dconf=lib"]);
+        'ADD' "gapps" 'TO' HOOKS;
+      'END'
+      'ELSE' 'IF' HOOK 'IN' ["wrapQtAppsHook", "wrapQtAppsNoGuiHook"] 'THEN' 'ADD' "qt" 'TO' HOOKS
+      'ELSE' 'IF' HOOK = "qmake" 'THEN' 'BEGIN' 'IF' SETS_UP = "" 'THEN' 'ADD' "qmake" 'TO' HOOKS; 'ADD' "qtbase" + ('IF' QT_OF(THEIRS) = 0 'THEN' "" 'ELSE' "@\(QT_OF(THEIRS))") 'TO' L.SOFT; 'END'
+      -- For Rust with libraries in C: it reads what those say with clang.
+      'ELSE' 'IF' HOOK = "bindgenHook" 'THEN' 'BEGIN' 'ADD' "bindgen" 'TO' HOOKS; L.NEEDS := L.NEEDS + ["clang=lib", "clang-wrapper"]; 'END'
+      'ELSE' 'IF' THEIRS 'IN' DONE_HERE 'THEN' 'BEGIN' 'END'
       'ELSE' 'IF' LIST_IS = "nativeBuildInputs" 'AND' (THEIRS 'IN' UNITS_FOR) 'THEN' L.NEEDS := L.NEEDS + UNITS_FOR[THEIRS]
       -- A hook changes how it is built, so one that isn't known can't be left out.
       'ELSE' 'IF' LIST_IS = "nativeBuildInputs" 'AND' (FIND(THEIRS, "Hook", 1) > 0 'OR' ENDS(THEIRS, "hook") 'OR' STARTS(LAST_NAME(THEIRS), "wrap")) 'THEN' 'ADD' "it is built with \(LAST_NAME(THEIRS))" 'TO' LOST
@@ -349,19 +443,40 @@
 
   -- And how. The names are nixpkgs' own, as build.sh has them too.
   'LET' S := "made_by=\(U.MADE_BY)\n";
+  'FOR' 'EACH' H 'IN' HOOKS 'DO' S := S + "\(H)=1\n";
+  -- A patch that is a file is one of the sources, as anyone's would be. If one is anything else,
+  -- they are all given to build.sh, so that they stay in their order.
+  'LET' ITS_PATCHES := 'IF' "patches" 'IN' U.LISTS 'THEN' U.LISTS["patches"] 'ELSE' [];
+  'LET' ALL_FILES := 'NOT' ("patchFlags" 'IN' U.LISTS);
+  'FOR' 'EACH' T 'IN' ITS_PATCHES 'DO' 'BEGIN'
+    'LET' PIECES := SPLIT(T, CHARACTER(1));
+    'IF' COUNT(PIECES) <> 3 'THEN' ALL_FILES := 'FALSE'
+    'ELSE' 'IF' PIECES[1] <> "" 'OR' PIECES[3] <> "" 'OR' STARTS(PIECES[2], "filled ") 'OR' STARTS(PIECES[2], "unit ") 'THEN' ALL_FILES := 'FALSE';
+    'IF' COUNT(PIECES) = 3 'AND' STARTS(PIECES['IF' COUNT(PIECES) = 3 'THEN' 2 'ELSE' 1], "source ") 'THEN' 'BEGIN' 'LET' W := NUMBER_OF(SLICE(PIECES[2], 8, LENGTH(PIECES[2]) - 7)); 'IF' W = 0 'THEN' ALL_FILES := 'FALSE' 'ELSE' 'IF' U.MORE[W].UNPACKED 'THEN' ALL_FILES := 'FALSE'; 'END'
+    'FOR' 'EACH' E 'IN' [".gz", ".xz", ".bz2"] 'DO' 'IF' ENDS(T, E + CHARACTER(1)) 'THEN' ALL_FILES := 'FALSE';
+  'END'
   'ATTEMPT' 'BEGIN'
-    'FOR' 'EACH' K 'IN' U.LISTS 'DO' 'IF' 'NOT' (K 'IN' ["nativeBuildInputs", "buildInputs", "propagatedBuildInputs", "patches"]) 'THEN'
+    'FOR' 'EACH' K 'IN' U.LISTS 'DO' 'IF' 'NOT' (K 'IN' ["nativeBuildInputs", "buildInputs", "propagatedBuildInputs", "patches"]) 'OR' (K = "patches" 'AND' 'NOT' ALL_FILES) 'THEN'
       S := S + "\(K)=(\(JOINED('EACH' T 'IN' U.LISTS[K] 'GIVES' FOR_SHELL(T, FOLDER), " ")))\n";
     'FOR' 'EACH' K 'IN' U.SAYS 'DO' S := S + "\(K)=\(FOR_SHELL(U.SAYS[K], FOLDER))\n";
     'FOR' 'EACH' K 'IN' U.AROUND 'DO' S := S + "export \(K)=\(FOR_SHELL(U.AROUND[K], FOLDER))\n";
+    'IF' COUNT(U.FILLED) > 0 'THEN' 'BEGIN'
+      S := S + "fill_all() {\n";
+      'FOR' K := 1 'TO' COUNT(U.FILLED) 'DO' 'BEGIN'
+        S := S + "fill_in \(FILLED_PLACE(K)) \(FOR_SHELL(U.FILLED[K].FILE, FOLDER))";
+        'FOR' 'EACH' N 'IN' U.FILLED[K].WORTH 'DO' S := S + " \(N) \(FOR_SHELL(U.FILLED[K].WORTH[N], FOLDER))";
+        S := S + "\n";
+      'END'
+      S := S + "}\n";
+    'END'
   'END' 'REFUSED' WHY 'DO' 'ADD' "it uses \(WHY)" 'TO' LOST;
   'IF' "nativeBuildInputs" 'IN' U.LISTS 'THEN' 'FOR' 'EACH' T 'IN' U.LISTS["nativeBuildInputs"] 'DO' 'IF' FIND(T, "unit autoreconfHook", 1) > 0 'THEN' S := S + "autoreconf=1\n";
-  'IF' "patches" 'IN' U.LISTS 'THEN' 'FOR' 'EACH' T 'IN' U.LISTS["patches"] 'DO' 'BEGIN'
-    'LET' PIECES := SPLIT(T, CHARACTER(1));
-    'IF' COUNT(PIECES) = 3 'AND' STARTS(PIECES['IF' COUNT(PIECES) = 3 'THEN' 2 'ELSE' 1], "file ") 'THEN' 'ADD' IN_FOLDER(FOLDER, SLICE(PIECES[2], 6, LENGTH(PIECES[2]) - 5)) 'TO' L.PATCHES
-    'ELSE' 'ADD' "one of its patches comes from somewhere else" 'TO' LOST;
+  'IF' ALL_FILES 'THEN' 'FOR' 'EACH' T 'IN' ITS_PATCHES 'DO' 'BEGIN'
+    'LET' PIECE := SPLIT(T, CHARACTER(1))[2];
+    'ADD' ('IF' STARTS(PIECE, "file ") 'THEN' IN_FOLDER(FOLDER, SLICE(PIECE, 6, LENGTH(PIECE) - 5)) 'ELSE' LOAN_ADDRESS(NUMBER_OF(SLICE(PIECE, 8, LENGTH(PIECE) - 7)))) 'TO' L.PATCHES;
   'END'
   L.FILES := LOAN_FILES;
+  L.SUMS := LOAN_SUMS;
   'FOR' 'EACH' N 'IN' LOAN_NEEDS 'DO' 'IF' 'NOT' (N 'IN' L.NEEDS) 'THEN' 'ADD' N 'TO' L.NEEDS;
   L.SCRIPT := S;
   L.LOST := JOINED(LOST, "; ");

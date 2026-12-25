@@ -1,0 +1,288 @@
+-- Tidying up a patch, exactly as nixpkgs does before it takes a checksum of one.
+--
+-- A site makes a patch when it is asked for one, and what it writes around the changes can be
+-- different the next day. So nixpkgs takes only the changes, with the files in order of
+-- their names, and its checksum is of that. It does it with the programs lsdiff and
+-- filterdiff, and what is here has to come to the same bytes. There are two ways: the second,
+-- which it calls fetchpatch2, keeps the lines in which git says that a file moved or may be run.
+
+'USE' "../lib/text.l66";
+'USE' "../lib/patterns.l66";
+
+-- One stretch of changed lines: where it goes, how many lines it is, and the lines.
+'RECORD' PATCH_HUNK;
+  OLD_AT    : 'NUMBER';
+  OLD_COUNT : 'NUMBER';
+  NEW_AT    : 'NUMBER';
+  NEW_COUNT : 'NUMBER';
+  BODY : 'BYTES';
+'END'
+-- And everything that one part of a patch does to one file.
+'RECORD' PATCH_PART;
+  NAME  : 'TEXT';               -- the shorter of the two that it has
+  HEADS : 'LIST' 'OF' 'BYTES';  -- the lines before the changes. The last two begin with --- and +++
+  HUNKS : 'LIST' 'OF' PATCH_HUNK;
+'END'
+-- What is wanted of it besides.
+'RECORD' PATCH_WANTS;
+  SECOND   : 'TRUTH';           -- whether it is the second way
+  RELATIVE : 'TEXT';            -- only what is in this folder, and by its name from there
+  STRIP    : 'NUMBER';          -- how many folders to leave off each name,
+  PREFIX   : 'TEXT';            -- and what to put before it, if HAS_PREFIX
+  HAS_PREFIX : 'TRUTH';
+  LEAVE_OUT : 'LIST' 'OF' 'TEXT';               -- patterns for names
+  ONLY      : 'LIST' 'OF' 'TEXT';
+  HUNKS    : 'LIST' 'OF' 'NUMBER';              -- which stretches of each file, or none for all
+'END'
+
+-- ---- Lines ----
+
+'FACT' PATCH_BYTES := BYTES_OF("");             -- the patch that is being read,
+'FACT' PATCH_LINES := 'LIST' 'OF' 'NUMBER';     -- where each of its lines begins, and where the last one ends
+'FACT' PATCH_AT := 1;                           -- and the line that has been reached
+
+'FUNCTION' PATCH_ENDED : 'TRUTH';
+'BEGIN' 'ANSWER' PATCH_AT >= COUNT(PATCH_LINES); 'END'
+-- A line, with what ends it.
+'FUNCTION' PATCH_LINE(N : 'NUMBER') : 'BYTES';
+'BEGIN' 'ANSWER' SLICE(PATCH_BYTES, PATCH_LINES[N], PATCH_LINES[N + 1] - PATCH_LINES[N]); 'END'
+'FUNCTION' BYTES_BEGIN(B : 'BYTES', WITH_THIS : 'TEXT') : 'TRUTH';
+'BEGIN'
+  'IF' LENGTH(B) < LENGTH(WITH_THIS) 'THEN' 'ANSWER' 'FALSE';
+  'FOR' I := 1 'TO' LENGTH(WITH_THIS) 'DO' 'IF' BYTE_AT(B, I) <> BYTE_AT(WITH_THIS, I) 'THEN' 'ANSWER' 'FALSE';
+  'ANSWER' 'TRUE';
+'END'
+-- Does the line that has been reached begin so?
+'FUNCTION' LINE_BEGINS(WITH_THIS : 'TEXT') : 'TRUTH';
+'BEGIN'
+  'LET' FROM_HERE := PATCH_LINES[PATCH_AT];
+  'IF' PATCH_LINES[PATCH_AT + 1] - FROM_HERE < LENGTH(WITH_THIS) 'THEN' 'ANSWER' 'FALSE';
+  'FOR' I := 1 'TO' LENGTH(WITH_THIS) 'DO' 'IF' BYTE_AT(PATCH_BYTES, FROM_HERE + I - 1) <> BYTE_AT(WITH_THIS, I) 'THEN' 'ANSWER' 'FALSE';
+  'ANSWER' 'TRUE';
+'END'
+
+-- ---- Names ----
+
+-- The name in a line after its first four bytes: up to a space, or whatever ends it.
+'FUNCTION' NAME_IN(LINE : 'BYTES') : 'TEXT';
+'BEGIN'
+  'LET' LAST := 4;
+  'WHILE' LAST < LENGTH(LINE) 'AND' 'NOT' (BYTE_AT(LINE, 'IF' LAST < LENGTH(LINE) 'THEN' LAST + 1 'ELSE' LAST) 'IN' [32, 9, 10]) 'DO' LAST := LAST + 1;
+  'ANSWER' TEXT_OF(SLICE(LINE, 5, LAST - 4));
+'END'
+
+-- Without so many of its folders. A name that hasn't that many is only its last part.
+'FUNCTION' STRIPPED(NAME : 'TEXT', FOLDERS : 'NUMBER') : 'TEXT';
+'BEGIN'
+  'IF' NAME = "/dev/null" 'THEN' 'ANSWER' NAME;
+  'LET' AT := 1;
+  'FOR' I := 1 'TO' FOLDERS 'DO' 'BEGIN'
+    'LET' SLASH := FIND(NAME, "/", AT);
+    'IF' SLASH = 0 'THEN' 'BEGIN' 'LET' P := SPLIT(NAME, "/"); 'ANSWER' P[COUNT(P)]; 'END'
+    AT := SLASH + 1;
+    'WHILE' AT <= LENGTH(NAME) 'AND' FIND(NAME, "/", AT) = AT 'DO' AT := AT + 1;
+  'END'
+  'ANSWER' SLICE(NAME, AT, LENGTH(NAME) - AT + 1);
+'END'
+
+-- Of the old name and the new, the one with fewer folders, or else a shorter last part, or
+-- else that is shorter. A file that isn't there is called /dev/null, and that is never the one.
+'FUNCTION' BEST_NAME(A : 'TEXT', B : 'TEXT') : 'TEXT';
+'BEGIN'
+  'IF' B = "/dev/null" 'THEN' 'ANSWER' A;
+  'IF' A = "/dev/null" 'THEN' 'ANSWER' B;
+  'LET' P := SPLIT(A, "/");
+  'LET' Q := SPLIT(B, "/");
+  'IF' COUNT(P) <> COUNT(Q) 'THEN' 'ANSWER' 'IF' COUNT(P) < COUNT(Q) 'THEN' A 'ELSE' B;
+  'IF' LENGTH(P[COUNT(P)]) <> LENGTH(Q[COUNT(Q)]) 'THEN' 'ANSWER' 'IF' LENGTH(P[COUNT(P)]) < LENGTH(Q[COUNT(Q)]) 'THEN' A 'ELSE' B;
+  'ANSWER' 'IF' LENGTH(B) < LENGTH(A) 'THEN' B 'ELSE' A;
+'END'
+
+-- ---- Reading ----
+
+-- A number in a line from a place on, or -1 if there is none.
+'FUNCTION' NUMBER_AT(LINE : 'BYTES', FROM_HERE : 'NUMBER') : 'NUMBER';
+'BEGIN'
+  'LET' N := -1;
+  'FOR' I := FROM_HERE 'TO' LENGTH(LINE) 'DO' 'BEGIN'
+    'LET' B := BYTE_AT(LINE, I);
+    'IF' B < 48 'OR' B > 57 'OR' N > 1_000_000_000 'THEN' 'ANSWER' N;
+    N := ('IF' N < 0 'THEN' 0 'ELSE' N) * 10 + B - 48;
+  'END'
+  'ANSWER' N;
+'END'
+-- What follows a sign in "@@ -12,3 +14 @@": where, and how many. That is 1 if it isn't said.
+'FUNCTION' PLACE_AFTER(LINE : 'BYTES', SIGN : 'NUMBER') : 'LIST' 'OF' 'NUMBER';
+'BEGIN'
+  'LET' I := 1;
+  'WHILE' I <= LENGTH(LINE) 'AND' BYTE_AT(LINE, 'IF' I > LENGTH(LINE) 'THEN' 1 'ELSE' I) <> SIGN 'DO' I := I + 1;
+  'LET' WHERE := NUMBER_AT(LINE, I + 1);
+  'IF' WHERE < 0 'THEN' 'REFUSE' "A line in it isn't understood: \(TRIM(TEXT_OF(LINE)))";
+  'FOR' K := I + 1 'TO' LENGTH(LINE) 'DO' 'BEGIN'
+    'LET' B := BYTE_AT(LINE, K);
+    'IF' B = 44 'THEN' 'BEGIN' 'LET' N := NUMBER_AT(LINE, K + 1); 'ANSWER' [WHERE, 'IF' N < 0 'THEN' 0 'ELSE' N]; 'END'
+    'IF' B < 48 'OR' B > 57 'THEN' 'ANSWER' [WHERE, 1];
+  'END'
+  'ANSWER' [WHERE, 1];
+'END'
+
+-- What git says between its own first line and the names. "new file mode" isn't here: filterdiff
+-- counts one letter too many in it, so it doesn't know that line, and drops what git says of
+-- a new file. The checksums are of what it makes, so it has to be so here too.
+'LET' GIT_SAYS := ["old mode ", "new mode ", "deleted file mode ", "copy from ", "copy to ", "rename from ", "rename to ", "similarity index ", "dissimilarity index ", "index "];
+
+'FUNCTION' PARTS_OF_PATCH(WHOLE : 'BYTES', SECOND : 'TRUTH') : 'LIST' 'OF' PATCH_PART;
+'BEGIN'
+  PATCH_BYTES := WHOLE;
+  PATCH_LINES := [1];
+  PATCH_AT := 1;
+  'FOR' I := 1 'TO' LENGTH(WHOLE) 'DO' 'IF' BYTE_AT(WHOLE, I) = 10 'OR' I = LENGTH(WHOLE) 'THEN' 'ADD' I + 1 'TO' PATCH_LINES;
+  'LET' OUT := 'LIST' 'OF' PATCH_PART;
+  'WHILE' 'NOT' PATCH_ENDED() 'DO' 'BEGIN'
+    'LET' HEADS := 'LIST' 'OF' 'BYTES';
+    'LET' WELL := 'FALSE';                      -- whether the names have been reached
+    'IF' LINE_BEGINS("*** ") 'THEN' 'BEGIN'
+      -- An older way of writing patches. No more than a line of stars is something else.
+      'IF' PATCH_AT + 2 < COUNT(PATCH_LINES) 'THEN' 'IF' BYTES_BEGIN(PATCH_LINE(PATCH_AT + 1), "--- ") 'AND' BYTES_BEGIN(PATCH_LINE(PATCH_AT + 2), "***************") 'THEN' 'REFUSE' "It is written in the old way, with lines of stars";
+      PATCH_AT := PATCH_AT + 1;
+    'END'
+    'ELSE' 'IF' LINE_BEGINS("--- ") 'THEN' WELL := 'TRUE'
+    'ELSE' 'IF' SECOND 'AND' LINE_BEGINS("diff ") 'THEN' 'BEGIN'
+      HEADS := [PATCH_LINE(PATCH_AT)];
+      PATCH_AT := PATCH_AT + 1;
+      'LET' MORE := 'TRUE';
+      'WHILE' MORE 'AND' 'NOT' PATCH_ENDED() 'DO' 'BEGIN'
+        MORE := 'FALSE';
+        'IF' LINE_BEGINS("--- ") 'THEN' WELL := 'TRUE'
+        'ELSE' 'FOR' 'EACH' S 'IN' GIT_SAYS 'DO' 'IF' LINE_BEGINS(S) 'THEN' MORE := 'TRUE';
+        'IF' MORE 'THEN' 'BEGIN'
+          -- It has room for so many, and then the last gives way to the next.
+          'IF' COUNT(HEADS) > 6 'THEN' 'TAKE' COUNT(HEADS) 'FROM' HEADS;
+          'ADD' PATCH_LINE(PATCH_AT) 'TO' HEADS;
+          PATCH_AT := PATCH_AT + 1;
+        'END'
+      'END'
+      'IF' WELL 'AND' COUNT(HEADS) > 6 'THEN' 'TAKE' COUNT(HEADS) 'FROM' HEADS;
+    'END'
+    'ELSE' PATCH_AT := PATCH_AT + 1;
+
+    'IF' WELL 'THEN' 'BEGIN'
+      'ADD' PATCH_LINE(PATCH_AT) 'TO' HEADS;
+      PATCH_AT := PATCH_AT + 1;
+      'IF' PATCH_ENDED() 'THEN' WELL := 'FALSE' 'ELSE' WELL := LINE_BEGINS("+++ ");
+    'END'
+    'IF' WELL 'THEN' 'BEGIN'
+      'ADD' PATCH_LINE(PATCH_AT) 'TO' HEADS;
+      PATCH_AT := PATCH_AT + 1;
+      'LET' PART := PATCH_PART(NAME := BEST_NAME(NAME_IN(HEADS[COUNT(HEADS) - 1]), NAME_IN(HEADS[COUNT(HEADS)])), HEADS := HEADS, HUNKS := []);
+      'WHILE' WELL 'DO' 'IF' PATCH_ENDED() 'THEN' WELL := 'FALSE' 'ELSE' 'IF' 'NOT' LINE_BEGINS("@@ ") 'THEN' WELL := 'FALSE'
+      'ELSE' 'BEGIN'
+        'LET' WAS := PLACE_AFTER(PATCH_LINE(PATCH_AT), 45);
+        'LET' BECOMES := PLACE_AFTER(PATCH_LINE(PATCH_AT), 43);
+        PATCH_AT := PATCH_AT + 1;
+        'LET' BEGINS := PATCH_AT;
+        'LET' OLD := WAS[2];
+        'LET' NEW := BECOMES[2];
+        -- A line that begins with \ says something about the one before it, and isn't counted.
+        'LET' INSIDE := 'TRUE';
+        'WHILE' INSIDE 'DO' 'IF' PATCH_ENDED() 'THEN' INSIDE := 'FALSE' 'ELSE' 'BEGIN'
+          'LET' B := BYTE_AT(WHOLE, PATCH_LINES[PATCH_AT]);
+          'IF' OLD = 0 'AND' NEW = 0 'AND' B <> 92 'THEN' INSIDE := 'FALSE'
+          'ELSE' 'BEGIN'
+            'IF' B <> 92 'AND' B <> 43 'AND' OLD > 0 'THEN' OLD := OLD - 1;
+            'IF' B <> 92 'AND' B <> 45 'AND' NEW > 0 'THEN' NEW := NEW - 1;
+            PATCH_AT := PATCH_AT + 1;
+          'END'
+        'END'
+        'ADD' PATCH_HUNK(OLD_AT := WAS[1], OLD_COUNT := WAS[2], NEW_AT := BECOMES[1], NEW_COUNT := BECOMES[2], BODY := SLICE(WHOLE, PATCH_LINES[BEGINS], PATCH_LINES[PATCH_AT] - PATCH_LINES[BEGINS])) 'TO' PART.HUNKS;
+      'END'
+      'ADD' PART 'TO' OUT;
+    'END'
+  'END'
+  'ANSWER' OUT;
+'END'
+
+-- ---- Writing it again ----
+
+-- One of the lines before the changes, with its names changed as is wanted.
+'FUNCTION' HEAD_LINE(LINE : 'BYTES', W : PATCH_WANTS) : 'BYTES';
+'BEGIN'
+  'LET' OLD := 'IF' W.HAS_PREFIX 'THEN' "a/\(W.PREFIX)" 'ELSE' "";
+  'LET' NEW := 'IF' W.HAS_PREFIX 'THEN' "b/\(W.PREFIX)" 'ELSE' "";
+  'IF' BYTES_BEGIN(LINE, "--- ") 'OR' BYTES_BEGIN(LINE, "+++ ") 'THEN' 'BEGIN'
+    -- Here a name goes on up to a tab, spaces and all.
+    'LET' LAST := 4;
+    'WHILE' LAST < LENGTH(LINE) 'AND' 'NOT' (BYTE_AT(LINE, 'IF' LAST < LENGTH(LINE) 'THEN' LAST + 1 'ELSE' LAST) 'IN' [9, 10]) 'DO' LAST := LAST + 1;
+    'ANSWER' SLICE(LINE, 1, 4) + BYTES_OF(('IF' BYTE_AT(LINE, 1) = 45 'THEN' OLD 'ELSE' NEW) + STRIPPED(TEXT_OF(SLICE(LINE, 5, LAST - 4)), W.STRIP)) + SLICE(LINE, LAST + 1, LENGTH(LINE) - LAST);
+  'END'
+  'IF' 'NOT' BYTES_BEGIN(LINE, "diff ") 'THEN' 'ANSWER' LINE;
+  -- "diff --git a/x b/x": whatever isn't an option is a name, first the old and then the new.
+  'LET' OUT := "diff";
+  'LET' SEEN := 0;
+  'FOR' 'EACH' WORD 'IN' SPLIT(TRIM(TEXT_OF(SLICE(LINE, 6, LENGTH(LINE) - 5))), " ") 'DO'
+    'IF' WORD = "" 'THEN' OUT := OUT + " "
+    'ELSE' 'IF' STARTS(WORD, "-") 'THEN' OUT := "\(OUT) \(WORD)"
+    'ELSE' 'BEGIN' SEEN := SEEN + 1; OUT := OUT + " " + ('IF' SEEN = 1 'THEN' OLD 'ELSE' 'IF' SEEN = 2 'THEN' NEW 'ELSE' "") + STRIPPED(WORD, W.STRIP); 'END'
+  'ANSWER' BYTES_OF(OUT + "\n");
+'END'
+
+-- What the last thing to be done to it leaves: only some files, and only some stretches of each.
+'FUNCTION' IS_WANTED(NAME : 'TEXT', W : PATCH_WANTS) : 'TRUTH';
+'BEGIN'
+  'LET' INSIDE := STRIPPED(NAME, 1);
+  'FOR' 'EACH' P 'IN' W.LEAVE_OUT 'DO' 'IF' FITS(P, INSIDE) 'THEN' 'ANSWER' 'FALSE';
+  'IF' COUNT(W.ONLY) = 0 'THEN' 'ANSWER' 'TRUE';
+  'FOR' 'EACH' P 'IN' W.ONLY 'DO' 'IF' FITS(P, INSIDE) 'THEN' 'ANSWER' 'TRUE';
+  'ANSWER' 'FALSE';
+'END'
+
+'FUNCTION' TIDIED(WHOLE : 'BYTES', W : PATCH_WANTS) : 'BYTES';
+'BEGIN'
+  'LET' PARTS := PARTS_OF_PATCH(WHOLE, W.SECOND);
+  -- In order of their names, with several for one file as they came.
+  'LET' NAMES := 'LIST' 'OF' 'TEXT';
+  'FOR' 'EACH' P 'IN' PARTS 'DO' 'IF' 'NOT' (P.NAME 'IN' NAMES) 'THEN'
+    'IF' W.RELATIVE = "" 'THEN' 'ADD' P.NAME 'TO' NAMES 'ELSE' 'IF' FITS("\(W.RELATIVE)/*", STRIPPED(P.NAME, 1)) 'THEN' 'ADD' P.NAME 'TO' NAMES;
+  NAMES := SORTED(NAMES, 'FUNCTION'(A : 'TEXT', B : 'TEXT') 'GIVES' A < B);
+  'LET' OUT := BYTES_OF("");
+  'FOR' 'EACH' NAME 'IN' NAMES 'DO' 'FOR' 'EACH' P 'IN' PARTS 'DO' 'IF' P.NAME = NAME 'THEN' 'BEGIN'
+    'LET' HEADS := 'EACH' H 'IN' P.HEADS 'GIVES' HEAD_LINE(H, W);
+    'LET' SHOWN := 'FALSE';
+    'IF' IS_WANTED(BEST_NAME(NAME_IN(HEADS[COUNT(HEADS) - 1]), NAME_IN(HEADS[COUNT(HEADS)])), W) 'THEN' 'BEGIN'
+      'LET' MOVED := 0;                         -- how far what was left out would have moved the rest
+      'FOR' I := 1 'TO' COUNT(P.HUNKS) 'DO' 'BEGIN'
+        'LET' H := P.HUNKS[I];
+        'IF' COUNT(W.HUNKS) > 0 'AND' 'NOT' (I 'IN' W.HUNKS) 'THEN' MOVED := MOVED + H.OLD_COUNT - H.NEW_COUNT
+        'ELSE' 'BEGIN'
+          'IF' 'NOT' SHOWN 'THEN' 'FOR' 'EACH' L 'IN' HEADS 'DO' OUT := OUT + L;
+          SHOWN := 'TRUE';
+          'LET' OLD_SAYS := "\(H.OLD_AT)" + ('IF' H.OLD_COUNT = 1 'THEN' "" 'ELSE' ",\(H.OLD_COUNT)");
+          'LET' NEW_SAYS := "\(H.NEW_AT + MOVED)" + ('IF' H.NEW_COUNT = 1 'THEN' "" 'ELSE' ",\(H.NEW_COUNT)");
+          OUT := OUT + BYTES_OF("@@ -\(OLD_SAYS) +\(NEW_SAYS) @@\n") + H.BODY;
+        'END'
+      'END'
+    'END'
+  'END'
+  'IF' LENGTH(OUT) = 0 'THEN' 'REFUSE' "There is no patch in it";
+  'ANSWER' OUT;
+'END'
+
+-- What is wanted, from what follows the address of a patch: see HOW_TIDIED in upstream.l66.
+'FUNCTION' WANTS_OF(HOW : 'TEXT') : PATCH_WANTS;
+'BEGIN'
+  'LET' W := PATCH_WANTS(SECOND := STARTS(HOW, "tidied2"), RELATIVE := "", STRIP := 0, PREFIX := "", HAS_PREFIX := 'FALSE', LEAVE_OUT := [], ONLY := [], HUNKS := []);
+  'FOR' 'EACH' SAID 'IN' SPLIT(HOW, "&") 'DO' 'BEGIN'
+    'LET' E := FIND(SAID, "=", 1);
+    'LET' WORTH := SLICE(SAID, E + 1, LENGTH(SAID) - E);
+    'IF' E > 0 'THEN' 'CASE' SLICE(SAID, 1, E - 1)
+      'OF' "stripLen" 'THEN' W.STRIP := W.STRIP + NUMBER_OF(WORTH);
+      'OF' "relative" 'THEN' 'BEGIN' W.RELATIVE := WORTH; W.STRIP := W.STRIP + 1 + COUNT(SPLIT(WORTH, "/")); W.HAS_PREFIX := 'TRUE'; 'END'
+      'OF' "extraPrefix" 'THEN' 'BEGIN' W.PREFIX := WORTH; W.HAS_PREFIX := 'TRUE'; 'END'
+      'OF' "excludes" 'THEN' 'ADD' WORTH 'TO' W.LEAVE_OUT;
+      'OF' "includes" 'THEN' 'ADD' WORTH 'TO' W.ONLY;
+      'OF' "hunks" 'THEN' 'ADD' NUMBER_OF(WORTH) 'TO' W.HUNKS;
+      'OTHERWISE' 'REFUSE' "What is to be done to a patch isn't known: \(SAID)";
+    'END'
+  'END'
+  'ANSWER' W;
+'END'

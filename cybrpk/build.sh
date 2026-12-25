@@ -55,9 +55,114 @@ program_of() {
 }
 [ ! -f /build/upstream ] || { theirs=1; . /build/upstream; }
 
+# A file of nixpkgs in which each @name@ is filled in: where it goes, the file, and then names and
+# what takes their places.
+fill_in() {
+    local to=$1; shift
+    mkdir -p "${to%/*}"; cat "$1" > "$to"; shift
+    while [ $# -gt 0 ]; do substituteInPlace "$to" --replace-fail "@$1@" "$2"; shift 2; done
+}
+
 runHook() { local step=$1; if declare -F "$step" > /dev/null; then "$step"; elif [ -n "${!step:-}" ]; then echo "+ $step"; eval "${!step}"; fi; }
 nixLog() { :; }; nixInfoLog() { :; }; nixWarnLog() { :; }; nixErrorLog() { echo "$*" >&2; }
 echoCmd() { :; }; stripDebugFlags=; moveToOutput() { :; }; addToSearchPath() { :; }; concatTo() { :; }
+# ---- Programs with windows ----
+
+# A program made with GTK or Qt looks for much of itself while it runs: its settings, its
+# pictures, and parts that others made. On most systems all that is in one place. In
+# nixpkgs it isn't, so such a program is started by a script that says where each is. What units have to say of
+# that is asked of every one that this is built with.
+after_install=() before_fixup=() fixup=() gappsWrapperArgs=() has_glib=
+add_path() { local -n list=$1; case ":$list:" in *":$2:"*) ;; *) list="$list${list:+:}$2";; esac; }
+look_in_units() {
+    local u d n
+    for u in $seen; do
+        case "$u" in */*-glib-[0-9]*) has_glib=1;; esac
+        for d in "$u"/share/gsettings-schemas/*; do [ ! -d "$d/glib-2.0/schemas" ] || add_path GSETTINGS_SCHEMAS_PATH "$d"; done
+        [ ! -d "$u/lib/girepository-1.0" ] || add_path GI_TYPELIB_PATH "$u/lib/girepository-1.0"
+        [ ! -d "$u/lib/gstreamer-1.0" ] || add_path GST_PLUGIN_SYSTEM_PATH_1_0 "$u/lib/gstreamer-1.0"
+        [ ! -d "$u/lib/grilo-0.3" ] || add_path GRL_PLUGIN_PATH "$u/lib/grilo-0.3"
+        # What other languages are told of a library, and words in forms that gettext knows.
+        for d in gir-1.0 vala; do [ ! -d "$u/share/$d" ] || add_path XDG_DATA_DIRS "$u/share"; done
+        [ ! -d "$u/share/gettext" ] || add_path GETTEXTDATADIRS "$u/share"
+        for d in "$u/xml" "$u/share/xml"; do [ ! -d "$d" ] || while IFS= read -r n; do XML_CATALOG_FILES="${XML_CATALOG_FILES:-}${XML_CATALOG_FILES:+ }$n"; done < <(find "$d/" -name catalog.xml); done
+        [ ! -d "$u/lib/perl5/site_perl" ] || add_path PERL5LIB "$u/lib/perl5/site_perl"
+        # Pictures that it can read: of several lists, the longest.
+        d=$u/lib/gdk-pixbuf-2.0/2.10.0/loaders.cache
+        if [ -f "$d" ] && { [ -z "${GDK_PIXBUF_MODULE_FILE:-}" ] || [ "$(wc -l < "$d")" -gt "$(wc -l < "$GDK_PIXBUF_MODULE_FILE")" ]; }; then export GDK_PIXBUF_MODULE_FILE=$d; fi
+        d=("$u"/lib/gio/modules/*); [ ${#d[@]} -eq 0 ] || gappsWrapperArgs+=(--prefix GIO_EXTRA_MODULES : "$u/lib/gio/modules")
+        for d in "$u"/lib/qt-*; do
+            [ ! -d "$d/plugins" ] || qtWrapperArgs+=(--prefix QT_PLUGIN_PATH : "$d/plugins")
+            [ ! -d "$d/qml" ] || qtWrapperArgs+=(--prefix "$(qml_name "$d")" : "$d/qml")
+        done
+        case "$u" in */*-qtbase-[0-9]*) for d in "$u"/lib/qt-*; do qt_prefix=lib/${d##*/}; done; [ ! -x "$u/bin/qmake" ] || export QMAKE="$u/bin/qmake"; add_path QT_ADDITIONAL_PACKAGES_PREFIX_PATH "$u";; */*-qt[a-z0-9]*) add_path QT_ADDITIONAL_PACKAGES_PREFIX_PATH "$u";; esac
+        # Its own ways to build, for qmake.
+        [ ! -d "$u/mkspecs" ] || { add_path QMAKEPATH "$u"; QMAKEMODULES="${QMAKEMODULES:-}${QMAKEMODULES:+:}/mkspecs"; }
+        # And for Rust, clang.
+        if [ -n "${bindgen:-}" ]; then
+            [ ! -e "$u/lib/libclang.so" ] || export LIBCLANG_PATH="$u/lib"
+            case "$u" in */*-clang-wrapper-*) BINDGEN_EXTRA_CLANG_ARGS=$(cat "$u"/nix-support/cc-cflags "$u"/nix-support/libc-cflags "$u"/nix-support/libcxx-cxxflags 2> /dev/null | tr '\n' ' '); export BINDGEN_EXTRA_CLANG_ARGS;; esac
+        fi
+    done
+    for d in GSETTINGS_SCHEMAS_PATH GI_TYPELIB_PATH GST_PLUGIN_SYSTEM_PATH_1_0 GRL_PLUGIN_PATH XDG_DATA_DIRS GETTEXTDATADIRS PERL5LIB XML_CATALOG_FILES QT_ADDITIONAL_PACKAGES_PREFIX_PATH QMAKEPATH QMAKEMODULES; do [ -z "${!d:-}" ] || export "${d?}"; done
+    [ -z "$has_glib${gapps:-}" ] || after_install+=(keep_schemas)
+    [ -z "${gapps:-}" ] || { before_fixup+=(gappsWrapperArgsHook); [ -n "${dontWrapGApps:-}" ] || fixup+=(wrap_gapps); }
+    [ -z "${qt:-}" ] || { before_fixup+=(qt_own_paths); [ -n "${dontWrapQtApps:-}" ] || fixup+=(wrap_qt); }
+}
+qml_name() { case "${1##*/}" in qt-5*) echo NIXPKGS_QT5_QML_IMPORT_PATH;; *) echo NIXPKGS_QT6_QML_IMPORT_PATH;; esac; }
+# The settings that a program has are described in a folder with its own name, so that two of them
+# can be in one system.
+keep_schemas() {
+    local to=$OUT/share/gsettings-schemas/$NAME-$VERSION
+    if [ -d "$OUT/share/glib-2.0/schemas" ]; then mkdir -p "$to/glib-2.0"; mv "$OUT/share/glib-2.0/schemas" "$to/glib-2.0/"; fi
+    [ ! -d "$to" ] || add_path GSETTINGS_SCHEMAS_PATH "$to"
+    [ ! -d "$OUT/lib/girepository-1.0" ] || add_path GI_TYPELIB_PATH "$OUT/lib/girepository-1.0"
+    rm -f "$OUT"/share/icons/*/icon-theme.cache
+}
+gappsWrapperArgsHook() {
+    local v d
+    [ -z "${GDK_PIXBUF_MODULE_FILE:-}" ] || gappsWrapperArgs+=(--set GDK_PIXBUF_MODULE_FILE "$GDK_PIXBUF_MODULE_FILE")
+    if [ -n "${GSETTINGS_SCHEMAS_PATH:-}" ] || [ -d "$OUT/share" ]; then gappsWrapperArgs+=(--set-default XDG_DATA_DIRS /usr/local/share/:/usr/share/); fi
+    [ -z "${GSETTINGS_SCHEMAS_PATH:-}" ] || gappsWrapperArgs+=(--prefix XDG_DATA_DIRS : "$GSETTINGS_SCHEMAS_PATH")
+    [ ! -d "$OUT/share" ] || gappsWrapperArgs+=(--prefix XDG_DATA_DIRS : "$OUT/share")
+    d=("$OUT"/lib/gio/modules/*); [ ${#d[@]} -eq 0 ] || gappsWrapperArgs+=(--prefix GIO_EXTRA_MODULES : "$OUT/lib/gio/modules")
+    for v in ${wrapPrefixVariables:-} GST_PLUGIN_SYSTEM_PATH_1_0 GI_TYPELIB_PATH GRL_PLUGIN_PATH; do [ -z "${!v:-}" ] || gappsWrapperArgs+=(--prefix "$v" : "${!v}"); done
+}
+wrapGApp() { local p=$1; shift; wrapProgram "$p" "${gappsWrapperArgs[@]}" "$@"; }
+wrap_gapps() {
+    local d f to
+    for d in "$OUT/bin" "$OUT/libexec"; do
+        [ -d "$d" ] || continue
+        while IFS= read -r -d '' f; do [ ! -x "$f" ] || { echo "Wrapping $f"; wrapGApp "$f"; }; done < <(find "$d" -type f -print0)
+        # A link to one of those leads to its script already.
+        while IFS= read -r -d '' f; do [ -f "$f" ] && [ -x "$f" ] || continue; to=$(realpath "$f"); case "$to" in "$OUT/bin/"*|"$OUT/libexec/"*) ;; *) wrapGApp "$f";; esac; done < <(find "$d" -type l -print0)
+    done
+}
+qt_own_paths() {
+    local d
+    [ ! -d "$OUT/share" ] || qtWrapperArgs+=(--prefix XDG_DATA_DIRS : "$OUT/share")
+    [ ! -d "$OUT/etc/xdg" ] || qtWrapperArgs+=(--prefix XDG_CONFIG_DIRS : "$OUT/etc/xdg")
+    for d in "$OUT"/lib/qt-*; do
+        [ ! -d "$d/plugins" ] || qtWrapperArgs+=(--prefix QT_PLUGIN_PATH : "$d/plugins")
+        [ ! -d "$d/qml" ] || qtWrapperArgs+=(--prefix "$(qml_name "$d")" : "$d/qml")
+    done
+}
+makeQtWrapper() { local from=$1 to=$2; shift 2; makeWrapper "$from" "$to" "${qtWrapperArgs[@]}" "$@"; }
+wrapQtApp() { local p=$1; shift; wrapProgram "$p" "${qtWrapperArgs[@]}" "$@"; }
+is_program() { [ "$(head -c 4 "$1" | tr -d '\0')" = $'\177ELF' ]; }; isELF() { is_program "$1"; }
+wrap_qt() {
+    local d f to
+    for d in "$OUT/bin" "$OUT/libexec"; do
+        [ -d "$d" ] || continue
+        while IFS= read -r -d '' f; do
+            [ -f "$f" ] && [ -x "$f" ] && is_program "$f" || continue
+            echo "Wrapping $f"
+            if [ -h "$f" ]; then to=$(readlink -e "$f"); rm "$f"; makeQtWrapper "$to" "$f"; else wrapQtApp "$f"; fi
+        done < <(find "$d" ! -type d -print0)
+    done
+}
+[ -z "$theirs" ] || look_in_units
+
 # In place of a text in a file, another. --replace-fail has to find it.
 substituteInPlace() {
     local files=() f text from to how
@@ -176,9 +281,20 @@ fix_script() {
 
 # The first is what is built. It may be a folder, an archive, or a single file.
 if [ "$1" = look ]; then
+# What else has to be there unpacked, without the one folder that most archives hold.
+for i in $TREES; do
+    mkdir -p "/build/trees/.$i"
+    ( cd "/build/trees/.$i"
+      f=(/build/sources/"$i"/*); case "${f[0]}" in *.zip) needs unzip UNZIP; unzip -q "${f[0]}";; *) tar -xf "${f[0]}" --no-same-owner;; esac
+      all=(*)
+      if [ ${#all[@]} -eq 1 ] && [ -d "${all[0]}" ]; then mv "${all[0]}" "/build/trees/$i"; else mv "/build/trees/.$i" "/build/trees/$i"; fi )
+done
+[ ! -d /build/trees/1 ] || src=/build/trees/1
+! declare -F fill_all > /dev/null || fill_all
 mkdir -p /build/source
 cd /build/source
 if [ -n "${dontUnpack:-}" ]; then :
+elif [ -n "${unpackPhase:-}" ]; then echo "+ unpackPhase"; eval "$unpackPhase"
 elif [ -d "$SOURCE_1" ]; then
     cp -r "$SOURCE_1/." .
 else
@@ -193,8 +309,23 @@ else
 fi
 chmod -R u+w .
 # Its first folder is the source itself, by whatever name.
-if [[ "${sourceRoot:-}" == */* ]]; then cd "${sourceRoot#*/}"; fi
-[ -z "$theirs" ] || runHook prePatch
+if [ -n "${unpackPhase:-}" ]; then cd "${sourceRoot:-.}"
+elif [ -n "${postUnpack:-}" ]; then
+    # That is run beside the source, by its name.
+    top=$PWD; [ "$top" != /build/source ] || { mkdir -p /build/unpacked; ln -s /build/source /build/unpacked/source; top=/build/unpacked/source; }
+    sourceRoot=${top##*/}${sourceRoot:+/${sourceRoot#*/}}
+    cd "${top%/*}"; runHook postUnpack; cd "$sourceRoot"
+elif [[ "${sourceRoot:-}" == */* ]]; then cd "${sourceRoot#*/}"
+fi
+if [ -n "${patchPhase:-}" ]; then echo "+ patchPhase"; eval "$patchPhase"; prePatch= postPatch=
+else
+    [ -z "$theirs" ] || runHook prePatch
+    for p in "${patches[@]}"; do
+        echo "+ patch ${p##*/}"
+        case "$p" in *.gz) gzip -dc "$p";; *.xz) xz -dc "$p";; *.bz2) bzip2 -dc "$p";; *) cat "$p";; esac > /build/tmp/patch
+        if [ ${#patchFlags[@]} -gt 0 ]; then patch ${patchFlags[@]} -i /build/tmp/patch; else patch -p1 -i /build/tmp/patch; fi
+    done
+fi
 for p in $PATCHES; do
     echo "+ patch ${p##*/}"
     patch -p1 -i "$p"
@@ -211,6 +342,7 @@ for i in /build/sources/*/Cargo.lock /build/sources/*/go.sum; do cp "$i" .; done
 [ ! -f go.sum ] || [ -f vendor/modules.txt ] || cp go.sum /build/go.sum
 exit
 fi
+[ ! -d /build/trees/1 ] || src=/build/trees/1
 cd "$(</build/where)"
 
 # ---- Libraries that were fetched ----
@@ -258,12 +390,15 @@ build_theirs() {
     if [ -n "${configurePhase:-}" ]; then echo "+ configurePhase"; eval "$configurePhase"
     elif [ -n "${dontConfigure:-}" ]; then :
     elif [ "$made_by" != mkDerivation ]; then :
-    elif has cmake && [ -f "${cmakeDir:+$cmakeDir/}CMakeLists.txt" ]; then
+    elif [ -n "${qmake:-}" ] && [ -z "${dontUseQmakeConfigure:-}" ]; then
+        qmake PREFIX="$OUT" NIX_OUTPUT_OUT="$OUT" NIX_OUTPUT_DEV="$OUT" NIX_OUTPUT_BIN="$OUT" NIX_OUTPUT_QML="$OUT/${qt_prefix:-lib/qt-6}/qml" NIX_OUTPUT_PLUGIN="$OUT/${qt_prefix:-lib/qt-6}/plugins" \
+            CONFIG+=release CONFIG+=nostrip "${qmakeFlags[@]}"
+    elif [ -z "${dontUseCmakeConfigure:-}" ] && has cmake && [ -f "${cmakeDir:+$cmakeDir/}CMakeLists.txt" ]; then
         cmake -S "${cmakeDir:-.}" -B build $(! has ninja || echo -GNinja) -DCMAKE_BUILD_TYPE="${cmakeBuildType:-Release}" -DCMAKE_INSTALL_PREFIX="$OUT" -DCMAKE_INSTALL_LIBDIR=lib \
             -DCMAKE_INSTALL_RPATH_USE_LINK_PATH=ON -DBUILD_TESTING=OFF -DCMAKE_POLICY_VERSION_MINIMUM=3.5 "${cmakeFlags[@]}"
         cd build
-    elif has meson && [ -f meson.build ]; then
-        meson setup build --prefix="$OUT" --libdir=lib --buildtype="${mesonBuildType:-release}" --wrap-mode=nodownload "${mesonFlags[@]}"
+    elif [ -z "${dontUseMesonConfigure:-}" ] && has meson && [ -f meson.build ]; then
+        meson setup build --prefix="$OUT" --libdir=lib --buildtype="${mesonBuildType:-release}" --wrap-mode=nodownload -Dauto_features="${mesonAutoFeatures:-enabled}" "${mesonFlags[@]}"
         cd build
     elif [ -n "${configureScript:-}" ] || [ -x configure ] || [ -f configure ]; then
         f=${configureScript:-./configure}
@@ -322,8 +457,14 @@ build_theirs() {
         esac
         runHook postInstall
     fi
-    runHook preFixup
-    runHook postFixup
+    for f in "${after_install[@]}"; do "$f"; done
+    for f in "${before_fixup[@]}"; do "$f"; done
+    if [ -n "${fixupPhase:-}" ]; then echo "+ fixupPhase"; eval "$fixupPhase"
+    else
+        runHook preFixup
+        for f in "${fixup[@]}"; do "$f"; done
+        runHook postFixup
+    fi
 }
 
 steps=(/build/steps/*)

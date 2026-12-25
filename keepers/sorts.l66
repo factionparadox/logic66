@@ -3,6 +3,7 @@
 
 'USE' "../lib/text.l66";
 'USE' "../lib/machine.l66";
+'USE' "../lib/patterns.l66";
 
 -- The names of the kernel's keys and measures, and their numbers.
 'LET' CODES := 'FILE' "/usr/include/linux/input-event-codes.h";
@@ -30,47 +31,6 @@
 'BEGIN' 'LET' OUT := A; 'FOR' 'EACH' N 'IN' B 'DO' OUT[N] := B[N]; 'ANSWER' OUT; 'END'
 
 -- ---- What is known of single devices ----
-
--- Whether a name fits a pattern, in which * is anything, ? is one of anything, and [abc] or
--- [a-z] is one of these.
-'FUNCTION' FITS(PATTERN : 'TEXT', NAME : 'TEXT') : 'TRUTH';
-'BEGIN'
-  'LET' P := 1;
-  'LET' N := 1;
-  'LET' STAR := 0;                              -- where to go back to if what follows doesn't fit
-  'LET' STAR_AT := 0;
-  'LET' PL := LENGTH(PATTERN);
-  'LET' NL := LENGTH(NAME);
-  'WHILE' N <= NL 'DO' 'BEGIN'
-    'LET' WELL := 'FALSE';
-    'IF' P <= PL 'THEN' 'BEGIN'
-      'LET' C := BYTE_AT(PATTERN, P);
-      'IF' C = 42 'THEN' 'BEGIN' STAR := P; STAR_AT := N; P := P + 1; WELL := 'TRUE'; 'END'
-      'ELSE' 'IF' C = 91 'AND' FIND(PATTERN, "]", P + 2) > 0 'THEN' 'BEGIN'
-        'LET' LAST := FIND(PATTERN, "]", P + 2);
-        'LET' B := BYTE_AT(NAME, N);
-        'LET' I := P + 1;
-        'LET' NEGATED := BYTE_AT(PATTERN, I) = 33 'OR' BYTE_AT(PATTERN, I) = 94;
-        'LET' INSIDE := 'FALSE';
-        'IF' NEGATED 'THEN' I := I + 1;
-        'WHILE' I < LAST 'DO' 'BEGIN'
-          'IF' I + 2 < LAST 'AND' BYTE_AT(PATTERN, I + 1) = 45 'THEN' 'BEGIN' 'IF' B >= BYTE_AT(PATTERN, I) 'AND' B <= BYTE_AT(PATTERN, I + 2) 'THEN' INSIDE := 'TRUE'; I := I + 3; 'END'
-          'ELSE' 'BEGIN' 'IF' B = BYTE_AT(PATTERN, I) 'THEN' INSIDE := 'TRUE'; I := I + 1; 'END'
-        'END'
-        'IF' INSIDE <> NEGATED 'THEN' 'BEGIN' P := LAST + 1; N := N + 1; WELL := 'TRUE'; 'END'
-      'END'
-      'ELSE' 'IF' C = 63 'OR' C = BYTE_AT(NAME, N) 'THEN' 'BEGIN' P := P + 1; N := N + 1; WELL := 'TRUE'; 'END'
-    'END'
-    'IF' 'NOT' WELL 'THEN' 'BEGIN'
-      'IF' STAR = 0 'THEN' 'ANSWER' 'FALSE';
-      STAR_AT := STAR_AT + 1;
-      N := STAR_AT;
-      P := STAR + 1;
-    'END'
-  'END'
-  'WHILE' P <= PL 'DO' 'BEGIN' 'IF' BYTE_AT(PATTERN, P) <> 42 'THEN' 'ANSWER' 'FALSE'; P := P + 1; 'END'
-  'ANSWER' 'TRUE';
-'END'
 
 -- What the files say of a device that is described so. In them, one or more patterns are
 -- followed by lines that begin with a space, each NAME=value. The last to say anything wins.

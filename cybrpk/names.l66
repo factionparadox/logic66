@@ -277,7 +277,8 @@
 
 -- The unit that WANTED stands for, proved. It may end with "=" and which part of it to
 -- have: "tzdata=out" is where the times of each place are, and not the programs that
--- come with them.
+-- come with them. Before that it may have "@" and how the version begins: nixpkgs has two
+-- of some, and "qtbase@5" isn't the newest.
 'FACT' SEARCHES_ALOUD := 'TRUE';
 'FUNCTION' SETTLE(P : PLACES, WANTED : 'TEXT') : UNIT;
 'BEGIN'
@@ -285,7 +286,9 @@
   'IF' SEARCHES_ALOUD 'THEN' READING("Search", WANTED);
   'LET' PARTS := 'IF' IS_STORE_NAME(WANTED) 'THEN' [WANTED] 'ELSE' SPLIT(WANTED, "=");
   'LET' PART := 'IF' COUNT(PARTS) = 2 'THEN' PARTS[2] 'ELSE' "";
-  'LET' FOUND := MATCHES(P, 'IF' COUNT(PARTS) = 2 'THEN' PARTS[1] 'ELSE' WANTED);
+  'LET' ASKED := SPLIT(PARTS[1], "@");
+  'LET' FOUND := MATCHES(P, ASKED[1]);
+  'IF' COUNT(ASKED) = 2 'THEN' FOUND := 'EACH' N 'IN' FOUND 'WHERE' STARTS(PLAIN_NAME(N) + ".", "\(ASKED[1])-\(ASKED[COUNT(ASKED)]).") 'GIVES' N;
   'IF' COUNT(FOUND) = 0 'THEN' 'REFUSE' WANTED + ". Unknown";
   'ANSWER' CHOOSE(P, FOUND, WANTED, PART);
 'END'
