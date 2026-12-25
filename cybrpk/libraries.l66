@@ -1,0 +1,175 @@
+-- The libraries that programs in Rust and in Go are made of.
+--
+-- Neither comes as units. A program names every one that it uses in a file beside its
+-- source, with a checksum for each: Cargo.lock for Rust, and go.sum for Go. That file is part
+-- of the source, which has been proved by then, so whatever fits it is what the program's
+-- makers had. They are fetched before the program is built, since there is no network then.
+
+'USE' "cache.l66";
+'USE' "../lib/report.l66";
+
+'LET' CRATES_AT := "https://static.crates.io/crates";
+'LET' MODULES_AT := "https://proxy.golang.org";
+
+-- Something to fetch: where it is, and what it is to be called here.
+'RECORD' WANTED_FILE;
+  ADDRESS : 'TEXT';
+  AS_FILE : 'TEXT';
+'END'
+
+-- Fetch many at once, eight at a time. curl reads what to do from a file, as a program can't
+-- be given that many words.
+'PROCEDURE' FETCH_ALL(P : PLACES, FILES : 'LIST' 'OF' WANTED_FILE);
+'BEGIN'
+  'IF' COUNT(FILES) = 0 'THEN' 'LEAVE';
+  READING("Fetching", TEXT_OF(COUNT(FILES)) + ('IF' COUNT(FILES) = 1 'THEN' " file" 'ELSE' " files") + " of its libraries");
+  'LET' ORDERS := "";
+  'FOR' 'EACH' F 'IN' FILES 'DO' ORDERS := ORDERS + "url = \"" + F.ADDRESS + "\"\noutput = \"" + F.AS_FILE + ".new\"\n";
+  WRITE_FILE(P.ROOT + "/work/orders", ORDERS);
+  MUST(["curl", "--fail", "--silent", "--show-error", "--location", "--retry", "3", "--connect-timeout", "30", "--proto", "=https", "--proto-redir", "=https",
+        "--parallel", "--parallel-max", "8", "--fail-early", "--config", P.ROOT + "/work/orders"], "Its libraries. Not all downloaded");
+  -- Only now is each what it says that it is.
+  'FOR' 'EACH' F 'IN' FILES 'DO' MOVE(F.AS_FILE + ".new", F.AS_FILE);
+'END'
+
+-- Only letters, digits and a few signs: these become parts of addresses, files and scripts.
+'FUNCTION' IS_PLAIN(T : 'TEXT', MORE : 'TEXT') : 'TRUTH';
+'BEGIN'
+  'FOR' I := 1 'TO' LENGTH(T) 'DO' 'BEGIN'
+    'LET' B := BYTE_AT(T, I);
+    'IF' 'NOT' ((B >= 97 'AND' B <= 122) 'OR' (B >= 65 'AND' B <= 90) 'OR' (B >= 48 'AND' B <= 57)) 'THEN'
+      'IF' B > 127 'THEN' 'ANSWER' 'FALSE' 'ELSE' 'IF' FIND(MORE, CHARACTER(B), 1) = 0 'THEN' 'ANSWER' 'FALSE';
+  'END'
+  'ANSWER' T <> "" 'AND' FIND(T, "..", 1) = 0 'AND' 'NOT' STARTS(T, "-") 'AND' 'NOT' STARTS(T, ".");
+'END'
+
+-- ---- Rust ----
+
+'RECORD' CRATE;
+  NAME    : 'TEXT';
+  VERSION : 'TEXT';
+  SOURCE  : 'TEXT';
+  SUM     : 'TEXT';
+'END'
+
+-- What follows the = on a line such as  name = "itoa"
+'FUNCTION' QUOTED(LINE : 'TEXT') : 'TEXT';
+'BEGIN' 'LET' P := SPLIT(LINE, "\""); 'ANSWER' 'IF' COUNT(P) >= 3 'THEN' P[2] 'ELSE' ""; 'END'
+
+-- Every crate in a Cargo.lock that isn't part of the program itself. In the oldest sort of
+-- these the checksums are all together at the end.
+'FUNCTION' CRATES_IN(WHOLE : 'TEXT') : 'LIST' 'OF' CRATE;
+'BEGIN'
+  'LET' OUT := 'LIST' 'OF' CRATE;
+  'LET' SUMS := 'TABLE' 'OF' 'TEXT';
+  'LET' HERE := "";
+  'LET' C := CRATE(NAME := "", VERSION := "", SOURCE := "", SUM := "");
+  'FOR' 'EACH' RAW 'IN' SPLIT(WHOLE + "\n[end]", "\n") 'DO' 'BEGIN'
+    'LET' LINE := TRIM(RAW);
+    'IF' STARTS(LINE, "[") 'THEN' 'BEGIN'
+      'IF' HERE = "[[package]]" 'AND' C.SOURCE <> "" 'THEN' 'ADD' C 'TO' OUT;
+      C := CRATE(NAME := "", VERSION := "", SOURCE := "", SUM := "");
+      HERE := LINE;
+    'END'
+    'ELSE' 'IF' HERE = "[[package]]" 'THEN' 'BEGIN'
+      'IF' STARTS(LINE, "name = ") 'THEN' C.NAME := QUOTED(LINE);
+      'IF' STARTS(LINE, "version = ") 'THEN' C.VERSION := QUOTED(LINE);
+      'IF' STARTS(LINE, "source = ") 'THEN' C.SOURCE := QUOTED(LINE);
+      'IF' STARTS(LINE, "checksum = ") 'THEN' C.SUM := QUOTED(LINE);
+    'END'
+    'ELSE' 'IF' HERE = "[metadata]" 'AND' STARTS(LINE, "\"checksum ") 'THEN' 'BEGIN'
+      -- "checksum itoa 1.0.11 (registry+https://...)" = "49f1..."
+      'LET' P := SPLIT(LINE, "\"");
+      'IF' COUNT(P) >= 5 'THEN' SUMS[P[2]] := P[4];
+    'END'
+  'END'
+  'FOR' I := 1 'TO' COUNT(OUT) 'DO' 'IF' OUT[I].SUM = "" 'THEN' 'BEGIN'
+    'LET' KEY := "checksum " + OUT[I].NAME + " " + OUT[I].VERSION + " (" + OUT[I].SOURCE + ")";
+    'IF' KEY 'IN' SUMS 'THEN' OUT[I].SUM := SUMS[KEY];
+  'END'
+  'ANSWER' OUT;
+'END'
+
+-- Fetch them, prove them, and put them in ROOM, with a list for the script that unpacks them.
+'PROCEDURE' BRING_CRATES(P : PLACES, LOCK : 'TEXT', ROOM : 'TEXT', WHERE : 'TEXT');
+'BEGIN'
+  'LET' ALL := CRATES_IN(READ_FILE(LOCK));
+  'LET' MISSING := 'LIST' 'OF' WANTED_FILE;
+  'LET' LINES := "";
+  'LET' SEEN := 'TABLE' 'OF' 'TRUTH';
+  'FOR' 'EACH' C 'IN' ALL 'DO' 'BEGIN'
+    'LET' FULL := C.NAME + "-" + C.VERSION;
+    'IF' STARTS(C.SOURCE, "git+") 'THEN'
+      'REFUSE' WHERE + ". Its library " + FULL + " comes from a git repository, which has no checksum. That can't be fetched yet";
+    'IF' 'NOT' (C.SOURCE 'IN' ["registry+https://github.com/rust-lang/crates.io-index", "sparse+https://index.crates.io/"]) 'THEN'
+      'REFUSE' WHERE + ". Its library " + FULL + " comes from somewhere else than crates.io: " + C.SOURCE;
+    'IF' 'NOT' IS_PLAIN(C.NAME, "_-") 'OR' 'NOT' IS_PLAIN(C.VERSION, "._-+") 'OR' LENGTH(C.SUM) <> 64 'OR' 'NOT' IS_PLAIN(C.SUM, "") 'THEN'
+      'REFUSE' WHERE + ". Its Cargo.lock is damaged, at " + C.NAME;
+    'IF' 'NOT' (FULL 'IN' SEEN) 'THEN' 'BEGIN'
+      SEEN[FULL] := 'TRUE';
+      'LET' KEPT := P.ROOT + "/sources/" + C.SUM;
+      'IF' 'NOT' EXISTS(KEPT) 'THEN' 'ADD' WANTED_FILE(ADDRESS := CRATES_AT + "/" + C.NAME + "/" + C.NAME + "-" + JOINED(SPLIT(C.VERSION, "+"), "%2B") + ".crate", AS_FILE := KEPT) 'TO' MISSING;
+      LINES := LINES + FULL + " " + C.SUM + "\n";
+    'END'
+  'END'
+  FETCH_ALL(P, MISSING);
+  MAKE_FOLDER(ROOM + "/crates");
+  WRITE_FILE(ROOM + "/crates/list", LINES);
+  'IF' LINES = "" 'THEN' 'LEAVE';
+  -- All of them are proved, also those that were here already.
+  'LET' SUMS := "";
+  'FOR' 'EACH' L 'IN' SPLIT(LINES, "\n") 'DO' 'IF' L <> "" 'THEN' SUMS := SUMS + SPLIT(L, " ")[2] + "  " + SPLIT(L, " ")[2] + "\n";
+  WRITE_FILE(P.ROOT + "/work/sums", SUMS);
+  'LET' WRONG_ONES := OUTPUT_OF(["sh", "-c", "cd \"$1\" && sha256sum --check --quiet \"$2\" 2>/dev/null || :", "cybrpk", P.ROOT + "/sources", P.ROOT + "/work/sums"]);
+  'IF' TRIM(WRONG_ONES) <> "" 'THEN' 'BEGIN'
+    'LET' BAD := SPLIT(WRONG_ONES, ":")[1];
+    'IF' LENGTH(BAD) = 64 'AND' IS_PLAIN(BAD, "") 'THEN' CLEAR(P.ROOT + "/sources/" + BAD);
+    'LET' NAME := BAD;
+    'FOR' 'EACH' L 'IN' SPLIT(LINES, "\n") 'DO' 'IF' ENDS(L, " " + BAD) 'THEN' NAME := SPLIT(L, " ")[1];
+    'REFUSE' WHERE + ". Its library " + NAME + ". Checksum. False";
+  'END'
+  MUST(["sh", "-c", "while read -r name sum; do cp -- \"$1/$sum\" \"$2/$name.crate\" || exit 1; done < \"$2/list\"", "cybrpk", P.ROOT + "/sources", ROOM + "/crates"],
+       "Its libraries. Can't be copied");
+'END'
+
+-- ---- Go ----
+
+-- A module's name as its address has it: a ! and a small letter for each capital.
+'FUNCTION' WITHOUT_CAPITALS(NAME : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' OUT := "";
+  'FOR' I := 1 'TO' LENGTH(NAME) 'DO' 'BEGIN' 'LET' L := SLICE(NAME, I, 1); OUT := OUT + ('IF' SMALL_LETTERS(L) <> L 'THEN' "!" + SMALL_LETTERS(L) 'ELSE' L); 'END'
+  'ANSWER' OUT;
+'END'
+
+-- Fetch what go.sum names, and lay it out in ROOM as go looks for it. go itself proves each
+-- by that same file while it builds, and there's no way round that in the script.
+'PROCEDURE' BRING_MODULES(P : PLACES, SUMS : 'TEXT', ROOM : 'TEXT', WHERE : 'TEXT');
+'BEGIN'
+  'LET' KEPT := P.ROOT + "/sources/go";
+  'IF' 'NOT' EXISTS(KEPT) 'THEN' MAKE_FOLDER(KEPT);
+  'LET' MISSING := 'LIST' 'OF' WANTED_FILE;
+  'LET' LINES := "";
+  'LET' SEEN := 'TABLE' 'OF' 'TRUTH';
+  'FOR' 'EACH' LINE 'IN' SPLIT(READ_FILE(SUMS), "\n") 'DO' 'IF' TRIM(LINE) <> "" 'THEN' 'BEGIN'
+    -- "github.com/mattn/go-isatty v0.0.20 h1:..." for all of it, or with "/go.mod" after the
+    -- version for only the file that says what it needs
+    'LET' W := SPLIT(TRIM(LINE), " ");
+    'IF' COUNT(W) <> 3 'THEN' 'REFUSE' WHERE + ". Its go.sum is damaged: " + LINE;
+    'LET' SORT := 'IF' ENDS(W[2], "/go.mod") 'THEN' "mod" 'ELSE' "zip";
+    'LET' VERSION := SPLIT(W[2], "/")[1];
+    'IF' 'NOT' IS_PLAIN(W[1], "/._-~") 'OR' 'NOT' IS_PLAIN(VERSION, "._-+") 'THEN' 'REFUSE' WHERE + ". Its go.sum is damaged: " + LINE;
+    'LET' AT := WITHOUT_CAPITALS(W[1]) + "/@v/" + WITHOUT_CAPITALS(VERSION) + "." + SORT;
+    'IF' 'NOT' (AT 'IN' SEEN) 'THEN' 'BEGIN'
+      SEEN[AT] := 'TRUE';
+      'LET' FILE := JOINED(SPLIT(AT, "/"), "=");
+      'IF' 'NOT' EXISTS(KEPT + "/" + FILE) 'THEN' 'ADD' WANTED_FILE(ADDRESS := MODULES_AT + "/" + JOINED(SPLIT(AT, "+"), "%2B"), AS_FILE := KEPT + "/" + FILE) 'TO' MISSING;
+      LINES := LINES + FILE + " " + AT + " " + VERSION + "\n";
+    'END'
+  'END'
+  FETCH_ALL(P, MISSING);
+  MAKE_FOLDER(ROOM + "/modules");
+  WRITE_FILE(ROOM + "/modules/list", LINES);
+  MUST(["sh", "-c", "while read -r file at version; do mkdir -p \"$2/${at%/*}\" && cp -- \"$1/$file\" \"$2/$at\" && printf '{\"Version\":\"%s\"}' \"$version\" > \"$2/${at%.*}.info\" || exit 1; done < \"$2/list\"",
+        "cybrpk", KEPT, ROOM + "/modules"], "Its libraries. Can't be copied");
+'END'

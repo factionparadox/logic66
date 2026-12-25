@@ -10,13 +10,16 @@
 -- is built once, and again only when some of that changes.
 
 'USE' "own.l66";
+'USE' "libraries.l66";
 
 'RECORD' RECIPE;
   NAME    : 'TEXT';
   VERSION : 'TEXT';
-  SOURCES : 'LIST' 'OF' 'TEXT';
+  SOURCES : 'LIST' 'OF' 'TEXT'; -- and after those, what is to be changed in the first
   SUMS    : 'LIST' 'OF' 'TEXT'; -- the checksum given for each of those, or ""
+  PATCHES : 'NUMBER';           -- how many of the last are that
   NEEDS   : 'LIST' 'OF' 'TEXT';
+  LIKE    : 'LIST' 'OF' 'TEXT'; -- units whose needs are its needs too
   STEPS   : 'LIST' 'OF' 'TEXT';
   AROUND  : 'LIST' 'OF' 'TEXT';
   WHERE   : 'TEXT';             -- such as "system.l66, line 12"
@@ -51,19 +54,28 @@
 -- PARTS is a line of a description: "package", the file, the line, the name, and then pairs.
 'FUNCTION' RECIPE_FROM(PARTS : 'LIST' 'OF' 'TEXT') : RECIPE;
 'BEGIN'
-  'LET' R := RECIPE(NAME := PARTS[4], VERSION := "", SOURCES := 'LIST' 'OF' 'TEXT', SUMS := 'LIST' 'OF' 'TEXT', NEEDS := 'LIST' 'OF' 'TEXT', STEPS := 'LIST' 'OF' 'TEXT',
+  'LET' R := RECIPE(NAME := PARTS[4], VERSION := "", SOURCES := 'LIST' 'OF' 'TEXT', SUMS := 'LIST' 'OF' 'TEXT', PATCHES := 0, NEEDS := 'LIST' 'OF' 'TEXT', LIKE := 'LIST' 'OF' 'TEXT', STEPS := 'LIST' 'OF' 'TEXT',
                   AROUND := 'LIST' 'OF' 'TEXT', WHERE := PARTS[2] + ", line " + PARTS[3]);
+  'LET' PATCHES := 'LIST' 'OF' 'TEXT';
+  'LET' PATCH_SUMS := 'LIST' 'OF' 'TEXT';
+  'LET' LAST := "";
   'FOR' I := 1 'TO' (COUNT(PARTS) - 4) / 2 'DO' 'BEGIN'
     'LET' WORTH := UNMARKED(PARTS[2 * I + 4]);
     'CASE' PARTS[2 * I + 3]
       'OF' "VERSION"  'THEN' R.VERSION := WORTH;
       'OF' "SOURCE"   'THEN' 'BEGIN' 'ADD' WORTH 'TO' R.SOURCES; 'ADD' "" 'TO' R.SUMS; 'END'
-      'OF' "CHECKSUM" 'THEN' R.SUMS[COUNT(R.SUMS)] := SUM_IN_HEX(WORTH, R.WHERE);
+      'OF' "PATCH"    'THEN' 'BEGIN' 'ADD' WORTH 'TO' PATCHES; 'ADD' "" 'TO' PATCH_SUMS; 'END'
+      'OF' "CHECKSUM" 'THEN' 'IF' LAST = "PATCH" 'THEN' PATCH_SUMS[COUNT(PATCH_SUMS)] := SUM_IN_HEX(WORTH, R.WHERE) 'ELSE' R.SUMS[COUNT(R.SUMS)] := SUM_IN_HEX(WORTH, R.WHERE);
+      'OF' "LIKE"     'THEN' 'ADD' WORTH 'TO' R.LIKE;
       'OF' "NEEDS"    'THEN' 'ADD' WORTH 'TO' R.NEEDS;
       'OF' "BUILD"    'THEN' 'ADD' WORTH 'TO' R.STEPS;
       'OF' "WITH"     'THEN' 'IF' WORTH <> "" 'THEN' 'ADD' WORTH 'TO' R.AROUND;
     'END'
+    LAST := PARTS[2 * I + 3];
   'END'
+  R.SOURCES := R.SOURCES + PATCHES;
+  R.SUMS := R.SUMS + PATCH_SUMS;
+  R.PATCHES := COUNT(PATCHES);
   'IF' 'NOT' IS_UNIT_NAME(R.NAME) 'OR' IS_STORE_NAME(R.NAME) 'THEN' 'REFUSE' R.WHERE + ". Not a package's name: " + R.NAME;
   'IF' R.NAME 'IN' OWN_UNITS 'THEN' 'REFUSE' R.WHERE + ". " + R.NAME + " is one of Mondas's own";
   -- With a version that begins with a digit, others can tell it from the name.
@@ -71,7 +83,7 @@
   -- A place in the store that is written into a step is needed for that step.
   'FOR' 'EACH' WORDS 'IN' R.STEPS + R.AROUND 'DO' 'FOR' 'EACH' PIECE 'IN' SPLIT(WORDS, CHARACTER(1)) 'DO'
     'IF' STARTS(PIECE, "unit ") 'THEN' 'ADD' SLICE(PIECE, 6, LENGTH(PIECE) - 5) 'TO' R.NEEDS;
-  'FOR' 'EACH' N 'IN' R.NEEDS 'DO' 'IF' 'NOT' IS_UNIT_NAME(N) 'THEN' 'REFUSE' R.WHERE + ". Not a unit's name: " + N;
+  'FOR' 'EACH' N 'IN' R.NEEDS + R.LIKE 'DO' 'IF' 'NOT' IS_UNIT_NAME(N) 'THEN' 'REFUSE' R.WHERE + ". Not a unit's name: " + N;
   'FOR' 'EACH' A 'IN' R.AROUND 'DO' 'IF' FIND(A, "=", 1) < 2 'THEN' 'REFUSE' R.WHERE + ". Not NAME=value: " + A;
   'ANSWER' R;
 'END'
@@ -192,14 +204,54 @@
     'IF' KEY 'IN' BUILDING_BEFORE 'THEN' FOR_BUILDING[KEY] := BUILDING_BEFORE[KEY]
     'ELSE' 'BEGIN'
       'IF' 'NOT' EXISTS(P.ROOT + "/names") 'THEN' GET_NAMES(P);
-      'LET' WHOLE := PLAIN_NAME(SETTLED_FOR(P, NAME));
-      'FOR' 'EACH' PART 'IN' ["-bin", "-lib"] 'DO' 'IF' ENDS(WHOLE, PART) 'THEN' WHOLE := SLICE(WHOLE, 1, LENGTH(WHOLE) - 4);
+      'LET' WHOLE := WITHOUT_PART(PLAIN_NAME(SETTLED_FOR(P, NAME)));
       'LET' FOUND := MATCHES(P, WHOLE + "-dev");
       FOR_BUILDING[KEY] := 'IF' COUNT(FOUND) = 0 'THEN' "none" 'ELSE' CHOOSE(P, FOUND, WHOLE + "-dev", "out").STORE_NAME;
     'END'
   'END'
   'ANSWER' 'IF' FOR_BUILDING[KEY] = "none" 'THEN' "" 'ELSE' FOR_BUILDING[KEY];
 'END'
+
+-- A name without the part of a unit at its end.
+'FUNCTION' WITHOUT_PART(NAME : 'TEXT') : 'TEXT';
+'BEGIN'
+  'FOR' 'EACH' PART 'IN' ["-bin", "-lib", "-dev", "-out", "-man", "-doc", "-data", "-libs"] 'DO' 'IF' ENDS(NAME, PART) 'THEN' 'ANSWER' SLICE(NAME, 1, LENGTH(NAME) - LENGTH(PART));
+  'ANSWER' NAME;
+'END'
+
+-- What nixpkgs' own unit of a name needs, and the part of each of those that others are built
+-- with: most of what building it again takes. What it was only built with, such as
+-- meson, isn't in it any more, and has to be asked for.
+'FUNCTION' NEEDS_LIKE(P : PLACES, NAME : 'TEXT') : 'LIST' 'OF' 'TEXT';
+'BEGIN'
+  'LET' OUT := 'LIST' 'OF' 'TEXT';
+  'LET' IT := SETTLED_FOR(P, NAME);
+  'LET' ITS := WITHOUT_PART(PLAIN_NAME(IT));
+  'FOR' 'EACH' N 'IN' LOOK_UP(P, IT).NEEDS 'DO' 'BEGIN'
+    'LET' PLAIN_ONE := PLAIN_NAME(N);
+    'LET' OURS := WITHOUT_PART(PLAIN_ONE) = ITS;            -- another part of itself
+    -- The compiler brings its own of these.
+    'FOR' 'EACH' T 'IN' ["glibc-", "gcc-", "bash-", "coreutils-"] 'DO' OURS := OURS 'OR' STARTS(PLAIN_ONE, T);
+    'IF' 'NOT' OURS 'THEN' 'BEGIN'
+      'ADD' N 'TO' OUT;
+      'LET' KEY := PLAIN_ONE + "=dev";
+      'IF' 'NOT' (KEY 'IN' FOR_BUILDING) 'THEN' 'BEGIN'
+        'IF' KEY 'IN' BUILDING_BEFORE 'THEN' FOR_BUILDING[KEY] := BUILDING_BEFORE[KEY]
+        'ELSE' 'BEGIN'
+          'IF' 'NOT' EXISTS(P.ROOT + "/names") 'THEN' GET_NAMES(P);
+          FOR_BUILDING[KEY] := "none";
+          -- Of several called the same, the one that leads to this very unit.
+          'FOR' 'EACH' D 'IN' MATCHES(P, WITHOUT_PART(PLAIN_ONE) + "-dev") 'DO' 'IF' FOR_BUILDING[KEY] = "none" 'THEN' 'IF' N 'IN' LOOK_UP(P, D).NEEDS 'THEN' FOR_BUILDING[KEY] := D;
+        'END'
+      'END'
+      'IF' FOR_BUILDING[KEY] <> "none" 'THEN' 'ADD' FOR_BUILDING[KEY] 'TO' OUT;
+    'END'
+  'END'
+  'ANSWER' OUT;
+'END'
+
+-- Names that stand for more than one unit, or for one that is called something else.
+'LET' SHORT_FOR := ["l66" : ["mondas-cybrpk"], "rust" : ["cargo", "rustc-wrapper"]];
 
 -- 32 letters that stand for some text.
 'FUNCTION' LETTERS_FOR(P : PLACES, WHOLE : 'TEXT') : 'TEXT';
@@ -223,8 +275,9 @@
     'IF' ENDS(R.SOURCES[I], ".l66") 'AND' 'NOT' ("l66" 'IN' NEEDS) 'THEN' 'ADD' "l66" 'TO' NEEDS;
   'END'
   'LET' INPUTS := 'LIST' 'OF' 'TEXT';
-  'FOR' 'EACH' GIVEN_NAME 'IN' NEEDS 'DO' 'BEGIN'
-    'LET' N := 'IF' GIVEN_NAME = "l66" 'THEN' "mondas-cybrpk" 'ELSE' GIVEN_NAME;
+  'LET' ALL := 'LIST' 'OF' 'TEXT';
+  'FOR' 'EACH' N 'IN' NEEDS 'DO' ALL := ALL + ('IF' N 'IN' SHORT_FOR 'AND' 'NOT' (N 'IN' RECIPES) 'THEN' SHORT_FOR[N] 'ELSE' [N]);
+  'FOR' 'EACH' N 'IN' ALL 'DO' 'BEGIN'
     'LET' FOUND := 'LIST' 'OF' 'TEXT';
     'IF' N 'IN' RECIPES 'THEN' FOUND := [PLANNED(P, N)]
     'ELSE' 'IF' N 'IN' OWN_UNITS 'THEN' FOUND := [MADE_HERE(P, N)]
@@ -235,6 +288,8 @@
     'FOR' I := 1 'TO' COUNT(R.AROUND) 'DO' R.AROUND[I] := JOINED(SPLIT(R.AROUND[I], MARK), "/nix/store/" + FOUND[1]);
     'FOR' 'EACH' F 'IN' FOUND 'DO' 'IF' F <> "" 'AND' 'NOT' (F 'IN' INPUTS) 'THEN' 'ADD' F 'TO' INPUTS;
   'END'
+  'FOR' 'EACH' N 'IN' R.LIKE 'DO' 'ATTEMPT' 'FOR' 'EACH' F 'IN' NEEDS_LIKE(P, N) 'DO' 'IF' 'NOT' (F 'IN' INPUTS) 'THEN' 'ADD' F 'TO' INPUTS
+    'REFUSED' WHY 'DO' 'REFUSE' R.WHERE + ". " + WHY;
   'LET' TOOLS := 'LIST' 'OF' 'TEXT';
   'IF' SEARCHES_ALOUD 'THEN' 'FOR' 'EACH' T 'IN' TOOL_NAMES() 'DO' 'IF' SEARCHES_ALOUD 'AND' 'NOT' (T 'IN' FOR_BUILDING) 'AND' 'NOT' (T 'IN' BUILDING_BEFORE) 'THEN' 'BEGIN'
     READING("Search", "a compiler, and what goes with it");
@@ -243,7 +298,7 @@
   'FOR' 'EACH' T 'IN' TOOL_NAMES() 'DO' 'ADD' SETTLED_FOR(P, T) 'TO' TOOLS;
   SEARCHES_ALOUD := 'TRUE';
   -- How it is done counts as well, since that is in the script.
-  'LET' WHOLE := JOINED(["package " + NAME, "version " + R.VERSION, "sources " + JOINED(SUMS, " ")] + R.SOURCES + ["inputs " + JOINED(INPUTS, " "), "tools " + JOINED(TOOLS, " ")]
+  'LET' WHOLE := JOINED(["package " + NAME, "patches " + TEXT_OF(R.PATCHES), "version " + R.VERSION, "sources " + JOINED(SUMS, " ")] + R.SOURCES + ["inputs " + JOINED(INPUTS, " "), "tools " + JOINED(TOOLS, " ")]
                       + R.STEPS + ["around"] + R.AROUND, "\n") + "\n";
   'LET' STORE_NAME := LETTERS_FOR(P, WHOLE + SCRIPT) + "-" + NAME + "-" + R.VERSION;
   PLANS[NAME] := PLAN(OF_IT := R, STORE_NAME := STORE_NAME, INPUTS := INPUTS, TOOLS := TOOLS, SUMS := SUMS, BUILT_FROM := WHOLE);
@@ -334,6 +389,10 @@
 
 'LET' SCRIPT := 'FILE' "build.sh";
 
+-- What was said, if it can be read as text.
+'FUNCTION' READ_LOG(LOG : 'TEXT') : 'TEXT';
+'BEGIN' 'ATTEMPT' 'ANSWER' READ_FILE(LOG) 'REFUSED' WHY 'DO' 'ANSWER' ""; 'END'
+
 -- Carry out one plan. What it needs is in the store by now.
 'PROCEDURE' BUILD_ONE(P : PLACES, B : PLAN);
 'BEGIN'
@@ -347,12 +406,13 @@
   'FOR' 'EACH' F 'IN' [MADE, ROOM, ROOM + "/sources", ROOM + "/steps", ROOM + "/home", ROOM + "/tmp"] 'DO' MAKE_FOLDER(F);
   WRITE_FILE(ROOM + "/build.sh", SCRIPT);
   'LET' AROUND := 'LIST' 'OF' 'TEXT';
-  'LET' LIST_OF_SOURCES := "";
+  'LET' PATCHES := "";
   'FOR' I := 1 'TO' COUNT(R.SOURCES) 'DO' 'BEGIN'
     'LET' FILE := TEXT_OF(I) + "/" + SOURCE_NAME(R.SOURCES[I]);
     MAKE_FOLDER(ROOM + "/sources/" + TEXT_OF(I));
     BRING_SOURCE(P, R.SOURCES[I], B.SUMS[I], ROOM + "/sources/" + FILE);
     AROUND := AROUND + ["SOURCE_" + TEXT_OF(I) + "=/build/sources/" + FILE];
+    'IF' I > COUNT(R.SOURCES) - R.PATCHES 'THEN' PATCHES := PATCHES + " /build/sources/" + FILE;
   'END'
   -- One more digit than there can be steps, so that they stay in order.
   'FOR' I := 1 'TO' COUNT(R.STEPS) 'DO' WRITE_FILE(ROOM + "/steps/" + SLICE(TEXT_OF(1000 + I), 2, 3), R.STEPS[I] + "\n");
@@ -365,7 +425,7 @@
     'IF' SHELL = "" 'AND' EXISTS(P.ROOT + "/nix/store/" + S + "/bin/bash") 'THEN' SHELL := "/nix/store/" + S + "/bin/bash";
   'END'
   'IF' SHELL = "" 'THEN' 'REFUSE' R.NAME + ". There is no bash to build it with";
-  AROUND := AROUND + ["OUT=/nix/store/" + B.STORE_NAME, "out=/nix/store/" + B.STORE_NAME, "NAME=" + R.NAME, "VERSION=" + R.VERSION, "INPUTS=" + TRIM(PLACES_OF), "TOOLS=" + TRIM(TOOLS_AT),
+  AROUND := AROUND + ["PATCHES=" + TRIM(PATCHES), "OUT=/nix/store/" + B.STORE_NAME, "out=/nix/store/" + B.STORE_NAME, "NAME=" + R.NAME, "VERSION=" + R.VERSION, "INPUTS=" + TRIM(PLACES_OF), "TOOLS=" + TRIM(TOOLS_AT),
                     "HOME=/build/home", "TMPDIR=/build/tmp", "CORES=" + TRIM(OUTPUT_OF(["nproc"])), "NIX_STORE=/nix/store", "SHELL=" + SHELL, "CONFIG_SHELL=" + SHELL,
                     "LC_ALL=C", "TZ=UTC", "SOURCE_DATE_EPOCH=315532801", "TERM=dumb"] + R.AROUND;
 
@@ -376,12 +436,20 @@
   LINE := LINE + ["--bind", MADE, "/nix/store/" + B.STORE_NAME, "--bind", ROOM, "/build", "--symlink", SHELL, "/bin/sh", "--symlink", SHELL, "/bin/bash", "--chdir", "/build"];
   'FOR' 'EACH' A 'IN' AROUND 'DO' 'BEGIN' 'LET' E := FIND(A, "=", 1); LINE := LINE + ["--setenv", SLICE(A, 1, E - 1), SLICE(A, E + 1, LENGTH(A) - E)]; 'END'
   'LET' LOG := P.ROOT + "/logs/" + R.NAME;
-  'LET' CODE := COMMAND(["sh", "-c", "exec \"$@\" > \"$0\" 2>&1 < /dev/null", LOG] + LINE + ["--", SHELL, "/build/build.sh"]);
+  -- First only unpack it and look at what it is made of, then fetch that, and then build.
+  'LET' CODE := COMMAND(["sh", "-c", "exec \"$@\" > \"$0\" 2>&1 < /dev/null", LOG] + LINE + ["--", SHELL, "/build/build.sh", "look"]);
+  'IF' CODE = 0 'THEN' 'BEGIN'
+    'IF' EXISTS(ROOM + "/Cargo.lock") 'THEN' BRING_CRATES(P, ROOM + "/Cargo.lock", ROOM, R.WHERE + ". " + R.NAME);
+    'IF' EXISTS(ROOM + "/go.sum") 'THEN' BRING_MODULES(P, ROOM + "/go.sum", ROOM, R.WHERE + ". " + R.NAME);
+    CODE := COMMAND(["sh", "-c", "exec \"$@\" >> \"$0\" 2>&1 < /dev/null", LOG] + LINE + ["--", SHELL, "/build/build.sh", "build"]);
+  'END'
   'IF' CODE <> 0 'THEN' 'BEGIN'
     PRINT("");
     SAY(OUTPUT_OF(["tail", "-n", "25", "--", LOG]));
     PRINT("");
     CLEAR(MADE);
+    -- go has found one that isn't what it should be. Have all of them fetched again.
+    'IF' FIND(READ_LOG(LOG), "checksum mismatch", 1) > 0 'THEN' CLEAR(P.ROOT + "/sources/go");
     -- What is there to look at stays, until something else is built.
     'REFUSE' R.WHERE + ". " + R.NAME + " wasn't built: it ended with " + TEXT_OF(CODE) + ". All of what it said is in " + LOG + ", and it stopped in " + ROOM;
   'END'

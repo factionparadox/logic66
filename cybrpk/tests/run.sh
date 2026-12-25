@@ -322,7 +322,84 @@ refuses "nothing to go by" "wasn't built: it ended with 1" "'CONTAINS' ONE; 'PAC
 refuses "nothing made"  "nothing was put in \$OUT"      "'CONTAINS' ONE; 'PACKAGE' ONE; 'VERSION' \"1\"; 'SOURCE' \"tool\"; 'BUILD' \"true\"; 'END'"
 refuses "needs what isn't" "nowhere. Unknown"           "'CONTAINS' ONE; 'PACKAGE' ONE; 'VERSION' \"1\"; 'SOURCE' \"tool\"; 'NEEDS' NOWHERE; 'END'"
 refuses "two of a name" "one is a package already"      "'PACKAGE' ONE; 'VERSION' \"1\"; 'SOURCE' \"tool\"; 'END'" "'PACKAGE' ONE; 'VERSION' \"2\"; 'SOURCE' \"tool\"; 'END'"
-unset CYBRPK_TOOLS
+# One that is changed, and is made of whatever another needs.
+mkdir -p "$work/pack/b"; printf -- '--- a/file\n+++ b/file\n@@ -1 +1 @@\n-inside\n+changed\n' > "$at/fix.patch"
+printf -- '--- a/file\n+++ b/file\n@@ -1 +1 @@\n-something else\n+changed\n' > "$at/wrong.patch"
+like() { echo "'PACKAGE' THING; 'VERSION' \"2\"; 'SOURCE' \"file://$work/thing.tar\" 'CHECKSUM' \"sha256:$sum\"; 'PATCH' \"$1.patch\"; 'LIKE' $2; 'BUILD' \"cp file \$OUT; echo \$LIBRARY_PATH \$C_INCLUDE_PATH > \$OUT/paths\"; 'END'"; }
+describe "'CONTAINS' THING; $(like fix PARTER)"
+says "a patch"          0 "Built.     thing-2"          "$cybrpk" switch yes
+unit=$(echo "$root"/nix/store/*-thing-2)
+holds "it was changed"  "$unit/file"                    "changed"
+holds "with what the other needs" "$unit/paths"         "-parted-3/lib /nix/store/"
+holds "and the part to build with" "$unit/paths"        "-parted-3-dev/include"
+if grep -q parter "$unit/paths"; then cp "$unit/paths" "$work/out"; fail "but not the other"; else pass; fi
+says "that is locked"   0 "for:parted-3=dev "           cat "$lock"
+says "and settled"      0 "already matches"             "$cybrpk" switch
+sed -i 's/+changed/+changed again/' "$at/fix.patch"
+says "another patch"    0 "Change.    thing-2, made anew" "$cybrpk" switch yes
+describe "'CONTAINS' THING; $(like wrong PARTER)"
+says "one that doesn't fit" 1 "it ended with 1"         "$cybrpk" switch yes
+describe "'CONTAINS' THING; $(like fix NOWHERE)"
+says "like nothing"     1 "nowhere. Unknown"            "$cybrpk" switch yes
+describe "'CONTAINS' THING; 'PACKAGE' THING; 'VERSION' \"3\"; 'SOURCE' \"tool\"; 'BUILD' \"cp -r \" + PLACE_OF(\"parted-3-dev\") + \"/include \$OUT; echo mine > \$OUT/mine\"; 'END'"
+says "a finished unit, altered" 0 "Built.     thing-3" "$cybrpk" switch yes
+holds "it is a copy"    "$(echo "$root"/nix/store/*-thing-3)/mine" "mine"
+# Libraries that Rust and Go look for by themselves. This stands in for the network: it
+# reads the orders that curl would, and has only what is in the folder.
+mkdir -p "$work/net" "$work/pbin" "$work/pack/tiny-1.0.0+x" "$at/rusty" "$at/goes"
+cat > "$work/pbin/curl" <<'S'
+#!/bin/bash
+[[ " $* " = *" --config "* ]] || exec "$REAL_CURL" "$@"
+while read -r word _ value; do
+    value=${value%\"}; value=${value#\"}
+    if [ "$word" = url ]; then from=$NET/${value##*/}; echo "$value" >> "$NET/asked"; else cp "$from" "$value" || exit 22; fi
+done < "${!#}"
+S
+chmod +x "$work/pbin/curl"; REAL_CURL=$(command -v curl); export REAL_CURL NET="$work/net"
+wanted() { env PATH="$work/pbin:$PATH" "$cybrpk" "$@"; }
+echo "tiny" > "$work/pack/tiny-1.0.0+x/lib.rs"; tar -C "$work/pack" -czf "$work/net/tiny-1.0.0%2Bx.crate" tiny-1.0.0+x
+crate=$(sha256sum < "$work/net/tiny-1.0.0%2Bx.crate" | cut -c1-64)
+index=registry+https://github.com/rust-lang/crates.io-index
+# crate SOURCE SUM: what the program is made of
+crate() { printf 'version = 3\n\n[[package]]\nname = "rusty"\nversion = "1.0.0"\ndependencies = [\n "tiny",\n]\n\n[[package]]\nname = "tiny"\nversion = "1.0.0+x"\nsource = "%s"\nchecksum = "%s"\n' "$1" "$2" > "$at/rusty/Cargo.lock"; }
+rusty="'CONTAINS' RUSTY; 'PACKAGE' RUSTY; 'VERSION' \"1\"; 'SOURCE' \"rusty\"; 'BUILD' \"cp -r /build/vendor/* \$CARGO_HOME/config.toml \$OUT\"; 'END'"
+describe "$rusty"
+crate "$index" "$(echo x | sha256sum | cut -c1-64)"
+says "a crate that isn't it" 1 "Its library tiny-1.0.0+x. Checksum. False" wanted switch yes
+crate "$index" "$crate"
+says "a crate"          0 "Fetching.  1 file of its"    wanted switch yes
+unit=$(echo "$root"/nix/store/*-rusty-1)
+holds "it is there"     "$unit/tiny-1.0.0+x/lib.rs"     "tiny"
+holds "with its checksum" "$unit/tiny-1.0.0+x/.cargo-checksum.json" "\"package\":\"$crate\""
+holds "cargo is told"   "$unit/config.toml"             'directory = "/build/vendor"'
+holds "where it came from" "$work/net/asked"            "https://static.crates.io/crates/tiny/tiny-1.0.0%2Bx.crate"
+printf '[[package]]\nname = "tiny"\nversion = "1.0.0+x"\nsource = "%s"\n\n[metadata]\n"checksum tiny 1.0.0+x (%s)" = "%s"\n' $index $index "$crate" > "$at/rusty/Cargo.lock"
+says "an old list, and nothing to fetch" 0 "Built.     rusty-1" "$cybrpk" switch yes
+mkdir "$at/rusty/deep"; mv "$at/rusty/Cargo.lock" "$at/rusty/deep"
+sed -i "s/'BUILD'/'WITH' \"FOLDER=deep\"; 'BUILD' \"pwd > \$OUT\/where\",/" "$CYBRPK_SYSTEM"
+says "in a folder"      0 "Built.     rusty-1"          "$cybrpk" switch yes
+holds "it began there"  "$(echo "$root"/nix/store/*-rusty-1 | tr ' ' '\n' | while read -r u; do [ ! -e "$u/where" ] || echo "$u"; done)/where" "/deep"
+mv "$at/rusty/deep/Cargo.lock" "$at/rusty"; describe "$rusty"
+crate "git+https://example.org/tiny#1" ""
+says "a crate from git" 1 "comes from a git repository" wanted switch yes
+crate "registry+https://example.org/index" "$crate"
+says "from elsewhere"   1 "comes from somewhere else than crates.io" wanted switch yes
+crate "$index" "../../x"
+says "a spoiled list"   1 "Its Cargo.lock is damaged"   wanted switch yes
+printf 'module\n' > "$work/net/v1.2.0.mod"; echo zip > "$work/net/v1.2.0.zip"
+printf 'example.org/!Big/thing v1.2.0 h1:x=\n' > "$at/goes/go.sum"
+describe "'CONTAINS' GOES; 'PACKAGE' GOES; 'VERSION' \"1\"; 'SOURCE' \"goes\"; 'BUILD' \"cp -r /build/modules/* \$OUT; echo \$GOPROXY > \$OUT/from\"; 'END'"
+says "a spoiled go.sum" 1 "Its go.sum is damaged"       wanted switch yes
+printf 'example.org/Big/thing v1.2.0 h1:x=\nexample.org/Big/thing v1.2.0/go.mod h1:y=\n' > "$at/goes/go.sum"
+says "modules"          0 "Fetching.  2 files of its"   wanted switch yes
+unit=$(echo "$root"/nix/store/*-goes-1)
+holds "a module"        "$unit/example.org/!big/thing/@v/v1.2.0.zip" "zip"
+holds "what it needs"   "$unit/example.org/!big/thing/@v/v1.2.0.mod" "module"
+holds "its version"     "$unit/example.org/!big/thing/@v/v1.2.0.info" '{"Version":"v1.2.0"}'
+holds "go is told"      "$unit/from"                    "file:///build/modules"
+printf 'example.org/other v9.0.0 h1:x=\n' > "$at/goes/go.sum"
+says "one that isn't there" 1 "Its libraries. Not all downloaded" wanted switch yes
+unset CYBRPK_TOOLS REAL_CURL NET
 else
     echo "Passed over: building packages (needs bash and busybox)"
 fi

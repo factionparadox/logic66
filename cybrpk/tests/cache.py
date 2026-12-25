@@ -146,7 +146,7 @@ later = publish(store_name("later-2"), {"bin": {"later": ("file", b"2", True)}},
 # program that needs nothing else.
 try:
     busybox = read("/usr/bin/busybox" if os.path.exists("/usr/bin/busybox") else "/bin/busybox")
-    tools = {name: ("link", "busybox") for name in "echo sh ls cat grep ps sleep uname mount touch dmesg stty id tty env mkdir cp chmod find head tail tr printf cat tar gzip xz readlink dirname wc ln mv rm test".split()}
+    tools = {name: ("link", "busybox") for name in "echo sh ls cat grep ps sleep uname mount touch dmesg stty id tty env mkdir cp chmod find head tail tr printf cat tar gzip xz readlink dirname wc ln mv rm test patch".split()}
     publish(store_name("busybox-1"), {"bin": {"busybox": ("file", busybox, True), **tools}})
 except OSError:
     pass
@@ -169,6 +169,8 @@ if os.path.exists("/bin/bash"):
     parted = publish(store_name("parted-3"), {"lib": {"libparted.so": ("file", b"", False)}})
     publish(store_name("parted-3-dev"), {"include": {"parted.h": ("file", b"", False)},
             "nix-support": {"propagated-build-inputs": ("file", b" /nix/store/" + parted.encode() + b"\n", False)}}, needs=[parted])
+    # something that needs it
+    publish(store_name("parter-1"), {"bin": {"parter": ("file", parted.encode(), True)}}, needs=[parted])
 
 # What the kernel asks for its parts: here one that has none.
 publish(store_name("kmod-34"), {"bin": {"modprobe": ("file", b"#!/bin/sh\nexit 1\n", True)}})

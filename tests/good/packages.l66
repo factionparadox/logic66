@@ -6,8 +6,11 @@
 'PACKAGE' EXAMPLE;
   'VERSION' "1.0";
   'SOURCE'  MIRROR + "example-1.0.tar.xz" 'CHECKSUM' "sha256:00";
-  'SOURCE'  "fix.patch";
+  'SOURCE'  "more.tar";
+  'PATCH'   "fix.patch";
+  'PATCH'   MIRROR + "other.patch" 'CHECKSUM' "sha256:01";
   'NEEDS'   MESON, LIBRARIES, "gtk+3";
+  'LIKE'    GIMP, "gtk+3";
   'BUILD'   "meson setup out --prefix=$OUT", "ninja -C out install";
   'BUILD'   "echo \"done\"	it";
   'WITH'    "A=b c";

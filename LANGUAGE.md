@@ -672,13 +672,28 @@ From then on `EXAMPLE` is that unit, wherever a unit can be named, even if nixpk
 |---|---|
 | `'VERSION'` text | Its version, which begins with a digit |
 | `'SOURCE'` text | Where the source is: an address, or a file or folder on this computer, found from the system's file. The first is what is built. Any others are there as well |
-| `'CHECKSUM'` text | What a download has to be, right after its `'SOURCE'`. It is a SHA-256, in any of the usual ways of writing one |
+| `'CHECKSUM'` text | What a download has to be, right after its `'SOURCE'` or `'PATCH'`. It is a SHA-256, in any of the usual ways of writing one |
+| `'PATCH'` text | A change to make to the source before anything else, as `diff -u` and `git diff` write them. It is found as a source is |
 | `'NEEDS'` unit, ... | Units that it is built with, or that it uses when it runs. Other packages can be among them |
+| `'LIKE'` unit, ... | Whatever nixpkgs' own unit of that name needs, this needs too |
 | `'BUILD'` text, ... | The steps, one after another, in one shell. Without any, the usual ones for its sort of source are taken |
 | `'WITH'` `"NAME=value"`, ... | Adds to the surroundings that it is built in |
 
 - **Every download needs a checksum**, or it is rejected. `cybrpk` then says what the checksum of the download is.
 - **Only `'VERSION'` and `'SOURCE'` have to be there.** A program in LOGIC 66 needs nothing more: `'SOURCE' "hello.l66"`.
+- **Rust and Go** are `'NEEDS' RUST` and `'NEEDS' GO`. The libraries such a program is made of are fetched for it, and need nothing written about them.
+
+To change a program that nixpkgs has, make a package with the same name:
+
+```
+'PACKAGE' HEXYL;
+  'VERSION'  "0.16.0";
+  'SOURCE'   "https://github.com/sharkdp/hexyl/archive/refs/tags/v0.16.0.tar.gz"
+             'CHECKSUM' "sha256:...";
+  'PATCH'    "larger.patch";
+  'NEEDS'    RUST;
+'END'
+```
 
 `cybrpk/README.md` says what a package finds around it while it is built.
 

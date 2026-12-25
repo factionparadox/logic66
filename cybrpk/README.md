@@ -170,7 +170,19 @@ What it finds:
 | `$NAME`, `$VERSION`, `$CORES` | Its name, its version, and how many things to do at once |
 | `PATH`, `PKG_CONFIG_PATH` and their like | All that it needs, with the parts that nixpkgs keeps for building with |
 
-**Without a `'BUILD'`** it goes by what is in the source: `meson.build`, `CMakeLists.txt`, `configure`, a `Makefile`, or programs in LOGIC 66. The first two have to be able to find meson and ninja, or cmake, in `'NEEDS'`.
+**Without a `'BUILD'`** it goes by what is in the source: `meson.build`, `CMakeLists.txt`, `Cargo.toml`, `go.mod`, `configure`, a `Makefile`, or programs in LOGIC 66. The first four need `MESON, NINJA`, `CMAKE`, `RUST` or `GO` in `'NEEDS'`.
+
+If what is to be built is in a folder of the source, `'WITH' "FOLDER=its/name"` begins there.
+
+**Rust and Go.** Such a program is made of many libraries, and says which in `Cargo.lock` or `go.sum`, with a checksum for each. cybrpk unpacks the source, reads that, and fetches them from `static.crates.io` or `proxy.golang.org`. Only then does the building begin, still with no network. cybrpk proves each crate, and go proves each module, by the checksums in that file. They are there for steps of your own as well.
+
+- If the source comes without its `Cargo.lock`, give it as another `'SOURCE'`, called that.
+- A library that comes straight from a git repository is refused, as nothing says what it should be.
+- Programs in Go are built without C. `'WITH' "CGO_ENABLED=1"` allows it.
+
+**Changing a program that nixpkgs has.** Units come finished, without the recipe they were made by, so the source has to be given. `'PATCH'` changes it, and `'LIKE'` asks for what nixpkgs' own unit needs when it runs, with the parts to build with. What that was only built with, such as meson, can't be seen in it, and goes in `'NEEDS'`. A package with the same name takes its place everywhere, in the ready modules too.
+
+To change only the files of a finished unit there is no need to build it: `'BUILD'` can copy it, from `PLACE_OF(HELLO)`, and alter the copy.
 
 **Afterwards** what is only for finding faults is taken out, scripts are told where their programs are, and what the package leads to is looked up in it. Only that is needed from then on, so the compiler doesn't come along.
 
@@ -243,8 +255,7 @@ With `CYBRPK_TEST_KERNEL` and `CYBRPK_TEST_MODULES` naming a kernel and its modu
 ## Still to come
 
 - Graphics drivers for programs run in the shell.
-- Changing how a unit from nixpkgs is built.
-- Packages that fetch parts of themselves while they are built, as those in Rust and Go do.
+- Libraries in Rust that come from git, and what programs in other languages, such as JavaScript and Python, fetch for themselves.
 - Removing systems and units that are no longer wanted.
 - Users, choosing a system when the machine starts, and a kernel of its own.
 - Starting from a real disk.

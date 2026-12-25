@@ -1,4 +1,4 @@
--- 3|Expected 'VERSION', 'SOURCE', 'NEEDS', 'BUILD', 'WITH' or 'END'
+-- 3|Expected 'VERSION', 'SOURCE', 'PATCH', 'NEEDS', 'LIKE', 'BUILD', 'WITH' or 'END'
 'PACKAGE' A;
   'VERSION' "1";
   'RUN' "x";

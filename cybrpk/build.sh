@@ -1,7 +1,9 @@
 # What happens inside, when cybrpk builds a package. See recipes.l66 for what is around it.
 #
-# It finds everything that was asked for, unpacks the source, goes through the steps, or
-# works out the usual ones, and leaves nothing behind that leads to more than is needed.
+# It is run twice. With "look" it unpacks the source, changes it as the patches say, and puts
+# down what the source has to say of its libraries, so that they can be fetched. With "build"
+# it goes through the steps, or works out the usual ones, and leaves nothing behind that
+# leads to more than is needed.
 set -eo pipefail
 shopt -s nullglob
 
@@ -34,6 +36,7 @@ needs() { has "$1" || { echo "It is built with $1, which isn't here: add $2 to '
 # ---- The source ----
 
 # The first is what is built. It may be a folder, an archive, or a single file.
+if [ "$1" = look ]; then
 mkdir -p /build/source
 cd /build/source
 if [ -d "$SOURCE_1" ]; then
@@ -49,6 +52,38 @@ else
     if [ ${#all[@]} -eq 1 ] && [ -d "${all[0]}" ]; then cd "${all[0]}"; fi
 fi
 chmod -R u+w .
+for p in $PATCHES; do
+    echo "+ patch ${p##*/}"
+    patch -p1 -i "$p"
+done
+# What is to be built can be in a folder of it.
+cd "${FOLDER:-.}"
+pwd > /build/where
+# Lists of libraries, from the source or beside it. Some sources have them all in a folder called
+# vendor, and for Rust say so in settings of their own, as that name is used for other things.
+for i in /build/sources/*/Cargo.lock /build/sources/*/go.sum; do cp "$i" .; done
+[ ! -f Cargo.lock ] || { [ -d vendor ] && cat .cargo/config* 2> /dev/null | grep -q vendor; } || cp Cargo.lock /build/Cargo.lock
+[ ! -f go.sum ] || [ -f vendor/modules.txt ] || cp go.sum /build/go.sum
+exit
+fi
+cd "$(</build/where)"
+
+# ---- Libraries that were fetched ----
+
+# cargo looks for each crate in a folder, with a file that says what its checksum was.
+if [ -f /build/crates/list ]; then
+    mkdir -p /build/vendor "$HOME/.cargo"
+    while read -r name sum; do
+        tar --no-same-owner -xzf "/build/crates/$name.crate" -C /build/vendor
+        printf '{"files":{},"package":"%s"}' "$sum" > "/build/vendor/$name/.cargo-checksum.json"
+    done < /build/crates/list
+    printf '[source.crates-io]\nreplace-with = "fetched"\n[source.fetched]\ndirectory = "/build/vendor"\n' > "$HOME/.cargo/config.toml"
+fi
+export CARGO_HOME="$HOME/.cargo" CARGO_NET_OFFLINE=true CARGO_BUILD_JOBS="$CORES"
+# go looks for modules as it would on the network. It proves them by go.sum.
+export GOPROXY=off
+[ ! -f /build/modules/list ] || GOPROXY=file:///build/modules
+export GOSUMDB=off GOTOOLCHAIN=local GOPATH="$HOME/go" GOCACHE=/build/tmp/go GOTELEMETRY=off GOFLAGS="${GOFLAGS:--trimpath}" CGO_ENABLED="${CGO_ENABLED:-0}"
 
 # ---- Building ----
 
@@ -83,6 +118,22 @@ elif [ -f CMakeLists.txt ]; then
     cmake -B /build/out -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$OUT" -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_INSTALL_RPATH_USE_LINK_PATH=ON
     cmake --build /build/out -j "$CORES"
     cmake --install /build/out
+elif [ -f Cargo.toml ]; then
+    needs cargo RUST; needs rustc RUST
+    [ -f Cargo.lock ] || { echo "It has no Cargo.lock to say which libraries it is made of. One can be given as another 'SOURCE'"; exit 1; }
+    cargo build --release --frozen
+    # Every program that came of it, and every library that others can use.
+    for f in target/release/*; do
+        [ -f "$f" ] && [ -x "$f" ] || continue
+        case "$f" in *.so) mkdir -p "$OUT/lib"; cp "$f" "$OUT/lib/";; *) mkdir -p "$OUT/bin"; cp "$f" "$OUT/bin/";; esac
+    done
+elif [ -f go.mod ]; then
+    needs go GO
+    mkdir -p "$OUT/bin"
+    # What is meant to be run is at the top, or in cmd.
+    what=./...
+    if grep -qsE '^package main$' ./*.go; then what=.; elif [ -d cmd ]; then what=./cmd/...; fi
+    go build -ldflags="-s -w -buildid=" -o "$OUT/bin/" $what
 elif [ -f configure ]; then
     # Nearly every one of these begins with /bin/sh, which is here.
     sh ./configure --prefix="$OUT"
@@ -94,7 +145,7 @@ elif [ -f Makefile ] || [ -f makefile ] || [ -f GNUmakefile ]; then
 elif l=(*.l66); [ ${#l[@]} -gt 0 ]; then
     build_l66
 else
-    echo "Nothing here says how it is built, so 'BUILD' has to: there is no meson.build, CMakeLists.txt, configure, Makefile or .l66 file"
+    echo "Nothing here says how it is built, so 'BUILD' has to: there is no meson.build, CMakeLists.txt, Cargo.toml, go.mod, configure, Makefile or .l66 file"
     exit 1
 fi
 
