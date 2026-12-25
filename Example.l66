@@ -1,38 +1,14 @@
--- =====================================================================================
---  EXAMPLE.L66                                    A long look at LOGIC 66, for anyone
--- =====================================================================================
---
---  Lines that begin with two dashes, like this one, are notes for people. The computer
---  passes over them. Everything else is an order, a fact, or a question with one answer.
---
---  To run it:                      ./l66 run Example.l66
---  To make a program of it:        ./l66 build Example.l66       and then       ./Example
---
---  THE STORY.  December 1986. A second Earth has come out of deep space. As it passes, it
---  draws the energy out of ours. A small base in the snow has one reactor, a few machines
---  to keep running, and less power every day. Nobody in it has to decide what to turn off.
---  They wrote down what matters, and the logic does the rest.
---
---  Words in 'QUOTES AND CAPITALS' belong to the language. Every other name was made up for
---  this program. Text to be shown is in "double quotes".
+'USE' "lib/text.l66";
 
-'USE' "lib/text.l66";             -- borrow some tools for handling text, from another file
-
-
--- ---- 1. WHAT THERE IS -----------------------------------------------------------------
-
--- A switch is always in exactly one of its positions. There is no "maybe" and no "sort of".
 'SWITCH' ALERT := CALM, WATCHFUL, GRAVE;
 
--- A record is a form to fill in. Every machine in the base has one, and no box is left empty.
 'RECORD' MACHINE;
   NAME   : 'TEXT';
-  DRAWS  : 'NUMBER';              -- how much power it uses
-  WORTH  : 'NUMBER';              -- how much it matters: 1 is most of all
+  DRAWS  : 'NUMBER';
+  WORTH  : 'NUMBER';
   DOES   : 'TEXT';
 'END'
 
--- The machines, in no particular order. Sorting them is the computer's job.
 'LET' MACHINES := [
   MACHINE(NAME := "Kettle",         DRAWS := 9,  WORTH := 3, DOES := "makes the tea"),
   MACHINE(NAME := "Air and heat",   DRAWS := 30, WORTH := 1, DOES := "keeps everyone alive"),
@@ -42,35 +18,22 @@
   MACHINE(NAME := "Gramophone",     DRAWS := 5,  WORTH := 4, DOES := "plays the one record they have")
 ];
 
--- A table finds things by name, as a telephone book does.
 'LET' CREW := ["Barclay" : "looks after the reactor", "Cutler" : "gives the orders", "Dyson" : "reads the instruments"];
 
-
--- ---- 2. WHAT FOLLOWS FROM WHAT --------------------------------------------------------
-
--- A fact comes from outside. Here there are only two: how far away the planet is, in
--- thousands of miles, and how full the reactor is, out of 100.
 'FACT' DISTANCE := 900;
 'FACT' REACTOR  := 100;
 
--- A rule is worked out from facts. Nobody can set one by hand, and nobody has to remember to
--- bring it up to date: when a fact changes, all that follows from it changes too.
 'RULE' STATE   := 'IF' DISTANCE < 200 'THEN' ALERT.GRAVE 'ELSE' 'IF' DISTANCE < 600 'THEN' ALERT.WATCHFUL 'ELSE' ALERT.CALM;
 'RULE' RUNNING := AFFORDABLE(REACTOR);
 'RULE' IN_THE_DARK := 'NOT' ("Lights" 'IN' RUNNING);
 
--- And an event acts by itself, once, at the moment that something becomes true.
 'WHEN' 'CHANGED' STATE         'DO' PRINT("            >> The alert is now \(STATE).");
 'WHEN' IN_THE_DARK             'DO' PRINT("            >> The lights go out. Somebody finds a torch.");
 'WHEN' REACTOR < 45            'DO' PRINT("            >> Barclay says that this can't go on.");
 
-
--- ---- 3. HOW IT IS WORKED OUT ----------------------------------------------------------
-
--- A function is asked something, and answers. This one is asked what can be kept running.
 'FUNCTION' AFFORDABLE(POWER : 'NUMBER') : 'LIST' 'OF' 'TEXT';
 'BEGIN'
-  'LET' KEPT := 'LIST' 'OF' 'TEXT';            -- an empty list, to begin with
+  'LET' KEPT := 'LIST' 'OF' 'TEXT';
   'LET' LEFT := POWER;
   'FOR' 'EACH' M 'IN' SORTED(MACHINES, MATTERS_MORE) 'DO'
     'IF' M.DRAWS <= LEFT 'THEN' 'BEGIN'
@@ -80,20 +43,15 @@
   'ANSWER' KEPT;
 'END'
 
--- Whether one machine goes before another: by what it is worth, and if that is the same, the
--- one that uses less. The brackets have to be there. Without them it could be read in two
--- ways, and LOGIC 66 won't accept anything that could be read in two ways.
 'FUNCTION' MATTERS_MORE(A : MACHINE, B : MACHINE) : 'TRUTH';
 'BEGIN' 'ANSWER' A.WORTH < B.WORTH 'OR' (A.WORTH = B.WORTH 'AND' A.DRAWS < B.DRAWS); 'END'
 
--- How much the planet takes in a day. The nearer it is, the more.
 'FUNCTION' DRAINED(MILES : 'NUMBER') : 'NUMBER';
 'BEGIN'
-  'IF' MILES = 0 'THEN' 'REFUSE' "It is here";  -- a sum with no answer isn't given a made up one
+  'IF' MILES = 0 'THEN' 'REFUSE' "It is here";
   'ANSWER' 3000 / MILES + 2;
 'END'
 
--- A number as a bar, one block for every five.
 'FUNCTION' BAR(N : 'NUMBER') : 'TEXT';
 'BEGIN'
   'LET' OUT := "";
@@ -101,7 +59,6 @@
   'ANSWER' OUT;
 'END'
 
--- Some spaces after a text, so that what follows it lines up.
 'FUNCTION' PADDED(WORDS : 'TEXT', WIDTH : 'NUMBER') : 'TEXT';
 'BEGIN'
   'LET' OUT := WORDS;
@@ -109,10 +66,6 @@
   'ANSWER' OUT;
 'END'
 
-
--- ---- 4. WHAT IT DOES ------------------------------------------------------------------
-
--- A procedure does something, and has nothing to answer.
 'PROCEDURE' HEADING(WORDS : 'TEXT');
 'BEGIN'
   'LET' LINE := "";
@@ -130,14 +83,12 @@
   PRINT("");
   'FOR' 'EACH' M 'IN' SORTED(MACHINES, MATTERS_MORE) 'DO' PRINT("    \(PADDED(M.NAME + ".", 16))\(M.DOES), for \(M.DRAWS)");
 
-  -- A new list made out of an old one, in one line: only what each machine draws. Then a sum.
   'LET' TOTAL := 0;
   'FOR' 'EACH' D 'IN' ('EACH' M 'IN' MACHINES 'GIVES' M.DRAWS) 'DO' TOTAL := TOTAL + D;
   PRINT("");
   PRINT("    All of it together needs \(TOTAL), and the reactor gives \(REACTOR).");
 'END'
 
--- One day. It only changes two facts. Everything else that you see happen follows from them.
 'PROCEDURE' PASS_A_DAY(DAY : 'NUMBER');
 'BEGIN'
   'LET' BEFORE := RUNNING;
@@ -146,18 +97,15 @@
   'IF' POWER < 0 'THEN' POWER := 0;
   PRINT("    Day \(DAY).  \(BAR(POWER))  \(POWER)");
 
-  DISTANCE := MILES;                           -- here the logic wakes up
+  DISTANCE := MILES;
   REACTOR  := POWER;
 
-  -- What was running and isn't now, and the other way round.
   'LET' LOST   := 'EACH' NAME 'IN' BEFORE 'WHERE' 'NOT' (NAME 'IN' RUNNING);
   'LET' GAINED := 'EACH' NAME 'IN' RUNNING 'WHERE' 'NOT' (NAME 'IN' BEFORE);
   'IF' COUNT(LOST) > 0   'THEN' PRINT("            Turned off: \(JOINED(LOST, ", ")).");
   'IF' COUNT(GAINED) > 0 'THEN' PRINT("            There is enough again for: \(JOINED(GAINED, ", ")).");
 'END'
 
--- What to say about it. A 'CASE' has to deal with every position of a switch. If somebody adds
--- a new kind of alert and forgets this, the program can't be built until they have thought of it.
 'FUNCTION' VERDICT : 'TEXT';
 'BEGIN'
   'ANSWER' 'CASE' STATE
@@ -167,7 +115,6 @@
   'END';
 'END'
 
--- Somebody at the door. It waits for one key: Y or N. Anything else is not an answer.
 'PROCEDURE' ASK_THE_VISITOR;
 'BEGIN'
   HEADING("A visitor");
@@ -176,7 +123,7 @@
   'FOR' 'EACH' Q 'IN' QUESTIONS 'DO' 'BEGIN'
     SAY("    \(PADDED(Q, 30))Y or N?  ");
     'LET' PRESSED := 0;
-    'WHILE' 'NOT' (PRESSED 'IN' [89, 121, 78, 110]) 'DO' PRESSED := KEY();       -- Y, y, N, n, by number
+    'WHILE' 'NOT' (PRESSED 'IN' [89, 121, 78, 110]) 'DO' PRESSED := KEY();
     'LET' YES := PRESSED = 89 'OR' PRESSED = 121;
     PRINT('IF' YES 'THEN' "Yes" 'ELSE' "No");
     'IF' YES 'THEN' WEAKNESSES := WEAKNESSES + 1;
@@ -188,9 +135,6 @@
     'OTHERWISE' "Weaknesses: \(WEAKNESSES). They can be removed."
   'END');
 'END'
-
-
--- ---- 5. WHERE IT BEGINS ---------------------------------------------------------------
 
 'PROGRAM' EXAMPLE;
 'BEGIN'
@@ -205,13 +149,10 @@
   PRINT("    Running.   \('IF' COUNT(RUNNING) = 0 'THEN' "Nothing" 'ELSE' JOINED(RUNNING, ", "))");
   PRINT("    Analysis.  \(VERDICT())");
 
-  -- What can't be done is refused, with a reason, and never quietly passed over. Here the
-  -- refusal is caught, and the program carries on.
   PRINT("");
   'ATTEMPT' PRINT("    When it arrives it will take \(DRAINED(0)) a day.")
   'REFUSED' WHY 'DO' PRINT("    When it arrives: no answer. \(WHY).");
 
-  -- And if nobody is there to press a key, that is no reason to fail either.
   'ATTEMPT' ASK_THE_VISITOR()
   'REFUSED' WHY 'DO' PRINT("nobody answers.");
   PRINT("");
