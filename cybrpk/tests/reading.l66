@@ -5,6 +5,11 @@
   'LET' U := UPSTREAM_IN('FILE' "language.nix");
   -- What cybrpk puts in later is marked with bytes that can't be seen.
   PRINT(JOINED(SPLIT(JOINED(SPLIT(WRITTEN_OUT(U), "\" + CHARACTER(1) + \""), "<>"), "\" + CHARACTER(2) + \""), "<OUT>"));
+  -- And the same for a program in Python: only what the other hasn't got.
+  U := UPSTREAM_IN('FILE' "python.nix");
+  PRINT(JOINED(SPLIT(WRITTEN_OUT([U.LISTS["dependencies"], U.LISTS["build-system"], U.LISTS["nativeBuildInputs"], U.LISTS["pythonRelaxDeps"], U.LISTS["makeWrapperArgs"], [U.SAYS["format"], U.SAYS["postInstall"], U.MAKER], U.ADDRESSES] + U.GROUPS), "\" + CHARACTER(1) + \""), "<>"));
+  'FOR' 'EACH' SAME 'IN' ["{ python3Packages }: with python3Packages; toPythonApplication requests", "{ python3Packages }: python3Packages.buildPythonApplication { pname = \"x\"; format = \"wheel\"; }", "{ python3 }: (python3.override { packageOverrides = a: b: { }; }).pkgs.buildPythonApplication { }"] 'DO'
+    'ATTEMPT' 'BEGIN' 'LET' V := UPSTREAM_IN(SAME); PRINT("\(V.MADE_BY) \(V.NAME) \('IF' "format" 'IN' V.SAYS 'THEN' V.SAYS["format"] 'ELSE' "")"); 'END' 'REFUSED' WHY 'DO' PRINT("refused. \(WHY)");
   'FOR' 'EACH' BAD 'IN' ["{", "{ a = 1; }", "x: y: z", "''open", "{ stdenv }: stdenv.mkDerivation { a = ; }", "let a = a; in a", "{ f }: f { }", "1 }", "{ stdenv }: stdenv.mkDerivation (x: x)"] 'DO'
     'ATTEMPT' PRINT("read \(UPSTREAM_IN(BAD).NAME)") 'REFUSED' WHY 'DO' PRINT("\(BAD)   \(WHY)");
   PRINT(WRITTEN_OUT('EACH' P 'IN' ["1.10 1.9", "2.0pre1 2.0", "1.0 1.0.1", "1.0a 1.0b", "3 3", "1.0-2 1.0-10"] 'GIVES' VERSIONS_COMPARED(SPLIT(P, " ")[1], SPLIT(P, " ")[2])));

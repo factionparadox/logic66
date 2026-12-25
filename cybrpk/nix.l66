@@ -709,6 +709,7 @@
     'OF' NIX_SORT.IS_SET 'THEN' 'BEGIN'                          -- the package itself, or one of its sources
       'IF' "__toString" 'IN' V.SET 'THEN' 'ANSWER' UNKNOWN("a set that is text");
       'IF' "__fetch" 'IN' V.SET 'THEN' 'ANSWER' NIX_WORDS_OF("\(CHARACTER(1))source \(KNOWN_IS(V))\(CHARACTER(1))");
+      'IF' "__text" 'IN' V.SET 'THEN' 'ANSWER' GOT(V.SET["__text"]);
       'IF' "__fills" 'IN' V.SET 'THEN' 'ANSWER' NIX_WORDS_OF("\(CHARACTER(1))filled \(KNOWN_IS(V))\(CHARACTER(1))");
       'IF' "__made" 'IN' V.SET 'THEN' 'ANSWER' NIX_WORDS_OF(CHARACTER(2));
     'END'
@@ -751,6 +752,10 @@
         'IF' WHAT 'IN' NIX_SYSTEM 'THEN' 'ANSWER' NIX_WORDS_OF(NIX_SYSTEM[WHAT]);
         'IF' STARTS(NAME, "is") 'OR' NAME 'IN' NIX_IS_SO 'THEN' 'ANSWER' NIX_TRUTH(NAME 'IN' NIX_IS_SO);
       'END'
+    'END'
+    'IF' FIND(V.T, "python", 1) > 0 'THEN' 'BEGIN'
+      'IF' NAME = "pythonVersion" 'AND' 'NOT' STARTS(V.T, "python31") 'THEN' 'ANSWER' NIX_WORDS_OF(NIX_PYTHON);
+      'IF' STARTS(NAME, "isPy") 'THEN' 'ANSWER' NIX_TRUTH(NAME = "isPy3k");
     'END'
     'IF' NAME = "targetPrefix" 'AND' STARTS(V.T, "stdenv") 'THEN' 'ANSWER' NIX_WORDS_OF("");
     'IF' ENDS(V.T, ".cc") 'AND' STARTS(NAME, "is") 'THEN' 'ANSWER' NIX_TRUTH(NAME = "isGNU");
@@ -870,6 +875,11 @@
   'ANSWER' UNKNOWN(F.T);
 'END'
 
+-- Which Python nixpkgs calls python3, for recipes that ask. borrowed.l66 finds that out.
+'FACT' NIX_PYTHON := "3.14";
+-- Names that a recipe asks for are of this collection first, if it is of a library in Python.
+'FACT' NIX_OWN := 'TABLE' 'OF' 'TRUTH';
+
 -- How many values each of lib's functions takes. The last part of the name is enough to know
 -- them by.
 'LET' LIB_TAKES := ["optional" : 2, "optionals" : 2, "optionalString" : 2, "optionalAttrs" : 2, "concatStringsSep" : 2, "concatStrings" : 1, "concatMapStringsSep" : 3, "concatMapStrings" : 2, "concatLines" : 1,
@@ -899,6 +909,7 @@
   'IF' LAST 'IN' NIX_FETCHES 'OR' MAKER(LAST) <> "" 'THEN' 'ANSWER' 1;
   'IF' LAST 'IN' ["canExecute", "emulatorAvailable", "emulator"] 'THEN' 'ANSWER' 1;     -- of a platform: it is always this machine
   'IF' NAME 'IN' ["replaceVars", "pkgs.replaceVars"] 'THEN' 'ANSWER' 2;
+  'IF' LAST 'IN' ["withPackages", "makePythonPath", "toPythonApplication", "toPythonModule", "pythonOlder", "pythonAtLeast"] 'AND' (STARTS(NAME, "python") 'OR' FIND(NAME, ".python", 1) > 0 'OR' STARTS(NAME, "toPython")) 'THEN' 'ANSWER' 1;
   'IF' LAST = "override" 'OR' LAST = "overrideAttrs" 'THEN' 'ANSWER' 1;         -- buildGoModule.override { ... }
   'ANSWER' 0;
 'END'
@@ -948,6 +959,8 @@
 'FUNCTION' THING_DOES(NAME : 'TEXT', G : 'LIST' 'OF' 'NUMBER') : NIX_VALUE_OF;
 'BEGIN'
   'LET' LAST := LAST_NAME(NAME);
+  -- With other libraries than nixpkgs' own, a Python is one that nobody has made yet.
+  'IF' LAST = "override" 'AND' FIND(NAME, "python", 1) > 0 'THEN' 'BEGIN' 'LET' ALTERED := GOT(G[1]); 'IF' ALTERED.SORT = NIX_SORT.IS_SET 'THEN' 'IF' "packageOverrides" 'IN' ALTERED.SET 'THEN' 'ANSWER' UNKNOWN("a Python with libraries of its own"); 'END'
   'IF' LAST = "override" 'OR' LAST = "overrideAttrs" 'THEN' 'ANSWER' NIX_THING(SLICE(NAME, 1, LENGTH(NAME) - LENGTH(LAST) - 1));
   'IF' LAST 'IN' ["canExecute", "emulatorAvailable"] 'THEN' 'ANSWER' NIX_TRUTH('TRUE');
   'IF' LAST = "availableOn" 'THEN' 'ANSWER' NIX_TRUTH('TRUE');
@@ -967,11 +980,29 @@
     'IF' A.SORT = NIX_SORT.IS_FUNCTION 'THEN' 'BEGIN' HEAP[WHOLE].STATE := 1; A := CALLED_WITH(A, WHOLE); 'END'
     'IF' A.SORT <> NIX_SORT.IS_SET 'THEN' 'ANSWER' UNKNOWN(A.T);
     A.SET["__made"] := KNOWN_IS(NIX_WORDS_OF(MAKER(LAST)));
+    A.SET["__maker"] := KNOWN_IS(NIX_WORDS_OF(NAME));
     HEAP[WHOLE].IT := A;
     HEAP[WHOLE].STATE := 2;
     'ANSWER' A;
   'END'
   'LET' B := 'IF' COUNT(G) > 1 'THEN' GOT(G[2]) 'ELSE' NIX_NOTHING;
+  -- Python, with some libraries: a place of its own, that has both.
+  'IF' LAST = "withPackages" 'THEN' 'BEGIN'
+    'LET' WHOSE := SLICE(NAME, 1, LENGTH(NAME) - LENGTH(".withPackages"));
+    'LET' ITEMS := CALLED_WITH(A, KNOWN_IS(NIX_THING("\(WHOSE).pkgs")));
+    'IF' ITEMS.SORT <> NIX_SORT.IS_LIST 'THEN' 'ANSWER' UNKNOWN(ITEMS.T);
+    'LET' IT := KNOWN_IS(NIX_NOTHING 'WITH' (SORT := NIX_SORT.IS_SET, SET := ["__env" : KNOWN_IS(ITEMS), "__of" : KNOWN_IS(NIX_WORDS_OF(WHOSE))]));
+    'LET' MARK := "\(CHARACTER(1))with \(IT)\(CHARACTER(1))";
+    HEAP[IT].IT.SET["interpreter"] := KNOWN_IS(NIX_WORDS_OF("\(MARK)/bin/python3"));
+    HEAP[IT].IT.SET["sitePackages"] := KNOWN_IS(NIX_THING("\(WHOSE).sitePackages"));
+    HEAP[IT].IT.SET["__text"] := KNOWN_IS(NIX_WORDS_OF(MARK));
+    'ANSWER' GOT(IT);
+  'END'
+  'IF' LAST = "makePythonPath" 'THEN' 'ANSWER' 'IF' A.SORT = NIX_SORT.IS_LIST 'THEN' NIX_WORDS_OF("\(CHARACTER(1))path \(G[1])\(CHARACTER(1))") 'ELSE' UNKNOWN(A.T);
+  -- A program that is one of the libraries: its recipe is with those.
+  'IF' LAST = "toPythonApplication" 'THEN' 'ANSWER' 'IF' A.SORT = NIX_SORT.IS_THING 'THEN' NIX_NOTHING 'WITH' (SORT := NIX_SORT.IS_SET, SET := ["__same" : KNOWN_IS(NIX_WORDS_OF(A.T))]) 'ELSE' A;
+  'IF' LAST = "toPythonModule" 'THEN' 'ANSWER' A;
+  'IF' LAST = "pythonOlder" 'OR' LAST = "pythonAtLeast" 'THEN' 'ANSWER' 'IF' A.SORT <> NIX_SORT.IS_TEXT 'THEN' UNKNOWN(A.T) 'ELSE' NIX_TRUTH((VERSIONS_COMPARED(NIX_PYTHON, A.T) < 0) = (LAST = "pythonOlder"));
   -- A file with each @name@ in it filled in.
   'IF' LAST = "replaceVars" 'THEN' 'BEGIN'
     'IF' B.SORT <> NIX_SORT.IS_SET 'THEN' 'ANSWER' UNKNOWN(B.T);
@@ -993,7 +1024,7 @@
     'OF' "isNull" 'THEN' 'ANSWER' 'IF' A.SORT = NIX_SORT.IS_UNKNOWN 'THEN' A 'ELSE' NIX_TRUTH(A.SORT = NIX_SORT.IS_NOTHING);
     'OF' "isString" 'THEN' 'ANSWER' 'IF' A.SORT = NIX_SORT.IS_UNKNOWN 'THEN' A 'ELSE' NIX_TRUTH(A.SORT = NIX_SORT.IS_TEXT);
     'OF' "getBin", "getLib", "getDev", "getInclude", "getMan" 'THEN' 'ANSWER' 'IF' A.SORT = NIX_SORT.IS_THING 'THEN' NIX_THING("\(A.T).\(["getBin" : "bin", "getLib" : "lib", "getDev" : "dev", "getInclude" : "dev", "getMan" : "man"][LAST])") 'ELSE' A;
-    'OF' "getExe" 'THEN' 'ANSWER' 'IF' A.SORT = NIX_SORT.IS_THING 'THEN' NIX_WORDS_OF("\(CHARACTER(1))exe \(A.T)\(CHARACTER(1))") 'ELSE' UNKNOWN("which program is meant");
+    'OF' "getExe" 'THEN' 'ANSWER' 'IF' A.SORT = NIX_SORT.IS_SET 'AND' "__env" 'IN' A.SET 'THEN' PART_OF(A, "interpreter") 'ELSE' 'IF' A.SORT = NIX_SORT.IS_THING 'THEN' NIX_WORDS_OF("\(CHARACTER(1))exe \(A.T)\(CHARACTER(1))") 'ELSE' UNKNOWN("which program is meant");
     'OF' "getExe'" 'THEN' 'BEGIN'
       'LET' W := AS_TEXT(A, 'FALSE');
       'IF' W.SORT = NIX_SORT.IS_UNKNOWN 'OR' B.SORT <> NIX_SORT.IS_TEXT 'THEN' 'ANSWER' UNKNOWN(W.T);

@@ -238,7 +238,7 @@
 
 -- Tools of nixpkgs that build.sh has functions for, or that make no difference to what comes of it.
 'LET' DONE_HERE := ["makeWrapper", "makeBinaryWrapper", "installShellFiles", "versionCheckHook", "writableTmpDirAsHomeHook", "udevCheckHook", "validatePkgConfig", "updateAutotoolsGnuConfigScriptsHook", "copyDesktopItems",
-  "wrapGAppsHook3", "wrapGAppsHook4", "wrapGAppsHook", "wrapGAppsNoGuiHook", "rustPlatform.bindgenHook", "desktopToDarwinBundle", "rustPlatform.cargoSetupHook", "rustPlatform.cargoBuildHook", "rustPlatform.cargoInstallHook", "rustPlatform.cargoCheckHook", "cargo", "rustc", "go", "nix-update-script", "installFonts", "findXMLCatalogs", "patchelf", "stdenv.cc"];
+  "wrapPython", "pythonRelaxDepsHook", "pythonImportsCheckHook", "pytestCheckHook", "unittestCheckHook", "wrapGAppsHook3", "wrapGAppsHook4", "wrapGAppsHook", "wrapGAppsNoGuiHook", "rustPlatform.bindgenHook", "desktopToDarwinBundle", "rustPlatform.cargoSetupHook", "rustPlatform.cargoBuildHook", "rustPlatform.cargoInstallHook", "rustPlatform.cargoCheckHook", "cargo", "rustc", "go", "nix-update-script", "installFonts", "findXMLCatalogs", "patchelf", "stdenv.cc"];
 -- What goes by another name as a unit, or is several.
 'LET' UNITS_FOR := ["pkg-config" : ["pkg-config-wrapper"], "autoreconfHook" : ["autoconf", "automake", "libtool", "gettext"], "autoreconfHook269" : ["autoconf", "automake", "libtool", "gettext"], "python3Packages.python" : ["python3"],
   "gitMinimal" : ["git-minimal"], "docbook_xsl" : ["docbook-xsl-nons"], "gfortran" : ["gfortran-wrapper"], "runtimeShell" : ["bash"], "util-linux" : ["util-linux-minimal"], "bash" : ["bash"]];
@@ -269,10 +269,43 @@
   'ANSWER' 'IF' N 'IN' UNIT_NAMES 'THEN' UNIT_NAMES[N] 'ELSE' N;
 'END'
 
+-- ---- Python ----
+
+-- What is Python's goes by several names. "python3.pkgs.x" is "python3Packages.x", and what
+-- a thing is built on is the same as what it is for.
+'FUNCTION' USUAL_NAME(NAME : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' N := NAME;
+  'FOR' 'EACH' B 'IN' ["pkgs.", "buildPackages.", "pkgsBuildHost.", "pkgsBuildBuild.", "pkgsHostTarget."] 'DO' 'IF' STARTS(N, B) 'THEN' N := SLICE(N, LENGTH(B) + 1, LENGTH(N) - LENGTH(B));
+  'IF' 'NOT' STARTS(N, "python") 'THEN' 'ANSWER' N;
+  N := JOINED(SPLIT(N, ".pythonOnBuildForHost"), "");
+  'LET' P := SPLIT(N, ".");
+  'IF' P[1] = "python" 'THEN' P[1] := "python3";        -- as the libraries' own recipes call it
+  'IF' COUNT(P) > 1 'THEN' 'IF' P[2] = "pkgs" 'THEN' 'BEGIN' P[1] := "\(P[1])Packages"; 'TAKE' 2 'FROM' P; 'END'
+  'IF' COUNT(P) > 1 'THEN' 'IF' P[2] = "python" 'AND' ENDS(P[1], "Packages") 'THEN' 'BEGIN' P[1] := SLICE(P[1], 1, LENGTH(P[1]) - 8); 'TAKE' 2 'FROM' P; 'END'
+  'ANSWER' JOINED(P, ".");
+'END'
+-- Which Python a collection is for, "3.14" for python314Packages, or "" if it isn't one of those.
+'FUNCTION' PYTHON_OF(COLLECTION : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' N := 'IF' ENDS(COLLECTION, "Packages") 'THEN' SLICE(COLLECTION, 1, LENGTH(COLLECTION) - 8) 'ELSE' COLLECTION;
+  'IF' N = "python3" 'OR' N = "python" 'THEN' 'ANSWER' NIX_PYTHON;
+  'IF' STARTS(N, "python3") 'AND' LENGTH(N) > 7 'THEN' 'IF' ONLY_DIGITS(SLICE(N, 8, LENGTH(N) - 7)) 'THEN' 'ANSWER' "3.\(SLICE(N, 8, LENGTH(N) - 7))";
+  'ANSWER' "";
+'END'
+-- The unit of a library in Python has in its name which Python it is for, unless it belongs to
+-- something else as well, as those of boost do.
+'FUNCTION' PYTHON_UNIT(COLLECTION : 'TEXT', NAME : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' KNOWN_AS := UNIT_NAME("python3Packages.\(NAME)");
+  'IF' STARTS(KNOWN_AS, "=") 'THEN' 'ANSWER' SLICE(KNOWN_AS, 2, LENGTH(KNOWN_AS) - 1);
+  'ANSWER' "python\(PYTHON_OF(COLLECTION))-\('IF' STARTS(KNOWN_AS, "python3Packages.") 'THEN' NAME 'ELSE' KNOWN_AS)";
+'END'
+
 -- The name of a unit for one of theirs: "libxml2.dev" is "libxml2=dev".
 'FUNCTION' UNIT_FOR(NAME : 'TEXT') : 'TEXT';
 'BEGIN'
-  'LET' BARE := 'IF' STARTS(NAME, "pkgs.") 'THEN' SLICE(NAME, 6, LENGTH(NAME) - 5) 'ELSE' NAME;
+  'LET' BARE := USUAL_NAME(NAME);
   'IF' BARE 'IN' UNITS_FOR 'THEN' 'ANSWER' UNITS_FOR[BARE][1];
   'LET' P := SPLIT(BARE, ".");
   'LET' LAST := P[COUNT(P)];
@@ -280,6 +313,8 @@
   'IF' COUNT(P) = 2 'AND' STARTS(LAST, "qt") 'AND' QT_OF(BARE) > 0 'THEN' 'ANSWER' "\(LAST)@\(QT_OF(BARE))";
   'IF' COUNT(P) > 1 'AND' LAST = "outPath" 'THEN' 'ANSWER' UNIT_FOR(SLICE(BARE, 1, LENGTH(BARE) - 8));
   'IF' COUNT(P) > 1 'AND' LAST 'IN' ["dev", "out", "bin", "lib", "man", "doc", "data"] 'THEN' 'ANSWER' UNIT_FOR(SLICE(BARE, 1, LENGTH(BARE) - LENGTH(LAST) - 1)) + ('IF' LAST = "out" 'OR' LAST = "bin" 'THEN' "" 'ELSE' "=\(LAST)");
+  -- What a library in Python can have besides is more libraries, and those aren't a unit.
+  'IF' PYTHON_OF(P[1]) <> "" 'AND' COUNT(P) > 1 'THEN' 'ANSWER' 'IF' COUNT(P) = 2 'AND' ENDS(P[1], "Packages") 'THEN' PYTHON_UNIT(P[1], LAST) 'ELSE' "";
   -- xorg.libX11 is one of a collection. Anything else after a dot is something about a unit.
   'IF' COUNT(P) = 2 'AND' (ENDS(P[1], "Packages") 'OR' P[1] 'IN' ["xorg", "gst_all_1", "qt5", "qt6", "libsForQt5", "llvmPackages"]) 'THEN' 'ANSWER' LAST;
   'ANSWER' 'IF' COUNT(P) = 1 'THEN' UNIT_NAME(BARE) 'ELSE' "";
@@ -301,6 +336,20 @@
   'LET' PARTS := SPLIT(SPLIT(SPLIT(SOURCE, "?")[1], "#")[1], "/");
   'LET' NAME := PARTS[COUNT(PARTS)];
   'ANSWER' 'IF' IS_UNIT_NAME(NAME) 'THEN' NAME 'ELSE' "source";
+'END'
+
+-- The libraries of a group, for the shell. They have to be there, since something names them.
+'FACT' LOAN_GROUPS := 'LIST' 'OF' 'LIST' 'OF' 'TEXT';
+'FUNCTION' GROUP_MARKS(WHICH : 'NUMBER') : 'TEXT';
+'BEGIN'
+  'LET' OUT := "";
+  'FOR' I := 2 'TO' COUNT(LOAN_GROUPS[WHICH]) 'DO' 'BEGIN'
+    'LET' U := UNIT_FOR(LOAN_GROUPS[WHICH][I]);
+    'IF' U = "" 'THEN' 'REFUSE' LOAN_GROUPS[WHICH][I];
+    'IF' 'NOT' (U 'IN' LOAN_NEEDS) 'THEN' 'ADD' U 'TO' LOAN_NEEDS;
+    OUT := "\(OUT) \(CHARACTER(1))unit \(U)\(CHARACTER(1))";
+  'END'
+  'ANSWER' OUT;
 'END'
 
 -- Text for the shell, in single quotes. Where the program itself is going is $OUT, a file of nixpkgs is where it
@@ -348,6 +397,8 @@
       'LET' WHICH := NUMBER_OF(SLICE(PIECE, 8, LENGTH(PIECE) - 7));
       OUT := OUT + ('IF' WHICH = 0 'THEN' "'\"$src\"'" 'ELSE' LOAN_PLACE(LOAN_ADDRESS(WHICH)));
     'END'
+    'ELSE' 'IF' I 'MOD' 2 = 0 'AND' STARTS(PIECE, "with ") 'THEN' OUT := OUT + "'\"$OUT/lib/python-with-\(SLICE(PIECE, 6, LENGTH(PIECE) - 5))\"'"
+    'ELSE' 'IF' I 'MOD' 2 = 0 'AND' STARTS(PIECE, "path ") 'THEN' OUT := OUT + "'\"$(python_path \(GROUP_MARKS(NUMBER_OF(SLICE(PIECE, 6, LENGTH(PIECE) - 5)))))\"'"
     'ELSE' 'IF' I 'MOD' 2 = 0 'AND' STARTS(PIECE, "filled ") 'THEN' OUT := OUT + FILLED_PLACE(NUMBER_OF(SLICE(PIECE, 8, LENGTH(PIECE) - 7)))
     'ELSE' 'IF' I 'MOD' 2 = 0 'THEN' 'BEGIN'
       -- "unit " and its name, or "exe " for the program that it is there for. Only the unit itself
@@ -357,10 +408,19 @@
       'LET' THEIRS := SLICE(PIECE, SKIPS + 1, LENGTH(PIECE) - SKIPS);
       'LET' SHELL_IS := THEIRS = "runtimeShell" 'OR' THEIRS = "stdenv.shell" 'OR' THEIRS = "stdenvNoCC.shell";
       'LET' UNIT_IS := 'IF' SHELL_IS 'THEN' "bash" 'ELSE' 'IF' THEIRS = "stdenv.cc" 'THEN' "gcc-wrapper" 'ELSE' 'IF' THEIRS = "python3.interpreter" 'THEN' UNIT_NAME("python3") 'ELSE' UNIT_FOR(THEIRS);
+      'LET' USUAL := USUAL_NAME(THEIRS);
+      'LET' ABOUT_IT := LAST_NAME(USUAL);
+      'LET' OF_PYTHON := STARTS(USUAL, "python") 'AND' COUNT(SPLIT(USUAL, ".")) = 2 'AND' PYTHON_OF(SPLIT(USUAL, ".")[1]) <> "";
+      'IF' OF_PYTHON 'AND' ABOUT_IT 'IN' ["sitePackages", "libPrefix", "executable", "interpreter"] 'THEN' UNIT_IS := UNIT_NAME(SPLIT(USUAL, ".")[1]);
       'IF' UNIT_IS = "" 'THEN' 'REFUSE' THEIRS;
       'IF' 'NOT' (UNIT_IS 'IN' LOAN_NEEDS) 'THEN' 'ADD' UNIT_IS 'TO' LOAN_NEEDS;
       'LET' MARK := "\(CHARACTER(1))unit \(UNIT_IS)\(CHARACTER(1))";
-      'IF' PROGRAM_OF 'AND' UNIT_IS = "gcc-wrapper" 'THEN' OUT := OUT + MARK + "/bin/cc"
+      -- build.sh knows where this Python keeps its libraries once it has seen it.
+      'IF' OF_PYTHON 'AND' ABOUT_IT = "sitePackages" 'THEN' OUT := OUT + "'\"$sitePackages\"'"
+      'ELSE' 'IF' OF_PYTHON 'AND' ABOUT_IT = "libPrefix" 'THEN' OUT := OUT + "'\"$libPrefix\"'"
+      'ELSE' 'IF' OF_PYTHON 'AND' ABOUT_IT = "executable" 'THEN' OUT := OUT + "python3"
+      'ELSE' 'IF' OF_PYTHON 'AND' ABOUT_IT = "interpreter" 'THEN' OUT := OUT + MARK + "/bin/python3"
+      'ELSE' 'IF' PROGRAM_OF 'AND' UNIT_IS = "gcc-wrapper" 'THEN' OUT := OUT + MARK + "/bin/cc"
       'ELSE' 'IF' PROGRAM_OF 'THEN' OUT := OUT + "'\"$(program_of \(MARK))\"'"
       'ELSE' OUT := OUT + MARK + ('IF' SHELL_IS 'THEN' "/bin/bash" 'ELSE' 'IF' THEIRS = "python3.interpreter" 'THEN' "/bin/python3" 'ELSE' "");
     'END'
@@ -387,8 +447,26 @@
   'IF' KEPT = "" 'THEN' 'REFUSE' "\(NAME). \(FILE) isn't in nixpkgs";
   'LET' LONG := NIXPKGS_FILE(P, "pkgs/top-level/all-packages.nix");
   'IF' LONG <> "" 'THEN' READ_OTHER_NAMES(READ_FILE(LONG));
-  'LET' U := UPSTREAM(NAME := "", VERSION := "", MADE_BY := "", ADDRESSES := [], SUM := "", UNPACKED := 'FALSE', LISTS := 'TABLE' 'OF' 'LIST' 'OF' 'TEXT', SAYS := 'TABLE' 'OF' 'TEXT', AROUND := 'TABLE' 'OF' 'TEXT', LOST := 'TABLE' 'OF' 'TEXT', MORE := [], FILLED := []);
+  'LET' U := UPSTREAM(NAME := "", VERSION := "", MADE_BY := "", ADDRESSES := [], SUM := "", UNPACKED := 'FALSE', LISTS := 'TABLE' 'OF' 'LIST' 'OF' 'TEXT', SAYS := 'TABLE' 'OF' 'TEXT', AROUND := 'TABLE' 'OF' 'TEXT', LOST := 'TABLE' 'OF' 'TEXT', MORE := [], FILLED := [], GROUPS := [], MAKER := "");
+  -- Which Python is python3 there.
+  'IF' "python3" 'IN' OTHER_NAMES 'THEN' 'IF' PYTHON_OF(OTHER_NAMES["python3"]) <> "" 'THEN' NIX_PYTHON := PYTHON_OF(OTHER_NAMES["python3"]);
+  NIX_OWN := 'TABLE' 'OF' 'TRUTH';
   'ATTEMPT' U := UPSTREAM_IN(READ_FILE(KEPT)) 'REFUSED' WHY 'DO' 'REFUSE' "\(NAME). nixpkgs' recipe can't be read. \(WHY)";
+  'IF' U.MADE_BY = "toPythonApplication" 'THEN' 'BEGIN'
+    -- It is one of the libraries, and those have a long file of their own.
+    'LET' ITS := LAST_NAME(U.NAME);
+    'LET' ALL := NIXPKGS_FILE(P, "pkgs/top-level/python-packages.nix");
+    'LET' WHOLE := 'IF' ALL = "" 'THEN' "" 'ELSE' READ_FILE(ALL);
+    'FOR' 'EACH' LINE 'IN' SPLIT(WHOLE, "\n") 'DO' 'IF' STARTS(LINE, "  ") 'THEN' 'BEGIN' 'LET' E := FIND(LINE, " = ", 3); 'IF' E > 3 'THEN' 'IF' IS_WORD(SLICE(LINE, 3, E - 3)) 'THEN' NIX_OWN[SLICE(LINE, 3, E - 3)] := 'TRUE'; 'END'
+    'LET' MARK := "\n  \(ITS) = callPackage ../";
+    'LET' AT := FIND(WHOLE, MARK, 1);
+    'LET' PLACE := 'IF' AT = 0 'THEN' [""] 'ELSE' SPLIT(SLICE(WHOLE, AT + LENGTH(MARK), FIND(WHOLE + "\n", "\n", AT + 1) - AT - LENGTH(MARK)), " ");
+    'IF' JOINED(SLICE(PLACE, 2, COUNT(PLACE) - 1), " ") <> "{ };" 'THEN' 'REFUSE' "\(NAME) is \(U.NAME), and how that is built can't be found in nixpkgs";
+    FILE := "pkgs/\(PLACE[1])" + ('IF' ENDS(PLACE[1], ".nix") 'THEN' "" 'ELSE' "/default.nix");
+    KEPT := NIXPKGS_FILE(P, FILE);
+    'IF' KEPT = "" 'THEN' 'REFUSE' "\(NAME). \(FILE) isn't in nixpkgs";
+    'ATTEMPT' U := UPSTREAM_IN(READ_FILE(KEPT)) 'REFUSED' WHY 'DO' 'REFUSE' "\(NAME). nixpkgs' recipe can't be read. \(WHY)";
+  'END'
   'ANSWER' LOAN_FROM(U, SLICE(FILE, 1, LENGTH(FILE) - LENGTH(SPLIT(FILE, "/")[COUNT(SPLIT(FILE, "/"))]) - 1));
 'END'
 
@@ -400,6 +478,7 @@
   LOAN_SUMS := 'TABLE' 'OF' 'TEXT';
   LOAN_MORE := U.MORE;
   LOAN_FILLED := U.FILLED;
+  LOAN_GROUPS := U.GROUPS;
   LOAN_NEEDS := [];
   'IF' COUNT(U.ADDRESSES) > 0 'AND' 'NOT' ("src" 'IN' U.LOST) 'THEN' 'BEGIN'
     L.SOURCE := WITHOUT_MIRROR(U.ADDRESSES[1]);
@@ -407,8 +486,8 @@
   'END'
   -- What can't be followed, all of it, so that nobody has to find out one thing at a time.
   'LET' LOST := 'LIST' 'OF' 'TEXT';
-  'IF' 'NOT' (U.MADE_BY 'IN' ["mkDerivation", "buildRustPackage", "buildGoModule", "buildGoLatestModule"]) 'THEN' 'ADD' "it is made by \(U.MADE_BY)" 'TO' LOST;
-  'FOR' 'EACH' K 'IN' U.LOST 'DO' 'IF' 'NOT' (K 'IN' ["version", "pname", "src", "buildInputs", "propagatedBuildInputs"]) 'THEN' 'ADD' "\(K) depends on \(U.LOST[K])" 'TO' LOST;
+  'IF' 'NOT' (U.MADE_BY 'IN' ["mkDerivation", "buildRustPackage", "buildGoModule", "buildGoLatestModule", "buildPythonApplication", "buildPythonPackage"]) 'THEN' 'ADD' "it is made by \(U.MADE_BY)" 'TO' LOST;
+  'FOR' 'EACH' K 'IN' U.LOST 'DO' 'IF' 'NOT' (K 'IN' ["version", "pname", "src", "buildInputs", "propagatedBuildInputs", "dependencies", "pythonImportsCheck"]) 'THEN' 'ADD' "\(K) depends on \(U.LOST[K])" 'TO' LOST;
   'FOR' 'EACH' K 'IN' ["setSourceRoot"] 'DO' 'IF' K 'IN' U.SAYS 'THEN' 'ADD' "it has a \(K) of its own" 'TO' LOST;
 
   -- The first of these three among what it is built with is the one that sets it up.
@@ -417,11 +496,31 @@
   'LET' HOOKS := 'LIST' 'OF' 'TEXT';
   'IF' U.MADE_BY = "buildRustPackage" 'THEN' L.NEEDS := ["rust"];
   'IF' STARTS(U.MADE_BY, "buildGo") 'THEN' L.NEEDS := ["go"];
-  'FOR' 'EACH' LIST_IS 'IN' ["nativeBuildInputs", "buildInputs", "propagatedBuildInputs"] 'DO' 'IF' LIST_IS 'IN' U.LISTS 'THEN' 'FOR' 'EACH' T 'IN' U.LISTS[LIST_IS] 'DO' 'BEGIN'
+  -- For Python: which one, what is only for building with, and what the program goes on needing.
+  'LET' COLLECTION := 'IF' STARTS(U.MADE_BY, "buildPython") 'THEN' SPLIT(USUAL_NAME(U.MAKER), ".")[1] 'ELSE' "python3Packages";
+  'IF' PYTHON_OF(COLLECTION) = "" 'THEN' COLLECTION := "python3Packages";       -- a library's own recipe has no collection in its names
+  'LET' TOOLS_PY := 'LIST' 'OF' 'TEXT';
+  'LET' NEEDS_PY := 'LIST' 'OF' 'TEXT';
+  'IF' STARTS(U.MADE_BY, "buildPython") 'THEN' 'BEGIN'
+    TOOLS_PY := 'EACH' T 'IN' ["build", "installer", "packaging", "wheel", "setuptools"] 'WHERE' T <> "setuptools" 'OR' ("format" 'IN' U.SAYS 'AND' U.SAYS['IF' "format" 'IN' U.SAYS 'THEN' "format" 'ELSE' "x"] = "setuptools") 'GIVES' PYTHON_UNIT(COLLECTION, T);
+    L.NEEDS := [UNIT_NAME(SLICE(COLLECTION, 1, LENGTH(COLLECTION) - 8))] + TOOLS_PY;
+    'IF' "format" 'IN' U.SAYS 'THEN' 'IF' 'NOT' (U.SAYS["format"] 'IN' ["pyproject", "setuptools", "wheel", "other"]) 'THEN' 'ADD' "its format is \(U.SAYS["format"])" 'TO' LOST;
+  'END'
+  'FOR' 'EACH' LIST_IS 'IN' ["nativeBuildInputs", "buildInputs", "propagatedBuildInputs", "build-system", "dependencies", "pythonPath"] 'DO' 'IF' LIST_IS 'IN' U.LISTS 'THEN' 'FOR' 'EACH' T 'IN' U.LISTS[LIST_IS] 'DO' 'BEGIN'
     -- Each is one thing, or several in a list of its own.
     'LET' PIECES := SPLIT(T, CHARACTER(1));
     'FOR' I := 1 'TO' COUNT(PIECES) / 2 'DO' 'BEGIN'
       'LET' THEIRS := SLICE(PIECES[2 * I], 6, LENGTH(PIECES[2 * I]) - 5);
+      'IF' STARTS(PIECES[2 * I], "with ") 'THEN' 'BEGIN'
+        -- To build with, Python and those libraries beside each other do as well.
+        'LET' GROUP := U.GROUPS[NUMBER_OF(THEIRS)];
+        'IF' 'NOT' (UNIT_FOR(GROUP[1]) 'IN' L.NEEDS) 'THEN' 'ADD' UNIT_FOR(GROUP[1]) 'TO' L.NEEDS;
+        'FOR' K := 2 'TO' COUNT(GROUP) 'DO' 'IF' UNIT_FOR(GROUP[K]) <> "" 'THEN' 'BEGIN' 'ADD' UNIT_FOR(GROUP[K]) 'TO' L.SOFT; 'ADD' UNIT_FOR(GROUP[K]) 'TO' TOOLS_PY; 'END'
+      'END'
+      'ELSE' 'IF' STARTS(PIECES[2 * I], "unit ") 'THEN' 'BEGIN'
+      'LET' ITS_UNIT := UNIT_FOR(THEIRS);
+      'IF' STARTS(ITS_UNIT, "python3.") 'THEN' 'IF' LIST_IS 'IN' ["nativeBuildInputs", "build-system"] 'THEN' 'ADD' ITS_UNIT 'TO' TOOLS_PY 'ELSE' 'ADD' ITS_UNIT 'TO' NEEDS_PY;
+      'IF' LAST_NAME(THEIRS) = "wrapPython" 'THEN' 'IF' 'NOT' (UNIT_NAME("python3") 'IN' L.NEEDS) 'THEN' 'ADD' UNIT_NAME("python3") 'TO' L.NEEDS;
       'LET' HOOK := LAST_NAME(THEIRS);
       'IF' THEIRS 'IN' ["cmake", "meson"] 'THEN' SETS_UP := THEIRS;
       'IF' STARTS(HOOK, "wrapGApps") 'AND' 'NOT' (HOOK 'IN' HOOKS) 'THEN' 'BEGIN'
@@ -433,16 +532,25 @@
       'ELSE' 'IF' HOOK = "qmake" 'THEN' 'BEGIN' 'IF' SETS_UP = "" 'THEN' 'ADD' "qmake" 'TO' HOOKS; 'ADD' "qtbase" + ('IF' QT_OF(THEIRS) = 0 'THEN' "" 'ELSE' "@\(QT_OF(THEIRS))") 'TO' L.SOFT; 'END'
       -- For Rust with libraries in C: it reads what those say with clang.
       'ELSE' 'IF' HOOK = "bindgenHook" 'THEN' 'BEGIN' 'ADD' "bindgen" 'TO' HOOKS; L.NEEDS := L.NEEDS + ["clang=lib", "clang-wrapper"]; 'END'
+      'ELSE' 'IF' HOOK 'IN' ["wrapPython", "pythonRelaxDepsHook", "pythonImportsCheckHook", "pytestCheckHook", "unittestCheckHook", "pythonCatchConflictsHook"] 'THEN' 'BEGIN' 'END'
       'ELSE' 'IF' THEIRS 'IN' DONE_HERE 'THEN' 'BEGIN' 'END'
       'ELSE' 'IF' LIST_IS = "nativeBuildInputs" 'AND' (THEIRS 'IN' UNITS_FOR) 'THEN' L.NEEDS := L.NEEDS + UNITS_FOR[THEIRS]
       -- A hook changes how it is built, so one that isn't known can't be left out.
       'ELSE' 'IF' LIST_IS = "nativeBuildInputs" 'AND' (FIND(THEIRS, "Hook", 1) > 0 'OR' ENDS(THEIRS, "hook") 'OR' STARTS(LAST_NAME(THEIRS), "wrap")) 'THEN' 'ADD' "it is built with \(LAST_NAME(THEIRS))" 'TO' LOST
-      'ELSE' 'IF' UNIT_FOR(THEIRS) <> "" 'AND' 'NOT' (UNIT_FOR(THEIRS) 'IN' L.SOFT) 'THEN' 'ADD' UNIT_FOR(THEIRS) 'TO' L.SOFT;
+      'ELSE' 'IF' ITS_UNIT <> "" 'AND' 'NOT' (ITS_UNIT 'IN' L.SOFT) 'THEN' 'ADD' ITS_UNIT 'TO' L.SOFT;
+      'END'
     'END'
   'END'
 
+  'FOR' 'EACH' A 'IN' [L.SOURCE] 'DO' 'IF' ENDS(SPLIT(A, "?")[1], ".zip") 'AND' 'NOT' ("unzip" 'IN' L.SOFT) 'THEN' 'ADD' "unzip" 'TO' L.NEEDS;
+
   -- And how. The names are nixpkgs' own, as build.sh has them too.
   'LET' S := "made_by=\(U.MADE_BY)\n";
+  -- Which Python comes first, since what follows can ask where that keeps things.
+  'LET' PYTHONS := 'EACH' N 'IN' L.NEEDS + L.SOFT 'WHERE' N = "python3" 'OR' STARTS(N, "python3@") 'GIVES' N;
+  'IF' COUNT(PYTHONS) > 0 'THEN' S := S + "python_here \(CHARACTER(1))unit \(PYTHONS['IF' COUNT(PYTHONS) = 0 'THEN' 0 'ELSE' 1])\(CHARACTER(1))\n";
+  'IF' COUNT(TOOLS_PY) > 0 'THEN' S := S + "python_tools=(\(JOINED('EACH' T 'IN' TOOLS_PY 'GIVES' "\(CHARACTER(1))unit \(T)\(CHARACTER(1))", " ")))\n";
+  'IF' COUNT(NEEDS_PY) > 0 'THEN' S := S + "python_needs=(\(JOINED('EACH' T 'IN' NEEDS_PY 'GIVES' "\(CHARACTER(1))unit \(T)\(CHARACTER(1))", " ")))\n";
   'FOR' 'EACH' H 'IN' HOOKS 'DO' S := S + "\(H)=1\n";
   -- A patch that is a file is one of the sources, as anyone's would be. If one is anything else,
   -- they are all given to build.sh, so that they stay in their order.
@@ -456,10 +564,20 @@
     'FOR' 'EACH' E 'IN' [".gz", ".xz", ".bz2"] 'DO' 'IF' ENDS(T, E + CHARACTER(1)) 'THEN' ALL_FILES := 'FALSE';
   'END'
   'ATTEMPT' 'BEGIN'
-    'FOR' 'EACH' K 'IN' U.LISTS 'DO' 'IF' 'NOT' (K 'IN' ["nativeBuildInputs", "buildInputs", "propagatedBuildInputs", "patches"]) 'OR' (K = "patches" 'AND' 'NOT' ALL_FILES) 'THEN'
+    'FOR' 'EACH' K 'IN' U.LISTS 'DO' 'IF' 'NOT' (K 'IN' ["nativeBuildInputs", "buildInputs", "propagatedBuildInputs", "build-system", "dependencies", "pythonPath", "patches"]) 'OR' (K = "patches" 'AND' 'NOT' ALL_FILES) 'THEN'
       S := S + "\(K)=(\(JOINED('EACH' T 'IN' U.LISTS[K] 'GIVES' FOR_SHELL(T, FOLDER), " ")))\n";
     'FOR' 'EACH' K 'IN' U.SAYS 'DO' S := S + "\(K)=\(FOR_SHELL(U.SAYS[K], FOLDER))\n";
     'FOR' 'EACH' K 'IN' U.AROUND 'DO' S := S + "export \(K)=\(FOR_SHELL(U.AROUND[K], FOLDER))\n";
+    -- Each Python with libraries that something names is put in the program's own folder.
+    'IF' FIND(S, "/lib/python-with-", 1) > 0 'THEN' 'BEGIN'
+      S := S + "make_pythons() {\n";
+      'FOR' K := 1 'TO' COUNT(U.GROUPS) 'DO' 'IF' FIND(S, "/lib/python-with-\(K)\"", 1) > 0 'THEN' 'BEGIN'
+        'LET' WHOSE := UNIT_FOR(U.GROUPS[K][1]);
+        'IF' 'NOT' (WHOSE 'IN' LOAN_NEEDS) 'THEN' 'ADD' WHOSE 'TO' LOAN_NEEDS;
+        S := S + "python_with \(K) \(CHARACTER(1))unit \(WHOSE)\(CHARACTER(1))\(GROUP_MARKS(K))\n";
+      'END'
+      S := S + "}\n";
+    'END'
     'IF' COUNT(U.FILLED) > 0 'THEN' 'BEGIN'
       S := S + "fill_all() {\n";
       'FOR' K := 1 'TO' COUNT(U.FILLED) 'DO' 'BEGIN'

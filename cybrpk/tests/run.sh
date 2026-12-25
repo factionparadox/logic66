@@ -479,6 +479,39 @@ holds "a way to keep them" "$unit/bin/windowed"         "-setter-2/lib/gio/modul
 holds "what it says itself" "$unit/bin/windowed"        "export COLOUR=blue"
 describe "'CONTAINS' WINDOWED; 'PACKAGE' WINDOWED 'FROM' WINDOWED; 'BUILD' \"cp \$SOURCE_1 \$OUT\"; 'END'"
 says "steps of its own" 0 "Passed over. nixpkgs' own patches for windowed" "$cybrpk" switch yes
+# A program in Python. It says that it wants another version of one library, and that it can do without another.
+mkdir -p "$theirs/by-name/sn/snake" "$work/tree/snake-3" "$theirs/development/python-modules/coil"
+printf '[project]\nname = "snake"\nversion = "3"\ndependencies = [ "teller==1", "absent" ]\n' > "$work/tree/snake-3/pyproject.toml"
+printf 'import os, sys, teller\ndef main(): print(teller.tell(), sys.argv[0], sys.argv[1:], os.environ.get("COLOUR"))\n' > "$work/tree/snake-3/snake.py"
+printf '#!/usr/bin/env python3\n"""What it does,\nin two lines"""\nfrom __future__ import annotations\nimport teller\nprint("other", teller.tell())\n' > "$work/tree/snake-3/other"
+tar -C "$work/tree" -cf "$work/snake.tar" snake-3; snake_sum=$(sha256sum < "$work/snake.tar" | cut -c1-64)
+cat > "$theirs/by-name/sn/snake/package.nix" <<S
+{ lib, python3Packages, python3, fetchurl }:
+python3Packages.buildPythonApplication {
+  pname = "snake"; version = "3"; pyproject = true;
+  src = fetchurl { url = "file://$work/snake.tar"; sha256 = "$snake_sum"; };
+  dependencies = [ python3Packages.teller ];
+  pythonRelaxDeps = [ "teller" ];
+  pythonRemoveDeps = [ "absent" ];
+  makeWrapperArgs = [ "--set" "COLOUR" "green" ];
+  pythonImportsCheck = [ "snake" ];
+  postInstall = "install -Dm755 other \$out/bin/other; echo \${python3.withPackages (ps: [ ps.teller ])}/bin/python3 > \$out/with; echo \${python3.sitePackages} > \$out/where";
+}
+S
+describe "'CONTAINS' SNAKE; 'PACKAGE' SNAKE 'FROM' SNAKE; 'END'"
+says "a program in Python" 0 "Built.     snake-3"       "$cybrpk" switch yes
+says "it runs"          0 "-snake-3/bin/snake ['one'] green" "$cybrpk" try snake one
+says "and its other one" 0 "other teller found"         "$cybrpk" try other
+unit=$(echo "$root"/nix/store/*-snake-3)
+says "a Python with libraries" 0 "teller found"         "$cybrpk" shell -- sh -c "\$(cat /nix/store/*-snake-3/with) -c 'import teller; print(teller.tell())'"
+holds "where they are"  "$unit/where"                   "/site-packages"
+# One of the libraries that is a program as well: its recipe is with those, and asks for things by their own names.
+printf '{ buildPythonPackage, fetchurl, teller, pythonOlder }:\nbuildPythonPackage {\n  pname = "snake"; version = "3"; pyproject = !(pythonOlder "3.10");\n  src = fetchurl { url = "file://%s/snake.tar"; sha256 = "%s"; };\n  dependencies = [ teller ];\n}\n' "$work" "$snake_sum" > "$theirs/development/python-modules/coil/default.nix"
+printf 'self: super: with self; {\n  coil = callPackage ../development/python-modules/coil { };\n  teller = callPackage ../development/python-modules/teller { };\n}\n' > "$theirs/top-level/python-packages.nix"
+echo '{ python3Packages }: with python3Packages; toPythonApplication coil' > "$theirs/by-name/sn/snake/package.nix"
+rm "$lock"; describe "'CONTAINS' TWO;"
+says "one of the libraries" 1 "Its libraries: absent isn't there" "$cybrpk" build snake
+says "and all that is wrong" 0 "Its libraries: teller is 2, and it wants ==1" cat "$root/logs/snake"
 describe "'CONTAINS' NEWER; 'PACKAGE' NEWER 'FROM' MISSING; 'END'"
 says "from nothing"     1 "missing isn't a 'PACKAGE' here, and nixpkgs has no recipe called that" "$cybrpk" switch yes
 # Libraries that Rust and Go look for by themselves. This stands in for the network: it

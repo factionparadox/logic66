@@ -46,8 +46,42 @@ UPSTREAM(
   AROUND := ["NIX_CFLAGS_COMPILE" : "-O3"],
   LOST := ["postInstall" : "version of helper"],
   MORE := [],
-  FILLED := []
+  FILLED := [],
+  GROUPS := [],
+  MAKER := "stdenv.mkDerivation"
 )
+[
+  [
+    "<>unit python3Packages.requests<>",
+    "<>unit python3Packages.pygobject3<>"
+  ],
+  [
+    "<>unit python3Packages.setuptools<>",
+    "<>unit python3Packages.wheel<>"
+  ],
+  [
+    "<>unit python3Packages.pythonRelaxDepsHook<>",
+    "<>with 1<>"
+  ],
+  ["1"],
+  [
+    "--prefix",
+    "PATH",
+    ":",
+    "<>unit ffmpeg<>/bin"
+  ],
+  [
+    "pyproject",
+    "echo <>with 1<>/bin/python <>with 1<>/bin/python3 <>with 1<>/bin/python3 <>unit python3.interpreter<> <>unit python3.sitePackages<>\necho <>path 2<> 3.14 1\n",
+    "python3Packages.buildPythonApplication"
+  ],
+  ["mirror://pypi/s/snake/snake-2.1.tar.gz"],
+  ["python3", "python3.pkgs.requests", "python3.pkgs.pyyaml"],
+  ["", "python3Packages.requests"]
+]
+toPythonApplication python3Packages.requests 
+buildPythonApplication x wheel
+refused. It can't be worked out: a Python with libraries of its own
 {   Expected a name but found the end
 { a = 1; }   It isn't a program's
 x: y: z   It isn't a program's

@@ -44,15 +44,60 @@ out=$OUT; dev=$OUT; bin=$OUT; lib=$OUT; man=$OUT; doc=$OUT; prefix=$OUT; src=$SO
 NIX_BUILD_TOP=/build outputs=out outputBin=out outputDev=out outputLib=out pname=$NAME version=$VERSION NIX_BUILD_CORES=$CORES
 export out dev bin lib man doc prefix src NIX_BUILD_TOP pname version NIX_BUILD_CORES
 theirs=
-# Which program a unit is there for: the one with its name, or else the only one.
+# Which program a unit is there for: the one with its name, or else the only one. This is asked in the
+# middle of other things, where a failure by itself would be passed over, so it ends all of it.
 program_of() {
     local name=${1##*/} all
     name=${name#*-}; name=${name%%-[0-9]*}
     if [ -x "$1/bin/$name" ]; then echo "$1/bin/$name"; return; fi
     all=("$1"/bin/*)
-    [ ${#all[@]} -eq 1 ] || { echo "Which program of $name is meant can't be told" >&2; return 1; }
+    [ ${#all[@]} -eq 1 ] || { echo "Which program of $name is meant can't be told" >&2; kill $$; }
     echo "${all[0]}"
 }
+# Put something at the end of a list such as PATH, unless it is there already.
+add_path() { local -n list=$1; case ":$list:" in *":$2:"*) ;; *) list="$list${list:+:}$2";; esac; }
+
+# ---- Python ----
+
+# Libraries in Python are found along PYTHONPATH, in a folder with the version's name in it. python_here is told
+# which Python it is, before anything else of a recipe is read, since that can ask where the folder is.
+python= sitePackages= libPrefix= python_tools=() python_needs=() pythonPath=() makeWrapperArgs=() format=
+python_here() {
+    local d u
+    [ -n "$1" ] && [ -z "$python" ] || return 0
+    python=$1; d=("$1"/lib/python3.*); [ -d "${d[0]}" ] || { echo "$1 has no Python 3 in it"; return 1; }
+    libPrefix=${d[0]##*/} sitePackages=lib/${d[0]##*/}/site-packages
+    for u in $seen; do [ ! -d "$u/$sitePackages" ] || add_path PYTHONPATH "$u/$sitePackages"; done
+    # The same each time that it is built: no hours of the day, and no order that is left to chance.
+    export PYTHONPATH DETERMINISTIC_BUILD=1 PYTHONHASHSEED=0 PYTHONNOUSERSITE=1 SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-315532800}" LANG=C.UTF-8
+}
+# These units, and every one that they say has to be there with them, each once.
+python_closure() {
+    local all=("$@") known=" " i=0 u p
+    while [ $i -lt ${#all[@]} ]; do
+        u=${all[i]}; i=$((i + 1))
+        case "$known" in *" $u "*) continue;; esac
+        known="$known$u "; echo "$u"
+        if [ -f "$u/nix-support/propagated-build-inputs" ]; then for p in $(<"$u/nix-support/propagated-build-inputs"); do all+=("$p"); done; fi
+    done
+}
+python_path() {
+    local u out_is=
+    while IFS= read -r u; do [ ! -d "$u/$sitePackages" ] || add_path out_is "$u/$sitePackages"; done < <(python_closure "$@")
+    echo "$out_is"
+}
+# A Python that has some libraries, in the folder of the program that is to use it: python_with NUMBER PYTHON LIBRARY ...
+# Python itself knows such a place by the file pyvenv.cfg.
+python_with() {
+    local at=$OUT/lib/python-with-$1 from=$2 u f; shift 2
+    mkdir -p "$at/bin" "$at/$sitePackages"
+    ln -s "$from/bin/python3" "$at/bin/python3"; ln -s python3 "$at/bin/python"
+    printf 'home = %s/bin\ninclude-system-site-packages = false\n' "$from" > "$at/pyvenv.cfg"
+    while IFS= read -r u; do [ ! -d "$u/$sitePackages" ] || echo "import site; site.addsitedir('$u/$sitePackages')"; done < <(python_closure "$@") > "$at/$sitePackages/with.pth"
+    # And their own programs beside it.
+    for u in "$@"; do for f in "$u"/bin/*; do [ -e "$at/bin/${f##*/}" ] || ln -s "$f" "$at/bin/"; done; done
+}
+
 [ ! -f /build/upstream ] || { theirs=1; . /build/upstream; }
 
 # A file of nixpkgs in which each @name@ is filled in: where it goes, the file, and then names and
@@ -63,7 +108,8 @@ fill_in() {
     while [ $# -gt 0 ]; do substituteInPlace "$to" --replace-fail "@$1@" "$2"; shift 2; done
 }
 
-runHook() { local step=$1; if declare -F "$step" > /dev/null; then "$step"; elif [ -n "${!step:-}" ]; then echo "+ $step"; eval "${!step}"; fi; }
+runHook() { hooked "$@"; [ "$1" != postBuild ] || relax_python; }
+hooked() { local step=$1; if declare -F "$step" > /dev/null; then "$step"; elif [ -n "${!step:-}" ]; then echo "+ $step"; eval "${!step}"; fi; }
 nixLog() { :; }; nixInfoLog() { :; }; nixWarnLog() { :; }; nixErrorLog() { echo "$*" >&2; }
 echoCmd() { :; }; stripDebugFlags=; moveToOutput() { :; }; addToSearchPath() { :; }; concatTo() { :; }
 # ---- Programs with windows ----
@@ -73,7 +119,6 @@ echoCmd() { :; }; stripDebugFlags=; moveToOutput() { :; }; addToSearchPath() { :
 # nixpkgs it isn't, so such a program is started by a script that says where each is. What units have to say of
 # that is asked of every one that this is built with.
 after_install=() before_fixup=() fixup=() gappsWrapperArgs=() has_glib=
-add_path() { local -n list=$1; case ":$list:" in *":$2:"*) ;; *) list="$list${list:+:}$2";; esac; }
 look_in_units() {
     local u d n
     for u in $seen; do
@@ -106,6 +151,9 @@ look_in_units() {
     done
     for d in GSETTINGS_SCHEMAS_PATH GI_TYPELIB_PATH GST_PLUGIN_SYSTEM_PATH_1_0 GRL_PLUGIN_PATH XDG_DATA_DIRS GETTEXTDATADIRS PERL5LIB XML_CATALOG_FILES QT_ADDITIONAL_PACKAGES_PREFIX_PATH QMAKEPATH QMAKEMODULES; do [ -z "${!d:-}" ] || export "${d?}"; done
     [ -z "$has_glib${gapps:-}" ] || after_install+=(keep_schemas)
+    case "${made_by:-}" in
+        buildPython*) [ -n "${dontWrapPythonPrograms:-}" ] || wrap_python=1; after_install+=(note_python);;
+    esac
     [ -z "${gapps:-}" ] || { before_fixup+=(gappsWrapperArgsHook); [ -n "${dontWrapGApps:-}" ] || fixup+=(wrap_gapps); }
     [ -z "${qt:-}" ] || { before_fixup+=(qt_own_paths); [ -n "${dontWrapQtApps:-}" ] || fixup+=(wrap_qt); }
 }
@@ -162,6 +210,148 @@ wrap_qt() {
     done
 }
 [ -z "$theirs" ] || look_in_units
+
+# ---- Programs in Python ----
+
+# What the program goes on needing: what its recipe says so of, and whatever else it is built with that is
+# neither a tool nor said. The last comes from nixpkgs' finished unit, for a recipe that can't be read to the end.
+python_run() {
+    local u t own
+    for u in "${python_needs[@]}" "${pythonPath[@]}"; do [ -z "$u" ] || echo "$u"; done
+    for u in $INPUTS; do
+        [ -d "$u/$sitePackages" ] && [ "$u" != "$python" ] || continue
+        own=1; for t in "${python_tools[@]}"; do [ "$t" != "$u" ] || own=; done
+        [ -z "$own" ] || echo "$u"
+    done
+}
+# Where the libraries and programs of these are, in program_PYTHONPATH and program_PATH.
+buildPythonPath() {
+    local u
+    program_PYTHONPATH= program_PATH=$python/bin
+    while IFS= read -r u; do
+        [ "$u" != "$python" ] || continue
+        [ ! -d "$u/$sitePackages" ] || add_path program_PYTHONPATH "$u/$sitePackages"
+        [ ! -d "$u/bin" ] || add_path program_PATH "$u/bin"
+    done < <(python_closure $1)
+}
+# Have a script look in those places first. That is written before its first line that does
+# anything, but after what has to be at the top of a file.
+patchPythonScript() {
+    PYTHONPATH= "$python/bin/python3" - "$1" "$(readlink -f "$1")" "$program_PYTHONPATH" <<'PY'
+import ast, sys
+name, called, places = sys.argv[1:]
+with open(name, encoding="utf-8") as f: words = f.read()
+line = len(words.splitlines()) + 1
+for i, thing in enumerate(ast.parse(words).body):
+    if i == 0 and isinstance(thing, ast.Expr) and isinstance(thing.value, ast.Constant) and isinstance(thing.value.value, str): continue
+    if isinstance(thing, ast.ImportFrom) and thing.module == "__future__": continue
+    line = min([thing.lineno] + [d.lineno for d in getattr(thing, "decorator_list", [])])
+    break
+lines = words.splitlines(keepends=True)
+lines.insert(line - 1, "import sys;import site;import functools;sys.argv[0] = %r;functools.reduce(lambda k, p: site.addsitedir(p, k), %r, site._init_pathinfo());\n"
+             % (called, [p for p in places.split(":") if p]))
+with open(name, "w", encoding="utf-8") as f: f.write("".join(lines))
+PY
+}
+wrapPythonProgramsIn() {
+    local f first
+    buildPythonPath "$2"
+    [ -d "$1" ] || return 0
+    while IFS= read -r -d '' f; do
+        [ -x "$f" ] && [ "$(head -c 2 "$f" | tr -d '\0')" = "#!" ] || continue
+        IFS= read -r first < "$f" || true
+        [[ "$first" =~ ^'#!'.*/env\ +(-S\ +)?python ]] && { sed -i "1 s^.*^#!$python/bin/python3^" "$f"; first="#!$python/bin/python3"; }
+        [[ "$first" == */python* || "$first" == */.python* ]] || continue
+        echo "Wrapping $f"
+        patchPythonScript "$f"
+        if [ -n "${permitUserSite:-}" ]; then wrapProgram "$f" --prefix PATH : "$program_PATH" "${makeWrapperArgs[@]}"
+        else wrapProgram "$f" --prefix PATH : "$program_PATH" --set PYTHONNOUSERSITE true "${makeWrapperArgs[@]}"
+        fi
+    done < <(find "$1" -type f -print0)
+}
+wrapPythonPrograms() { wrapPythonProgramsIn "$OUT/bin" "$OUT $(python_run | tr '\n' ' ')"; }
+# A program says which versions of each library it can do with. nixpkgs has one of each, and a recipe can say that it
+# does with that. This is done to the finished archive, as nixpkgs does it.
+relax_python() {
+    local w dep m
+    [ -d dist ] || return 0
+    [ ${#pythonRelaxDeps[@]} -gt 0 ] || [ ${#pythonRemoveDeps[@]} -gt 0 ] || return 0
+    ( cd dist || exit 1
+      for w in *.whl; do
+        python3 -m wheel unpack --dest /build/tmp/wheel "$w"; mv "$w" /build/tmp/
+        for m in /build/tmp/wheel/*/*.dist-info/METADATA; do
+            if [ "${pythonRelaxDeps[*]}" = 1 ]; then sed -i -E 's/(Requires-Dist: [a-zA-Z0-9_.-]+\s*(\[[^]]+\])?)[^;]*(;.*)?/\1\3/' "$m"
+            else for dep in ${pythonRelaxDeps[*]}; do sed -i -E "s/(Requires-Dist: $dep\s*(\[[^]]+\])?)[^;]*(;.*)?/\1\3/i" "$m"; done
+            fi
+            if [ "${pythonRemoveDeps[*]}" = 1 ]; then sed -i '/Requires-Dist:.*/d' "$m"
+            else for dep in ${pythonRemoveDeps[*]}; do sed -i "/Requires-Dist: $dep/d" "$m"; done
+            fi
+        done
+        python3 -m wheel pack /build/tmp/wheel/*
+        mv /build/tmp/wheel "/build/tmp/wheel-of-${w%.whl}"
+      done )
+}
+# Some look for their version in what git knows, and there is no git here: tell each kind of those what it is.
+tell_python() {
+    local w
+    export SETUPTOOLS_SCM_PRETEND_VERSION="${SETUPTOOLS_SCM_PRETEND_VERSION:-$version}" PDM_BUILD_SCM_VERSION="${PDM_BUILD_SCM_VERSION:-$version}" \
+        POETRY_DYNAMIC_VERSIONING_BYPASS="${POETRY_DYNAMIC_VERSIONING_BYPASS:-$version}" UV_DYNAMIC_VERSIONING_BYPASS="${UV_DYNAMIC_VERSIONING_BYPASS:-$version}" CYTHON_FORCE_REGEN=1
+    # And git would say which files belong to it as well: here that is all of them.
+    for w in "${python_tools[@]}"; do case "$w" in */*-setuptools-scm-[0-9]*)
+        { echo 'global-include **'; [ ! -f MANIFEST.in ] || cat MANIFEST.in; } > /build/tmp/manifest; cat /build/tmp/manifest > MANIFEST.in;;
+    esac; done
+}
+build_python() {
+    tell_python
+    case "$format" in
+        pyproject) [ -n "${dontUsePypaBuild:-}" ] || python3 -m build --no-isolation --outdir dist/ --wheel "${pypaBuildFlags[@]}";;
+        setuptools)
+            [ -z "${dontUseSetuptoolsBuild:-}" ] || return 0
+            printf 'import setuptools, tokenize\n__file__ = "setup.py"\nexec(compile(getattr(tokenize, "open", open)(__file__).read().replace("\\r\\n", "\\n"), __file__, "exec"))\n' > nix_run_setup
+            python3 nix_run_setup "${setupPyGlobalFlags[@]}" ${setupPyBuildFlags[@]:+build_ext "${setupPyBuildFlags[@]}"} bdist_wheel;;
+        wheel) mkdir -p dist; cp "$SOURCE_1" dist/;;
+    esac
+}
+install_python() {
+    local w
+    [ -z "${dontUsePypaInstall:-}" ] || return 0
+    for w in dist/*.whl; do "$python/bin/python3" -m installer --prefix "$OUT" "$w"; done
+    [ -d "$OUT/$sitePackages" ] || { echo "Nothing went in $sitePackages"; return 1; }
+    export PYTHONPATH="$OUT/$sitePackages:$PYTHONPATH"
+}
+# What it says that it needs has to be there, in a version that will do. This looks at
+# what the program itself will find, and not at what it was built with.
+check_python() {
+    local at w d
+    # Its own tests would be in the way of everybody else's.
+    mkdir -p /build/tmp/tests
+    for d in tests test; do [ ! -d "$OUT/$sitePackages/$d" ] || mv "$OUT/$sitePackages/$d" /build/tmp/tests/; done
+    buildPythonPath "$OUT $(python_run | tr '\n' ' ')"; at=$program_PYTHONPATH
+    if [ -z "${dontCheckRuntimeDeps:-}" ] && [ "$format" != other ] && [ "$format" != setuptools ]; then
+        for w in "${python_tools[@]}"; do case "$w" in */*-packaging-[0-9]*) break;; esac; done
+        PYTHONPATH=$at "$python/bin/python3" - "$OUT/$sitePackages" "$w/$sitePackages" <<'PY'
+import sys
+from importlib import metadata
+sys.path.append(sys.argv[2])
+from packaging.requirements import Requirement
+wrong = []
+for it in metadata.distributions(path=[sys.argv[1]]):
+    for said in it.requires or []:
+        need = Requirement(said)
+        if need.marker and not need.marker.evaluate({"extra": ""}): continue
+        try: has = metadata.version(need.name)
+        except metadata.PackageNotFoundError: wrong.append("%s isn't there" % need.name); continue
+        if not need.specifier.contains(has, prereleases=True): wrong.append("%s is %s, and it wants %s" % (need.name, has, need.specifier))
+for w in wrong: print("Its libraries: " + w)
+sys.exit(bool(wrong))
+PY
+    fi
+    [ -n "${dontUsePythonImportsCheck:-}" ] || for w in ${pythonImportsCheck[*]}; do
+        echo "+ import $w"; ( cd "$OUT" && PYTHONPATH=$at PYTHONDONTWRITEBYTECODE=1 "$python/bin/python3" -c "import $w" )
+    done
+}
+# Others that are built with it have to know what goes along with it.
+note_python() { local all; all=$(python_run | tr '\n' ' '); mkdir -p "$OUT/nix-support"; echo "$all$python" > "$OUT/nix-support/propagated-build-inputs"; }
 
 # In place of a text in a file, another. --replace-fail has to find it.
 substituteInPlace() {
@@ -378,18 +568,31 @@ build_l66() {
     done
 }
 
+# The usual ways to build, and then to put in place.
+build_usual() {
+    if [ -f build.ninja ]; then ninja -j "$CORES"
+    elif [ -f "${makefile:-Makefile}" ] || [ -f makefile ] || [ -f GNUmakefile ]; then make ${makefile:+-f "$makefile"} -j "$CORES" SHELL="$SHELL" "${makeFlags[@]}" "${buildFlags[@]}"
+    fi
+}
+install_usual() {
+    if [ -f build.ninja ]; then ninja "${installTargets[@]:-install}"
+    elif [ -f "${makefile:-Makefile}" ] || [ -f makefile ] || [ -f GNUmakefile ]; then make ${makefile:+-f "$makefile"} SHELL="$SHELL" "${makeFlags[@]}" "${installFlags[@]}" "${installTargets[@]:-install}"
+    fi
+}
+
 # What nixpkgs' own way of building does, in its order.
 build_theirs() {
     local flags=() tags_are= f p build=
     cd "$(</build/top)"
     export NIX_CFLAGS_COMPILE NIX_LDFLAGS
     [ -z "${autoreconf:-}" ] || autoreconf -fi
+    ! declare -F make_pythons > /dev/null || make_pythons
     releaseDir=$(</build/where)/target/release tmpDir=$releaseDir
     export releaseDir
     runHook preConfigure
     if [ -n "${configurePhase:-}" ]; then echo "+ configurePhase"; eval "$configurePhase"
     elif [ -n "${dontConfigure:-}" ]; then :
-    elif [ "$made_by" != mkDerivation ]; then :
+    elif [ "$made_by" != mkDerivation ] && [ "$made_by" = "${made_by#buildPython}" ]; then :
     elif [ -n "${qmake:-}" ] && [ -z "${dontUseQmakeConfigure:-}" ]; then
         qmake PREFIX="$OUT" NIX_OUTPUT_OUT="$OUT" NIX_OUTPUT_DEV="$OUT" NIX_OUTPUT_BIN="$OUT" NIX_OUTPUT_QML="$OUT/${qt_prefix:-lib/qt-6}/qml" NIX_OUTPUT_PLUGIN="$OUT/${qt_prefix:-lib/qt-6}/plugins" \
             CONFIG+=release CONFIG+=nostrip "${qmakeFlags[@]}"
@@ -431,10 +634,8 @@ build_theirs() {
                     go build ${tags_are:+-tags "$tags_are"} -ldflags="-buildid= ${ldflags[*]}" -o /build/go/ "$f"
                 done
                 cd "$(</build/top)";;
-            *)
-                if [ -f build.ninja ]; then ninja -j "$CORES"
-                elif [ -f "${makefile:-Makefile}" ] || [ -f makefile ] || [ -f GNUmakefile ]; then make ${makefile:+-f "$makefile"} -j "$CORES" SHELL="$SHELL" "${makeFlags[@]}" "${buildFlags[@]}"
-                fi;;
+            buildPython*) if [ "$format" != other ]; then build_python; else build_usual; fi;;
+            *) build_usual;;
         esac
         runHook postBuild
     fi
@@ -450,10 +651,8 @@ build_theirs() {
                     case "$f" in *.so) install -Dm755 -t "$OUT/lib" "$f";; *) installBin "$f";; esac
                 done;;
             buildGoModule) installBin /build/go/*;;
-            *)
-                if [ -f build.ninja ]; then ninja "${installTargets[@]:-install}"
-                elif [ -f "${makefile:-Makefile}" ] || [ -f makefile ] || [ -f GNUmakefile ]; then make ${makefile:+-f "$makefile"} SHELL="$SHELL" "${makeFlags[@]}" "${installFlags[@]}" "${installTargets[@]:-install}"
-                fi;;
+            buildPython*) if [ "$format" != other ]; then install_python; else install_usual; fi;;
+            *) install_usual;;
         esac
         runHook postInstall
     fi
@@ -463,6 +662,8 @@ build_theirs() {
     else
         runHook preFixup
         for f in "${fixup[@]}"; do "$f"; done
+        # Last, so that what is around it already goes along.
+        [ -z "${wrap_python:-}" ] || wrapPythonPrograms
         runHook postFixup
     fi
 }
@@ -476,6 +677,7 @@ if [ ${#steps[@]} -gt 0 ]; then
     done
 elif [ -n "$theirs" ]; then
     build_theirs
+    case "$made_by" in buildPython*) check_python;; esac
 elif [ -f meson.build ]; then
     needs meson MESON; needs ninja NINJA
     meson setup /build/out --prefix="$OUT" --libdir=lib --buildtype=release --wrap-mode=nodownload

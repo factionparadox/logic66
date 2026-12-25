@@ -30,13 +30,17 @@
   LOST    : 'TABLE' 'OF' 'TEXT';
   MORE    : 'LIST' 'OF' UPSTREAM_FILE;  -- what else is fetched. In a text, it is "source " and which of these,
   FILLED  : 'LIST' 'OF' UPSTREAM_FILLED;        -- or "filled " and which of these
+  GROUPS  : 'LIST' 'OF' 'LIST' 'OF' 'TEXT';     -- or, for Python, "with " or "path " and which of these: libraries, after whose they are
+  MAKER   : 'TEXT';             -- MADE_BY in full, such as python3Packages.buildPythonApplication
 'END'
 
 -- What of a recipe matters here.
 'LET' UPSTREAM_LISTS := ["nativeBuildInputs", "buildInputs", "propagatedBuildInputs", "configureFlags", "cmakeFlags", "mesonFlags", "makeFlags", "buildFlags", "installFlags", "patches", "cargoBuildFlags",
+  "build-system", "dependencies", "pythonPath", "makeWrapperArgs", "pythonRelaxDeps", "pythonRemoveDeps", "pythonImportsCheck", "pypaBuildFlags", "setupPyBuildFlags", "setupPyGlobalFlags",
   "qmakeFlags", "qtWrapperArgs", "buildFeatures", "cargoBuildFeatures", "ldflags", "tags", "subPackages", "installTargets", "patchFlags"];
 'LET' UPSTREAM_TEXTS := ["unpackPhase", "patchPhase", "configurePhase", "buildPhase", "installPhase", "fixupPhase", "prePatch", "postPatch", "preConfigure", "postConfigure", "preBuild", "postBuild", "preInstall", "postInstall",
   "preFixup", "postFixup", "postUnpack", "sourceRoot", "setSourceRoot", "buildAndTestSubdir", "cargoRoot", "modRoot", "buildNoDefaultFeatures", "dontConfigure", "dontBuild", "dontUnpack", "dontInstall", "configureScript",
+  "dontWrapPythonPrograms", "dontUsePypaBuild", "dontUsePypaInstall", "dontUseSetuptoolsBuild", "dontUsePythonImportsCheck", "dontCheckRuntimeDeps", "permitUserSite",
   "dontWrapGApps", "dontWrapQtApps", "dontUseQmakeConfigure", "dontUseCmakeConfigure", "dontUseMesonConfigure", "mesonAutoFeatures", "makefile", "mesonBuildType", "cmakeBuildType", "cmakeDir", "NIX_CFLAGS_COMPILE", "NIX_LDFLAGS", "CGO_ENABLED"];
 
 -- Read a recipe: WORDS is the file. Refuses if it isn't for a program at all.
@@ -47,20 +51,31 @@
   SCOPES := [];
   NIX_STEPS := 0;
   NIX_INSIDE := 0;
-  'LET' OUT := UPSTREAM(NAME := "", VERSION := "", MADE_BY := "", ADDRESSES := [], SUM := "", UNPACKED := 'FALSE', LISTS := 'TABLE' 'OF' 'LIST' 'OF' 'TEXT', SAYS := 'TABLE' 'OF' 'TEXT', AROUND := 'TABLE' 'OF' 'TEXT', LOST := 'TABLE' 'OF' 'TEXT', MORE := [], FILLED := []);
+  'LET' OUT := UPSTREAM(NAME := "", VERSION := "", MADE_BY := "", ADDRESSES := [], SUM := "", UNPACKED := 'FALSE', LISTS := 'TABLE' 'OF' 'LIST' 'OF' 'TEXT', SAYS := 'TABLE' 'OF' 'TEXT', AROUND := 'TABLE' 'OF' 'TEXT', LOST := 'TABLE' 'OF' 'TEXT', MORE := [], FILLED := [], GROUPS := [], MAKER := "");
   'LET' V := WORKS_OUT(READ_NIX(WORDS), 0);
   -- It asks for what it uses by name, and is given the names. What it has a usual value for is
   -- a choice that it leaves open, and that is what it chooses.
   'IF' V.SORT = NIX_SORT.IS_FUNCTION 'THEN' 'BEGIN'
     'LET' F := NIX_NODES[V.N];
     'LET' GIVEN := 'TABLE' 'OF' 'NUMBER';
-    'FOR' I := 1 'TO' COUNT(F.NAMES) 'DO' 'IF' F.KIDS[I + 1] = 0 'THEN' GIVEN[F.NAMES[I]] := KNOWN_IS(NIX_THING(F.NAMES[I]));
+    'FOR' I := 1 'TO' COUNT(F.NAMES) 'DO' 'IF' F.KIDS[I + 1] = 0 'THEN' GIVEN[F.NAMES[I]] := KNOWN_IS(NIX_THING('IF' F.NAMES[I] 'IN' NIX_OWN 'THEN' "python3Packages.\(F.NAMES[I])" 'ELSE' F.NAMES[I]));
     V := CALLED_WITH(V, KNOWN_IS(NIX_NOTHING 'WITH' (SORT := NIX_SORT.IS_SET, SET := GIVEN)));
   'END'
   'IF' V.SORT = NIX_SORT.IS_UNKNOWN 'THEN' 'REFUSE' "It can't be worked out: \(V.T)";
   'IF' V.SORT <> NIX_SORT.IS_SET 'THEN' 'REFUSE' "It isn't a program's";
+  'IF' "__same" 'IN' V.SET 'THEN' 'BEGIN' OUT.MADE_BY := "toPythonApplication"; OUT.NAME := GOT(V.SET["__same"]).T; 'ANSWER' OUT; 'END'
   'IF' 'NOT' ("__made" 'IN' V.SET) 'THEN' 'REFUSE' "It isn't a program's";
   OUT.MADE_BY := GOT(V.SET["__made"]).T;
+  OUT.MAKER := GOT(V.SET["__maker"]).T;
+  -- A program in Python says which of a few ways it is built in, in one of two places.
+  'IF' STARTS(OUT.MADE_BY, "buildPython") 'THEN' 'BEGIN'
+    'LET' NEW_WAY := NIX_ASKED(V, "pyproject");
+    'LET' FORMAT := NIX_ASKED(V, "format");
+    'IF' NEW_WAY.SORT = NIX_SORT.IS_TRUTH 'THEN' OUT.SAYS["format"] := 'IF' NEW_WAY.N = 1 'THEN' "pyproject" 'ELSE' "other"
+    'ELSE' 'IF' FORMAT.SORT = NIX_SORT.IS_TEXT 'THEN' OUT.SAYS["format"] := FORMAT.T
+    'ELSE' 'IF' NEW_WAY.SORT = NIX_SORT.IS_NOTHING 'AND' FORMAT.SORT = NIX_SORT.IS_NOTHING 'THEN' OUT.SAYS["format"] := "setuptools"
+    'ELSE' OUT.LOST["format"] := NEW_WAY.T + FORMAT.T;
+  'END'
   'LET' W := NIX_ASKED(V, "version");
   'IF' W.SORT = NIX_SORT.IS_TEXT 'THEN' OUT.VERSION := W.T 'ELSE' OUT.LOST["version"] := W.T;
   W := NIX_ASKED(V, "pname");
@@ -82,6 +97,7 @@
       OUT.LISTS[NAME] := ALL;
     'END'
     'ELSE' 'IF' L.SORT = NIX_SORT.IS_TEXT 'THEN' 'BEGIN' OUT := WITH_MARKS(OUT, NAME, L.T); OUT.LISTS[NAME] := [MARKS_SETTLED]; 'END'
+    'ELSE' 'IF' L.SORT = NIX_SORT.IS_TRUTH 'THEN' 'BEGIN' 'IF' L.N = 1 'THEN' OUT.LISTS[NAME] := ["1"]; 'END'
     'ELSE' 'IF' L.SORT <> NIX_SORT.IS_NOTHING 'THEN' OUT.LOST[NAME] := L.T;
   'END'
   'FOR' 'EACH' NAME 'IN' UPSTREAM_TEXTS 'DO' 'BEGIN'
@@ -122,6 +138,21 @@
       'FOR' K := 1 'TO' COUNT(OUT.MORE) 'DO' 'IF' OUT.MORE[K].ADDRESS = F.ADDRESS 'THEN' WHICH := K;
       'IF' WHICH < 0 'THEN' 'BEGIN' 'ADD' F 'TO' OUT.MORE; WHICH := COUNT(OUT.MORE); 'END'
       P[2 * I] := "source \(WHICH)";
+    'END'
+    'ELSE' 'IF' STARTS(IT, "with ") 'OR' STARTS(IT, "path ") 'THEN' 'BEGIN'
+      -- Both begin with five letters.
+      'LET' V := GOT(NUMBER_OF(SLICE(IT, 6, LENGTH(IT) - 5)));
+      'LET' GROUP := [""];
+      'IF' STARTS(IT, "with ") 'THEN' 'BEGIN' GROUP := [GOT(V.SET["__of"]).T]; V := GOT(V.SET["__env"]); 'END'
+      'FOR' 'EACH' K 'IN' V.ITEMS 'DO' 'BEGIN'
+        'LET' W := GOT(K);
+        'IF' W.SORT = NIX_SORT.IS_THING 'THEN' 'ADD' W.T 'TO' GROUP
+        'ELSE' 'IF' W.SORT <> NIX_SORT.IS_NOTHING 'THEN' 'BEGIN' OUT.LOST[NAME] := "a library in Python that isn't nixpkgs' own"; MARKS_SETTLED := ""; 'ANSWER' OUT; 'END'
+      'END'
+      'LET' WHICH := 0;
+      'FOR' K := 1 'TO' COUNT(OUT.GROUPS) 'DO' 'IF' OUT.GROUPS[K] = GROUP 'THEN' WHICH := K;
+      'IF' WHICH = 0 'THEN' 'BEGIN' 'ADD' GROUP 'TO' OUT.GROUPS; WHICH := COUNT(OUT.GROUPS); 'END'
+      P[2 * I] := "\(SLICE(IT, 1, 5))\(WHICH)";
     'END'
     'ELSE' 'IF' STARTS(IT, "filled ") 'THEN' 'BEGIN'
       'LET' V := GOT(NUMBER_OF(SLICE(IT, 8, LENGTH(IT) - 7)));
@@ -217,6 +248,19 @@
     'END';
     'OF' "fetchFromSourcehut" 'THEN' 'IF' OWNER <> "" 'AND' REPO <> "" 'AND' REV <> "" 'THEN' AT := "https://git.\('IF' DOMAIN = "" 'THEN' "sr.ht" 'ELSE' DOMAIN)/\(OWNER)/\(REPO)/archive/\(REV).tar.gz";
     'OF' "fetchFromBitbucket" 'THEN' 'IF' OWNER <> "" 'AND' REPO <> "" 'AND' REV <> "" 'THEN' AT := "https://bitbucket.org/\(OWNER)/\(REPO)/get/\(REV).tar.gz";
+    'OF' "fetchPypi" 'THEN' 'BEGIN'
+      'LET' NAME := NIX_ASKED_TEXT(V, "pname");
+      'LET' VERSION := NIX_ASKED_TEXT(V, "version");
+      'LET' ENDING := NIX_ASKED_TEXT(V, "extension");
+      -- Finished ones have in their name what they are for, and are in a folder by that.
+      'LET' FOR_WHAT := 'IF' NIX_ASKED_TEXT(V, "python") = "" 'THEN' "py2.py3" 'ELSE' NIX_ASKED_TEXT(V, "python");
+      'LET' ABI := 'IF' NIX_ASKED_TEXT(V, "abi") = "" 'THEN' "none" 'ELSE' NIX_ASKED_TEXT(V, "abi");
+      'LET' PLATFORM := 'IF' NIX_ASKED_TEXT(V, "platform") = "" 'THEN' "any" 'ELSE' NIX_ASKED_TEXT(V, "platform");
+      'LET' DIST := 'IF' NIX_ASKED_TEXT(V, "dist") = "" 'THEN' FOR_WHAT 'ELSE' NIX_ASKED_TEXT(V, "dist");
+      'IF' NAME <> "" 'AND' VERSION <> "" 'THEN'
+        AT := 'IF' NIX_ASKED_TEXT(V, "format") = "wheel" 'THEN' "https://files.pythonhosted.org/packages/\(DIST)/\(SLICE(NAME, 1, 1))/\(NAME)/\(NAME)-\(VERSION)-\(FOR_WHAT)-\(ABI)-\(PLATFORM).whl"
+              'ELSE' "mirror://pypi/\(SLICE(NAME, 1, 1))/\(NAME)/\(NAME)-\(VERSION).\('IF' ENDING = "" 'THEN' "tar.gz" 'ELSE' ENDING)";
+    'END'
     'OF' "fetchCrate" 'THEN' 'BEGIN'
       'LET' NAME := 'IF' NIX_ASKED_TEXT(V, "pname") = "" 'THEN' NIX_ASKED_TEXT(V, "crateName") 'ELSE' NIX_ASKED_TEXT(V, "pname");
       'LET' VERSION := NIX_ASKED_TEXT(V, "version");

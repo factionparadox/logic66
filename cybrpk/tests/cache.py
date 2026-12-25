@@ -172,6 +172,75 @@ if os.path.exists("/bin/bash"):
     # what programs with windows look for in a unit
     publish(store_name("setter-2"), {"share": {"gsettings-schemas": {"setter-2": {"glib-2.0": {"schemas": {"theirs.xml": ("file", b"", False)}}}}},
             "lib": {"gio": {"modules": {"keeps.so": ("file", b"", False)}}}})
+    # Python: this computer's, started by its loader too, with as much of its library as is used here. What nixpkgs
+    # builds programs in Python with is stood in for by a few lines each, which do the same to an easy one.
+    import sysconfig
+    snake = store_name("python3-3.14.0")
+    real, lib = os.path.realpath(sys.executable), sysconfig.get_path("stdlib")
+    line = "lib/python%d.%d" % sys.version_info[:2]
+    run("cc", "-o", work + "/python", work + "/bash.c", '-DLIB="/nix/store/%s/lib:/nix/store/%s/lib"' % (snake, glibc), '-DBASH="/nix/store/%s/lib/python"' % snake,
+        '-DLD="/nix/store/%s/lib/ld.so"' % glibc, "-Wl,-rpath,/nix/store/%s/lib" % glibc, "-Wl,--dynamic-linker=/nix/store/%s/lib/ld.so" % glibc)
+    def folder(place):
+        found = {}
+        for n in os.listdir(place):
+            p = place + "/" + n
+            if os.path.isdir(p) and not n.startswith("config-") and n not in "test tests idlelib tkinter lib2to3 ensurepip site-packages dist-packages pydoc_data turtledemo __pycache__".split(): found[n] = folder(p)
+            elif n.endswith(".py"): found[n] = ("file", read(p).replace(b'"dist-packages"', b'"site-packages"').replace(b"'dist-packages'", b"'site-packages'") if n == "site.py" else read(p), False)
+        return found
+    whole = folder(lib)
+    whole["lib-dynload"] = {n: ("file", read(lib + "/lib-dynload/" + n), True) for n in os.listdir(lib + "/lib-dynload") if n.startswith(("zlib", "binascii", "_struct", "math", "_random", "_bisect", "_sha", "_md5", "_blake", "select", "_posixsubprocess", "fcntl", "_datetime", "_opcode"))}
+    libs = dict(re.findall(r"(\S+) => (/\S+)", run("ldd", real).decode()))
+    libs.pop("libc.so.6", None)
+    publish(snake, {"bin": {"python3": ("file", read(work + "/python"), True)},
+                    "lib": {"python": ("file", read(real), True), line.split("/")[1]: whole, **{n: ("file", read(p), True) for n, p in libs.items()}}}, needs=[glibc, snake])
+    def module(name, files, needs=()):
+        unit = store_name("python3.14-" + name)
+        publish(unit, {"lib": {line.split("/")[1]: {"site-packages": files}},
+                       "nix-support": {"propagated-build-inputs": ("file", " ".join("/nix/store/" + n for n in [*needs, snake]).encode(), False)}}, needs=[*needs, snake])
+        return unit
+    code = lambda words: ("file", words.encode(), False)
+    said = lambda name, version, more="": {"METADATA": code("Metadata-Version: 2.1\nName: %s\nVersion: %s\n%s" % (name, version, more))}
+    module("build-1", {"build": {"__init__.py": code(""), "__main__.py": code('''
+import os, sys, zipfile, configparser
+said = configparser.ConfigParser(); said.read("pyproject.toml")
+name, version = (said["project"][k].strip('"') for k in ("name", "version"))
+os.makedirs("dist", exist_ok=True)
+with zipfile.ZipFile("dist/%s-%s-py3-none-any.whl" % (name, version), "w") as z:
+    z.write(name + ".py")
+    needs = "".join("Requires-Dist: %s\\n" % n.strip(' "') for n in said["project"]["dependencies"].strip("[]").split(","))
+    z.writestr("%s-%s.dist-info/METADATA" % (name, version), "Metadata-Version: 2.1\\nName: %s\\nVersion: %s\\n%s" % (name, version, needs))
+''')}})
+    module("installer-1", {"installer": {"__init__.py": code(""), "__main__.py": code('''
+import os, sys, zipfile
+at = sys.argv[sys.argv.index("--prefix") + 1]
+place = "%s/lib/python%d.%d/site-packages" % (at, *sys.version_info[:2])
+with zipfile.ZipFile(sys.argv[-1]) as z: z.extractall(place)
+name = os.path.basename(sys.argv[-1]).split("-")[0]
+os.makedirs(at + "/bin", exist_ok=True)
+with open(at + "/bin/" + name, "w") as f: f.write("#!%s\\n# -*- coding: utf-8 -*-\\nimport sys\\nfrom %s import main\\nmain()\\n" % (sys.executable, name))
+os.chmod(at + "/bin/" + name, 0o755)
+''')}})
+    module("wheel-1", {"wheel": {"__init__.py": code(""), "__main__.py": code('''
+import os, sys, zipfile
+if sys.argv[1] == "unpack":
+    with zipfile.ZipFile(sys.argv[4]) as z: z.extractall(sys.argv[3] + "/" + os.path.basename(sys.argv[4])[:-len("-py3-none-any.whl")])
+else:
+    at = sys.argv[2]
+    with zipfile.ZipFile(os.path.basename(at) + "-py3-none-any.whl", "w") as z:
+        for d, _, files in os.walk(at):
+            for f in files: z.write(d + "/" + f, os.path.relpath(d + "/" + f, at))
+''')}})
+    module("packaging-1", {"packaging": {"__init__.py": code(""), "requirements.py": code('''
+import re
+class Requirement:
+    def __init__(self, said):
+        self.name, self.specifier = re.match(r"([\\w.-]+)(.*)", said).groups()
+        self.marker, self.specifier = None, Specifier(self.specifier)
+class Specifier(str):
+    def contains(self, version, prereleases): return not self or self == "==" + version
+''')}})
+    deeper = module("deeper-1", {"deeper.py": code("word = 'found'\n"), "deeper-1.dist-info": said("deeper", "1")})
+    module("teller-2", {"teller.py": code("import deeper\ndef tell(): return 'teller ' + deeper.word\n"), "teller-2.dist-info": said("teller", "2", "Requires-Dist: deeper\n")}, needs=[deeper])
     # something that needs it
     publish(store_name("parter-1"), {"bin": {"parter": ("file", parted.encode(), True)}}, needs=[parted])
 

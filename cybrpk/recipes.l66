@@ -169,7 +169,13 @@
 
 -- One that nixpkgs has, as it is kept here: "tree-" is before one of what an archive holds.
 'FUNCTION' THEIR_SUM(SUM : 'TEXT', WHERE : 'TEXT') : 'TEXT';
-'BEGIN' 'ANSWER' 'IF' STARTS(SUM, "tree:") 'THEN' "tree-" + SUM_IN_HEX(SLICE(SUM, 6, LENGTH(SUM) - 5), WHERE) 'ELSE' SUM_IN_HEX(SUM, WHERE); 'END'
+'BEGIN'
+  'LET' TREE := STARTS(SUM, "tree:");
+  'LET' BARE := 'IF' TREE 'THEN' SLICE(SUM, 6, LENGTH(SUM) - 5) 'ELSE' SUM;
+  -- In base 64, but without saying so, as a few older recipes have it.
+  'IF' LENGTH(BARE) = 44 'AND' ENDS(BARE, "=") 'THEN' BARE := "sha256-" + BARE;
+  'ANSWER' ('IF' TREE 'THEN' "tree-" 'ELSE' "") + SUM_IN_HEX(BARE, WHERE);
+'END'
 
 -- A checksum in any of the ways that people write a SHA-256: 64 hexadecimal digits, the 52
 -- letters that nixpkgs used, or the base 64 that it uses now, after "sha256-".
@@ -354,8 +360,8 @@
   'END';
   'ANSWER' OUT;
 'END'
--- Whether one of these is the unit of that name, in any version.
-'FUNCTION' HAS_UNIT(UNITS : 'LIST' 'OF' 'TEXT', NAME : 'TEXT') : 'TRUTH';
+-- Which of these is the unit of that name, in any version, or "" if none is.
+'FUNCTION' UNIT_AMONG(UNITS : 'LIST' 'OF' 'TEXT', NAME : 'TEXT') : 'TEXT';
 'BEGIN'
   -- "qtbase@6" is any of its versions that begin so, and "dconf=lib" one part of it.
   'LET' PARTS := SPLIT(NAME, "=");
@@ -364,9 +370,9 @@
   'FOR' 'EACH' U 'IN' UNITS 'DO' 'BEGIN'
     'LET' PLAIN_ONE := 'IF' IS_STORE_NAME(U) 'THEN' PLAIN_NAME(U) 'ELSE' U;
     'LET' FITS_IT := (COUNT(ASKED) = 1 'OR' STARTS(PLAIN_ONE + ".", "\(NAME)-\(ASKED[COUNT(ASKED)]).")) 'AND' (COUNT(PARTS) = 1 'OR' ENDS(PLAIN_ONE, "-\(PARTS[COUNT(PARTS)])"));
-    'IF' FITS_IT 'AND' STARTS(PLAIN_ONE, NAME + "-") 'AND' LENGTH(PLAIN_ONE) > LENGTH(NAME) + 1 'THEN' 'IF' IS_DIGIT(BYTE_AT(PLAIN_ONE, LENGTH(NAME) + 2)) 'THEN' 'ANSWER' 'TRUE';
+    'IF' FITS_IT 'AND' STARTS(PLAIN_ONE, NAME + "-") 'AND' LENGTH(PLAIN_ONE) > LENGTH(NAME) + 1 'THEN' 'IF' IS_DIGIT(BYTE_AT(PLAIN_ONE, LENGTH(NAME) + 2)) 'THEN' 'ANSWER' U;
   'END'
-  'ANSWER' 'FALSE';
+  'ANSWER' "";
 'END'
 
 -- Work out what NAME is to be built from, and everything of ours that it needs first.
@@ -403,9 +409,14 @@
     'REFUSED' WHY 'DO' 'REFUSE' R.WHERE + ". " + WHY;
   -- What nixpkgs' recipe names besides. What the unit itself needs is there by now, and what has
   -- another name as a unit isn't found by this one.
-  'FOR' 'EACH' N 'IN' R.SOFT 'DO' 'IF' 'NOT' HAS_UNIT(INPUTS, N) 'THEN' 'BEGIN'
-    'LET' F := FOUND_SOFTLY(P, N);
-    'IF' F = "" 'THEN' READING("Passed over", N + ", which has another name here")
+  'FOR' 'EACH' N 'IN' R.SOFT 'DO' 'BEGIN'
+    'LET' F := UNIT_AMONG(INPUTS, N);
+    'LET' NEW := F = "";
+    'IF' NEW 'THEN' F := FOUND_SOFTLY(P, N);
+    -- Where the script names one, that is its place, or nothing if there is none.
+    R.SCRIPT := JOINED(SPLIT(R.SCRIPT, CHARACTER(1) + "unit " + N + CHARACTER(1)), 'IF' F = "" 'THEN' "" 'ELSE' "/nix/store/" + F);
+    'IF' 'NOT' NEW 'THEN' 'BEGIN' 'END'
+    'ELSE' 'IF' F = "" 'THEN' READING("Passed over", N + ", which has another name here")
     'ELSE' 'FOR' 'EACH' G 'IN' [F, DEV_PART(P, N)] 'DO' 'IF' G <> "" 'AND' 'NOT' (G 'IN' INPUTS) 'THEN' 'ADD' G 'TO' INPUTS;
   'END'
   'LET' TOOLS := 'LIST' 'OF' 'TEXT';
