@@ -1,0 +1,12 @@
+8080
+port 8080, twice 16160; True and GREEN
+one in another and not \(this)
+12£££
+<without 8079 capitals>
+[main]
+port=8080
+
+  deeper=4040 and "\n" as it is
+over=8081
+last
+find . \( -name \\n 8080 \\)

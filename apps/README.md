@@ -14,6 +14,7 @@ Programs written in LOGIC 66. `make` builds all but Krail, music and view, and `
 | music | Plays your music, by album | M |
 | player | Holds and goes on with whatever plays, in any program | The keyboard's own keys |
 | light | How bright the screen and the keys are | The keyboard's own keys |
+| ask | LOGIC 66 a line at a time | |
 | view | Pictures, and documents such as PDF | Files opens them in it |
 | guide | The manuals, in columns | G |
 | tool | Small jobs, such as copying | |
@@ -128,6 +129,23 @@ What each file says about itself is remembered in `~/.local/state/mondas/music`,
 `apps/player [toggle, play, hold, stop, next, last, forward or back]`
 
 By itself it prints what plays, in which program, and how far it is. With an order, it gives it to that program: Music, Firefox, or any other that answers to MPRIS. If there are several, it is the one that plays, or else the one that an order last went to. `forward` and `back` are ten seconds each. The keyboard's own keys for music do this.
+
+## ask
+
+`apps/ask [file.l66]`, or `l66 ask [file.l66]`
+
+```
+> let names := ["foot", "fcft"]
+["foot", "fcft"]
+> each n in names gives n : length(n)
+["fcft" : 4, "foot" : 4]
+> 1 / 0
+    Reason.    Division. By zero
+```
+
+A value shows what it comes to, and a statement is done. `LET`, procedures, functions, records, switches and `USE` are kept for the lines after, and one of the same name takes the place of the one before. With a file, it begins with everything in that. `kept` lists what is kept, `forget` forgets it, and Ctrl D leaves. What isn't finished goes on to the next line, and an empty line gives up on it.
+
+It is the compiler that answers, by making a program of what was typed, so everything is exactly as in a program. A value kept by `LET` is worked out again each time.
 
 ## Light
 

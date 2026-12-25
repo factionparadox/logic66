@@ -1,0 +1,3 @@
+-- 3|Only a record can be copied 'WITH' something changed, but this is a number
+'PROGRAM' T;
+'BEGIN' 'LET' X := 5 'WITH' (A := 2); 'END'

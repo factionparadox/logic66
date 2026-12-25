@@ -1,0 +1,3 @@
+-- 3|This text has to be written in full, without a value inside it
+'LET' A := "x";
+'USE' "\(A).l66";

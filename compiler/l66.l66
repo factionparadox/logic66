@@ -154,6 +154,7 @@
     l66 build FILE.l66 [AS] make a program, called AS if that is given
                             words like -Wl,... after AS are for the linker
     l66 run   FILE.l66 ...  make it and run it, handing it the rest
+    l66 ask  [FILE.l66]     type LOGIC 66 a line at a time, and see what it comes to
     l66 options FILE.l66    list what can be set in the modules it uses
     l66 show  FILE.l66      show the assembly it becomes, and any C
     l66 tidy  FILE.l66      put in the capitals and quotes
@@ -165,6 +166,11 @@
 'BEGIN'
   'LET' WORDS := ARGUMENTS();
   'LET' SIZE := COUNT(WORDS);
+  -- That is a program of its own, and only uses this one.
+  'IF' SIZE > 0 'THEN' 'IF' WORDS[1] = "ask" 'AND' SIZE <= 2 'THEN' 'BEGIN'
+    'LET' ASK := FOLDER_OF(PROGRAM_PLACE()) + "apps/ask";
+    STOP(COMMAND(['IF' EXISTS(ASK) 'THEN' ASK 'ELSE' "ask"] + SLICE(WORDS, 2, SIZE - 1)));
+  'END'
   'IF' SIZE < 2 'THEN' USAGE();
   'LET' ORDER := WORDS[1];
   'LET' PATH := WORDS[2];

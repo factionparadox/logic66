@@ -1,0 +1,3 @@
+-- 3|'EACH' goes through a list or a table, but this is a number
+'PROGRAM' T;
+'BEGIN' 'LET' A := 'EACH' N 'IN' 5 'GIVES' N; 'END'

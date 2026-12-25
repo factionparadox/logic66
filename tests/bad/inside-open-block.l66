@@ -1,0 +1,8 @@
+-- 6|This \( has no closing )
+'PROGRAM' T;
+'BEGIN'
+  PRINT("\(1)");
+  PRINT("""
+    a \(1 +
+    """);
+'END'

@@ -1,0 +1,115 @@
+-- WRITTEN_OUT(value): any value as LOGIC 66 would have it written, for looking at.
+--
+-- Every kind that is asked for gets a function of its own, which is made here as text and
+-- then read like any other. In that text a name that begins with X_ is one of these: it is
+-- given a dot, which no name that is typed can have, so it can't be taken for another.
+
+'USE' "kinds.l66";
+
+'FACT' WRITERS := 'TABLE' 'OF' 'TEXT';          -- the function for each kind, by its number
+
+-- Read what a function does out of some text. The parser is in the middle of nothing now, so
+-- it can be sent there and back.
+'FUNCTION' BODY_READ(WORDS : 'TEXT') : 'NUMBER';
+'BEGIN'
+  'LET' WAS := SRC;
+  'LET' WAS_AT := AT;
+  'ADD' SOURCE_FILE(NAME := "WRITTEN_OUT", PLACE := "", WHOLE := WORDS, TOKENS := 'LIST' 'OF' TOKEN, USES := NO_NUMBERS, ORDERED := 'TRUE') 'TO' SOURCES;
+  SRC := COUNT(SOURCES);
+  LEX();
+  'FOR' I := 1 'TO' COUNT(SOURCES[SRC].TOKENS) 'DO' 'BEGIN'
+    'LET' T := SOURCES[SRC].TOKENS[I];
+    'IF' T.KIND = TK.NAMED 'AND' STARTS(T.S, "X_") 'THEN' SOURCES[SRC].TOKENS[I].S := "written." + SLICE(T.S, 3, LENGTH(T.S) - 2);
+  'END'
+  AT := 1;
+  'LET' BODY := PARSE_BLOCK();
+  AT := WAS_AT;
+  SRC := WAS;
+  'ANSWER' BODY;
+'END'
+
+-- Make a function that takes these kinds, as A, B and so on, and gives text.
+'PROCEDURE' ADD_WRITER(NAME : 'TEXT', TAKES : 'LIST' 'OF' 'NUMBER', DOES : 'TEXT');
+'BEGIN'
+  'LET' R := NEW_ROUTINE(0);
+  R.NAME := "written." + NAME;
+  R.IS_FUNCTION := 'TRUE';
+  'FOR' I := 1 'TO' COUNT(TAKES) 'DO' 'ADD' SLICE("ABC", I, 1) 'TO' R.GIVEN;
+  R.GIVEN_KINDS := TAKES;
+  R.ANSWERS := K_TEXT;
+  ADD_ROUTINE(R);
+  'LET' PLACE := COUNT(ROUTINES);
+  'LET' BODY := BODY_READ("'BEGIN'\n" + DOES + "\n'END'");
+  ROUTINES[PLACE].BODY := BODY;
+  ROUTINES[PLACE].SRC_OF := COUNT(SOURCES);
+'END'
+
+-- What every one of them uses: text in quotes, with what can't be seen in it shown; and some
+-- parts between two brackets, on one line if they fit and otherwise on a line each.
+'LET' IN_QUOTES := """
+    'LET' OUT := "\"";
+    'LET' BEGINS := 1;
+    'FOR' I := 1 'TO' LENGTH(A) 'DO' 'BEGIN'
+      'LET' B := BYTE_AT(A, I);
+      'IF' B < 32 'OR' B = 34 'OR' B = 92 'OR' B = 127 'THEN' 'BEGIN'
+        OUT := OUT + SLICE(A, BEGINS, I - BEGINS) + 'CASE' B 'OF' 10 'THEN' "\\n" 'OF' 9 'THEN' "\\t" 'OF' 34 'THEN' "\\\"" 'OF' 92 'THEN' "\\\\" 'OTHERWISE' "\" + CHARACTER(" + TEXT_OF(B) + ") + \"" 'END';
+        BEGINS := I + 1;
+      'END'
+    'END'
+    'ANSWER' OUT + SLICE(A, BEGINS, LENGTH(A) - BEGINS + 1) + "\"";
+    """;
+'LET' LAID_OUT := """
+    'LET' SIZE := 0;
+    'LET' TALL := 'FALSE';
+    'FOR' 'EACH' P 'IN' B 'DO' 'BEGIN'
+      SIZE := SIZE + LENGTH(P) + 2;
+      'FOR' I := 1 'TO' LENGTH(P) 'DO' 'IF' BYTE_AT(P, I) = 10 'THEN' TALL := 'TRUE';
+    'END'
+    TALL := TALL 'OR' LENGTH(A) + SIZE > 78;
+    'LET' OUT := A;
+    'FOR' I := 1 'TO' COUNT(B) 'DO' 'BEGIN'
+      'LET' P := B[I];
+      'IF' TALL 'THEN' 'BEGIN'
+        OUT := OUT + "\n  ";
+        'LET' BEGINS := 1;
+        'FOR' J := 1 'TO' LENGTH(P) 'DO' 'IF' BYTE_AT(P, J) = 10 'THEN' 'BEGIN' OUT := OUT + SLICE(P, BEGINS, J - BEGINS + 1) + "  "; BEGINS := J + 1; 'END'
+        OUT := OUT + SLICE(P, BEGINS, LENGTH(P) - BEGINS + 1);
+      'END'
+      'ELSE' OUT := OUT + P;
+      'IF' I < COUNT(B) 'THEN' OUT := OUT + ('IF' TALL 'THEN' "," 'ELSE' ", ");
+    'END'
+    'ANSWER' OUT + ('IF' TALL 'THEN' "\n" 'ELSE' "") + C;
+    """;
+
+-- The function that writes out a value of kind K. It is made the first time that it is asked
+-- for, and has its name before it is made, since a record can hold a list of its own kind.
+'FUNCTION' WRITER_FOR(K : 'NUMBER') : 'TEXT';
+'BEGIN'
+  'LET' KEY := TEXT_OF(K);
+  'IF' KEY 'IN' WRITERS 'THEN' 'ANSWER' WRITERS[KEY];
+  'IF' COUNT(WRITERS) = 0 'THEN' 'BEGIN'
+    ADD_WRITER("QUOTED", [K_TEXT], IN_QUOTES);
+    ADD_WRITER("LAID_OUT", [K_TEXT, LIST_KIND(K_TEXT), K_TEXT], LAID_OUT);
+  'END'
+  WRITERS[KEY] := "X_K" + KEY;
+  'LET' W := KINDS[K + 1];
+  'LET' DOES := "";
+  'IF' K = K_TEXT 'THEN' DOES := "'ANSWER' X_QUOTED(A);"
+  'ELSE' 'IF' K = K_TRUTH 'THEN' DOES := "'ANSWER' 'IF' A 'THEN' \"'TRUE'\" 'ELSE' \"'FALSE'\";"
+  'ELSE' 'IF' K = K_NUMBER 'THEN' DOES := "'ANSWER' TEXT_OF(A);"
+  'ELSE' 'IF' K = K_BYTES 'THEN' DOES := "'LET' P := 'LIST' 'OF' 'TEXT'; 'FOR' I := 1 'TO' LENGTH(A) 'DO' 'ADD' TEXT_OF(BYTE_AT(A, I)) 'TO' P; 'ANSWER' X_LAID_OUT(\"'BYTES' [\", P, \"]\");"
+  'ELSE' 'IF' W.A_SWITCH > 0 'THEN' DOES := "'ANSWER' \"" + SWITCHES[W.A_SWITCH].NAME + ".\" + TEXT_OF(A);"
+  'ELSE' 'IF' W.LIST_HOLDS > 0 'THEN'
+    DOES := "'LET' P := 'LIST' 'OF' 'TEXT'; 'FOR' 'EACH' I 'IN' A 'DO' 'ADD' " + WRITER_FOR(W.LIST_HOLDS) + "(I) 'TO' P; 'ANSWER' X_LAID_OUT(\"[\", P, \"]\");"
+  'ELSE' 'IF' W.TABLE_HOLDS > 0 'THEN'
+    DOES := "'LET' P := 'LIST' 'OF' 'TEXT'; 'FOR' 'EACH' N 'IN' A 'DO' 'ADD' X_QUOTED(N) + \" : \" + " + WRITER_FOR(W.TABLE_HOLDS) + "(A[N]) 'TO' P; 'ANSWER' X_LAID_OUT(\"[\", P, \"]\");"
+  'ELSE' 'IF' W.A_RECORD > 0 'THEN' 'BEGIN'
+    'LET' R := RECORDS[W.A_RECORD];
+    'LET' PARTS := 'LIST' 'OF' 'TEXT';
+    'FOR' F := 1 'TO' COUNT(R.FIELDS) 'DO' 'ADD' "\"" + R.FIELDS[F] + " := \" + " + WRITER_FOR(R.FIELD_KINDS[F]) + "(A." + R.FIELDS[F] + ")" 'TO' PARTS;
+    DOES := "'ANSWER' X_LAID_OUT(\"" + R.NAME + "(\", [" + JOINED(PARTS, ", ") + "], \")\");";
+  'END'
+  'ELSE' DOES := "'ANSWER' \"" + SAYS(K) + "\";";       -- a procedure, or something of C's
+  ADD_WRITER("K" + KEY, [K], DOES);
+  'ANSWER' WRITERS[KEY];
+'END'

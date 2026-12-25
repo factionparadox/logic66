@@ -1,0 +1,25 @@
+-- Copies of records with something changed, and any value written out.
+'SWITCH' LAMP := RED, GREEN;
+'RECORD' UNIT;
+  NAME  : 'TEXT';
+  SIZE  : 'NUMBER';
+  LIGHT : LAMP;
+  FREE  : 'TRUTH';
+  PARTS : 'LIST' 'OF' UNIT;
+  SAID  : 'TABLE' 'OF' 'TEXT';
+'END'
+'PROCEDURE' NOTHING(N : 'NUMBER');
+'BEGIN' 'END'
+'PROGRAM' ALTERED;
+'BEGIN'
+  'LET' A := UNIT(NAME := "a \"b\"\t\\\n", SIZE := -1, LIGHT := LAMP.RED, FREE := 'FALSE', PARTS := [], SAID := ["x y" : "z"]);
+  'LET' B := A 'WITH' (NAME := "b", SIZE := A.SIZE + 3);
+  'LET' C := B 'WITH' (PARTS := [A, B], FREE := 'TRUE') 'WITH' (LIGHT := LAMP.GREEN);
+  B.SIZE := 9;
+  PRINT(WRITTEN_OUT(A));
+  PRINT(WRITTEN_OUT(C));
+  PRINT(TEXT_OF(B.SIZE) + (C 'WITH' (NAME := "c")).NAME + C.NAME);
+  PRINT(WRITTEN_OUT([['TRUE'], 'LIST' 'OF' 'TRUTH']));
+  PRINT(WRITTEN_OUT(BYTES_OF("£")) + WRITTEN_OUT(NOTHING) + WRITTEN_OUT(CHARACTER(7)));
+  'FOR' I := 1 'TO' 3000 'DO' 'IF' LENGTH(WRITTEN_OUT(C 'WITH' (SIZE := 1))) = 0 'THEN' PRINT("never");
+'END'

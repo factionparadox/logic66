@@ -1,0 +1,24 @@
+-- Lists and tables made from others.
+'USE' "../../lib/text.l66";
+'RECORD' UNIT; NAME : 'TEXT'; SIZE : 'NUMBER'; NEEDS : 'LIST' 'OF' 'TEXT'; 'END'
+'LET' UNITS := [UNIT(NAME := "foot", SIZE := 7, NEEDS := ["fcft", "pixman"]), UNIT(NAME := "fcft", SIZE := 2, NEEDS := ["pixman"]), UNIT(NAME := "pixman", SIZE := 3, NEEDS := [])];
+'LET' NAMES := 'EACH' U 'IN' UNITS 'GIVES' U.NAME;      -- shared ones too
+'PROGRAM' GATHERING;
+'BEGIN'
+  PRINT(JOINED(NAMES, " "));
+  PRINT(WRITTEN_OUT('EACH' U 'IN' UNITS 'WHERE' U.SIZE > 2 'GIVES' U.SIZE * 10));
+  PRINT(WRITTEN_OUT('EACH' N 'IN' [1, 2, 3, 4] 'WHERE' N 'MOD' 2 = 0));
+  PRINT(WRITTEN_OUT('EACH' N 'IN' 'LIST' 'OF' 'TEXT'));
+  'LET' SIZES := 'EACH' U 'IN' UNITS 'GIVES' U.NAME : U.SIZE;
+  PRINT(WRITTEN_OUT(SIZES));
+  PRINT(WRITTEN_OUT('EACH' N 'IN' SIZES 'WHERE' SIZES[N] < 5 'GIVES' N : "\(SIZES[N]) MB"));
+  -- One inside another: all in one list, or a list of lists.
+  PRINT(WRITTEN_OUT('EACH' U 'IN' UNITS 'EACH' N 'IN' U.NEEDS 'GIVES' "\(U.NAME)>\(N)"));
+  PRINT(WRITTEN_OUT('EACH' U 'IN' UNITS 'WHERE' U.SIZE < 5 'EACH' N 'IN' U.NEEDS 'GIVES' N : U.NAME));
+  PRINT(WRITTEN_OUT('EACH' U 'IN' UNITS 'GIVES' ('EACH' N 'IN' U.NEEDS 'GIVES' LENGTH(N))));
+  PRINT(TEXT_OF(COUNT(SORTED('EACH' N 'IN' NAMES 'GIVES' N + N) + ["x"])));
+  -- What refuses half-way leaves nothing behind.
+  'FOR' I := 1 'TO' 20000 'DO' 'ATTEMPT' PRINT(JOINED('EACH' N 'IN' NAMES 'GIVES' WHAT_FAILS(N), "")) 'REFUSED' WHY 'DO' 'IF' I = 20000 'THEN' PRINT(WHY);
+'END'
+'FUNCTION' WHAT_FAILS(N : 'TEXT') : 'TEXT';
+'BEGIN' 'IF' N = "pixman" 'THEN' 'REFUSE' "Not \(N)"; 'ANSWER' JOINED([N, N, N, N, N, N, N, N, N], N); 'END'

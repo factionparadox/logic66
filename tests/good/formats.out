@@ -1,0 +1,8 @@
+first=yes
+
+[main]
+font=Mondas Anchor
+pad=4
+A 1
+B 2
+{"name": "a \"b\"\\\n\u001b£", "none": [], "on": true, "sizes": [1, 2]}

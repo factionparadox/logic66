@@ -49,7 +49,13 @@ else:
     os.write(screen, b"\x01x")
     time.sleep(1)
 print(seen.decode(errors="replace").replace("\r", ""))
+# The screen goes a moment before the program does.
 done, status = os.waitpid(pid, os.WNOHANG)
+for _ in range(50):
+    if done:
+        break
+    time.sleep(0.1)
+    done, status = os.waitpid(pid, os.WNOHANG)
 if not done:
     print("It didn't end")
     os.kill(pid, 9)

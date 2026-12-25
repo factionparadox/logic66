@@ -7,7 +7,7 @@
 -- place for a held value is 0 when it is empty. Each routine carries a list of such places,
 -- so that if something refuses, the runtime can empty them all and nothing is lost.
 
-'USE' "kinds.l66";
+'USE' "written.l66";
 
 'FACT' CODE := 'LIST' 'OF' 'TEXT';      -- the assembly so far, in pieces
 
@@ -553,6 +553,118 @@
   'END'
 'END'
 
+-- Turn the number, truth, switch or bytes in %rax into text.
+'PROCEDURE' MAKE_TEXT(K : 'NUMBER', LINE : 'NUMBER');
+'BEGIN'
+  'IF' KINDS[K + 1].A_SWITCH > 0 'THEN' EMIT("\tleaq W_" + SWITCHES[KINDS[K + 1].A_SWITCH].NAME + "(%rip), %rcx\n\tmovq (%rcx,%rax,8), %rax\n")
+  'ELSE' 'IF' K = K_NUMBER 'OR' K = K_BYTES 'THEN' 'BEGIN' NOTE(LINE); EMIT('IF' K = K_NUMBER 'THEN' "\tcall rt_number_text\n" 'ELSE' "\tcall rt_bytes_text\n"); 'END'
+  'ELSE' EMIT("\ttestq %rax, %rax\n\tleaq rt_false(%rip), %rax\n\tleaq rt_true(%rip), %rcx\n\tcmovneq %rcx, %rax\n");
+'END'
+
+-- A value inside some text. What is text already goes in as it is.
+'FUNCTION' GEN_FIT(N : NODE) : 'NUMBER';
+'BEGIN'
+  'LET' K := GEN_VALUE(N.A);
+  'IF' K = K_NUMBER 'OR' K = K_TRUTH 'OR' KINDS[K + 1].A_SWITCH > 0 'THEN' MAKE_TEXT(K, N.LINE)
+  'ELSE' 'IF' K <> K_TEXT 'THEN' 'REFUSE' WRONG(N.LINE, "Text, a number, a truth or a switch can go inside text, but this is " + SAYS(K)
+    + ('IF' ITEM_OF(K) = K_TEXT 'THEN' ". JOINED makes one text of it" 'ELSE' 'IF' K = K_BYTES 'THEN' ". TEXT_OF makes text of it" 'ELSE' ". WRITTEN_OUT shows what is in it"));
+  'ANSWER' K_TEXT;
+'END'
+
+-- 'EACH' ...: a list or a table made from others. What it holds is only known once the
+-- values that go in it have been written, so the shape is put in afterwards.
+'FACT' GATHERS_NAMES := 'FALSE';                -- whether the one just written makes a table
+'FUNCTION' GEN_GATHERED(N : NODE) : 'NUMBER';
+'BEGIN'
+  NOTE(N.LINE);
+  EMIT("");
+  'LET' HOLE := COUNT(CODE);
+  EMIT("\txorl %eax, %eax\n\tcall rt_new_list\n");
+  'LET' WHOLE := KEEP(K_TEXT);                  -- held, as every list and table is
+  'LET' HOLDS := GEN_GATHERING(N, WHOLE);
+  'LET' K := 'IF' GATHERS_NAMES 'THEN' TABLE_KIND(HOLDS) 'ELSE' LIST_KIND(HOLDS);
+  SHAPE_OF(K, "%rcx");
+  CODE[HOLE] := CODE[COUNT(CODE)];
+  'TAKE' COUNT(CODE) 'FROM' CODE;
+  TAKE_BACK(WHOLE, "%rax");
+  'ANSWER' K;
+'END'
+
+-- One 'EACH', and any inside it. Gives the kind of what goes into WHOLE.
+'FUNCTION' GEN_GATHERING(N : NODE, WHOLE : 'NUMBER') : 'NUMBER';
+'BEGIN'
+  'LET' SEEN := COUNT(LOCALS);
+  'LET' L := NEW_LABELS(2);
+  'LET' K := GEN_VALUE(N.A);
+  'IF' ITEM_OF(K) = 0 'AND' ENTRY_OF(K) = 0 'THEN' 'REFUSE' WRONG(N.LINE, "'EACH' goes through a list or a table, but this is " + SAYS(K));
+  'LET' LIST_AT := NEW_PLACE('TRUE');
+  'LET' NEXT := AT_PLACE(NEW_PLACE('FALSE'));
+  SET_PLACE(LIST_AT);
+  'LET' STEP := 'IF' ENTRY_OF(K) > 0 'THEN' "2" 'ELSE' "1";     -- in a table, a name every second place
+  'LET' ITEM := 'IF' ENTRY_OF(K) > 0 'THEN' K_TEXT 'ELSE' ITEM_OF(K);
+  'LET' P := NEW_LOCAL(N.S, ITEM, 'TRUE', N.LINE);
+  EMIT("\tmovq $0, " + NEXT + "\nL" + NUM(L) + ":\n\tmovq " + AT_PLACE(LIST_AT) + ", %rcx\n\tmovq " + NEXT + ", %rdx\n\tcmpq (%rcx), %rdx\n\tjge L" + NUM(L + 1)
+    + "\n\tmovq 16(%rcx,%rdx,8), %rax\n\taddq $" + STEP + ", " + NEXT + "\n");
+  'IF' IS_HELD(ITEM) 'THEN' EMIT("\tcall rt_retain\n");
+  SET_PLACE(P);
+  'IF' N.B > 0 'THEN' 'BEGIN'
+    GEN_WANTED(NODES[N.B].LINE, N.B, K_TRUTH, "What follows 'WHERE'");
+    EMIT("\ttestq %rax, %rax\n\tje L" + NUM(L) + "\n");
+  'END'
+  'LET' HOLDS := K_NONE;
+  'IF' N.NUM = 1 'THEN' HOLDS := GEN_GATHERING(NODES[N.C], WHOLE)
+  'ELSE' 'IF' N.NUM = 2 'THEN' 'BEGIN'                          -- a name, and what goes under it
+    'LET' LINE := NODES[N.C].LINE;
+    GEN_WANTED(LINE, N.C, K_TEXT, "A name in a table");
+    'LET' NAMED := KEEP(K_TEXT);
+    HOLDS := GEN_VALUE(N.LIST_OF_IT[1]);
+    'LET' Q := KEEP(HOLDS);
+    NOTE(LINE);
+    EMIT("\tleaq " + AT_PLACE(WHOLE) + ", %rax\n\tmovq " + AT_PLACE(NAMED) + ", %rcx\n\tcall rt_slot\n\tmovq %rax, %rcx\n");
+    TAKE_BACK(Q, "%rax");
+    EMIT('IF' IS_HELD(HOLDS) 'THEN' "\tcall rt_put\n" 'ELSE' "\tmovq %rax, (%rcx)\n");
+    LET_GO(NAMED);
+    GATHERS_NAMES := 'TRUE';
+  'END'
+  'ELSE' 'BEGIN'
+    HOLDS := GEN_VALUE(N.C);
+    'LET' Q := KEEP(HOLDS);
+    NOTE(NODES[N.C].LINE);
+    EMIT("\tleaq " + AT_PLACE(WHOLE) + ", %rax\n\tleaq " + AT_PLACE(Q) + ", %rcx\n\tcall rt_add\n");
+    TAKE_BACK(Q, "%rax");                                       -- the list holds it now
+    GATHERS_NAMES := 'FALSE';
+  'END'
+  EMIT("\tjmp L" + NUM(L) + "\nL" + NUM(L + 1) + ":\n");
+  FORGET(SEEN);
+  MAKE_EMPTY(LIST_AT);
+  'ANSWER' HOLDS;
+'END'
+
+-- UNIT 'WITH' (VERSION := "2"): a copy with some fields changed.
+'FUNCTION' GEN_ALTERED(N : NODE) : 'NUMBER';
+'BEGIN'
+  'LET' K := GEN_VALUE(N.A);
+  'LET' AT_RECORD := KINDS[K + 1].A_RECORD;
+  'IF' AT_RECORD = 0 'THEN' 'REFUSE' WRONG(N.LINE, "Only a record can be copied 'WITH' something changed, but this is " + SAYS(K));
+  'LET' R := RECORDS[AT_RECORD];
+  'LET' COPY := KEEP(K);
+  'FOR' I := 1 'TO' COUNT(N.LIST_OF_IT) 'DO' 'BEGIN'
+    'LET' V := N.LIST_OF_IT[I];
+    'LET' LINE := NODES[V].LINE;
+    'LET' F := PLACE_OF_NAME(N.NAMES[I], R.FIELDS);
+    'IF' F = 0 'THEN' 'REFUSE' WRONG(LINE, R.NAME + " has no field called " + N.NAMES[I] + ". It has " + LISTED(R.FIELDS));
+    'IF' PLACE_OF_NAME(N.NAMES[I], N.NAMES) < I 'THEN' 'REFUSE' WRONG(LINE, N.NAMES[I] + " is given twice");
+    GEN_WANTED(LINE, V, R.FIELD_KINDS[F], N.NAMES[I]);
+    'LET' Q := KEEP(R.FIELD_KINDS[F]);
+    NOTE(LINE);                                 -- made this copy's own before it is touched
+    EMIT("\tleaq " + AT_PLACE(COPY) + ", %rax\n\tcall rt_own\n\tleaq " + NUM(8 * F - 8) + "(%rax), %rcx\n");
+    TAKE_BACK(Q, "%rax");
+    EMIT('IF' IS_HELD(R.FIELD_KINDS[F]) 'THEN' "\tcall rt_put\n" 'ELSE' "\tmovq %rax, (%rcx)\n");
+  'END'
+  TAKE_BACK(COPY, "%rax");
+  'ANSWER' K;
+'END'
+
 -- A call to something that is part of the language.
 'FUNCTION' GEN_BUILT_IN(N : NODE) : 'NUMBER';
 'BEGIN'
@@ -587,9 +699,7 @@
     EMIT("\tmovq (%rax), %rax\n");
     'IF' ENTRY_OF(K) > 0 'THEN' EMIT("\tshrq $1, %rax\n");      -- names and values take turns
   'END'
-  'ELSE' 'IF' KINDS[K + 1].A_SWITCH > 0 'THEN' EMIT("\tleaq W_" + SWITCHES[KINDS[K + 1].A_SWITCH].NAME + "(%rip), %rcx\n\tmovq (%rcx,%rax,8), %rax\n")
-  'ELSE' 'IF' K = K_NUMBER 'OR' K = K_BYTES 'THEN' 'BEGIN' NOTE(N.LINE); EMIT('IF' K = K_NUMBER 'THEN' "\tcall rt_number_text\n" 'ELSE' "\tcall rt_bytes_text\n"); 'END'
-  'ELSE' EMIT("\ttestq %rax, %rax\n\tleaq rt_false(%rip), %rax\n\tleaq rt_true(%rip), %rcx\n\tcmovneq %rcx, %rax\n");
+  'ELSE' MAKE_TEXT(K, N.LINE);
   'FOR' 'EACH' Q 'IN' P 'DO' LET_GO(Q);
   'ANSWER' ANSWERS;
 'END'
@@ -648,6 +758,13 @@
     'ANSWER' KINDS[K + 1].ANSWERS;
   'END'
   'IF' N.S = "SORTED" 'THEN' 'ANSWER' GEN_SORTED(N);
+  'IF' N.S = "WRITTEN_OUT" 'THEN' 'BEGIN'
+    COUNT_GIVEN(N, N.S, 1);
+    'LET' K := GEN_VALUE(N.LIST_OF_IT[1]);
+    'LET' WRITER := WRITER_FOR(K);
+    EMIT("\tpushq %rax\n\tcall u_written." + SLICE(WRITER, 3, LENGTH(WRITER) - 2) + "\n\taddq $8, %rsp\n");
+    'ANSWER' K_TEXT;
+  'END'
   'IF' N.S 'IN' BUILT_IN 'THEN' 'ANSWER' GEN_BUILT_IN(N);
   'LET' R := PLACE_IN(ROUTINE_AT, N.S);
   'IF' R = 0 'AND' N.S 'IN' RECORD_AT 'THEN' 'REFUSE' WRONG(N.LINE, "To make a record, name each field: " + N.S + "(" + RECORDS[RECORD_AT[N.S]].FIELDS[1] + " := ...)");
@@ -786,6 +903,9 @@
       'ANSWER' K_TRUTH;
     'END'
     'OF' NK.V_BINARY 'THEN' 'ANSWER' GEN_BINARY(N);
+    'OF' NK.V_FIT 'THEN' 'ANSWER' GEN_FIT(N);
+    'OF' NK.V_EACH 'THEN' 'ANSWER' GEN_GATHERED(N);
+    'OF' NK.V_ALTER 'THEN' 'ANSWER' GEN_ALTERED(N);
     'OF' NK.V_CHOICE 'THEN' 'BEGIN'
       'LET' L := NEW_LABELS(2);
       GEN_WANTED(N.LINE, N.A, K_TRUTH, "What follows 'IF'");

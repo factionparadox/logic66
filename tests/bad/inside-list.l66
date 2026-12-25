@@ -1,0 +1,3 @@
+-- 3|Text, a number, a truth or a switch can go inside text, but this is a list of text. JOINED makes one text of it
+'PROGRAM' T;
+'BEGIN' PRINT("a \(["b"])"); 'END'

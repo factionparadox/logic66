@@ -1,0 +1,4 @@
+-- 4|R has no field called B. It has A
+'RECORD' R; A : 'NUMBER'; 'END'
+'PROGRAM' T;
+'BEGIN' 'LET' X := R(A := 1) 'WITH' (B := 2); 'END'

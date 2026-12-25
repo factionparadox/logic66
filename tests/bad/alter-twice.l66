@@ -1,0 +1,4 @@
+-- 4|A is given twice
+'RECORD' R; A : 'NUMBER'; 'END'
+'PROGRAM' T;
+'BEGIN' 'LET' X := R(A := 1) 'WITH' (A := 2, A := 3); 'END'

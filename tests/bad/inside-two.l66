@@ -1,0 +1,3 @@
+-- 3|Expected ) after the value inside this text, but found a number
+'PROGRAM' T;
+'BEGIN' PRINT("a \(1 2)"); 'END'

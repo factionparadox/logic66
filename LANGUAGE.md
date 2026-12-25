@@ -23,13 +23,21 @@ Sections marked **Planned** are designed but not built. Section 9 lists the stat
 
 - **Keywords** are capitals in single quotes: `'IF'`, `'BEGIN'`.
 - **Names** are capitals, digits and underscores, starting with a letter: `SCREEN_RATE`.
-- **Text** goes in double quotes: `"foot"`. A backslash escapes: `\"`, `\\`, `\n`, `\t`. Text of several lines goes between `"""` and `"""`.
+- **Text** goes in double quotes: `"foot"`. A backslash escapes: `\"`, `\\`, `\n`, `\t`. `\(` puts a value in it: see below. Text of several lines goes between `"""` and `"""`.
 - **Numbers** are plain: `66`. Underscores may split long ones: `1_000_000`. After `0x` they are hexadecimal: `0x0A1A6B`.
 - **Assignment** is `:=`. **Comparison** is `=`, `<>`, `<`, `>`, `<=`, `>=`.
 - **Statements end with a semicolon.** One is not needed after `'END'`, and there must be none before `'ELSE'`. Line breaks and spaces mean nothing.
 - Files end in `.l66` and are UTF-8.
 
-**Text of several lines** starts on the line after `"""`, and is taken exactly as written, with no escapes. The closing `"""` is on a line of its own. However far it is indented is taken off every line:
+**A value inside text** goes between `\(` and `)`:
+
+```
+PRINT("port \(PORT), and \(COUNT(NAMES) - 1) more");
+```
+
+It can be anything that gives text, a number, a truth or a switch. In a `"""` text it works in the same way. Where the two characters themselves are wanted, `\\(` gives them.
+
+**Text of several lines** starts on the line after `"""`, and is taken exactly as written, with no escapes but `\(`. The closing `"""` is on a line of its own. However far it is indented is taken off every line:
 
 ```
 'LET' SETTINGS := """
@@ -87,6 +95,20 @@ A place that doesn't exist refuses: `List. No such place`.
 
 `SORTED` puts numbers from lowest to highest, text and bytes in the order of their bytes, and switches in the order of their positions. For anything else, or any other order, give it a function that says whether the first of two goes before the second: `SORTED(UNITS, SMALLER)`. Items that are equal stay in the order they were in.
 
+### Lists from lists
+
+`'EACH'` in the place of a value makes a new list, or a table, out of what there is:
+
+```
+'EACH' N 'IN' NAMES 'GIVES' N + "-dev"                    -- something for every item
+'EACH' N 'IN' NAMES 'WHERE' LENGTH(N) > 3                 -- only some of them
+'EACH' U 'IN' UNITS 'WHERE' U.SIZE > 9 'GIVES' U.NAME     -- both
+'EACH' U 'IN' UNITS 'GIVES' U.NAME : U.VERSION            -- a table
+'EACH' U 'IN' UNITS 'EACH' N 'IN' U.NEEDS 'GIVES' N       -- every need of every unit, in one list
+```
+
+Of a table, it goes through the names. If a table is given the same name twice, the later one stays. The value after `'GIVES'` goes on as far as it can, so in the middle of something longer the whole needs brackets.
+
 ### Tables
 
 ```
@@ -114,6 +136,12 @@ The names are text. They are always kept in order, so a table that holds the sam
 'LET' U := UNIT(NAME := "foot", VERSION := "1.24", NEEDS := ["wayland", "fcft"]);
 U.VERSION := "1.25";
 'ADD' "pixman" 'TO' U.NEEDS;
+```
+
+`'WITH'` gives a copy with some of it changed, and leaves the first as it was:
+
+```
+'LET' NEWER := U 'WITH' (VERSION := "1.26", NEEDS := U.NEEDS + ["utf8proc"]);
 ```
 
 Every field must be given when a record is made, in any order. A record can hold a list of its own kind, but not itself directly, since that would never end.
@@ -358,6 +386,7 @@ The name is taken from where the file that says it is. Each file is brought in o
 | `GIVE_TERMINAL_BACK()` | Gives it back sooner, so that another program can use it |
 | `TERMINAL_SIZE()` | Two numbers: how many lines the terminal has, and how many characters in each |
 | `TEXT_OF(value)` | Turns a number, a truth or a switch into text. Bytes become text too, if they are UTF-8, and refuse if not |
+| `WRITTEN_OUT(value)` | Any value at all, as it would be written in LOGIC 66, for looking at |
 | `BYTES_OF(text)` | The bytes that make up a text |
 | `COUNT(list)` | How many items a list or table holds |
 | `SORTED(list)` | The list in order: see section 2 |
@@ -640,6 +669,7 @@ A module can set another's options. The system runs first, then the modules, wit
 | `mondas/bus.l66` | The bus that services and programs ask each other for things over, and an answer for those that ask systemd-logind |
 | `mondas/bluetooth.l66` | Bluetooth, by BlueZ, as its own unit describes it |
 | `mondas/power.l66` | Slower and cooler on the battery, faster on the mains, by a rule |
+| `mondas/formats.l66` | Functions that write settings files: `INI`, `NAMES_AND_VALUES`, and `JSON_TABLE`, `JSON_LIST`, `JSON_TEXT` and `JSON_TRUTH` |
 | `mondas/readout.l66` | A readout of the machine beside the mark of Mondas, printed by fastfetch |
 
 ### The description
@@ -728,6 +758,7 @@ A refusal that nothing handled:
 | `l66 check FILE` | Finds mistakes without building anything |
 | `l66 build FILE [AS]` | Makes a program, called `AS` if that is given. For one that uses C, words after that like `-Wl,-rpath,/folder` are for the linker |
 | `l66 run FILE ...` | Builds it and runs it, handing it any words that follow |
+| `l66 ask [FILE]` | Takes LOGIC 66 a line at a time, and shows what each comes to. With a file, everything in that is there to use: see `apps/README.md` |
 | `l66 options FILE` | Lists what can be set in the modules it uses |
 | `l66 show FILE` | Shows the assembly it becomes, and any C |
 | `l66 tidy FILE` | Puts in the capitals and quotes, and changes nothing else |
@@ -746,7 +777,7 @@ Building the tool needs a C compiler and `make`. `make` builds it and cybrpk, an
 | 4 | The compiler rewritten in LOGIC 66, compiled by stage 1: `compiler/` | Done |
 | 5 | That compiler compiles itself twice, and the two results match byte for byte | Done: `tests/stages.sh` checks it |
 
-`l66` is the compiler in LOGIC 66. `make` uses the one in C, `stage1/l66.c`, once, to make the first copy of it, so that LOGIC 66 can always be started from nothing but a C compiler. Both make the very same program from the same words. The one in C stays as it is, so it doesn't know words that came later, such as `'PACKAGE'`.
+`l66` is the compiler in LOGIC 66. `make` uses the one in C, `stage1/l66.c`, once, to make the first copy of it, so that LOGIC 66 can always be started from nothing but a C compiler. Both make the very same program from the same words. The one in C stays as it is, so it doesn't know what came later, such as `'PACKAGE'` or a value inside text.
 
 ## 10. Left out on purpose
 

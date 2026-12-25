@@ -50,7 +50,7 @@
 
 -- How a word is named in a report.
 'FUNCTION' SHOWN(T : TOKEN) : 'TEXT';
-'BEGIN' 'ANSWER' 'IF' T.KIND = TK.KEYWORD 'THEN' "'" + T.S + "'" 'ELSE' 'IF' T.KIND = TK.WORDS 'THEN' "text" 'ELSE' T.S; 'END'
+'BEGIN' 'ANSWER' 'IF' T.KIND = TK.KEYWORD 'THEN' "'" + T.S + "'" 'ELSE' 'IF' T.KIND = TK.WORDS 'THEN' "text" 'ELSE' 'IF' T.KIND = TK.REST 'THEN' "the ) that ends a value inside some text" 'ELSE' T.S; 'END'
 'FUNCTION' FOUND_IT : 'TEXT';
 'BEGIN' 'ANSWER' SHOWN(NOW()); 'END'
 
@@ -84,13 +84,19 @@
   'LET' T := NOW();
   'IF' T.KIND = TK.KEYWORD 'THEN' 'REFUSE' WRONG(T.LINE, "'" + T.S + "' is a keyword, so it can't be " + WHAT);
   'IF' T.KIND <> TK.NAMED 'THEN' 'REFUSE' WRONG(BLAME(), "Expected " + WHAT + " but found " + SHOWN(T));
+  WRITTEN_IN_FULL();
   SKIP();
   'ANSWER' T.S;
 'END'
 
+-- Where the text has to be known before anything runs, it can't have a value inside it.
+'PROCEDURE' WRITTEN_IN_FULL;
+'BEGIN' 'IF' NOW().KIND = TK.WORDS 'AND' NOW().N = 1 'THEN' 'REFUSE' WRONG(NOW_LINE(), "This text has to be written in full, without a value inside it"); 'END'
+
 'FUNCTION' EXPECT_TEXT(WHAT : 'TEXT') : 'TEXT';
 'BEGIN'
   'IF' NOW().KIND <> TK.WORDS 'THEN' 'REFUSE' WRONG(BLAME(), "Expected " + WHAT + " in double quotes but found " + FOUND_IT());
+  WRITTEN_IN_FULL();
   'ANSWER' PASS_WORD();
 'END'
 
@@ -188,7 +194,7 @@
   'ANSWER' PARTS;
 'END'
 
--- What may follow a value: .FIELD, [place] and (values), any number of times.
+-- What may follow a value: .FIELD, [place], (values) and 'WITH' (FIELD := value), any number of times.
 'FUNCTION' PARSE_PATH(FIRST : 'NUMBER') : 'NUMBER';
 'BEGIN'
   'LET' N := FIRST;
@@ -205,6 +211,11 @@
       'LET' PLACE := PARSE_VALUE();
       NODES[M].B := PLACE;
       EXPECT_SIGN("]");
+    'END'
+    'ELSE' 'IF' IS_THAT(AFTER_NOW(), "(") 'AND' TAKE_WORD("WITH") 'THEN' 'BEGIN'
+      M := PARSE_CALL("", NOW_LINE());                  -- a copy with some of it changed
+      'IF' NODES[M].IS <> NK.V_MAKE 'THEN' 'REFUSE' WRONG(NODES[M].LINE, "'WITH' takes what is to be different, as in 'WITH' (NAME := value)");
+      NODES[M].IS := NK.V_ALTER;
     'END'
     'ELSE' 'IF' IS_SIGN("(") 'AND' NODES[N].IS <> NK.V_TEXT 'AND' NODES[N].IS <> NK.V_NUMBER 'AND' NODES[N].IS <> NK.V_NAME 'THEN' 'BEGIN'
       M := PARSE_CALL("", NOW_LINE());                  -- the procedure that is there
@@ -262,12 +273,65 @@
   MARK_KEY();
   'LET' N := NEW_NODE(NK.V_TEXT, PASS());
   'LET' NAME := NOW().S;
+  WRITTEN_IN_FULL();
   'LET' PATH := 'IF' STARTS(NAME, "/") 'THEN' NAME 'ELSE' FOLDER_OF(SOURCES[SRC].NAME) + NAME;
   SKIP();
   'IF' 'NOT' EXISTS(PATH) 'THEN' 'REFUSE' WRONG(NODES[N].LINE, PATH + ": No such file or directory");
   'LET' GOT := BYTES_OF("");
   'ATTEMPT' GOT := READ_BYTES(PATH) 'REFUSED' WHY 'DO' 'REFUSE' WRONG(NODES[N].LINE, PATH + ": this can't be read");
   'ATTEMPT' NODES[N].S := TEXT_OF(GOT) 'REFUSED' WHY 'DO' 'REFUSE' WRONG(NODES[N].LINE, PATH + ": this is not UTF-8 text");
+  'ANSWER' N;
+'END'
+
+-- Some text, with any values inside it: "at \(PLACE) of \(SIZE)" is all of those joined.
+'FUNCTION' PARSE_TEXT : 'NUMBER';
+'BEGIN'
+  'LET' T := NOW();
+  'LET' N := NEW_NODE(NK.V_TEXT, T.LINE);
+  NODES[N].S := T.S;
+  SKIP();
+  'WHILE' T.N = 1 'DO' 'BEGIN'
+    'LET' FIT := NEW_NODE(NK.V_FIT, NOW_LINE());
+    'LET' INSIDE := PARSE_VALUE();
+    'IF' NOW().KIND <> TK.REST 'THEN' 'REFUSE' WRONG(BLAME(), "Expected ) after the value inside this text, but found " + FOUND_IT());
+    NODES[FIT].A := INSIDE;
+    T := NOW();
+    SKIP();
+    'LET' JOINING := T;
+    JOINING.S := "+";
+    N := 'IF' NODES[N].IS = NK.V_TEXT 'AND' NODES[N].S = "" 'THEN' FIT 'ELSE' PAIR(N, JOINING, FIT);
+    'IF' T.S <> "" 'THEN' 'BEGIN'
+      'LET' AFTER := NEW_NODE(NK.V_TEXT, T.LINE);
+      NODES[AFTER].S := T.S;
+      N := PAIR(N, JOINING, AFTER);
+    'END'
+  'END'
+  'ANSWER' N;
+'END'
+
+-- What makes a list or a table out of another, after its 'EACH':
+--   'EACH' name 'IN' list   'WHERE' truth   'GIVES' value   or   'GIVES' name : value
+-- Without 'GIVES' it is the items themselves. Another 'EACH' may be there instead, and goes
+-- through its own list for every item of this one.
+'FUNCTION' PARSE_EACH : 'NUMBER';
+'BEGIN'
+  'LET' N := NEW_NODE(NK.V_EACH, NOW_LINE());
+  'LET' C := 0;
+  DEEPER();
+  EXPECT_KEY("EACH");
+  NODES[N].S := EXPECT_NAME("a name");
+  EXPECT_KEY("IN");
+  'LET' A := PARSE_VALUE();
+  NODES[N].A := A;
+  'IF' TAKE_WORD("WHERE") 'THEN' 'BEGIN' 'LET' B := PARSE_VALUE(); NODES[N].B := B; 'END';
+  'IF' IS_KEY("EACH") 'THEN' 'BEGIN' C := PARSE_EACH(); NODES[N].NUM := 1; 'END'
+  'ELSE' 'IF' TAKE_WORD("GIVES") 'THEN' 'BEGIN'
+    C := PARSE_VALUE();
+    'IF' TAKE_SIGN(":") 'THEN' 'BEGIN' 'LET' WORTH := PARSE_VALUE(); NODES[N].LIST_OF_IT := [WORTH]; NODES[N].NUM := 2; 'END'
+  'END'
+  'ELSE' 'BEGIN' C := NEW_NODE(NK.V_NAME, NODES[N].LINE); NODES[C].S := NODES[N].S; 'END'
+  NODES[N].C := C;
+  SHALLOWER();
   'ANSWER' N;
 'END'
 
@@ -311,7 +375,7 @@
     NODES[N].WRITTEN_AS := W;
   'END'
   'ELSE' 'IF' T.KIND = TK.NUMERAL 'THEN' 'BEGIN' N := NEW_NODE(NK.V_NUMBER, T.LINE); NODES[N].NUM := T.N; SKIP(); 'END'
-  'ELSE' 'IF' T.KIND = TK.WORDS 'THEN' 'BEGIN' N := NEW_NODE(NK.V_TEXT, T.LINE); NODES[N].S := T.S; SKIP(); 'END'
+  'ELSE' 'IF' T.KIND = TK.WORDS 'THEN' N := PARSE_TEXT()
   'ELSE' 'IF' IS_KEY("READY") 'OR' (NOW_NAME() 'AND' T.S = "READY" 'AND' AFTER_NOW().KIND = TK.NAMED) 'THEN' 'BEGIN'
     -- 'READY' SEATS: whether a service has done what others wait for.
     MARK_KEY();
@@ -416,6 +480,7 @@
     NODES[N].B := B;
     NODES[N].C := C;
   'END'
+  'ELSE' 'IF' IS_KEY("EACH") 'THEN' N := PARSE_EACH()
   'ELSE' N := PARSE_LOGIC();
   SHALLOWER();
   'ANSWER' N;
@@ -457,6 +522,7 @@
   'LET' N := NEW_NODE(NK.S_PACKAGE, PASS());
   'LET' T := NOW();
   'IF' T.KIND <> TK.NAMED 'AND' T.KIND <> TK.WORDS 'THEN' 'REFUSE' WRONG(BLAME(), "Expected a name for the package but found " + SHOWN(T));
+  WRITTEN_IN_FULL();
   SKIP();
   NODES[N].S := 'IF' T.KIND = TK.NAMED 'THEN' UNIT_NAME(T.S) 'ELSE' T.S;
   EXPECT_SIGN(";");
@@ -582,6 +648,7 @@
   'LET' N := NEW_NODE(NK.S_SERVICE, PASS());
   'LET' T := NOW();
   'IF' T.KIND <> TK.NAMED 'AND' T.KIND <> TK.WORDS 'THEN' 'REFUSE' WRONG(BLAME(), "Expected a name for the service but found " + SHOWN(T));
+  WRITTEN_IN_FULL();
   SKIP();
   NODES[N].S := 'IF' T.KIND = TK.NAMED 'THEN' UNIT_NAME(T.S) 'ELSE' T.S;
   EXPECT_SIGN(";");
@@ -692,6 +759,7 @@
   'LET' T := NOW();
   'IF' FILES_OF > 0 'THEN' 'REFUSE' WRONG(OPENED, "The settings of one program can't be inside another's");
   'IF' T.KIND <> TK.NAMED 'AND' T.KIND <> TK.WORDS 'THEN' 'REFUSE' WRONG(BLAME(), "Expected a program's name but found " + SHOWN(T));
+  WRITTEN_IN_FULL();
   'LET' WHOSE := AT;
   SKIP();
   EXPECT_SIGN(";");
@@ -965,6 +1033,7 @@
   'LET' LINE := PASS();
   'LET' T := NOW();
   'IF' T.KIND <> TK.WORDS 'THEN' 'REFUSE' WRONG(BLAME(), "Expected the name of a file but found " + SHOWN(T));
+  WRITTEN_IN_FULL();
   SKIP();
   'IF' LENGTH(T.S) < 5 'OR' 'NOT' ENDS(T.S, ".l66") 'THEN' 'REFUSE' WRONG(LINE, "LOGIC 66 files end in .l66");
   'LET' PATH := 'IF' STARTS(T.S, "mondas/") 'THEN' FOLDER_OF(PROGRAM_PLACE()) + "modules/" + SLICE(T.S, 8, LENGTH(T.S) - 7)

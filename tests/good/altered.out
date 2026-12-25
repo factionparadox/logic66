@@ -1,0 +1,36 @@
+UNIT(
+  NAME := "a \"b\"\t\\\n",
+  SIZE := -1,
+  LIGHT := LAMP.RED,
+  FREE := 'FALSE',
+  PARTS := [],
+  SAID := ["x y" : "z"]
+)
+UNIT(
+  NAME := "b",
+  SIZE := 2,
+  LIGHT := LAMP.GREEN,
+  FREE := 'TRUE',
+  PARTS := [
+    UNIT(
+      NAME := "a \"b\"\t\\\n",
+      SIZE := -1,
+      LIGHT := LAMP.RED,
+      FREE := 'FALSE',
+      PARTS := [],
+      SAID := ["x y" : "z"]
+    ),
+    UNIT(
+      NAME := "b",
+      SIZE := 2,
+      LIGHT := LAMP.RED,
+      FREE := 'FALSE',
+      PARTS := [],
+      SAID := ["x y" : "z"]
+    )
+  ],
+  SAID := ["x y" : "z"]
+)
+9cb
+[['TRUE'], []]
+'BYTES' [194, 163]a procedure taking a number"" + CHARACTER(7) + ""

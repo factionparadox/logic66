@@ -11,7 +11,7 @@ CC     ?= cc
 CFLAGS ?= -O2 -Wall -Wextra
 
 # Programs that fill a terminal, and those that only print.
-APPS = files edit link shav readout talon tool sound guide player light
+APPS = files edit link shav readout talon tool sound guide player light ask
 # What looks after devices and seats.
 KEEPERS = keepers/seats keepers/devices keepers/enclose keepers/envoy keepers/scribe
 # These use libraries, so they are made with the desktop.

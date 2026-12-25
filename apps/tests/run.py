@@ -275,6 +275,37 @@ t.wait(b"nothing", 0.3)
 check("talon off", t.ended)
 check("history is private", os.stat(HOME + "/.local/state/mondas/talon").st_mode & 0o777 == 0o600)
 
+# ---- ask ----
+def ask(lines, *words):
+    left = set(os.listdir(tempfile.gettempdir()))
+    got = subprocess.run([os.path.join(APPS, "ask"), *words], input=lines, cwd=ROOT, capture_output=True, text=True)
+    check("ask leaves nothing behind", not {n for n in set(os.listdir(tempfile.gettempdir())) - left if n.startswith(("tmp.", "l66-"))})
+    return got.stdout + got.stderr
+
+
+put("mine.l66", "'FUNCTION' TWICE(N : 'NUMBER') : 'NUMBER';\n'BEGIN' 'ANSWER' N * 2; 'END'\n")
+for lines, wanted in [
+        ("1 + 2", "3\n"), ("\"a\\t\" + \"b\";", '"a\\tb"\n'), ("print(\"x\")", "x\n"),
+        ("let a := [1,\n2]\neach n in a gives n * 2", "[1, 2]\n[2, 4]\n"), ("let a := 1\nlet a := \"b\"\na", '1\n"b"\n"b"\n'),
+        ("record r;\n x : number;\nend\nr(x := 1) with (x := 2)", "R(X := 2)\n"), ("use \"mine.l66\"\ntwice(4)", "8\n"),
+        ("function f(n : number) : number;\nbegin\n answer n + 1;\nend\nf(1)", "2\n"), ("for i := 1 to 2 do\n print(\"\\(i)\")", "1\n2\n"),
+        ("let t := \"\"\"\n  a\n    b\n  \"\"\"", '"a\\n  b\\n"\n'), ("nothing", "    Nothing is called NOTHING\n"),
+        ("let a := 5\nforget\na", "5\n    Nothing is called A\n"), ("let a := 5\nkept", "5\nlet a := 5;\n")]:
+    got = ask(lines)
+    if got != wanted:
+        print("  wanted:", repr(wanted), "\n  got:   ", repr(got))
+    check("ask. " + lines.split("\n")[0], got == wanted)
+check("ask a file", ask("twice(3)", "mine.l66") == "6\n")
+check("ask refused", "By zero" in ask("1 / 0"))
+t = Terminal("ask")
+t.press("1 + 1", "\x1b[D", "2", "\r")
+check("ask at a terminal", b"\r\n22\r\n" in t.seen)
+t.press("\x1b[A", "\x7f", "3\r")
+check("ask again", b"\r\n24\r\n" in t.seen)
+t.press("\x04")
+t.wait(b"nothing", 0.3)
+check("ask off", t.ended)
+
 # ---- sound, with a wpctl that only writes down what it is asked ----
 put("fake/wpctl", """#!/bin/sh
 printf '%s\\n' "$*" >> "$HOME/heard"

@@ -1,0 +1,11 @@
+foot fcft pixman
+[70, 30]
+[2, 4]
+[]
+["fcft" : 2, "foot" : 7, "pixman" : 3]
+["fcft" : "2 MB", "pixman" : "3 MB"]
+["foot>fcft", "foot>pixman", "fcft>pixman"]
+["pixman" : "fcft"]
+[[4, 6], [6], []]
+4
+Not pixman

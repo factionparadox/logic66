@@ -1,0 +1,3 @@
+-- 3|WRITTEN_OUT takes 1 value, but 2 were given
+'PROGRAM' T;
+'BEGIN' PRINT(WRITTEN_OUT(1, 2)); 'END'

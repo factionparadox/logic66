@@ -16,7 +16,7 @@
 'USE' "names.l66";
 
 -- The programs in apps that go with the compositor, besides Krail.
-'LET' APPS_OF_IT := ["files", "edit", "link", "shav", "readout", "talon", "tool", "sound", "guide", "player", "light"];
+'LET' APPS_OF_IT := ["files", "edit", "link", "shav", "readout", "talon", "tool", "sound", "guide", "player", "light", "ask"];
 -- And those that use libraries, so they are linked again, as Krail is.
 'LET' LINKED_APPS := ["apps/krail", "apps/music", "apps/view", "net/tunnel"];
 -- What looks after devices and seats, if a system asks for Mondas's own.

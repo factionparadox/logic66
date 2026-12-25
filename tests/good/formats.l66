@@ -1,0 +1,8 @@
+-- The settings files that mondas/formats.l66 makes.
+'USE' "mondas/formats.l66";
+'PROGRAM' FORMATS;
+'BEGIN'
+  SAY(INI(["main" : ["font" : "Mondas Anchor", "pad" : TEXT_OF(4)], "" : ["first" : "yes"]]));
+  SAY(NAMES_AND_VALUES(["A" : "1", "B" : "2"], " "));
+  PRINT(JSON_TABLE(["name" : JSON_TEXT("a \"b\"\\\n" + CHARACTER(27) + "£"), "on" : JSON_TRUTH('TRUE'), "sizes" : JSON_LIST('EACH' N 'IN' [1, 2] 'GIVES' TEXT_OF(N)), "none" : JSON_LIST([])]));
+'END'

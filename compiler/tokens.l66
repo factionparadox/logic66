@@ -7,7 +7,9 @@
 
 -- ---- What a program is made of, so far ----
 
-'SWITCH' TK := LAST, KEYWORD, NAMED, NUMERAL, WORDS, SIGN;
+-- WORDS is some text. If N is 1 a value comes next, and then a REST: more of the same text,
+-- after which there may be another.
+'SWITCH' TK := LAST, KEYWORD, NAMED, NUMERAL, WORDS, REST, SIGN;
 
 'RECORD' TOKEN;
   KIND  : TK;
@@ -75,7 +77,8 @@
   "WHEN" : 1, "CHANGED" : 1, "SYSTEM" : 1, "MODULE" : 1, "OPTION" : 1, "OVERRIDE" : 1, "CONTAINS" : 11, "FILE" : 11, "PACKAGE" : 1, "ASSIMILATE" : 1,
   "VERSION" : 11, "SOURCE" : 11, "CHECKSUM" : 11, "NEEDS" : 11, "BUILD" : 11, "PATCH" : 11, "LIKE" : 11, "FROM" : 11, "SERVICE" : 11, "RUN" : 11, "READY" : 11, "ONCE" : 11,
   "EVERY" : 11, "MAKES" : 11, "WITH" : 11, "SECONDS" : 11, "MINUTES" : 11, "HOURS" : 11, "DAYS" : 11,
-  "MEMORY" : 11, "PROCESSOR" : 11, "HIDES" : 11, "OFFLINE" : 11, "SETTING" : 11];
+  "MEMORY" : 11, "PROCESSOR" : 11, "HIDES" : 11, "OFFLINE" : 11, "SETTING" : 11,
+  "GIVES" : 11, "WHERE" : 11];
 
 -- ---- Reading ----
 
@@ -148,6 +151,15 @@
 'FUNCTION' WORD_CHARACTER(C : 'NUMBER') : 'TRUTH';
 'BEGIN' 'ANSWER' WORD_START(C) 'OR' DIGIT(C) 'OR' C = 95; 'END'
 
+-- Some text that has been read as far as a value inside it.
+'RECORD' OPEN_TEXT;
+  CLOSE   : 'NUMBER';           -- of several lines: where the one that closes it begins; else 0
+  BEFORE  : 'TEXT';             -- what every line of it is indented by
+  STARTED : 'TRUTH';            -- whether that has been taken off this line already
+  DEEP    : 'NUMBER';           -- how many brackets are open in the value
+  LINE    : 'NUMBER';           -- where the text began, and then where the value did
+'END'
+
 'PROCEDURE' LEX;
 'BEGIN'
   -- A zero at the end stops everything that looks on, so that nothing has to ask whether
@@ -157,10 +169,28 @@
   'LET' I := 1;
   'LET' LINE := 1;
   'LET' MORE := 'TRUE';
+  'LET' OPEN_TEXTS := 'LIST' 'OF' OPEN_TEXT;
   'WHILE' MORE 'DO' 'BEGIN'
     'LET' C := BYTE_AT(T, I);
     'LET' FIRST := I;
-    'IF' C = 10 'THEN' 'BEGIN' LINE := LINE + 1; I := I + 1; 'END'
+    'LET' READING := 'FALSE';                                   -- is some text to be read now,
+    'LET' CARRIES_ON := 'FALSE';                                -- and is it the rest of one?
+    'LET' IN_TEXT := OPEN_TEXT(CLOSE := 0, BEFORE := "", STARTED := 'FALSE', DEEP := 0, LINE := 0);
+    'LET' LAST_OPEN := COUNT(OPEN_TEXTS);
+    'IF' LAST_OPEN > 0 'THEN' 'BEGIN'
+      'IF' C = 0 'OR' (OPEN_TEXTS[LAST_OPEN].CLOSE > 0 'AND' I >= OPEN_TEXTS[LAST_OPEN].CLOSE) 'THEN' 'REFUSE' WRONG(OPEN_TEXTS[LAST_OPEN].LINE, "This \\( has no closing )");
+      'IF' C = 40 'THEN' OPEN_TEXTS[LAST_OPEN].DEEP := OPEN_TEXTS[LAST_OPEN].DEEP + 1;
+      'IF' C = 41 'THEN' 'BEGIN'
+        'IF' OPEN_TEXTS[LAST_OPEN].DEEP = 0 'THEN' CARRIES_ON := 'TRUE' 'ELSE' OPEN_TEXTS[LAST_OPEN].DEEP := OPEN_TEXTS[LAST_OPEN].DEEP - 1;
+      'END'
+    'END'
+    'IF' CARRIES_ON 'THEN' 'BEGIN'
+      IN_TEXT := OPEN_TEXTS[LAST_OPEN];
+      'TAKE' LAST_OPEN 'FROM' OPEN_TEXTS;
+      I := I + 1;
+      READING := 'TRUE';
+    'END'
+    'ELSE' 'IF' C = 10 'THEN' 'BEGIN' LINE := LINE + 1; I := I + 1; 'END'
     'ELSE' 'IF' C = 32 'OR' C = 9 'OR' C = 13 'THEN' I := I + 1
     'ELSE' 'IF' C = 45 'AND' BYTE_AT(T, I + 1) = 45 'THEN' 'WHILE' BYTE_AT(T, I) <> 0 'AND' BYTE_AT(T, I) <> 10 'DO' I := I + 1
     'ELSE' 'IF' C = 0 'THEN' 'BEGIN'
@@ -218,8 +248,8 @@
       I := I + 3;
       'WHILE' BYTE_AT(T, I) = 32 'OR' BYTE_AT(T, I) = 9 'DO' I := I + 1;
       'IF' BYTE_AT(T, I) <> 10 'THEN' 'REFUSE' WRONG(OPENED, "Text that opens with \"\"\" begins on the next line");
-      'LET' BEGINS := I + 1;
-      'LET' CLOSE := BEGINS;
+      I := I + 1;
+      'LET' CLOSE := I;
       'LET' INDENT := 0;
       'LET' LOOKING := 'TRUE';
       'WHILE' LOOKING 'DO' 'BEGIN'
@@ -232,47 +262,13 @@
           CLOSE := CLOSE + 1;
         'END'
       'END'
-      'LET' BEFORE := SLICE(T, CLOSE, INDENT);
-      'LET' S := "";
-      I := BEGINS;
-      'WHILE' I < CLOSE 'DO' 'BEGIN'
-        'LET' STOPS := I;
-        'WHILE' BYTE_AT(T, STOPS) <> 10 'DO' STOPS := STOPS + 1;
-        LINE := LINE + 1;
-        'LET' SPACES := I;
-        'WHILE' BYTE_AT(T, SPACES) = 32 'OR' BYTE_AT(T, SPACES) = 9 'DO' SPACES := SPACES + 1;
-        'IF' SPACES - I >= INDENT 'AND' SLICE(T, I, 'IF' SPACES - I >= INDENT 'THEN' INDENT 'ELSE' 0) = BEFORE 'THEN' S := S + SLICE(T, I + INDENT, STOPS - I - INDENT)
-        'ELSE' 'IF' SPACES < STOPS 'THEN' 'REFUSE' WRONG(LINE, "This line is indented less than the \"\"\" that closes the text");
-        S := S + "\n";
-        I := STOPS + 1;
-      'END'
-      I := CLOSE + INDENT + 3;
-      LINE := LINE + 1;
-      'ADD' TOKEN(KIND := TK.WORDS, LINE := OPENED, FIRST := FIRST, AFTER := I, S := S, N := 0) 'TO' FOUND;
+      IN_TEXT := OPEN_TEXT(CLOSE := CLOSE, BEFORE := SLICE(T, CLOSE, INDENT), STARTED := 'FALSE', DEEP := 0, LINE := OPENED);
+      READING := 'TRUE';
     'END'
     'ELSE' 'IF' C = 34 'THEN' 'BEGIN'
-      'LET' S := "";
       I := I + 1;
-      'LET' FROM_HERE := I;
-      'WHILE' BYTE_AT(T, I) <> 34 'DO' 'BEGIN'
-        'IF' BYTE_AT(T, I) = 0 'OR' BYTE_AT(T, I) = 10 'THEN' 'REFUSE' WRONG(LINE, "This text has no closing \"");
-        'IF' BYTE_AT(T, I) = 92 'THEN' 'BEGIN'
-          S := S + SLICE(T, FROM_HERE, I - FROM_HERE);
-          I := I + 1;
-          'CASE' BYTE_AT(T, I)
-            'OF' 110 'THEN' S := S + "\n";
-            'OF' 116 'THEN' S := S + "\t";
-            'OF' 34 'THEN' S := S + "\"";
-            'OF' 92 'THEN' S := S + "\\";
-            'OTHERWISE' 'REFUSE' WRONG(LINE, "Only \\n, \\t, \\\" and \\\\ may follow a backslash");
-          'END'
-          FROM_HERE := I + 1;
-        'END'
-        I := I + 1;
-      'END'
-      S := S + SLICE(T, FROM_HERE, I - FROM_HERE);
-      I := I + 1;
-      'ADD' TOKEN(KIND := TK.WORDS, LINE := LINE, FIRST := FIRST, AFTER := I, S := S, N := 0) 'TO' FOUND;
+      IN_TEXT := OPEN_TEXT(CLOSE := 0, BEFORE := "", STARTED := 'TRUE', DEEP := 0, LINE := LINE);
+      READING := 'TRUE';
     'END'
     'ELSE' 'BEGIN'                                              -- signs
       'LET' N := BYTE_AT(T, I + 1);
@@ -281,6 +277,76 @@
       'IF' SIZE = 1 'AND' FIND("+-*/=<>():;,.[]", CHARACTER(C), 1) = 0 'THEN' 'REFUSE' WRONG(LINE, "This sign has no meaning in LOGIC 66");
       I := I + SIZE;
       'ADD' TOKEN(KIND := TK.SIGN, LINE := LINE, FIRST := FIRST, AFTER := I, S := SLICE(T, FIRST, SIZE), N := 0) 'TO' FOUND;
+    'END'
+
+    -- Text, up to its end or to a value inside it: \( and then the value's own words, which
+    -- are cut up as any others are, until the bracket is closed and the text goes on.
+    'IF' READING 'THEN' 'BEGIN'
+      'LET' S := "";
+      'LET' OPENED := LINE;
+      'LET' VALUE_NEXT := 'FALSE';
+      'LET' GOES_ON := 'TRUE';
+      'WHILE' GOES_ON 'DO' 'BEGIN'
+        'LET' FROM_HERE := I;
+        'IF' IN_TEXT.CLOSE > 0 'THEN' 'BEGIN'                   -- text of several lines
+          'IF' I >= IN_TEXT.CLOSE 'THEN' 'BEGIN'
+            I := IN_TEXT.CLOSE + LENGTH(IN_TEXT.BEFORE) + 3;
+            LINE := LINE + 1;
+            GOES_ON := 'FALSE';
+          'END'
+          'ELSE' 'BEGIN'
+            'IF' 'NOT' IN_TEXT.STARTED 'THEN' 'BEGIN'           -- at the beginning of a line
+              'LET' INDENT := LENGTH(IN_TEXT.BEFORE);
+              'LET' SPACES := I;
+              LINE := LINE + 1;
+              'WHILE' BYTE_AT(T, SPACES) = 32 'OR' BYTE_AT(T, SPACES) = 9 'DO' SPACES := SPACES + 1;
+              'IF' SPACES - I >= INDENT 'AND' SLICE(T, I, 'IF' SPACES - I >= INDENT 'THEN' INDENT 'ELSE' 0) = IN_TEXT.BEFORE 'THEN' I := I + INDENT
+              'ELSE' 'IF' BYTE_AT(T, SPACES) <> 10 'THEN' 'REFUSE' WRONG(LINE, "This line is indented less than the \"\"\" that closes the text")
+              'ELSE' I := SPACES;
+              IN_TEXT.STARTED := 'TRUE';
+              FROM_HERE := I;
+            'END'
+            -- Up to the end of the line or a \(, except that \\( is what it looks like.
+            'WHILE' BYTE_AT(T, I) <> 10 'AND' 'NOT' (BYTE_AT(T, I) = 92 'AND' BYTE_AT(T, I + 1) = 40) 'DO' 'BEGIN'
+              'IF' BYTE_AT(T, I) = 92 'AND' BYTE_AT(T, I + 1) = 92 'AND' BYTE_AT(T, I + 2) = 40 'THEN' 'BEGIN'
+                S := S + SLICE(T, FROM_HERE, I - FROM_HERE) + "\\(";
+                I := I + 2;
+                FROM_HERE := I + 1;
+              'END'
+              I := I + 1;
+            'END'
+            S := S + SLICE(T, FROM_HERE, I - FROM_HERE);
+            'IF' BYTE_AT(T, I) = 10 'THEN' 'BEGIN' S := S + "\n"; IN_TEXT.STARTED := 'FALSE'; I := I + 1; 'END'
+            'ELSE' 'BEGIN' VALUE_NEXT := 'TRUE'; GOES_ON := 'FALSE'; I := I + 2; 'END'
+          'END'
+        'END'
+        'ELSE' 'BEGIN'
+          'WHILE' BYTE_AT(T, I) <> 34 'AND' BYTE_AT(T, I) <> 92 'DO' 'BEGIN'
+            'IF' BYTE_AT(T, I) = 0 'OR' BYTE_AT(T, I) = 10 'THEN' 'BEGIN'
+              -- Inside another, this one began where that one was meant to end.
+              'IF' COUNT(OPEN_TEXTS) > 0 'THEN' 'IF' OPEN_TEXTS[COUNT(OPEN_TEXTS)].LINE = LINE 'THEN' 'REFUSE' WRONG(LINE, "This \\( has no closing )");
+              'REFUSE' WRONG(LINE, "This text has no closing \"");
+            'END'
+            I := I + 1;
+          'END'
+          S := S + SLICE(T, FROM_HERE, I - FROM_HERE);
+          I := I + 1;
+          'IF' BYTE_AT(T, I - 1) = 34 'THEN' GOES_ON := 'FALSE'
+          'ELSE' 'BEGIN'
+            'CASE' BYTE_AT(T, I)
+              'OF' 110 'THEN' S := S + "\n";
+              'OF' 116 'THEN' S := S + "\t";
+              'OF' 34 'THEN' S := S + "\"";
+              'OF' 92 'THEN' S := S + "\\";
+              'OF' 40 'THEN' 'BEGIN' VALUE_NEXT := 'TRUE'; GOES_ON := 'FALSE'; 'END'
+              'OTHERWISE' 'REFUSE' WRONG(LINE, "Only \\n, \\t, \\\", \\\\ and \\( may follow a backslash");
+            'END'
+            I := I + 1;
+          'END'
+        'END'
+      'END'
+      'ADD' TOKEN(KIND := 'IF' CARRIES_ON 'THEN' TK.REST 'ELSE' TK.WORDS, LINE := 'IF' CARRIES_ON 'THEN' OPENED 'ELSE' IN_TEXT.LINE, FIRST := FIRST, AFTER := I, S := S, N := 'IF' VALUE_NEXT 'THEN' 1 'ELSE' 0) 'TO' FOUND;
+      'IF' VALUE_NEXT 'THEN' 'BEGIN' IN_TEXT.DEEP := 0; IN_TEXT.LINE := LINE; 'ADD' IN_TEXT 'TO' OPEN_TEXTS; 'END'
     'END'
   'END'
   SOURCES[SRC].TOKENS := FOUND;

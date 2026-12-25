@@ -1,0 +1,230 @@
+-- ask: LOGIC 66 a line at a time. Type a value to see what it comes to, a definition to keep
+-- it, or a statement to have it done. ask FILE.l66 begins with everything in that file.
+--
+-- Nothing here works anything out. Each time, all that is being kept is written to a file
+-- with what was typed after it, and the compiler makes a program of that and runs it, which
+-- takes less time than the key takes to come back up. So everything is just as it is in a
+-- program, and mistakes are found in the same way.
+
+'USE' "../lib/screen.l66";
+
+-- Something that was defined, and is there for whatever comes after.
+'RECORD' KEPT;
+  NAME  : 'TEXT';
+  WORDS : 'TEXT';
+'END'
+'FACT' ALL_KEPT := 'LIST' 'OF' KEPT;
+'FACT' TYPED_BEFORE := 'LIST' 'OF' 'TEXT';
+'FACT' ASIDE := "";                             -- a folder of its own to work in
+'FACT' SAVED := "";                             -- how the terminal was, or "" if this isn't one
+'FACT' COMPILER := "";
+
+-- ---- The compiler ----
+
+-- What is kept, and then MORE.
+'PROCEDURE' WRITE_PROGRAM(MORE : 'TEXT');
+'BEGIN' WRITE_FILE("\(ASIDE)/ask.l66", JOINED('EACH' K 'IN' ALL_KEPT 'GIVES' "\(K.WORDS)\n", "") + MORE); 'END'
+
+-- What the compiler has to say about that, or nothing if all is well.
+'FUNCTION' COMPLAINT(MORE : 'TEXT') : 'TEXT';
+'BEGIN'
+  WRITE_PROGRAM(MORE);
+  'LET' SAID := OUTPUT_OF(["sh", "-c", "\"$1\" check \"$2\" 2>&1 || :", "ask", COMPILER, "\(ASIDE)/ask.l66"]);
+  'LET' MARK := "Analysis.\n";
+  'LET' I := FIND(SAID, MARK, 1);
+  'ANSWER' TRIM('IF' I = 0 'THEN' SAID 'ELSE' SLICE(SAID, I + LENGTH(MARK), LENGTH(SAID) - I - LENGTH(MARK) + 1));
+'END'
+
+'PROCEDURE' RUN_IT(MORE : 'TEXT');
+'BEGIN'
+  WRITE_PROGRAM(MORE);
+  'IF' COMMAND([COMPILER, "run", "\(ASIDE)/ask.l66"]) <> 0 'THEN' 'LEAVE';    -- it has said why
+'END'
+
+-- Whether what was typed only stops because there is more to come. The text ended where the
+-- compiler was looking for something else than a semicolon.
+'FUNCTION' GOES_ON(WHY : 'TEXT') : 'TRUTH';
+'BEGIN'
+  'ANSWER' (FIND(WHY, "found the end of the file", 1) > 0 'AND' FIND(WHY, "Expected ; but", 1) = 0) 'OR' FIND(WHY, "has no 'END'", 1) > 0 'OR' FIND(WHY, "begins on the next line", 1) > 0
+    'OR' FIND(WHY, "has no closing \"\"\"", 1) > 0 'OR' FIND(WHY, "This \\( has no closing", 1) > 0;
+'END'
+
+-- ---- What was typed ----
+
+-- The first words of it, as capitals and without quotes.
+'FUNCTION' WORDS_AT_START(T : 'TEXT') : 'LIST' 'OF' 'TEXT';
+'BEGIN'
+  'LET' OUT := [""];
+  'FOR' I := 1 'TO' LENGTH(T) 'DO' 'BEGIN'
+    'LET' B := BYTE_AT(T, I);
+    'LET' LETTER := (B >= 65 'AND' B <= 90) 'OR' (B >= 97 'AND' B <= 122) 'OR' (B >= 48 'AND' B <= 57) 'OR' B = 95;
+    'IF' LETTER 'THEN' OUT[COUNT(OUT)] := OUT[COUNT(OUT)] + CHARACTER(B)
+    'ELSE' 'IF' OUT[COUNT(OUT)] <> "" 'THEN' 'BEGIN' 'IF' COUNT(OUT) = 2 'THEN' 'ANSWER' 'EACH' W 'IN' OUT 'GIVES' CAPITALS(W); 'ADD' "" 'TO' OUT; 'END';
+  'END'
+  'ANSWER' ('EACH' W 'IN' OUT 'GIVES' CAPITALS(W)) + [""];
+'END'
+
+-- Keep a definition, in place of any of the same name. Gives what is wrong with it.
+'FUNCTION' KEPT_AS(NAME : 'TEXT', WORDS : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' WAS := ALL_KEPT;
+  'LET' K := KEPT(NAME := NAME, WORDS := WORDS);
+  'LET' THERE := 'FALSE';
+  'FOR' I := 1 'TO' COUNT(WAS) 'DO' 'IF' WAS[I].NAME = NAME 'THEN' 'BEGIN' ALL_KEPT[I] := K; THERE := 'TRUE'; 'END'
+  'IF' 'NOT' THERE 'THEN' 'ADD' K 'TO' ALL_KEPT;
+  'LET' WHY := COMPLAINT("");
+  'IF' WHY <> "" 'THEN' ALL_KEPT := WAS;
+  'ANSWER' WHY;
+'END'
+
+'PROCEDURE' SAY_WHY(WHY : 'TEXT');
+'BEGIN' PRINT("    " + JOINED(SPLIT(WHY, "\n"), "\n    ")); 'END'
+
+-- Do what was typed. True if it isn't all there yet.
+'FUNCTION' DONE_WITH(GIVEN : 'TEXT') : 'TRUTH';
+'BEGIN'
+  'LET' T := TRIM(GIVEN);
+  'WHILE' ENDS(T, ";") 'DO' T := TRIM(SLICE(T, 1, LENGTH(T) - 1));
+  'LET' FIRST := WORDS_AT_START(T);
+  'IF' T = "" 'THEN' 'ANSWER' 'FALSE';
+  'IF' T = "forget" 'THEN' 'BEGIN' ALL_KEPT := 'LIST' 'OF' KEPT; 'ANSWER' 'FALSE'; 'END'
+  'IF' T = "kept" 'THEN' 'BEGIN' 'FOR' 'EACH' K 'IN' ALL_KEPT 'DO' PRINT(K.WORDS); 'ANSWER' 'FALSE'; 'END'
+
+  'IF' FIRST[1] 'IN' ["LET", "FUNCTION", "PROCEDURE", "RECORD", "SWITCH", "USE"] 'THEN' 'BEGIN'
+    'LET' IS_USE := FIRST[1] = "USE";
+    -- A file is found from where ask was started, not from the folder it works in.
+    'LET' P := SPLIT(T, "\"");
+    'IF' IS_USE 'AND' COUNT(P) >= 2 'THEN' 'IF' 'NOT' STARTS(P[2], "/") 'AND' 'NOT' STARTS(P[2], "mondas/") 'THEN' 'BEGIN'
+      P[2] := "\(OUTPUT_OF(["sh", "-c", "printf %s \"$PWD\""]))/\(P[2])";
+      T := JOINED(P, "\"");
+    'END'
+    'IF' 'NOT' IS_USE 'AND' GOES_ON(COMPLAINT(T)) 'THEN' 'ANSWER' 'TRUE';
+    'LET' WHY := KEPT_AS('IF' IS_USE 'THEN' T 'ELSE' FIRST[2], T + ('IF' ENDS(CAPITALS(T), "'END'") 'THEN' "" 'ELSE' ";"));
+    'IF' GOES_ON(WHY) 'THEN' 'ANSWER' 'TRUE';
+    'IF' WHY <> "" 'THEN' SAY_WHY(WHY)
+    'ELSE' 'IF' FIRST[1] = "LET" 'THEN' RUN_IT("'PROGRAM' ASK; 'BEGIN' PRINT(WRITTEN_OUT(\(FIRST[2]))); 'END'");
+    'ANSWER' 'FALSE';
+  'END'
+
+  -- Alone at the end of the file, a part of a value shows itself as one.
+  'IF' GOES_ON(COMPLAINT("'LET' SO_FAR_TYPED := \(T)")) 'THEN' 'ANSWER' 'TRUE';
+  'LET' AS_VALUE := "'PROGRAM' ASK; 'BEGIN' PRINT(WRITTEN_OUT(\(T)\n)); 'END'";
+  'LET' WHY := COMPLAINT(AS_VALUE);
+  'IF' WHY = "" 'THEN' 'BEGIN' RUN_IT(AS_VALUE); 'ANSWER' 'FALSE'; 'END'
+  'LET' AS_STATEMENT := "'PROGRAM' ASK; 'BEGIN' \(T)\n; 'END'";
+  'LET' WHY_NOT := COMPLAINT(AS_STATEMENT);
+  'IF' WHY_NOT = "" 'THEN' 'BEGIN' RUN_IT(AS_STATEMENT); 'ANSWER' 'FALSE'; 'END'
+  'IF' GOES_ON(WHY_NOT) 'OR' FIND(WHY_NOT, "Expected a statement but found ;", 1) > 0 'THEN' 'ANSWER' 'TRUE';
+  -- It is neither. Which was it meant to be?
+  'LET' DOES := FIRST[1] 'IN' ["FOR", "WHILE", "BEGIN", "ADD", "TAKE", "ATTEMPT", "REFUSE"] 'OR' FIND(WHY, "gives no answer", 1) > 0 'OR' FIND(WHY, "but found :=", 1) > 0;
+  SAY_WHY('IF' DOES 'THEN' WHY_NOT 'ELSE' WHY);
+  'ANSWER' 'FALSE';
+'END'
+
+-- ---- The line ----
+
+'PROCEDURE' TERMINAL_IS(HOW : 'LIST' 'OF' 'TEXT');
+'BEGIN' 'IF' COMMAND(["stty"] + HOW) <> 0 'THEN' 'LEAVE'; 'END'
+
+-- Have a line typed after MARK. Gives none when there are to be no more.
+'FUNCTION' LINE_TYPED(MARK : 'TEXT') : 'LIST' 'OF' 'TEXT';
+'BEGIN'
+  'LET' LINE := "";
+  'LET' AT := 1;
+  'LET' BACK := COUNT(TYPED_BEFORE) + 1;
+  TERMINAL_IS(["-icanon", "-echo", "-isig", "min", "1"]);
+  'WHILE' 'TRUE' 'DO' 'BEGIN'
+    -- If it is wider than the terminal, the part where the typing is.
+    'LET' ROOM := TERMINAL_SIZE()[2] - LENGTH(MARK) - 2;
+    'IF' ROOM < 8 'THEN' ROOM := 8;
+    'LET' SO_FAR := LETTERS(SLICE(LINE, 1, AT - 1));
+    'LET' SKIPPED := 'IF' SO_FAR > ROOM 'THEN' SO_FAR - ROOM 'ELSE' 0;
+    'LET' RIGHT := LENGTH(MARK) + SO_FAR - SKIPPED;
+    SAY("\(ESCAPE)[?2026h\(CHARACTER(13))\(ESCAPE)[K\(FAINT)\(MARK)\(PLAIN)\(LETTERS_FROM(LINE, SKIPPED + 1, ROOM))\(CHARACTER(13))\('IF' RIGHT > 0 'THEN' "\(ESCAPE)[\(RIGHT)C" 'ELSE' "")\(ESCAPE)[?2026l");
+    'FOR' 'EACH' P 'IN' NEXT_PRESS(-1) 'DO' 'BEGIN'
+      'LET' LAST := LENGTH(LINE) + 1;
+      'LET' BEFORE := AT;                       -- where the letter before begins, and the next one
+      'WHILE' BEFORE > 1 'AND' (BEFORE = AT 'OR' BYTE_AT(LINE + " ", BEFORE) / 64 = 2) 'DO' BEFORE := BEFORE - 1;
+      'LET' AFTER := 'IF' AT < LAST 'THEN' AT + BYTES_IN(BYTE_AT(LINE, AT)) 'ELSE' AT;
+      'CASE' P.NAME
+        'OF' "Text" 'THEN' 'BEGIN'              -- what is pasted may have several lines
+          'LET' WORDS := JOINED(SPLIT(JOINED(SPLIT(P.WRITES, CHARACTER(13)), "\n"), "\n"), " ");
+          LINE := SLICE(LINE, 1, AT - 1) + WORDS + SLICE(LINE, AT, LAST - AT);
+          AT := AT + LENGTH(WORDS);
+        'END'
+        'OF' "Enter" 'THEN' 'BEGIN'
+          TERMINAL_IS([TRIM(SAVED)]);
+          PRINT("");
+          'ANSWER' [LINE];
+        'END'
+        'OF' "Ctrl C" 'THEN' 'BEGIN' LINE := ""; AT := 1; 'END'
+        'OF' "Ctrl D" 'THEN' 'IF' LINE = "" 'THEN' 'BEGIN' TERMINAL_IS([TRIM(SAVED)]); PRINT(""); 'ANSWER' []; 'END';
+        'OF' "Left", "Ctrl B" 'THEN' AT := BEFORE;
+        'OF' "Right", "Ctrl F" 'THEN' AT := AFTER;
+        'OF' "Home", "Ctrl A" 'THEN' AT := 1;
+        'OF' "End", "Ctrl E" 'THEN' AT := LAST;
+        'OF' "Backspace" 'THEN' 'BEGIN' LINE := SLICE(LINE, 1, BEFORE - 1) + SLICE(LINE, AT, LAST - AT); AT := BEFORE; 'END'
+        'OF' "Delete" 'THEN' LINE := SLICE(LINE, 1, AT - 1) + SLICE(LINE, AFTER, LAST - AFTER);
+        'OF' "Ctrl U" 'THEN' 'BEGIN' LINE := SLICE(LINE, AT, LAST - AT); AT := 1; 'END'
+        'OF' "Ctrl K" 'THEN' LINE := SLICE(LINE, 1, AT - 1);
+        'OF' "Up", "Down" 'THEN' 'BEGIN'
+          'LET' I := BACK + ('IF' P.NAME = "Up" 'THEN' -1 'ELSE' 1);
+          'IF' I >= 1 'AND' I <= COUNT(TYPED_BEFORE) + 1 'THEN' 'BEGIN'
+            BACK := I;
+            LINE := 'IF' I > COUNT(TYPED_BEFORE) 'THEN' "" 'ELSE' TYPED_BEFORE[I];
+            AT := LENGTH(LINE) + 1;
+          'END'
+        'END'
+        'OTHERWISE' 'BEGIN' 'END'
+      'END'
+    'END'
+  'END'
+  'ANSWER' [];
+'END'
+
+-- ---- Beginning ----
+
+-- l66 is beside this program, or in the folder above, or wherever programs are.
+'FUNCTION' COMPILER_HERE : 'TEXT';
+'BEGIN'
+  'LET' PARTS := SPLIT(PROGRAM_PLACE(), "/");
+  'FOR' UP := 1 'TO' 2 'DO' 'IF' COUNT(PARTS) > UP 'THEN' 'BEGIN'
+    'LET' PLACE := JOINED(SLICE(PARTS, 1, COUNT(PARTS) - UP), "/") + "/l66";
+    'IF' EXISTS(PLACE) 'THEN' 'IF' ABOUT(PLACE)[1] = 1 'THEN' 'ANSWER' PLACE;
+  'END'
+  'ANSWER' "l66";
+'END'
+
+'PROCEDURE' TIDY_UP;
+'BEGIN' 'IF' EXISTS("\(ASIDE)/ask.l66") 'THEN' REMOVE("\(ASIDE)/ask.l66"); REMOVE(ASIDE); 'END'
+
+'PROGRAM' ASK;
+'BEGIN'
+  'LET' WORDS := ARGUMENTS();
+  'IF' COUNT(WORDS) > 1 'THEN' 'BEGIN' PRINT("ask [FILE.l66]"); STOP(2); 'END'
+  COMPILER := COMPILER_HERE();
+  ASIDE := TRIM(OUTPUT_OF(["mktemp", "-d"]));
+  'IF' COMMAND(["test", "-t", "0"]) = 0 'THEN' SAVED := OUTPUT_OF(["stty", "-g"]);
+  'IF' COUNT(WORDS) = 1 'THEN' 'IF' DONE_WITH("'USE' \"\(WORDS[1])\"") 'THEN' PRINT("");
+  'LET' WHOLE := "";                            -- what isn't all there yet
+  'IF' SAVED = "" 'THEN' 'BEGIN'                -- not from a person: do every line
+    'FOR' 'EACH' L 'IN' SPLIT(READ_FILE("/dev/stdin"), "\n") 'DO' WHOLE := 'IF' DONE_WITH(WHOLE + L) 'THEN' "\(WHOLE)\(L)\n" 'ELSE' "";
+    TIDY_UP();
+    STOP(0);
+  'END'
+  'ATTEMPT' 'BEGIN'
+    'LET' MORE := 'TRUE';
+    'WHILE' MORE 'DO' 'BEGIN'
+      'LET' GOT := LINE_TYPED('IF' WHOLE = "" 'THEN' "> " 'ELSE' ". ");
+      'IF' COUNT(GOT) = 0 'THEN' MORE := 'FALSE'
+      'ELSE' 'BEGIN'
+        'IF' TRIM(GOT[1]) <> "" 'THEN' 'ADD' GOT[1] 'TO' TYPED_BEFORE;
+        -- A line with nothing on it gives up on what isn't finished.
+        'IF' TRIM(GOT[1]) = "" 'THEN' WHOLE := ""
+        'ELSE' WHOLE := 'IF' DONE_WITH(WHOLE + GOT[1]) 'THEN' "\(WHOLE)\(GOT[1])\n" 'ELSE' "";
+      'END'
+    'END'
+    TIDY_UP();
+  'END'
+  'REFUSED' WHY 'DO' 'BEGIN' TERMINAL_IS([TRIM(SAVED)]); TIDY_UP(); 'REFUSE' WHY; 'END'
+'END'

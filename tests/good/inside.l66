@@ -1,0 +1,27 @@
+-- Values inside text, of one line and of several.
+'SWITCH' LAMP := RED, GREEN;
+'LET' PORT := 8080;
+'PROGRAM' INSIDE;
+'BEGIN'
+  PRINT("\(PORT)");
+  PRINT("port \(PORT), twice \(PORT * (1 + 1)); \('TRUE') and \(LAMP.GREEN)");
+  PRINT("one \("in \("another")") and not \\(this)");
+  PRINT("\("")" + "\(1)\(2)" + "£\("£")£");
+  PRINT(plainly("without \(port - 1) capitals"));
+  'LET' SETTINGS := """
+      [main]
+      port=\(PORT)
+
+        deeper=\(PORT / 2) and "\n" as it is
+      over=\(
+        PORT + 1)
+      \("last")
+      """;
+  SAY(SETTINGS);
+  'LET' SHELL := """
+    find . \\( -name \\n \(PORT) \\)
+    """;
+  SAY(SHELL);
+'END'
+'FUNCTION' PLAINLY(T : 'TEXT') : 'TEXT';
+'BEGIN' 'ANSWER' "<\(T)>"; 'END'

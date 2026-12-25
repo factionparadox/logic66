@@ -1,0 +1,47 @@
+-- Settings files in the forms that most programs read, made from tables and lists.
+
+-- One line for each name in a table, as name, BETWEEN and value: "font" : "Anchor" with "="
+-- is font=Anchor.
+'FUNCTION' NAMES_AND_VALUES(T : 'TABLE' 'OF' 'TEXT', BETWEEN : 'TEXT') : 'TEXT';
+'BEGIN' 'ANSWER' IN_ONE('EACH' N 'IN' T 'GIVES' "\(N)\(BETWEEN)\(T[N])\n", ""); 'END'
+
+-- A file in sections, with a heading in square brackets over each. The one called "" has no
+-- heading, and comes first.
+'FUNCTION' INI(SECTIONS : 'TABLE' 'OF' 'TABLE' 'OF' 'TEXT') : 'TEXT';
+'BEGIN' 'ANSWER' IN_ONE('EACH' S 'IN' SECTIONS 'GIVES' ('IF' S = "" 'THEN' "" 'ELSE' "[\(S)]\n") + NAMES_AND_VALUES(SECTIONS[S], "="), "\n"); 'END'
+
+-- JSON is made from the inside out, since what is in it can be of any kind: numbers go in as
+-- TEXT_OF gives them, JSON_TRUTH and JSON_TEXT give the rest, and a list or a table of
+-- those makes a larger one.
+'FUNCTION' JSON_TRUTH(IS_SO : 'TRUTH') : 'TEXT';
+'BEGIN' 'ANSWER' 'IF' IS_SO 'THEN' "true" 'ELSE' "false"; 'END'
+
+'FUNCTION' JSON_TEXT(T : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' OUT := "";
+  'LET' BEGINS := 1;
+  'FOR' I := 1 'TO' LENGTH(T) 'DO' 'BEGIN'
+    'LET' B := BYTE_AT(T, I);
+    'IF' B < 32 'OR' B = 34 'OR' B = 92 'THEN' 'BEGIN'
+      -- What can't be seen goes in by its number, of four letters in hexadecimal.
+      'LET' LOW := B 'MOD' 16;
+      OUT := OUT + SLICE(T, BEGINS, I - BEGINS) + 'CASE' B 'OF' 34 'THEN' "\\\"" 'OF' 92 'THEN' "\\\\" 'OF' 10 'THEN' "\\n" 'OF' 9 'THEN' "\\t"
+        'OTHERWISE' "\\u00\(B / 16)\(CHARACTER('IF' LOW < 10 'THEN' 48 + LOW 'ELSE' 87 + LOW))" 'END';
+      BEGINS := I + 1;
+    'END'
+  'END'
+  'ANSWER' "\"\(OUT)\(SLICE(T, BEGINS, LENGTH(T) - BEGINS + 1))\"";
+'END'
+
+'FUNCTION' JSON_LIST(ITEMS : 'LIST' 'OF' 'TEXT') : 'TEXT';
+'BEGIN' 'ANSWER' "[\(IN_ONE(ITEMS, ", "))]"; 'END'
+'FUNCTION' JSON_TABLE(T : 'TABLE' 'OF' 'TEXT') : 'TEXT';
+'BEGIN' 'ANSWER' "{\(IN_ONE('EACH' N 'IN' T 'GIVES' "\(JSON_TEXT(N)): \(T[N])", ", "))}"; 'END'
+
+-- Some texts as one, with BETWEEN between them.
+'FUNCTION' IN_ONE(PARTS : 'LIST' 'OF' 'TEXT', BETWEEN : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' OUT := "";
+  'FOR' I := 1 'TO' COUNT(PARTS) 'DO' OUT := OUT + ('IF' I > 1 'THEN' BETWEEN 'ELSE' "") + PARTS[I];
+  'ANSWER' OUT;
+'END'

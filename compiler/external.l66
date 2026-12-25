@@ -153,9 +153,12 @@
   GEN_SHARED();
   'IF' LIVE 'THEN' GEN_SETTLING() 'ELSE' GEN_TELLING();
   BEGIN_GLUE();
-  'FOR' I := 1 'TO' COUNT(ROUTINES) 'DO' 'BEGIN'
+  -- More may be added on the way: see written.l66.
+  'LET' I := 1;
+  'WHILE' I <= COUNT(ROUTINES) 'DO' 'BEGIN'
     'LET' R := ROUTINES[I];
-    'IF' R.IS_EXTERNAL 'THEN' GEN_EXTERNAL(R) 'ELSE' GEN_ROUTINE(R, I);
+    I := I + 1;
+    'IF' R.IS_EXTERNAL 'THEN' GEN_EXTERNAL(R) 'ELSE' GEN_ROUTINE(R, I - 1);
     'IF' R.IS_PROGRAM 'THEN' 'BEGIN' EMIT("\t.set rt_main, u_" + R.NAME + "\n"); HAS_PROGRAM := 'TRUE'; HAS_SYSTEM := R.IS_SYSTEM; 'END'
   'END'
   'IF' 'NOT' HAS_PROGRAM 'THEN' 'LEAVE';                        -- fine for check; build refuses it

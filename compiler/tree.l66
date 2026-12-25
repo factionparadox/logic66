@@ -27,7 +27,7 @@
 
 'SWITCH' NK := V_TRUTH, V_NUMBER, V_TEXT, V_NAME, V_CALL, V_NOT, V_NEGATE, V_AND, V_OR, V_BINARY, V_CHOICE, V_FIELD, V_PLACE, V_LIST, V_EMPTY, V_MAKE, V_TABLE,
   S_BLOCK, S_LET, S_SET, S_ADD, S_DO, S_IF, S_WHILE, S_FOR, S_EACH, S_ANSWER, S_LEAVE, S_REFUSE, S_ATTEMPT, S_CONTAINS, V_UNIT, S_FILE, S_SERVICE, S_PACKAGE,
-  CASES, ARM, S_TAKE, S_WHEN, V_CHANGED, V_READY;
+  CASES, ARM, S_TAKE, S_WHEN, V_CHANGED, V_READY, V_FIT, V_EACH, V_ALTER;
 
 'RECORD' NODE;
   IS    : NK;
@@ -38,7 +38,7 @@
   B     : 'NUMBER';
   C     : 'NUMBER';
   LIST_OF_IT : 'LIST' 'OF' 'NUMBER';    -- statements of a block, or values of a call
-  NAMES : 'LIST' 'OF' 'TEXT';   -- V_MAKE: the field that each value is for
+  NAMES : 'LIST' 'OF' 'TEXT';   -- V_MAKE, V_ALTER: the field that each value is for
   WRITTEN_AS : 'NUMBER';        -- V_EMPTY: the kind of the list
   WANTED : 'NUMBER';            -- V_EMPTY for []: the kind that its place wants
 'END'
@@ -187,4 +187,4 @@
   "NEXT_EVENT" : "N C rt_next_event", "SEND" : "NN - rt_send", "MOUNT" : "TTTT - rt_mount", "MOVE_ROOT" : "T - rt_move_root",
   "LOAD_MODULE" : "T - rt_load_module", "HOST_NAME" : "T - rt_host_name", "SET_LIMIT" : "NN - rt_set_limit", "TAKE_RESTART_KEYS" : " - rt_take_keys",
   "POWER_OFF" : " - rt_power_off", "RESTART" : " - rt_restart",
-  "SORTED" : "own"];            -- takes a function, so it has code of its own
+  "SORTED" : "own", "WRITTEN_OUT" : "own"];     -- these have code of their own
