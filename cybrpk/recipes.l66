@@ -14,6 +14,7 @@
 'USE' "borrowed.l66";
 'USE' "patches.l66";
 'USE' "trees.l66";
+'USE' "javascript.l66";
 
 'RECORD' RECIPE;
   NAME    : 'TEXT';
@@ -148,32 +149,35 @@
 'FUNCTION' THEIRS(P : PLACES, R : RECIPE) : RECIPE;
 'BEGIN'
   'LET' OWN_SOURCE := COUNT(R.SOURCES) > R.PATCHES;
-  'LET' L := LOAN(VERSION := "", SOURCE := "", SUM := "", UNIT_IS := "", FILES := [], PATCHES := [], SUMS := 'TABLE' 'OF' 'TEXT', NEEDS := [], SOFT := [], SCRIPT := "", LOST := "", NO_SOURCE_WHY := "");
+  'LET' L := NO_LOAN;
   READING("Recipe", R.BASE + ", from nixpkgs");
   'ATTEMPT' L := BORROW(P, R.BASE) 'REFUSED' WHY 'DO' 'REFUSE' R.WHERE + ". " + WHY;
   'LET' HELP := ". Say it here, or take it from the start: LANGUAGE.md, section 6";
   'IF' L.VERSION = "" 'AND' R.VERSION = "" 'THEN' 'REFUSE' "\(R.WHERE). nixpkgs' recipe for \(R.BASE) doesn't say plainly which 'VERSION' it is\(HELP)";
   'IF' L.SOURCE = "" 'AND' 'NOT' OWN_SOURCE 'THEN' 'REFUSE' "\(R.WHERE). nixpkgs' recipe for \(R.BASE) has a source that can't be fetched here: \(L.NO_SOURCE_WHY)\(HELP)";
   'IF' L.LOST <> "" 'AND' COUNT(R.STEPS) = 0 'THEN' 'REFUSE' "\(R.WHERE). nixpkgs' recipe for \(R.BASE) can't be followed all the way: \(L.LOST). With a 'BUILD' of its own it can be made";
-  'LET' OUT := RECIPE(NAME := R.BASE, VERSION := L.VERSION, SOURCES := [L.SOURCE], SUMS := [""], PATCHES := COUNT(L.PATCHES), NEEDS := L.NEEDS, LIKE := 'IF' L.UNIT_IS = "" 'THEN' [] 'ELSE' [L.UNIT_IS], STEPS := [], AROUND := [],
-                      WHERE := R.WHERE, BASE := "", SOFT := L.SOFT, SCRIPT := L.SCRIPT, LENT := 'TRUE');
-  'IF' L.SUM <> "" 'AND' 'NOT' OWN_SOURCE 'THEN' OUT.SUMS := [THEIR_SUM(L.SUM, R.WHERE)];
+  -- What else the recipe makes is a package too, and planned like the others.
+  'LET' BESIDE := LOANS_BESIDE;
+  'IF' COUNT(R.STEPS) = 0 'THEN' 'FOR' 'EACH' N 'IN' BESIDE 'DO' RECIPES[N] := RECIPE_LENT(P, N, BESIDE[N], R.WHERE, 'TRUE');
+  'ANSWER' RECIPE_LENT(P, R.BASE, L, R.WHERE, 'NOT' OWN_SOURCE);
+'END'
+
+-- A loan as a package. ITS_SOURCE is whether the source it says is the one that is wanted.
+'FUNCTION' RECIPE_LENT(P : PLACES, NAME : 'TEXT', L : LOAN, WHERE : 'TEXT', ITS_SOURCE : 'TRUTH') : RECIPE;
+'BEGIN'
+  'LET' OUT := RECIPE(NAME := NAME, VERSION := L.VERSION, SOURCES := [L.SOURCE], SUMS := [""], PATCHES := COUNT(L.PATCHES), NEEDS := L.NEEDS, LIKE := 'IF' L.UNIT_IS = "" 'THEN' [] 'ELSE' [L.UNIT_IS], STEPS := [], AROUND := [],
+                      WHERE := WHERE, BASE := "", SOFT := L.SOFT, SCRIPT := L.SCRIPT, LENT := 'TRUE');
+  'IF' L.SUM <> "" 'AND' ITS_SOURCE 'THEN' OUT.SUMS := [THEIR_SUM(L.SUM, WHERE)];
   -- Its own files come after the source, and its patches last.
-  'FOR' 'EACH' F 'IN' L.FILES + L.PATCHES 'DO' 'IF' F 'IN' L.SUMS 'THEN' 'BEGIN' 'ADD' F 'TO' OUT.SOURCES; 'ADD' THEIR_SUM(L.SUMS[F], R.WHERE) 'TO' OUT.SUMS; 'END'
+  'FOR' 'EACH' F 'IN' L.FILES + L.PATCHES 'DO' 'IF' F 'IN' L.SUMS 'THEN' 'BEGIN' 'ADD' F 'TO' OUT.SOURCES; 'ADD' THEIR_SUM(L.SUMS[F], WHERE) 'TO' OUT.SUMS; 'END'
   'ELSE' 'BEGIN'
-    'IF' NIXPKGS_FILE(P, F) = "" 'THEN' 'REFUSE' "\(R.WHERE). \(F) isn't in nixpkgs";
+    'IF' NIXPKGS_FILE(P, F) = "" 'THEN' 'REFUSE' "\(WHERE). \(F) isn't in nixpkgs";
     'ADD' RECIPE_ADDRESS(P, F) 'TO' OUT.SOURCES;
     'ADD' BORROWED[F] 'TO' OUT.SUMS;
   'END'
   'ANSWER' OUT;
 'END'
 
-'FUNCTION' HEX_OF(B : 'BYTES') : 'TEXT';
-'BEGIN'
-  'LET' HEX := "";
-  'FOR' I := 1 'TO' LENGTH(B) 'DO' HEX := HEX + SLICE(HEX_ALPHABET(), BYTE_AT(B, I) / 16 + 1, 1) + SLICE(HEX_ALPHABET(), BYTE_AT(B, I) 'MOD' 16 + 1, 1);
-  'ANSWER' HEX;
-'END'
 -- The checksum of a file, of the same sort as another.
 'FUNCTION' SUM_LIKE(FILE : 'TEXT', SUM : 'TEXT') : 'TEXT';
 'BEGIN' 'ANSWER' 'IF' STARTS(SUM, "sha512-") 'THEN' "sha512-" + SLICE(OUTPUT_OF(["sh", "-c", "sha512sum < \"$1\"", "cybrpk", FILE]), 1, 128) 'ELSE' SUM_OF_FILE(FILE); 'END'
@@ -537,6 +541,15 @@
 'FUNCTION' READ_LOG(LOG : 'TEXT') : 'TEXT';
 'BEGIN' 'ATTEMPT' 'ANSWER' READ_FILE(LOG) 'REFUSED' WHY 'DO' 'ANSWER' ""; 'END'
 
+-- What a script from nixpkgs has under a name: a line such as  npm_sum='...'
+'FUNCTION' SAID_IN(WORDS : 'TEXT', NAME : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' MARK := "\n\(NAME)='";
+  'LET' AT := FIND(WORDS, MARK, 1);
+  'IF' AT = 0 'THEN' 'ANSWER' "";
+  'ANSWER' SPLIT(SLICE(WORDS, AT + LENGTH(MARK), LENGTH(WORDS) - AT - LENGTH(MARK) + 1), "'")[1];
+'END'
+
 -- Carry out one plan. What it needs is in the store by now.
 'PROCEDURE' BUILD_ONE(P : PLACES, B : PLAN);
 'BEGIN'
@@ -591,6 +604,8 @@
   -- First only unpack it and look at what it is made of, then fetch that, and then build.
   'LET' CODE := COMMAND(["sh", "-c", "exec \"$@\" > \"$0\" 2>&1 < /dev/null", LOG] + LINE + ["--", SHELL, "/build/build.sh", "look"]);
   'IF' CODE = 0 'THEN' 'BEGIN'
+    'IF' EXISTS(ROOM + "/package-lock.json") 'THEN' BRING_NPM(P, ROOM, SUM_IN_HEX(SAID_IN(R.SCRIPT, "npm_sum"), R.WHERE), SAID_IN(R.SCRIPT, "npm_making"), R.WHERE + ". " + R.NAME);
+    'IF' EXISTS(ROOM + "/yarn.lock") 'THEN' BRING_YARN(P, ROOM, SUM_IN_HEX(SAID_IN(R.SCRIPT, "yarn_sum"), R.WHERE), R.WHERE + ". " + R.NAME);
     'IF' EXISTS(ROOM + "/Cargo.lock") 'THEN' BRING_CRATES(P, ROOM + "/Cargo.lock", ROOM, R.WHERE + ". " + R.NAME);
     'IF' EXISTS(ROOM + "/go.sum") 'THEN' BRING_MODULES(P, ROOM + "/go.sum", ROOM, R.WHERE + ". " + R.NAME);
     CODE := COMMAND(["sh", "-c", "exec \"$@\" >> \"$0\" 2>&1 < /dev/null", LOG] + LINE + ["--", SHELL, "/build/build.sh", "build"]);

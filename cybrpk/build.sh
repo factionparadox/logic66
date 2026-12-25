@@ -51,6 +51,11 @@ theirs=
 program_of() {
     local name=${1##*/} all
     name=${name#*-}; name=${name%%-[0-9]*}
+    # Some are called something else than what they are part of.
+    case "$name" in
+        nodejs*) name=node;; ripgrep) name=rg;; imagemagick) name=magick;; openjdk*|zulu*) name=java;; neovim*) name=nvim;; gnugrep) name=grep;; gnused) name=sed;;
+        gnutar) name=tar;; gnumake) name=make;; findutils) name=find;; diffutils) name=diff;; python3*) name=python3;; openssh) name=ssh;; p7zip) name=7z;; _7zz) name=7zz;;
+    esac
     if [ -x "$1/bin/$name" ]; then echo "$1/bin/$name"; return; fi
     all=("$1"/bin/*)
     [ ${#all[@]} -eq 1 ] || { echo "Which program of $name is meant can't be told" >&2; kill $$; }
@@ -100,7 +105,7 @@ python_with() {
     for u in "$@"; do for f in "$u"/bin/*; do [ -e "$at/bin/${f##*/}" ] || ln -s "$f" "$at/bin/"; done; done
 }
 
-[ ! -f /build/upstream ] || { theirs=1; . /build/upstream; }
+[ ! -f /build/upstream ] || { theirs=1; . /build/upstream; [ -z "${src_part:-}" ] || src=$src/$src_part; }
 
 # A file of nixpkgs in which each @name@ is filled in: where it goes, the file, and then names and
 # what takes their places.
@@ -425,7 +430,7 @@ installManPage() {
     while [ $# -gt 0 ]; do
         case "$1" in --name) name=$2; shift 2; continue;; --) shift; continue;; esac
         f=$1 n=${name:-${1##*/}} name=
-        case "${n%.gz}" in *.[1-9]*) ;; *) echo "installManPage: $n doesn't say which section"; return 1;; esac
+        case "${n%.gz}" in *.[0-9]*) ;; *) echo "installManPage: $n doesn't say which section"; return 1;; esac
         local section=${n%.gz}; section=${section##*.}
         mkdir -p "$OUT/share/man/man${section:0:1}"; cat "$f" > "$OUT/share/man/man${section:0:1}/$n"
         shift
@@ -490,7 +495,8 @@ patchShebangs() {
 # A script goes by where a program is on most systems. Say where it is in this one.
 fix_script() {
     local line program first rest name more place
-    [ "$(head -c 2 "$1" | tr -d '\0')" = "#!" ] || return 0
+    LC_ALL=C IFS= read -r -N 2 line < "$1" 2> /dev/null || true
+    [ "$line" = "#!" ] || return 0
     IFS= read -r line < "$1" || true
     read -r program first rest <<< "${line#\#!}"
     if [ "${program##*/}" = env ] && [ -n "$first" ]; then name=$first; more=$rest; else name=${program##*/}; more="$first${rest:+ $rest}"; fi
@@ -499,6 +505,95 @@ fix_script() {
         place=$(readlink -f "$(dirname "$place")")/$name
         { printf '#!%s\n' "$place${more:+ $more}"; tail -n +2 "$1"; } > /build/tmp/script
         cat /build/tmp/script > "$1"
+    fi
+}
+
+# ---- Programs in JavaScript ----
+
+# nixpkgs has a step of its own for each part of this, and these do as those do. All the libraries are in
+# /build/npm or /build/yarn by the time that they are asked for: see javascript.l66.
+offlineCache=/build/yarn yarnOfflineCache=/build/yarn npmDeps=/build/npm
+npm_lock() { local d=${npmRoot:-.}; if [ -f "$d/npm-shrinkwrap.json" ]; then echo "$d/npm-shrinkwrap.json"; else echo "$d/package-lock.json"; fi; }
+# Something out of the package.json here, that an expression gives of it, called p. One line for each.
+node_says() { node -e 'const p = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); for (const l of [].concat(eval(process.argv[2]) ?? [])) console.log(l)' "$2" "$1"; }
+
+npm_libraries() {
+    [ ! -f /build/package-lock.fitted ] || cp /build/package-lock.fitted "$(npm_lock)"
+    [ -z "${npmRoot:-}" ] || pushd "$npmRoot" > /dev/null
+    local node; node=$(readlink -f "$(type -P node)"); node=${node%/bin/*}
+    export NIX_NODEJS_BUILDNPMPACKAGE=1 npm_config_nodedir=$node npm_config_arch=x64 npm_config_platform=linux
+    # The folder with what is needed to make libraries from C can be a unit of its own.
+    local i; for i in $INPUTS; do [ ! -f "$i/include/node/node.h" ] || npm_config_nodedir=$i; done
+    export npm_config_cache=/build/npm npm_config_offline=true npm_config_progress=false npm_config_update_notifier=false
+    # One from git that has to be built itself is built by npm, which nixpkgs has changed to ask for these two.
+    mkdir -p /build/stdenv; printf '#!%s\n' "$SHELL" > /build/stdenv/fitted; chmod +x /build/stdenv/fitted
+    { declare -f patchShebangs; declare -f fix_script; } > /build/stdenv/setup
+    export prefetchNpmDeps=/build/stdenv/fitted stdenv=/build/stdenv
+    echo "+ npm ci"
+    npm ci --ignore-scripts "${npmInstallFlags[@]}" "${npmFlags[@]}"
+    [ ! -d node_modules ] || patchShebangs node_modules
+    npm rebuild "${npmRebuildFlags[@]}" "${npmFlags[@]}"
+    [ ! -d node_modules ] || patchShebangs node_modules
+    [ -z "${npmRoot:-}" ] || popd > /dev/null
+}
+npm_run() {
+    echo "+ npm run ${npmBuildScript:-build}"
+    npm run ${npmWorkspace:+"--workspace=$npmWorkspace"} "${npmBuildScript:-build}" "${npmBuildFlags[@]}" "${npmFlags[@]}"
+}
+# The files that it would give out as a package, and the libraries that it needs to run.
+npm_put() {
+    local put f here=${npmWorkspace:-.}
+    put=$OUT/lib/node_modules/$(node_says p.name package.json)
+    npm_config_cache=$HOME/.npm npm pack --json --dry-run --loglevel=warn --no-foreground-scripts ${npmWorkspace:+"--workspace=$npmWorkspace"} "${npmPackFlags[@]}" "${npmFlags[@]}" > /build/tmp/pack
+    while IFS= read -r f; do
+        mkdir -p "$put/$(dirname "$f")"
+        cp "$here/$f" "$put/$(dirname "$f")"
+    done < <(node_says 'Object.values(p)[0].files.map(f => f.path).filter(f => !f.startsWith("node_modules/"))' /build/tmp/pack)
+    node_things "$here/package.json"
+    if [ ! -d "$put/node_modules" ]; then
+        [ -n "${dontNpmPrune:-}" ] || npm prune --omit=dev --no-save ${npmWorkspace:+"--workspace=$npmWorkspace"} "${npmPruneFlags[@]:-${npmInstallFlags[@]}}" "${npmFlags[@]}"
+        rmdir node_modules/* node_modules/.[!.]* 2> /dev/null || true      # only those with nothing in them
+        mkdir -p "$put"; cp -r node_modules "$put/node_modules"
+    fi
+}
+# What a package.json says can be run, and its pages of the manual.
+node_things() {
+    local file=${1:-./package.json} put name at
+    put=$OUT/lib/node_modules/$(node_says p.name package.json)
+    while read -r name at; do
+        mkdir -p "$OUT/bin"
+        makeWrapper "$(type -P node)" "$OUT/bin/$name" --add-flags "$put/$at" "${makeWrapperArgs[@]}"
+    done < <(node_says 'typeof p.bin === "string" ? p.name + " " + p.bin : Object.entries(p.bin ?? {}).map(([k, v]) => k + " " + v)' "$file")
+    while IFS= read -r at; do installManPage "$put/$at"; done < <(node_says p.man "$file")
+}
+nodejsInstallExecutables() { node_things "$@"; }
+nodejsInstallManuals() { :; }
+
+yarn_flags=(--ignore-engines --ignore-platform --ignore-scripts --no-progress --non-interactive --offline)
+# In a yarn.lock, where a library is becomes what its file is called, since that is all yarn looks at here.
+fixup-yarn-lock() { cp /build/yarn.fitted "${@: -1}"; }
+yarn_libraries() {
+    yarn config --offline set yarn-offline-mirror /build/yarn
+    fixup-yarn-lock yarn.lock
+    echo "+ yarn install"
+    yarn install --frozen-lockfile --force --production=false "${yarn_flags[@]}"
+    [ ! -d node_modules ] || patchShebangs node_modules
+}
+yarn_put() {
+    local put
+    put=$OUT/lib/node_modules/$(node_says p.name package.json)
+    mkdir -p "$put"
+    # It can't press one that has libraries inside it, and those come after this anyway.
+    cp package.json /build/tmp/package.json
+    node -e 'const fs = require("fs"), p = JSON.parse(fs.readFileSync("package.json", "utf8")); delete p.bundleDependencies; delete p.bundledDependencies; fs.writeFileSync("package.json", JSON.stringify(p, null, 2))'
+    yarn pack --filename /build/tmp/pack.tgz "${yarn_flags[@]}"
+    tar -xzf /build/tmp/pack.tgz -C "$put" --strip-components 1 package/
+    cp /build/tmp/package.json package.json
+    node_things ./package.json
+    if [ ! -d "$put/node_modules" ]; then
+        [ -n "${yarnKeepDevDeps:-}" ] || yarn install --frozen-lockfile --force --production=true "${yarn_flags[@]}"
+        rmdir node_modules/* node_modules/.[!.]* 2> /dev/null || true      # only those with nothing in them
+        cp -r node_modules "$put/node_modules"
     fi
 }
 
@@ -518,6 +613,9 @@ done
 ! declare -F write_entries > /dev/null || write_entries
 mkdir -p /build/source
 cd /build/source
+if [ -n "${buildCommand:-}" ]; then dontUnpack=1 dontPatch=1; fi    # that is all there is to it
+before=
+[ -z "$theirs" ] || [ -n "${dontUnpack:-}" ] || { runHook preUnpack; before=$(echo */); }
 if [ -n "${dontUnpack:-}" ]; then :
 elif [ -n "${unpackPhase:-}" ]; then echo "+ unpackPhase"; eval "$unpackPhase"
 elif [ ${#srcs[@]} -gt 1 ]; then
@@ -531,16 +629,32 @@ elif [ ${#srcs[@]} -gt 1 ]; then
 elif [ -d "$SOURCE_1" ]; then
     cp -r "$SOURCE_1/." .
 else
-    case "$SOURCE_1" in
+    if [ -n "${unpackCmd:-}" ]; then curSrc=$SOURCE_1; eval "$unpackCmd"
+    else case "$SOURCE_1" in
         *.zip) needs unzip UNZIP; unzip -q "$SOURCE_1";;
         *.tar|*.tar.*|*.tgz|*.tbz2|*.txz|*.tzst|*.crate) tar -xf "$SOURCE_1" --no-same-owner;;
         *) cp "$SOURCE_1" .;;
-    esac
-    # Most archives hold one folder with everything in it.
+    esac; fi
+    # Most archives hold one folder with everything in it. nixpkgs looks for that among whatever else there is, unless
+    # it knows the source by what it holds.
     all=(*)
-    if [ ${#all[@]} -eq 1 ] && [ -d "${all[0]}" ]; then cd "${all[0]}"; fi
+    if [ -n "$theirs" ] && [ -z "${src_name:-}" ] && [ ${#all[@]} -gt 1 ]; then
+        flags=()
+        for p in */; do case " $before " in *" $p "*) ;; *) [ ! -d "$p" ] || flags+=("${p%/}");; esac; done
+        [ ${#flags[@]} -ne 1 ] || all=("${flags[@]}")
+    fi
+    if [ ${#all[@]} -eq 1 ] && [ -d "${all[0]}" ]; then
+        # nixpkgs has a name of its own for that, if it knows the source by what it holds.
+        if [ -n "${src_name:-}" ] && [ "$src_name" != "${all[0]}" ]; then mv "${all[0]}" "$src_name"; cd "$src_name"; else cd "${all[0]}"; fi
+    fi
 fi
 chmod -R u+w .
+# Of some, only a folder in it is the source, and nothing around that is there.
+if [ -n "${src_part:-}" ]; then
+    mkdir /build/part
+    cp -r "$src_part" /build/part/
+    cd "/build/part/${src_part##*/}"
+fi
 # Its first folder is the source itself, by whatever name.
 if [ -n "${unpackPhase:-}" ] || [ ${#srcs[@]} -gt 1 ]; then runHook setSourceRoot; runHook postUnpack; cd "${sourceRoot:-.}"
 elif [ -n "${setSourceRoot:-}" ]; then cd /build/source; runHook setSourceRoot; runHook postUnpack; cd "$sourceRoot"
@@ -550,8 +664,10 @@ elif [ -n "${postUnpack:-}" ]; then
     sourceRoot=${top##*/}${sourceRoot:+/${sourceRoot#*/}}
     cd "${top%/*}"; runHook postUnpack; cd "$sourceRoot"
 elif [[ "${sourceRoot:-}" == */* ]]; then cd "${sourceRoot#*/}"
+elif [ -n "${sourceRoot:-}" ] && [ "$PWD" = /build/source ] && [ -d "$sourceRoot" ]; then cd "$sourceRoot"
 fi
-if [ -n "${patchPhase:-}" ]; then echo "+ patchPhase"; eval "$patchPhase"; prePatch= postPatch=
+if [ -n "${dontPatch:-}" ]; then PATCHES=
+elif [ -n "${patchPhase:-}" ]; then echo "+ patchPhase"; eval "$patchPhase"; prePatch= postPatch=
 else
     [ -z "$theirs" ] || runHook prePatch
     for p in "${patches[@]}"; do
@@ -564,7 +680,7 @@ for p in $PATCHES; do
     echo "+ patch ${p##*/}"
     patch -p1 -i "$p"
 done
-[ -z "$theirs" ] || runHook postPatch
+[ -z "$theirs" ] || [ -n "${dontPatch:-}" ] || runHook postPatch
 pwd > /build/top
 # nixpkgs does all of it in one shell, so what the steps up to here have said to those after them goes along.
 [ -z "$theirs" ] || { export -p | sed 's/^declare -x/declare -gx/' > /build/said; dirs -l -p > /build/folders; }
@@ -574,8 +690,14 @@ pwd > /build/where
 # Lists of libraries, from the source or beside it. Some sources have them all in a folder called
 # vendor, and for Rust say so in settings of their own, as that name is used for other things.
 for i in /build/sources/*/Cargo.lock /build/sources/*/go.sum; do cp "$i" .; done
+# Some have one that isn't right, and nixpkgs has them all fetched anew.
+[ -z "${deleteVendor:-}" ] || [ ! -d vendor ] || mv vendor /build/vendor-as-it-was
 [ ! -f Cargo.lock ] || { [ -d vendor ] && cat .cargo/config* 2> /dev/null | grep -q vendor; } || cp Cargo.lock /build/Cargo.lock
 [ ! -f go.sum ] || [ -f vendor/modules.txt ] || cp go.sum /build/go.sum
+# And the same for JavaScript, whose lists are only looked at if the recipe has a checksum of all that they name.
+cd "$(</build/top)"
+[ -z "${npm_sum:-}" ] || cp "$(npm_lock)" /build/package-lock.json
+[ -z "${yarn_sum:-}" ] || cp "${yarn_lock:-yarn.lock}" /build/yarn.lock
 exit
 fi
 cd "$(</build/where)"
@@ -615,12 +737,12 @@ build_l66() {
 
 # The usual ways to build, and then to put in place.
 build_usual() {
-    if [ -f build.ninja ]; then ninja -j "$CORES"
+    if [ -f build.ninja ] && [ -z "${dontUseNinjaBuild:-}" ]; then ninja -j "$CORES" "${ninjaFlags[@]}"
     elif [ -f "${makefile:-Makefile}" ] || [ -f makefile ] || [ -f GNUmakefile ]; then make ${makefile:+-f "$makefile"} -j "$CORES" SHELL="$SHELL" "${makeFlags[@]}" "${buildFlags[@]}"
     fi
 }
 install_usual() {
-    if [ -f build.ninja ]; then ninja "${installTargets[@]:-install}"
+    if [ -f build.ninja ] && [ -z "${dontUseNinjaInstall:-}" ]; then ninja "${ninjaFlags[@]}" "${installTargets[@]:-install}"
     elif [ -f "${makefile:-Makefile}" ] || [ -f makefile ] || [ -f GNUmakefile ]; then make ${makefile:+-f "$makefile"} SHELL="$SHELL" "${makeFlags[@]}" "${installFlags[@]}" "${installTargets[@]:-install}"
     fi
 }
@@ -635,11 +757,18 @@ build_theirs() {
     cd "${flags[-1]}"; for ((p = ${#flags[@]} - 2; p >= 0; p--)); do pushd "${flags[p]}" > /dev/null; done
     flags=()
     export NIX_CFLAGS_COMPILE NIX_LDFLAGS
-    [ -z "${autoreconf:-}" ] || autoreconf -fi
+    if [ -n "${buildCommand:-}" ]; then echo "+ buildCommand"; cd /build/source; eval "$buildCommand"; return; fi
+    if [ -n "${autoreconfPhase:-}" ]; then echo "+ autoreconfPhase"; eval "$autoreconfPhase"
+    elif [ -n "${autoreconf:-}" ]; then
+        runHook preAutoreconf
+        if [ ${#autoreconfFlags[@]} -gt 0 ]; then autoreconf ${autoreconfFlags[@]}; else autoreconf -fi; fi
+        runHook postAutoreconf
+    fi
     # These are in $OUT, but the steps that fill that may want to make it themselves.
     ! declare -F make_pythons > /dev/null || { make_pythons; pythons=1; }
     releaseDir=$(</build/where)/target/release tmpDir=$releaseDir
     export releaseDir
+    [ -z "${npm_config:-}" ] || npm_libraries
     runHook preConfigure
     if [ -n "${configurePhase:-}" ]; then echo "+ configurePhase"; eval "$configurePhase"
     elif [ -n "${dontConfigure:-}" ]; then :
@@ -647,30 +776,35 @@ build_theirs() {
     elif [ -n "${qmake:-}" ] && [ -z "${dontUseQmakeConfigure:-}" ]; then
         qmake PREFIX="$OUT" NIX_OUTPUT_OUT="$OUT" NIX_OUTPUT_DEV="$OUT" NIX_OUTPUT_BIN="$OUT" NIX_OUTPUT_QML="$OUT/${qt_prefix:-lib/qt-6}/qml" NIX_OUTPUT_PLUGIN="$OUT/${qt_prefix:-lib/qt-6}/plugins" \
             CONFIG+=release CONFIG+=nostrip "${qmakeFlags[@]}"
-    elif [ -z "${dontUseCmakeConfigure:-}" ] && has cmake && [ -f "${cmakeDir:+$cmakeDir/}CMakeLists.txt" ]; then
-        cmake -S "${cmakeDir:-.}" -B build $(! has ninja || echo -GNinja) -DCMAKE_BUILD_TYPE="${cmakeBuildType:-Release}" -DCMAKE_INSTALL_PREFIX="$OUT" -DCMAKE_INSTALL_LIBDIR=lib \
+    elif [ -z "${dontUseCmakeConfigure:-}" ] && has cmake && { [ -n "${cmakeDir:-}" ] || [ -f CMakeLists.txt ]; }; then
+        # From inside the folder that it is built in, which is what nixpkgs says other places from.
+        if [ -n "${dontUseCmakeBuildDir:-}" ]; then f=.; else mkdir -p "${cmakeBuildDir:-build}"; cd "${cmakeBuildDir:-build}"; f=..; fi
+        cmake "${cmakeDir:-$f}" $(! has ninja || echo -GNinja) -DCMAKE_BUILD_TYPE="${cmakeBuildType:-Release}" -DCMAKE_INSTALL_PREFIX="$OUT" -DCMAKE_INSTALL_LIBDIR=lib \
             -DCMAKE_INSTALL_RPATH_USE_LINK_PATH=ON -DBUILD_TESTING=OFF -DCMAKE_POLICY_VERSION_MINIMUM=3.5 "${cmakeFlags[@]}"
-        cd build
     elif [ -z "${dontUseMesonConfigure:-}" ] && has meson && [ -f meson.build ]; then
         meson setup build --prefix="$OUT" --libdir=lib --buildtype="${mesonBuildType:-release}" --wrap-mode=nodownload -Dauto_features="${mesonAutoFeatures:-enabled}" "${mesonFlags[@]}"
         cd build
     elif [ -n "${configureScript:-}" ] || [ -x configure ] || [ -f configure ]; then
         f=${configureScript:-./configure}
         if [ -f "$f" ]; then chmod +x "$f"; fix_script "$f"; fi
-        $f --prefix="$OUT" "${configureFlags[@]}"
+        # Some want it said in another way, such as "-prefix " and then where.
+        if [ -n "${dontAddPrefix:-}" ]; then $f "${configureFlags[@]}"; else $f ${prefixKey:---prefix=}$OUT "${configureFlags[@]}"; fi
     fi
     runHook postConfigure
+    [ -z "${yarn_config:-}" ] || [ -n "${dontYarnInstallDeps:-}" ] || yarn_libraries
     if [ -n "${buildPhase:-}" ]; then echo "+ buildPhase"; eval "$buildPhase"
     elif [ -n "${dontBuild:-}" ]; then runHook preBuild; runHook postBuild
     else
         runHook preBuild
         case "$made_by" in
             buildRustPackage)
+                if [ -n "${dontCargoBuild:-}" ]; then build_usual; else
                 [ -z "${buildAndTestSubdir:-}" ] || cd "$buildAndTestSubdir"
                 flags=(); for f in "${buildFeatures[@]}" "${cargoBuildFeatures[@]}"; do flags+=("--features=$f"); done
                 [ -z "${buildNoDefaultFeatures:-}" ] || flags+=(--no-default-features)
                 cargo build --release --frozen "${flags[@]}" "${cargoBuildFlags[@]}"
-                [ -z "${buildAndTestSubdir:-}" ] || cd "$(</build/top)";;
+                [ -z "${buildAndTestSubdir:-}" ] || cd "$(</build/top)"
+                fi;;
             buildGoModule)
                 cd "$(</build/where)"
                 for f in "${tags[@]}"; do tags_are="$tags_are${tags_are:+,}$f"; done
@@ -691,7 +825,11 @@ build_theirs() {
                 done
                 cd "$(</build/top)";;
             buildPython*) if [ "$format" != other ]; then build_python; else build_usual; fi;;
-            *) build_usual;;
+            *)
+                if [ -n "${npm_build:-}" ] && [ -z "${dontNpmBuild:-}" ]; then npm_run
+                elif [ -n "${yarn_build:-}" ] && [ -z "${dontYarnBuild:-}" ]; then yarn --offline "${yarnBuildScript:-build}" "${yarnBuildFlags[@]}"
+                elif [ "$made_by" != buildNpmPackage ]; then build_usual
+                fi;;
         esac
         runHook postBuild
     fi
@@ -701,15 +839,19 @@ build_theirs() {
     else
         runHook preInstall
         case "$made_by" in
-            buildRustPackage)
+            buildRustPackage) if [ -n "${dontCargoInstall:-}" ]; then install_usual; else
                 p=$(</build/where)/target/release
                 for f in "$p"/*; do
                     [ -f "$f" ] && [ -x "$f" ] || continue
                     case "$f" in *.so) install -Dm755 -t "$OUT/lib" "$f";; *) installBin "$f";; esac
-                done;;
+                done; fi;;
             buildGoModule) mkdir -p "$OUT/bin"; cp -r /build/go/bin/* "$OUT/bin/";;
             buildPython*) if [ "$format" != other ]; then install_python; else install_usual; fi;;
-            *) install_usual;;
+            *)
+                if [ -n "${npm_install:-}" ] && [ -z "${dontNpmInstall:-}" ]; then npm_put
+                elif [ -n "${yarn_install:-}" ] && [ -z "${dontYarnInstall:-}" ]; then yarn_put
+                elif [ "$made_by" != buildNpmPackage ]; then install_usual
+                fi;;
         esac
         runHook postInstall
     fi
@@ -783,8 +925,9 @@ fi
 cd /build
 [ ! -d "$OUT/sbin" ] || [ -h "$OUT/sbin" ] || [ -e "$OUT/bin" ] || { mv "$OUT/sbin" "$OUT/bin"; ln -s bin "$OUT/sbin"; }
 while IFS= read -r -d '' f; do
-    head -c 4 "$f" > /build/tmp/first
-    if [ "$(tr -d '\0' < /build/tmp/first)" = $'\177ELF' ]; then
+    # There can be tens of thousands of them, so nothing is started to look at one.
+    LC_ALL=C IFS= read -r -N 4 p < "$f" 2> /dev/null || true
+    if [ "$p" = $'\177ELF' ]; then
         # What is only for finding faults names the compiler and everything it used. And a
         # program can have been told of more places for libraries than it has any use for.
         [ ! -w "$f" ] && chmod u+w "$f"

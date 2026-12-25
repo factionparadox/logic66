@@ -129,6 +129,13 @@
   LEADS : 'BYTES';
 'END'
 
+'FUNCTION' HEX_OF(B : 'BYTES') : 'TEXT';
+'BEGIN'
+  'LET' HEX := "";
+  'FOR' I := 1 'TO' LENGTH(B) 'DO' HEX := HEX + SLICE(HEX_ALPHABET(), BYTE_AT(B, I) / 16 + 1, 1) + SLICE(HEX_ALPHABET(), BYTE_AT(B, I) 'MOD' 16 + 1, 1);
+  'ANSWER' HEX;
+'END'
+
 -- The checksum of what is in a folder, in hexadecimal. ASIDE is a folder that can be used meanwhile.
 'FUNCTION' TREE_SUM(FOLDER : 'TEXT', ASIDE : 'TEXT') : 'TEXT';
 'BEGIN'
@@ -185,8 +192,9 @@
       'END'
       'OTHERWISE' 'REFUSE' "\(FOLDER). Holds something that is no file, folder or link";
     'END'
-    -- It is put down piece by piece, so that a large one doesn't have to fit in memory.
-    'IF' LENGTH(TREE_OUT) > 8000000 'THEN' TREE_DOWN(ASIDE);
+    -- It is put down piece by piece, so that a large one doesn't have to fit in memory. The pieces are small, as adding
+    -- to a long one takes longer.
+    'IF' LENGTH(TREE_OUT) > 100000 'THEN' TREE_DOWN(ASIDE);
   'END'
   'FOR' 'EACH' F 'IN' OPENED 'DO' TREE_WORDS([")", ")"]);
   TREE_WORDS([")"]);
@@ -236,6 +244,7 @@
   LOST    : 'TEXT';             -- why that can't be followed, or ""
   NO_SOURCE_WHY : 'TEXT';       -- and why SOURCE is ""
 'END'
+'LET' NO_LOAN := LOAN(VERSION := "", SOURCE := "", SUM := "", UNIT_IS := "", FILES := [], PATCHES := [], SUMS := 'TABLE' 'OF' 'TEXT', NEEDS := [], SOFT := [], SCRIPT := "", LOST := "", NO_SOURCE_WHY := "");
 
 -- Tools of nixpkgs that build.sh has functions for, or that make no difference to what comes of it.
 'LET' DONE_HERE := ["makeWrapper", "makeBinaryWrapper", "installShellFiles", "versionCheckHook", "writableTmpDirAsHomeHook", "udevCheckHook", "validatePkgConfig", "updateAutotoolsGnuConfigScriptsHook", "copyDesktopItems",
@@ -400,6 +409,12 @@
       'LET' WHICH := NUMBER_OF(SLICE(PIECE, 8, LENGTH(PIECE) - 7));
       OUT := OUT + ('IF' WHICH = 0 'THEN' "'\"$src\"'" 'ELSE' LOAN_PLACE(LOAN_ADDRESS(WHICH)));
     'END'
+    'ELSE' 'IF' I 'MOD' 2 = 0 'AND' STARTS(PIECE, "libraries ") 'THEN' OUT := OUT + "/build/\(SLICE(PIECE, 11, LENGTH(PIECE) - 10))"
+    'ELSE' 'IF' I 'MOD' 2 = 0 'AND' STARTS(PIECE, "made ") 'THEN' 'BEGIN'
+      'LET' ONE := NAMES_BESIDE[NUMBER_OF(SLICE(PIECE, 6, LENGTH(PIECE) - 5))];
+      'IF' 'NOT' (ONE 'IN' LOAN_NEEDS) 'THEN' 'ADD' ONE 'TO' LOAN_NEEDS;
+      OUT := OUT + "\(CHARACTER(1))unit \(ONE)\(CHARACTER(1))";
+    'END'
     'ELSE' 'IF' I 'MOD' 2 = 0 'AND' STARTS(PIECE, "desktop ") 'THEN' OUT := OUT + "/build/desktop/\(SLICE(PIECE, 9, LENGTH(PIECE) - 8))"
     'ELSE' 'IF' I 'MOD' 2 = 0 'AND' STARTS(PIECE, "with ") 'THEN' OUT := OUT + "'\"$OUT/lib/python-with-\(SLICE(PIECE, 6, LENGTH(PIECE) - 5))\"'"
     'ELSE' 'IF' I 'MOD' 2 = 0 'AND' STARTS(PIECE, "path ") 'THEN' OUT := OUT + "'\"$(python_path \(GROUP_MARKS(NUMBER_OF(SLICE(PIECE, 6, LENGTH(PIECE) - 5)))))\"'"
@@ -443,6 +458,32 @@
   'ANSWER' JOINED(OUT, "/");
 'END'
 
+-- Read a recipe, and any files that it brings in from beside it. Which those are is found by reading it, and each can
+-- bring in more, so it is read again until nothing is wanted.
+'FUNCTION' READ_RECIPE(P : PLACES, NAME : 'TEXT', FILE : 'TEXT', WORDS : 'TEXT') : UPSTREAM;
+'BEGIN'
+  'LET' FOLDER := JOINED(SLICE(SPLIT(FILE, "/"), 1, COUNT(SPLIT(FILE, "/")) - 1), "/");
+  'LET' U := NO_UPSTREAM;
+  'LET' WRONG := "";
+  NIX_FILES := 'TABLE' 'OF' 'TEXT';
+  NIX_NOWHERE := 'TABLE' 'OF' 'TRUTH';
+  'LET' TIMES := 0;
+  'WHILE' TIMES = 0 'OR' (COUNT(NIX_WANTED) > 0 'AND' TIMES < 12) 'DO' 'BEGIN'
+    TIMES := TIMES + 1;
+    NIX_WANTED := [];
+    WRONG := "";
+    'ATTEMPT' U := UPSTREAM_IN(WORDS) 'REFUSED' WHY 'DO' WRONG := WHY;
+    'FOR' 'EACH' F 'IN' NIX_WANTED 'DO' 'BEGIN'
+      'LET' KEPT := "";
+      -- Some would be outside of nixpkgs, and so aren't there.
+      'ATTEMPT' KEPT := NIXPKGS_FILE(P, IN_FOLDER(FOLDER, F)) 'REFUSED' WHY 'DO' 'IF' WHY = F 'THEN' KEPT := "" 'ELSE' 'REFUSE' WHY;
+      'IF' KEPT = "" 'THEN' NIX_NOWHERE[F] := 'TRUE' 'ELSE' NIX_FILES[F] := READ_FILE(KEPT);
+    'END'
+  'END'
+  'IF' WRONG <> "" 'THEN' 'REFUSE' "\(NAME). nixpkgs' recipe can't be read. \(WRONG)";
+  'ANSWER' U;
+'END'
+
 'FUNCTION' BORROW(P : PLACES, NAME : 'TEXT') : LOAN;
 'BEGIN'
   'LET' FILE := RECIPE_FILE(P, NAME);
@@ -451,11 +492,11 @@
   'IF' KEPT = "" 'THEN' 'REFUSE' "\(NAME). \(FILE) isn't in nixpkgs";
   'LET' LONG := NIXPKGS_FILE(P, "pkgs/top-level/all-packages.nix");
   'IF' LONG <> "" 'THEN' READ_OTHER_NAMES(READ_FILE(LONG));
-  'LET' U := UPSTREAM(NAME := "", VERSION := "", MADE_BY := "", ADDRESSES := [], SUM := "", UNPACKED := 'FALSE', LISTS := 'TABLE' 'OF' 'LIST' 'OF' 'TEXT', SAYS := 'TABLE' 'OF' 'TEXT', AROUND := 'TABLE' 'OF' 'TEXT', LOST := 'TABLE' 'OF' 'TEXT', MORE := [], FILLED := [], GROUPS := [], ENTRIES := [], WHICH := "", MAKER := "");
+  'LET' U := NO_UPSTREAM;
   -- Which Python is python3 there.
   'IF' "python3" 'IN' OTHER_NAMES 'THEN' 'IF' PYTHON_OF(OTHER_NAMES["python3"]) <> "" 'THEN' NIX_PYTHON := PYTHON_OF(OTHER_NAMES["python3"]);
   NIX_OWN := 'TABLE' 'OF' 'TRUTH';
-  'ATTEMPT' U := UPSTREAM_IN(READ_FILE(KEPT)) 'REFUSED' WHY 'DO' 'REFUSE' "\(NAME). nixpkgs' recipe can't be read. \(WHY)";
+  U := READ_RECIPE(P, NAME, FILE, READ_FILE(KEPT));
   'IF' U.MADE_BY = "toPythonApplication" 'THEN' 'BEGIN'
     -- It is one of the libraries, and those have a long file of their own.
     'LET' ITS := LAST_NAME(U.NAME);
@@ -469,19 +510,53 @@
     FILE := "pkgs/\(PLACE[1])" + ('IF' ENDS(PLACE[1], ".nix") 'THEN' "" 'ELSE' "/default.nix");
     KEPT := NIXPKGS_FILE(P, FILE);
     'IF' KEPT = "" 'THEN' 'REFUSE' "\(NAME). \(FILE) isn't in nixpkgs";
-    'ATTEMPT' U := UPSTREAM_IN(READ_FILE(KEPT)) 'REFUSED' WHY 'DO' 'REFUSE' "\(NAME). nixpkgs' recipe can't be read. \(WHY)";
+    U := READ_RECIPE(P, NAME, FILE, READ_FILE(KEPT));
   'END'
   'LET' L := LOAN_FROM(U, SLICE(FILE, 1, LENGTH(FILE) - LENGTH(SPLIT(FILE, "/")[COUNT(SPLIT(FILE, "/"))]) - 1));
   'IF' L.SOURCE = NO_SOURCE 'THEN' 'BEGIN' L.SOURCE := RECIPE_ADDRESS(P, FILE); L.SUM := BORROWED[FILE]; 'END'
+  'FOR' 'EACH' N 'IN' LOANS_BESIDE 'DO' 'IF' LOANS_BESIDE[N].SOURCE = NO_SOURCE 'THEN' 'BEGIN' LOANS_BESIDE[N].SOURCE := RECIPE_ADDRESS(P, FILE); LOANS_BESIDE[N].SUM := BORROWED[FILE]; 'END'
   'ANSWER' L;
 'END'
+
+-- The other programs that the last recipe makes and uses, by what they are called here, and those names in their order.
+'FACT' LOANS_BESIDE := 'TABLE' 'OF' LOAN;
+'FACT' NAMES_BESIDE := 'LIST' 'OF' 'TEXT';
+
+-- nixpkgs' tools for programs in JavaScript, by what build.sh calls them.
+'LET' HOOKS_FOR_SCRIPTS := ["npmConfigHook" : "npm_config", "npmBuildHook" : "npm_build", "npmInstallHook" : "npm_install", "yarnConfigHook" : "yarn_config", "yarnBuildHook" : "yarn_build", "yarnInstallHook" : "yarn_install",
+  "nodejsInstallExecutables" : "node_things", "nodejsInstallManuals" : "node_things", "fixup-yarn-lock" : "yarn_lock_fitted"];
 
 -- What is said in place of a source if there is none. The recipe itself then goes there.
 'LET' NO_SOURCE := "none";
 -- FOLDER is where in nixpkgs the recipe is.
 'FUNCTION' LOAN_FROM(U : UPSTREAM, FOLDER : 'TEXT') : LOAN;
 'BEGIN'
-  'LET' L := LOAN(VERSION := U.VERSION, SOURCE := "", SUM := "", UNIT_IS := U.NAME, FILES := [], PATCHES := [], SUMS := 'TABLE' 'OF' 'TEXT', NEEDS := [], SOFT := [], SCRIPT := "", LOST := "", NO_SOURCE_WHY := 'IF' "src" 'IN' U.LOST 'THEN' U.LOST["src"] 'ELSE' "");
+  LOANS_BESIDE := 'TABLE' 'OF' LOAN;
+  NAMES_BESIDE := [];
+  -- Each is a package of its own, that is called after both.
+  'FOR' 'EACH' B 'IN' U.BESIDE 'DO' 'BEGIN'
+    'LET' NAME := "\(U.NAME).\(B.NAME)";
+    'IF' B.NAME = "" 'OR' 'NOT' IS_UNIT_NAME(NAME) 'THEN' NAME := "\('IF' IS_UNIT_NAME(U.NAME) 'THEN' U.NAME 'ELSE' "it").part";
+    'IF' NAME 'IN' NAMES_BESIDE 'THEN' NAME := "\(NAME)-\(COUNT(NAMES_BESIDE) + 1)";
+    'ADD' NAME 'TO' NAMES_BESIDE;
+  'END'
+  'LET' LOST := 'LIST' 'OF' 'TEXT';
+  'FOR' I := 1 'TO' COUNT(U.BESIDE) 'DO' 'BEGIN'
+    'LET' B := LOAN_OF(U.BESIDE[I], FOLDER);
+    'IF' 'NOT' IS_VERSION("-\(B.VERSION)") 'OR' 'NOT' IS_UNIT_NAME("x-\(B.VERSION)") 'THEN' B.VERSION := 'IF' U.VERSION = "" 'THEN' "0" 'ELSE' U.VERSION;
+    B.UNIT_IS := "";                            -- nixpkgs has no unit of it that anyone could look at
+    'IF' B.SOURCE = "" 'THEN' B.LOST := JOINED('EACH' W 'IN' ["its source: \(B.NO_SOURCE_WHY)", B.LOST] 'WHERE' W <> "" 'GIVES' W, "; ");
+    'IF' B.LOST <> "" 'THEN' 'ADD' "\(NAMES_BESIDE[I]), which it makes for itself, can't be followed (\(B.LOST))" 'TO' LOST;
+    LOANS_BESIDE[NAMES_BESIDE[I]] := B;
+  'END'
+  'LET' L := LOAN_OF(U, FOLDER);
+  L.LOST := JOINED(('IF' L.LOST = "" 'THEN' 'LIST' 'OF' 'TEXT' 'ELSE' [L.LOST]) + LOST, "; ");
+  'ANSWER' L;
+'END'
+
+'FUNCTION' LOAN_OF(U : UPSTREAM, FOLDER : 'TEXT') : LOAN;
+'BEGIN'
+  'LET' L := NO_LOAN 'WITH' (VERSION := U.VERSION, UNIT_IS := U.NAME, NO_SOURCE_WHY := 'IF' "src" 'IN' U.LOST 'THEN' U.LOST["src"] 'ELSE' "");
   LOAN_FILES := [];
   LOAN_SUMS := 'TABLE' 'OF' 'TEXT';
   LOAN_MORE := U.MORE;
@@ -496,7 +571,7 @@
   'ELSE' 'IF' "src" 'IN' U.LOST 'THEN' 'IF' U.LOST["src"] = "it has none" 'AND' ("dontUnpack" 'IN' U.SAYS 'OR' "unpackPhase" 'IN' U.SAYS) 'THEN' L.SOURCE := NO_SOURCE;
   -- What can't be followed, all of it, so that nobody has to find out one thing at a time.
   'LET' LOST := 'LIST' 'OF' 'TEXT';
-  'IF' 'NOT' (U.MADE_BY 'IN' ["mkDerivation", "buildRustPackage", "buildGoModule", "buildGoLatestModule", "buildPythonApplication", "buildPythonPackage"]) 'THEN' 'ADD' "it is made by \(U.MADE_BY)" 'TO' LOST;
+  'IF' 'NOT' (U.MADE_BY 'IN' ["mkDerivation", "buildRustPackage", "buildGoModule", "buildGoLatestModule", "buildPythonApplication", "buildPythonPackage", "buildNpmPackage"]) 'THEN' 'ADD' "it is made by \(U.MADE_BY)" 'TO' LOST;
   'FOR' 'EACH' K 'IN' U.LOST 'DO' 'IF' 'NOT' (K 'IN' ["version", "pname", "src", "buildInputs", "propagatedBuildInputs", "dependencies", "pythonImportsCheck"]) 'THEN' 'ADD' "\(K) depends on \(U.LOST[K])" 'TO' LOST;
 
   -- The first of these three among what it is built with is the one that sets it up.
@@ -505,6 +580,10 @@
   'LET' HOOKS := 'LIST' 'OF' 'TEXT';
   'IF' U.MADE_BY = "buildRustPackage" 'THEN' L.NEEDS := ["rust"];
   'IF' STARTS(U.MADE_BY, "buildGo") 'THEN' L.NEEDS := ["go"];
+  -- For JavaScript: with which Node.js, whose tools come along. Some of its libraries are made here from C, and that is
+  -- done by a program in Python.
+  'LET' NODE := 'IF' "node_is" 'IN' U.SAYS 'THEN' U.SAYS["node_is"] 'ELSE' 'IF' U.MADE_BY = "buildNpmPackage" 'AND' STARTS(U.MAKER, "nodejs") 'THEN' SPLIT(U.MAKER, ".")[1] 'ELSE' "nodejs";
+  'IF' U.MADE_BY = "buildNpmPackage" 'THEN' 'BEGIN' HOOKS := ["npm_config", "npm_build", "npm_install"]; L.NEEDS := [UNIT_FOR(NODE)]; 'ADD' UNIT_NAME("python3") 'TO' L.SOFT; 'END'
   -- For Python: which one, what is only for building with, and what the program goes on needing.
   'LET' COLLECTION := 'IF' STARTS(U.MADE_BY, "buildPython") 'THEN' SPLIT(USUAL_NAME(U.MAKER), ".")[1] 'ELSE' "python3Packages";
   'IF' PYTHON_OF(COLLECTION) = "" 'THEN' COLLECTION := "python3Packages";       -- a library's own recipe has no collection in its names
@@ -526,6 +605,7 @@
         'IF' 'NOT' (UNIT_FOR(GROUP[1]) 'IN' L.NEEDS) 'THEN' 'ADD' UNIT_FOR(GROUP[1]) 'TO' L.NEEDS;
         'FOR' K := 2 'TO' COUNT(GROUP) 'DO' 'IF' UNIT_FOR(GROUP[K]) <> "" 'THEN' 'BEGIN' 'ADD' UNIT_FOR(GROUP[K]) 'TO' L.SOFT; 'ADD' UNIT_FOR(GROUP[K]) 'TO' TOOLS_PY; 'END'
       'END'
+      'ELSE' 'IF' STARTS(PIECES[2 * I], "made ") 'THEN' 'ADD' NAMES_BESIDE[NUMBER_OF(THEIRS)] 'TO' L.NEEDS
       'ELSE' 'IF' STARTS(PIECES[2 * I], "unit ") 'THEN' 'BEGIN'
       'LET' ITS_UNIT := UNIT_FOR(THEIRS);
       'IF' STARTS(ITS_UNIT, "python3.") 'THEN' 'IF' LIST_IS 'IN' ["nativeBuildInputs", "build-system"] 'THEN' 'ADD' ITS_UNIT 'TO' TOOLS_PY 'ELSE' 'ADD' ITS_UNIT 'TO' NEEDS_PY;
@@ -539,6 +619,12 @@
       'END'
       'ELSE' 'IF' HOOK 'IN' ["wrapQtAppsHook", "wrapQtAppsNoGuiHook"] 'THEN' 'ADD' "qt" 'TO' HOOKS
       'ELSE' 'IF' HOOK 'IN' ["copyDesktopItems", "installFonts"] 'THEN' 'ADD' HOOK 'TO' HOOKS
+      'ELSE' 'IF' HOOK 'IN' HOOKS_FOR_SCRIPTS 'THEN' 'BEGIN'
+        'IF' 'NOT' (HOOKS_FOR_SCRIPTS[HOOK] 'IN' HOOKS) 'THEN' 'ADD' HOOKS_FOR_SCRIPTS[HOOK] 'TO' HOOKS;
+        'IF' STARTS(HOOK, "yarn") 'AND' 'NOT' ("yarn" 'IN' L.NEEDS) 'THEN' 'ADD' "yarn" 'TO' L.NEEDS;
+        'IF' HOOK = "npmConfigHook" 'THEN' 'ADD' UNIT_NAME("python3") 'TO' L.SOFT;
+        'IF' STARTS(THEIRS, "nodejs") 'AND' 'NOT' (UNIT_FOR(SPLIT(THEIRS, ".")[1]) 'IN' L.NEEDS) 'THEN' 'ADD' UNIT_FOR(SPLIT(THEIRS, ".")[1]) 'TO' L.NEEDS;
+      'END'
       'ELSE' 'IF' HOOK = "qmake" 'THEN' 'BEGIN' 'IF' SETS_UP = "" 'THEN' 'ADD' "qmake" 'TO' HOOKS; 'ADD' "qtbase" + ('IF' QT_OF(THEIRS) = 0 'THEN' "" 'ELSE' "@\(QT_OF(THEIRS))") 'TO' L.SOFT; 'END'
       -- For Rust with libraries in C: it reads what those say with clang.
       'ELSE' 'IF' HOOK = "bindgenHook" 'THEN' 'BEGIN' 'ADD' "bindgen" 'TO' HOOKS; L.NEEDS := L.NEEDS + ["clang=lib", "clang-wrapper"]; 'END'
@@ -556,6 +642,8 @@
 
   -- And how. The names are nixpkgs' own, as build.sh has them too.
   'LET' S := "made_by=\(U.MADE_BY)\n";
+  -- Its steps know it by nixpkgs' name, whatever it is called here.
+  'IF' U.NAME <> "" 'AND' 'NOT' ("pname" 'IN' U.LOST) 'THEN' S := S + "pname=\(FOR_SHELL(U.NAME, FOLDER))\n";
   -- Which Python comes first, since what follows can ask where that keeps things.
   'LET' PYTHONS := 'EACH' N 'IN' L.NEEDS + L.SOFT 'WHERE' N = "python3" 'OR' STARTS(N, "python3@") 'GIVES' N;
   'IF' COUNT(PYTHONS) > 0 'THEN' S := S + "python_here \(CHARACTER(1))unit \(PYTHONS['IF' COUNT(PYTHONS) = 0 'THEN' 0 'ELSE' 1])\(CHARACTER(1))\n";

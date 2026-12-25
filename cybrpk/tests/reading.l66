@@ -13,7 +13,7 @@
     'ATTEMPT' 'BEGIN' 'LET' V := UPSTREAM_IN(SAME); PRINT("\(V.MADE_BY) \(V.NAME) \('IF' "format" 'IN' V.SAYS 'THEN' V.SAYS["format"] 'ELSE' "")"); 'END' 'REFUSED' WHY 'DO' PRINT("refused. \(WHY)");
   -- Two programs in one recipe, of which one uses the folder of the other as well as its own.
   U := UPSTREAM_IN("{ stdenv }: let inner = stdenv.mkDerivation { pname = \"inner\"; version = \"1\"; }; in stdenv.mkDerivation (own: { pname = \"x\"; version = \"1\"; preBuild = \"cp ${inner}/a .\"; postInstall = \"ls ${own.finalPackage}/a\"; })");
-  PRINT("\(U.NAME). \(U.LOST["preBuild"]). \(JOINED(SPLIT(U.SAYS["postInstall"], CHARACTER(2)), "<OUT>"))");
+  PRINT("\(U.NAME). \(JOINED(SPLIT(U.SAYS["preBuild"], CHARACTER(1)), "<>")), which is \(U.BESIDE[1].NAME) \(U.BESIDE[1].VERSION). \(JOINED(SPLIT(U.SAYS["postInstall"], CHARACTER(2)), "<OUT>"))");
   'FOR' 'EACH' BAD 'IN' ["{", "{ a = 1; }", "x: y: z", "''open", "{ stdenv }: stdenv.mkDerivation { a = ; }", "let a = a; in a", "{ f }: f { }", "1 }", "{ stdenv }: stdenv.mkDerivation (x: x)"] 'DO'
     'ATTEMPT' PRINT("read \(UPSTREAM_IN(BAD).NAME)") 'REFUSED' WHY 'DO' PRINT("\(BAD)   \(WHY)");
   PRINT(WRITTEN_OUT('EACH' P 'IN' ["1.10 1.9", "2.0pre1 2.0", "1.0 1.0.1", "1.0a 1.0b", "3 3", "1.0-2 1.0-10"] 'GIVES' VERSIONS_COMPARED(SPLIT(P, " ")[1], SPLIT(P, " ")[2])));

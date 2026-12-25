@@ -174,6 +174,24 @@ if os.path.exists("/bin/bash"):
     # what programs with windows look for in a unit
     publish(store_name("setter-2"), {"share": {"gsettings-schemas": {"setter-2": {"glib-2.0": {"schemas": {"theirs.xml": ("file", b"", False)}}}}},
             "lib": {"gio": {"modules": {"keeps.so": ("file", b"", False)}}}})
+    # What programs in JavaScript are built with, as far as it takes to see that each step is asked for, in its order and with
+    # what it needs. They put down what they were asked, and what of the libraries they could find.
+    publish(store_name("nodejs-24.0.0"), {"bin": {
+        "node": ("file", b'''#!/bin/sh
+case "$*" in *files.map*) echo index.js; echo deep/more.js;; *p.bin*) echo "scripted index.js";; *p.name*) echo @some/scripted;; *p.man*) ;; esac
+''', True),
+        "npm": ("file", b'''#!/bin/sh
+echo "$*" >> /build/tmp/asked
+case "$1" in
+    ci) mkdir -p node_modules; cat "$npm_config_cache"/_cacache/content-v2/*/*/*/* > node_modules/all; cp package-lock.json node_modules/lock; printf '#!/usr/bin/env node\\n' > node_modules/tool; chmod +x node_modules/tool;;
+    pack) echo "[]";;
+    prune) cp /build/tmp/asked node_modules/asked;;
+esac
+''', True)}})
+    publish(store_name("yarn-1.0.0"), {"bin": {"yarn": ("file", b'''#!/bin/sh
+echo "$*" >> /build/tmp/asked
+case "$1" in install) mkdir -p node_modules; cat /build/yarn/*.tgz > node_modules/all; cp yarn.lock node_modules/lock;; esac
+''', True)}})
     # Python: this computer's, started by its loader too, with as much of its library as is used here. What nixpkgs
     # builds programs in Python with is stood in for by a few lines each, which do the same to an easy one.
     import sysconfig

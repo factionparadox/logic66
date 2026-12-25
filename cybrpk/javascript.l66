@@ -1,0 +1,528 @@
+-- The libraries that programs in JavaScript are made of.
+--
+-- npm and yarn each have a file beside the source that names every library, where it is, and a checksum of most
+-- of them. nixpkgs fetches all of those into one folder, laid out as npm or yarn keeps what it has fetched,
+-- and has a checksum of that folder. The same folder is made here, byte for byte, so that checksum proves
+-- all of it at once: the libraries, the file that names them, and that nothing was left out. npm and yarn then
+-- find everything there, and never need a network.
+
+'USE' "libraries.l66";
+'USE' "trees.l66";
+'USE' "../modules/formats.l66";
+
+-- A library that is to be fetched.
+'RECORD' SCRIPT_LIBRARY;
+  ADDRESS : 'TEXT';
+  SUM     : 'TEXT';             -- "sha512-" or "sha1-", and base 64. "" is one from git, which has none
+  NAME    : 'TEXT';
+  VERSION : 'TEXT';             -- "" if that isn't known
+'END'
+
+-- The strongest of some checksums with spaces between them, or "" if there is none.
+'FUNCTION' BEST_SUM(ALL : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' OUT := "";
+  'FOR' 'EACH' S 'IN' SPLIT(ALL, " ") 'DO' 'IF' STARTS(S, "sha512-") 'OR' (STARTS(S, "sha1-") 'AND' OUT = "") 'THEN' OUT := S;
+  'ANSWER' OUT;
+'END'
+
+-- What JSON has under a name, as text, or "" if that isn't there or isn't text.
+'FUNCTION' TEXT_IN(J : JSON, NAME : 'TEXT') : 'TEXT';
+'BEGIN'
+  'IF' NAME 'IN' J.NAMED 'THEN' 'IF' J.NAMED[NAME].SORT = JSON_SORT.IS_TEXT 'THEN' 'ANSWER' J.NAMED[NAME].T;
+  'ANSWER' "";
+'END'
+
+-- Whether it is a whole address, and not a version or a folder: it begins with a word and a colon.
+'FUNCTION' IS_ADDRESS(T : 'TEXT') : 'TRUTH';
+'BEGIN'
+  'LET' AT := FIND(T, ":", 1);
+  'IF' AT < 2 'THEN' 'ANSWER' 'FALSE';
+  'FOR' I := 1 'TO' AT - 1 'DO' 'IF' 'NOT' (IS_ALPHA(BYTE_AT(T, I)) 'OR' (I > 1 'AND' (IS_DIGIT(BYTE_AT(T, I)) 'OR' BYTE_AT(T, I) 'IN' [43, 45, 46]))) 'THEN' 'ANSWER' 'FALSE';
+  'ANSWER' 'TRUE';
+'END'
+
+-- Where it is fetched from. Some are written down as they were before sites had a safe way.
+'FUNCTION' SAFE_ADDRESS(ADDRESS : 'TEXT') : 'TEXT';
+'BEGIN' 'ANSWER' 'IF' STARTS(ADDRESS, "http://") 'THEN' "https" + SLICE(ADDRESS, 5, LENGTH(ADDRESS) - 4) 'ELSE' ADDRESS; 'END'
+
+-- ---- npm ----
+
+-- One from git comes as an archive that its site makes. "" is a site that nixpkgs doesn't know either.
+'FUNCTION' ARCHIVE_FOR_GIT(ADDRESS : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' P := SPLIT(ADDRESS, "#");
+  'LET' AFTER := SPLIT(P[1], "://");
+  'IF' COUNT(P) <> 2 'OR' COUNT(AFTER) <> 2 'THEN' 'ANSWER' "";
+  'LET' PARTS := SPLIT(AFTER[2], "/");
+  'IF' COUNT(PARTS) <> 3 'THEN' 'ANSWER' "";
+  'LET' SITE := SPLIT(PARTS[1], "@");
+  'LET' PROJECT := 'IF' ENDS(PARTS[3], ".git") 'THEN' SLICE(PARTS[3], 1, LENGTH(PARTS[3]) - 4) 'ELSE' PARTS[3];
+  'CASE' SITE[COUNT(SITE)]
+    'OF' "github.com" 'THEN' 'ANSWER' "https://codeload.github.com/\(PARTS[2])/\(PROJECT)/tar.gz/\(P[2])";
+    'OF' "bitbucket.org" 'THEN' 'ANSWER' "https://bitbucket.org/\(PARTS[2])/\(PROJECT)/get/\(P[2]).tar.gz";
+    'OF' "git.sr.ht" 'THEN' 'ANSWER' "https://git.sr.ht/\(PARTS[2])/\(PROJECT)/archive/\(P[2]).tar.gz";
+    'OTHERWISE' 'ANSWER' "";
+  'END'
+'END'
+
+-- The oldest sort of package-lock.json has them inside one another.
+'FUNCTION' OLD_LIBRARIES(J : JSON) : 'LIST' 'OF' SCRIPT_LIBRARY;
+'BEGIN'
+  'LET' OUT := 'LIST' 'OF' SCRIPT_LIBRARY;
+  'IF' "dependencies" 'IN' J.NAMED 'THEN' 'FOR' 'EACH' N 'IN' J.NAMED["dependencies"].NAMED 'DO' 'BEGIN'
+    'LET' ONE := J.NAMED["dependencies"].NAMED[N];
+    'LET' COMES_ALONG := 'FALSE';               -- inside the one that needs it
+    'IF' "bundled" 'IN' ONE.NAMED 'THEN' COMES_ALONG := ONE.NAMED["bundled"].FLAG;
+    'IF' 'NOT' COMES_ALONG 'THEN' 'BEGIN'
+      -- Where it is can be in place of its version.
+      'LET' AT := TEXT_IN(ONE, "version");
+      'IF' 'NOT' IS_ADDRESS(AT) 'OR' STARTS(AT, "npm:") 'THEN' AT := TEXT_IN(ONE, "resolved")
+      'ELSE' 'FOR' 'EACH' S 'IN' [["github:", "github.com"], ["bitbucket:", "bitbucket.org"], ["gitlab:", "gitlab.com"]] 'DO' 'IF' STARTS(AT, S[1]) 'THEN' 'BEGIN'
+        'LET' P := SPLIT(SLICE(AT, LENGTH(S[1]) + 1, LENGTH(AT) - LENGTH(S[1])), "#");
+        AT := "git+ssh://git@\(S[2])/\(P[1])\('IF' ENDS(P[1], ".git") 'THEN' "" 'ELSE' ".git")\('IF' COUNT(P) > 1 'THEN' "#\(P[2])" 'ELSE' "")";
+      'END'
+      'IF' IS_ADDRESS(AT) 'THEN' 'ADD' SCRIPT_LIBRARY(ADDRESS := AT, SUM := BEST_SUM(TEXT_IN(ONE, "integrity")), NAME := N, VERSION := "") 'TO' OUT;
+      OUT := OUT + OLD_LIBRARIES(ONE);
+    'END'
+  'END'
+  'ANSWER' OUT;
+'END'
+
+-- Whether it is one of the addresses that ARCHIVE_FOR_GIT gives.
+'FUNCTION' IS_FROM_GIT(ADDRESS : 'TEXT') : 'TRUTH';
+'BEGIN' 'ANSWER' STARTS(ADDRESS, "https://codeload.github.com/") 'OR' (STARTS(ADDRESS, "https://bitbucket.org/") 'AND' FIND(ADDRESS, "/get/", 1) > 0) 'OR' (STARTS(ADDRESS, "https://git.sr.ht/") 'AND' FIND(ADDRESS, "/archive/", 1) > 0); 'END'
+
+-- Each address once, in the order that they came. The same one can be there with checksums of two sorts. In one file
+-- the stronger counts, whatever its place. Between files it is what the first one says.
+'FUNCTION' EACH_ONCE(ALL : 'LIST' 'OF' SCRIPT_LIBRARY, STRONGEST : 'TRUTH') : 'LIST' 'OF' SCRIPT_LIBRARY;
+'BEGIN'
+  'LET' OUT := 'LIST' 'OF' SCRIPT_LIBRARY;
+  'LET' PLACE_OF := 'TABLE' 'OF' 'NUMBER';
+  'FOR' 'EACH' L 'IN' ALL 'DO' 'IF' 'NOT' (L.ADDRESS 'IN' PLACE_OF) 'THEN' 'BEGIN' 'ADD' L 'TO' OUT; PLACE_OF[L.ADDRESS] := COUNT(OUT); 'END'
+  'ELSE' 'IF' STRONGEST 'AND' STARTS(OUT[PLACE_OF[L.ADDRESS]].SUM, "sha1-") 'AND' STARTS(L.SUM, "sha512-") 'THEN' OUT[PLACE_OF[L.ADDRESS]].SUM := L.SUM;
+  'ANSWER' OUT;
+'END'
+
+-- Every library in a package-lock.json that has to be fetched, each address once.
+'FUNCTION' NPM_LIBRARIES(J : JSON, WHERE : 'TEXT') : 'LIST' 'OF' SCRIPT_LIBRARY;
+'BEGIN'
+  'LET' SORT := 0;
+  'IF' "lockfileVersion" 'IN' J.NAMED 'THEN' SORT := J.NAMED["lockfileVersion"].N;
+  'LET' ALL := 'LIST' 'OF' SCRIPT_LIBRARY;
+  'IF' SORT = 1 'THEN' ALL := OLD_LIBRARIES(J)
+  'ELSE' 'IF' SORT = 2 'OR' SORT = 3 'THEN' 'BEGIN'
+    'IF' "packages" 'IN' J.NAMED 'THEN' 'FOR' 'EACH' N 'IN' J.NAMED["packages"].NAMED 'DO' 'BEGIN'
+      'LET' ONE := J.NAMED["packages"].NAMED[N];
+      'LET' AT := TEXT_IN(ONE, "resolved");
+      -- One that goes by another name here says its own. The name is otherwise the last of the folders.
+      'LET' P := SPLIT(N, "node_modules/");
+      'IF' N <> "" 'AND' IS_ADDRESS(AT) 'THEN'
+        'ADD' SCRIPT_LIBRARY(ADDRESS := AT, SUM := BEST_SUM(TEXT_IN(ONE, "integrity")), NAME := 'IF' TEXT_IN(ONE, "name") = "" 'THEN' P[COUNT(P)] 'ELSE' TEXT_IN(ONE, "name"), VERSION := TEXT_IN(ONE, "version")) 'TO' ALL;
+    'END'
+  'END'
+  'ELSE' 'REFUSE' "\(WHERE). Its package-lock.json is of a sort that isn't known: \(SORT)";
+  'LET' OUT := 'LIST' 'OF' SCRIPT_LIBRARY;
+  'FOR' 'EACH' L 'IN' ALL 'DO' 'IF' 'NOT' STARTS(L.ADDRESS, "file:") 'THEN' 'BEGIN'
+    'LET' M := L;
+    'FOR' 'EACH' S 'IN' ["git:", "git+ssh:", "git+https:", "ssh:"] 'DO' 'IF' STARTS(L.ADDRESS, S) 'THEN' 'BEGIN'
+      'LET' ARCHIVE := ARCHIVE_FOR_GIT(L.ADDRESS);
+      'IF' ARCHIVE = "" 'THEN' 'REFUSE' "\(WHERE). Its library \(M.NAME) comes from a place that isn't known here: \(M.ADDRESS)";
+      M.ADDRESS := ARCHIVE;
+      M.SUM := "";
+    'END'
+    'IF' 'NOT' STARTS(SAFE_ADDRESS(M.ADDRESS), "https://") 'OR' 'NOT' IS_PLAIN(M.ADDRESS, ":/._-~%@+?=&!") 'THEN' 'REFUSE' "\(WHERE). Its library \(M.NAME) has no address that can be used: \(M.ADDRESS)";
+    'ADD' M 'TO' OUT;
+  'END'
+  'ANSWER' EACH_ONCE(OUT, 'TRUE');
+'END'
+
+-- Where a file is kept here: by its checksum, "sha512-" and then in hexadecimal.
+'FUNCTION' KEPT_AS(SUM : 'TEXT', WHERE : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' P := SPLIT(SUM, "-");
+  'LET' HEX := "";
+  'IF' COUNT(P) = 2 'THEN' 'ATTEMPT' HEX := HEX_OF(BYTES_OF_BASE64(P[2])) 'REFUSED' WHY 'DO' HEX := "";
+  'IF' LENGTH(HEX) <> ('IF' P[1] = "sha512" 'THEN' 128 'ELSE' 40) 'THEN' 'REFUSE' "\(WHERE). Not a checksum: \(SUM)";
+  'ANSWER' "\(P[1])-\(HEX)";
+'END'
+
+-- Prove files in FOLDER that are called by their checksums. What isn't right is thrown away, and refused.
+'PROCEDURE' PROVE_KEPT(P : PLACES, FOLDER : 'TEXT', NAMES : 'LIST' 'OF' 'TEXT', WHERE : 'TEXT');
+'BEGIN'
+  'FOR' 'EACH' SORT 'IN' ["sha512", "sha1"] 'DO' 'BEGIN'
+    'LET' LINES := JOINED('EACH' N 'IN' NAMES 'WHERE' STARTS(N, "\(SORT)-") 'GIVES' "\(SLICE(N, LENGTH(SORT) + 2, LENGTH(N) - LENGTH(SORT) - 1))  \(N)\n", "");
+    'IF' LINES <> "" 'THEN' 'BEGIN'
+      WRITE_FILE("\(P.ROOT)/work/sums", LINES);
+      'LET' WRONG_ONES := OUTPUT_OF(["sh", "-c", "cd \"$1\" && \"$3\" --check --quiet \"$2\" 2>/dev/null || :", "cybrpk", FOLDER, "\(P.ROOT)/work/sums", "\(SORT)sum"]);
+      'IF' TRIM(WRONG_ONES) <> "" 'THEN' 'BEGIN'
+        'LET' BAD := SPLIT(WRONG_ONES, ":")[1];
+        'IF' BAD 'IN' NAMES 'THEN' CLEAR("\(FOLDER)/\(BAD)");
+        'REFUSE' "\(WHERE). One of its libraries isn't what it should be. Checksum. False. \(BAD)";
+      'END'
+    'END'
+  'END'
+'END'
+
+-- The checksums of many short texts, SORT being "sha1" or "sha256".
+'FUNCTION' SUMS_OF(P : PLACES, TEXTS : 'LIST' 'OF' 'TEXT', SORT : 'TEXT') : 'LIST' 'OF' 'TEXT';
+'BEGIN'
+  'LET' OUT := 'LIST' 'OF' 'TEXT';
+  'IF' COUNT(TEXTS) = 0 'THEN' 'ANSWER' OUT;
+  'LET' ASIDE := "\(P.ROOT)/work/texts";
+  CLEAR(ASIDE);
+  MAKE_FOLDER(ASIDE);
+  'FOR' I := 1 'TO' COUNT(TEXTS) 'DO' WRITE_FILE("\(ASIDE)/\(1000000 + I)", TEXTS[I]);
+  -- There can be more of them than a program can be given words.
+  'LET' SAID := OUTPUT_OF(["sh", "-c", "cd \"$1\" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 \"$2\"", "cybrpk", ASIDE, "\(SORT)sum"]);
+  'FOR' 'EACH' L 'IN' SPLIT(SAID, "\n") 'DO' 'IF' L <> "" 'THEN' 'ADD' SPLIT(L, " ")[1] 'TO' OUT;
+  CLEAR(ASIDE);
+  'IF' COUNT(OUT) <> COUNT(TEXTS) 'THEN' 'REFUSE' "\(SORT)sum didn't answer for all of them";
+  'ANSWER' OUT;
+'END'
+
+-- Folders of two letters, two letters and the rest, as npm keeps things.
+'FUNCTION' IN_TWOS(HEX : 'TEXT') : 'TEXT';
+'BEGIN' 'ANSWER' "\(SLICE(HEX, 1, 2))/\(SLICE(HEX, 3, 2))/\(SLICE(HEX, 5, LENGTH(HEX) - 4))"; 'END'
+
+-- Make a folder, and those that it is in.
+'FACT' FOLDERS_MADE := 'TABLE' 'OF' 'TRUTH';
+'PROCEDURE' FOLDER_FOR(FILE : 'TEXT');
+'BEGIN'
+  'LET' F := FOLDER_PART(FILE);
+  'IF' F 'IN' FOLDERS_MADE 'THEN' 'LEAVE';
+  'IF' 'NOT' EXISTS(F) 'THEN' 'BEGIN' FOLDER_FOR(F); MAKE_FOLDER(F); 'END'
+  FOLDERS_MADE[F] := 'TRUE';
+'END'
+
+-- Something that npm asked for once, as it notes that: what it asked with, and what came of it.
+'RECORD' NPM_ANSWER;
+  ADDRESS : 'TEXT';
+  FILE    : 'TEXT';             -- here
+  SUM     : 'TEXT';             -- as it is written there
+  ACCEPT  : 'TEXT';             -- the sort that was asked for, or ""
+'END'
+
+-- Libraries can be named without saying which version. For those npm asks what there is, and nixpkgs
+-- keeps as much of the answer as it needs.
+'LET' OF_NPM_ANSWER := ["name", "versions"];
+'LET' OF_NPM_VERSION := ["name", "version", "dependencies", "devDependencies", "peerDependencies", "peerDependenciesMeta", "optionalDependencies", "bundleDependencies", "bundledDependencies", "dist", "bin", "engines", "os", "cpu", "scripts"];
+'LET' OF_NPM_DIST := ["tarball", "integrity", "shasum"];
+'FUNCTION' ONLY_THESE(J : JSON, NAMES : 'LIST' 'OF' 'TEXT') : JSON;
+'BEGIN' 'ANSWER' 'IF' J.SORT <> JSON_SORT.IS_TABLE 'THEN' J 'ELSE' J 'WITH' (NAMED := 'EACH' N 'IN' J.NAMED 'WHERE' N 'IN' NAMES 'GIVES' N : J.NAMED[N]); 'END'
+'FUNCTION' NPM_ANSWERS(P : PLACES, ALL : 'LIST' 'OF' SCRIPT_LIBRARY) : 'LIST' 'OF' NPM_ANSWER;
+'BEGIN'
+  'LET' OUT := 'LIST' 'OF' NPM_ANSWER;
+  'LET' WANTED := 'TABLE' 'OF' 'LIST' 'OF' 'TEXT';
+  'FOR' 'EACH' L 'IN' ALL 'DO' 'IF' L.VERSION <> "" 'AND' IS_PLAIN("x\(L.NAME)", "@/._-~") 'THEN' WANTED[L.NAME] := ('IF' L.NAME 'IN' WANTED 'THEN' WANTED[L.NAME] 'ELSE' 'LIST' 'OF' 'TEXT') + [L.VERSION];
+  'LET' ASIDE := "\(P.ROOT)/work/answers";
+  CLEAR(ASIDE);
+  MAKE_FOLDER(ASIDE);
+  'LET' ORDERS := "";
+  'LET' I := 0;
+  'FOR' 'EACH' N 'IN' WANTED 'DO' 'BEGIN'
+    I := I + 1;
+    ORDERS := ORDERS + "url = \"https://registry.npmjs.org/\(JOINED(SPLIT(N, "/"), "%2f"))\"\noutput = \"\(ASIDE)/\(I)\"\n";
+  'END'
+  WRITE_FILE("\(P.ROOT)/work/orders", ORDERS);
+  READING("Fetching", "what npm has of \(COUNT(WANTED)) libraries");
+  -- It has none for some of them, which is no fault. If anything else is missing, the checksum of the whole shows it.
+  'IF' COMMAND(["curl", "--fail", "--silent", "--location", "--retry", "3", "--connect-timeout", "30", "--proto", "=https", "--proto-redir", "=https", "--parallel", "--parallel-max", "8", "--config", "\(P.ROOT)/work/orders"]) = 0 'THEN' 'BEGIN' 'END'
+  I := 0;
+  'FOR' 'EACH' N 'IN' WANTED 'DO' 'BEGIN'
+    I := I + 1;
+    'IF' EXISTS("\(ASIDE)/\(I)") 'THEN' 'BEGIN'
+      'LET' J := ONLY_THESE(JSON_FROM(READ_FILE("\(ASIDE)/\(I)")), OF_NPM_ANSWER);
+      'IF' "versions" 'IN' J.NAMED 'THEN' 'BEGIN'
+        'LET' KEPT := ONLY_THESE(J.NAMED["versions"], WANTED[N]);
+        'FOR' 'EACH' V 'IN' WANTED[N] 'DO' 'IF' V 'IN' KEPT.NAMED 'THEN' 'BEGIN'
+          'LET' ONE := ONLY_THESE(KEPT.NAMED[V], OF_NPM_VERSION);
+          'IF' "dist" 'IN' ONE.NAMED 'THEN' ONE.NAMED["dist"] := ONLY_THESE(ONE.NAMED["dist"], OF_NPM_DIST);
+          KEPT.NAMED[V] := ONE;
+        'END'
+        J.NAMED["versions"] := KEPT;
+      'END'
+      WRITE_FILE("\(ASIDE)/\(I)", JSON_WRITTEN(J));
+      'LET' SUM := "sha512-" + TRIM(OUTPUT_OF(["sh", "-c", "openssl dgst -sha512 -binary \"$1\" | openssl base64 -A", "cybrpk", "\(ASIDE)/\(I)"]));
+      -- It is asked for in two ways: in short, and in full.
+      'FOR' 'EACH' A 'IN' ["application/vnd.npm.install-v1+json; q=1.0, application/json; q=0.8, */*", "application/json"] 'DO'
+        'ADD' NPM_ANSWER(ADDRESS := "https://registry.npmjs.org/\(JOINED(SPLIT(N, "/"), "%2f"))", FILE := "\(ASIDE)/\(I)", SUM := SUM, ACCEPT := A) 'TO' OUT;
+    'END'
+  'END'
+  'ANSWER' OUT;
+'END'
+
+-- One from git is pressed again, the same each time, since nobody has a checksum of what its site gives. If it has a
+-- package-lock.json of its own, that is kept beside it, as ".lock".
+'FUNCTION' PRESSED_AGAIN(P : PLACES, L : SCRIPT_LIBRARY, WHERE : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' KEPT := "\(P.ROOT)/sources/npm/git-\(SLICE(OUTPUT_OF(["sh", "-c", "printf %s \"$1\" | sha256sum", "cybrpk", L.ADDRESS]), 1, 64))";
+  'IF' EXISTS(KEPT) 'THEN' 'ANSWER' KEPT;
+  'LET' ROOM := "\(P.ROOT)/work/unpacked";
+  CLEAR(ROOM);
+  MAKE_FOLDER(ROOM);
+  DOWNLOAD(L.ADDRESS, "\(ROOM)/archive");
+  MUST(["bwrap", "--unshare-all", "--die-with-parent", "--ro-bind", "/", "/", "--dev", "/dev", "--bind", ROOM, ROOM, "--chdir", ROOM, "--", "sh", "-c",
+    "umask 022 && mkdir package && tar -xzf archive --no-same-owner --no-same-permissions --strip-components=1 -C package && tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --format=gnu -I 'gzip -n -9' -cf made package"], "\(L.ADDRESS). Can't be unpacked");
+  'IF' EXISTS("\(ROOM)/package/package-lock.json") 'THEN' WRITE_FILE("\(KEPT).lock", READ_FILE("\(ROOM)/package/package-lock.json"));
+  MOVE("\(ROOM)/made", KEPT);
+  CLEAR(ROOM);
+  'ANSWER' KEPT;
+'END'
+
+-- The checksums in a package-lock.json have to be of what is in that folder, or npm goes looking for something
+-- else. Those of libraries from git are of what the site gave once, and go. Gives whether anything was changed.
+'FACT' LOCK_CHANGED := 'FALSE';
+'FUNCTION' LOCK_FITTED(J : JSON, SUMS : 'TABLE' 'OF' 'TEXT', OLD : 'TRUTH') : JSON;
+'BEGIN'
+  'LET' UNDER := 'IF' OLD 'THEN' "dependencies" 'ELSE' "packages";
+  'IF' 'NOT' (UNDER 'IN' J.NAMED) 'THEN' 'ANSWER' J;
+  'LET' ALL := J.NAMED[UNDER];
+  'FOR' 'EACH' N 'IN' ALL.NAMED 'DO' 'BEGIN'
+    'LET' ONE := ALL.NAMED[N];
+    'LET' AT := TEXT_IN(ONE, "resolved");
+    'LET' SUM := TEXT_IN(ONE, "integrity");
+    'IF' AT <> "" 'AND' SUM <> "" 'AND' 'NOT' STARTS(AT, "file:") 'THEN' 'BEGIN'
+      'IF' STARTS(AT, 'IF' OLD 'THEN' "git+ssh://" 'ELSE' "git+") 'THEN' 'BEGIN' 'TAKE' "integrity" 'FROM' ONE.NAMED; LOCK_CHANGED := 'TRUE'; 'END'
+      'ELSE' 'IF' AT 'IN' SUMS 'THEN' 'IF' SUMS[AT] <> SUM 'AND' SUMS[AT] <> "" 'THEN' 'BEGIN' ONE.NAMED["integrity"] := NO_JSON 'WITH' (SORT := JSON_SORT.IS_TEXT, T := SUMS[AT]); LOCK_CHANGED := 'TRUE'; 'END'
+    'END'
+    ALL.NAMED[N] := 'IF' OLD 'THEN' LOCK_FITTED(ONE, SUMS, 'TRUE') 'ELSE' ONE;
+  'END'
+  J.NAMED[UNDER] := ALL;
+  'ANSWER' J;
+'END'
+
+-- Make the folder that npm finds everything in, in ROOM, for the package-lock.json there. SUM is what nixpkgs
+-- has of it, and MAKING which of its two ways of making one that is of.
+'PROCEDURE' BRING_NPM(P : PLACES, ROOM : 'TEXT', SUM : 'TEXT', MAKING : 'TEXT', WHERE : 'TEXT');
+'BEGIN'
+  'IF' MAKING <> "1" 'AND' MAKING <> "2" 'THEN' 'REFUSE' "\(WHERE). Its libraries are fetched in a way that isn't known here: \(MAKING)";
+  'LET' WORDS := READ_FILE("\(ROOM)/package-lock.json");
+  'LET' J := NO_JSON;
+  'ATTEMPT' J := JSON_FROM(WORDS) 'REFUSED' WHY 'DO' 'REFUSE' "\(WHERE). Its package-lock.json. \(WHY)";
+  'LET' ALL := NPM_LIBRARIES(J, WHERE);
+  -- One from git can have libraries of its own, and so can those.
+  'LET' AT := 1;
+  'WHILE' AT <= COUNT(ALL) 'DO' 'BEGIN'
+    'IF' ALL[AT].SUM = "" 'AND' IS_FROM_GIT(ALL[AT].ADDRESS) 'THEN' 'BEGIN'
+      'LET' ITS := "\(PRESSED_AGAIN(P, ALL[AT], WHERE)).lock";
+      'IF' EXISTS(ITS) 'THEN' ALL := EACH_ONCE(ALL + NPM_LIBRARIES(JSON_FROM(READ_FILE(ITS)), "\(WHERE). \(ALL[AT].NAME)"), 'FALSE');
+    'END'
+    AT := AT + 1;
+  'END'
+  'LET' KEPT := "\(P.ROOT)/sources/npm";
+  'IF' 'NOT' EXISTS(KEPT) 'THEN' MAKE_FOLDER(KEPT);
+  'LET' MISSING := 'LIST' 'OF' WANTED_FILE;
+  'LET' NAMES := 'LIST' 'OF' 'TEXT';
+  'LET' SEEN := 'TABLE' 'OF' 'TRUTH';
+  'FOR' 'EACH' L 'IN' ALL 'DO' 'IF' L.SUM = "" 'THEN' 'BEGIN'
+    'IF' 'NOT' IS_FROM_GIT(L.ADDRESS) 'THEN' 'REFUSE' "\(WHERE). Its library \(L.NAME) has no checksum";
+  'END'
+  'ELSE' 'BEGIN'
+    'LET' AS_IT_IS := KEPT_AS(L.SUM, "\(WHERE). Its library \(L.NAME)");
+    'IF' 'NOT' (AS_IT_IS 'IN' SEEN) 'THEN' 'BEGIN'
+      SEEN[AS_IT_IS] := 'TRUE';
+      'ADD' AS_IT_IS 'TO' NAMES;
+      'IF' 'NOT' EXISTS("\(KEPT)/\(AS_IT_IS)") 'THEN' 'ADD' WANTED_FILE(ADDRESS := SAFE_ADDRESS(L.ADDRESS), AS_FILE := "\(KEPT)/\(AS_IT_IS)") 'TO' MISSING;
+    'END'
+  'END'
+  FETCH_ALL(P, MISSING);
+  PROVE_KEPT(P, KEPT, NAMES, WHERE);
+
+  -- What each of them is as an answer to npm.
+  'LET' ANSWERS := 'LIST' 'OF' NPM_ANSWER;
+  'LET' SUMS := 'TABLE' 'OF' 'TEXT';
+  'FOR' 'EACH' L 'IN' ALL 'DO' 'BEGIN'
+    'LET' FILE := 'IF' L.SUM = "" 'THEN' PRESSED_AGAIN(P, L, WHERE) 'ELSE' "\(KEPT)/\(KEPT_AS(L.SUM, WHERE))";
+    'LET' SUM_OF_IT := L.SUM;
+    'IF' SUM_OF_IT = "" 'THEN' SUM_OF_IT := "sha512-" + TRIM(OUTPUT_OF(["sh", "-c", "openssl dgst -sha512 -binary \"$1\" | openssl base64 -A", "cybrpk", FILE]));
+    SUMS[L.ADDRESS] := SUM_OF_IT;
+    'ADD' NPM_ANSWER(ADDRESS := L.ADDRESS, FILE := FILE, SUM := SUM_OF_IT, ACCEPT := "") 'TO' ANSWERS;
+  'END'
+  'IF' MAKING = "2" 'THEN' ANSWERS := ANSWERS + NPM_ANSWERS(P, ALL);
+
+  -- And the folder: every file by its own checksum, and a note of each by the checksum of what was asked.
+  'LET' TOP := "\(ROOM)/npm";
+  'LET' CACHE := "\(TOP)/_cacache";
+  FOLDERS_MADE := 'TABLE' 'OF' 'TRUTH';
+  CLEAR(TOP);
+  'FOR' 'EACH' F 'IN' [TOP, CACHE, "\(CACHE)/content-v2", "\(CACHE)/index-v5"] 'DO' MAKE_FOLDER(F);
+  'LET' ASKED := 'EACH' A 'IN' ANSWERS 'GIVES' "make-fetch-happen:request-cache:\(A.ADDRESS)";
+  'LET' PLACES_OF := SUMS_OF(P, ASKED, "sha256");
+  'LET' NOTES := 'LIST' 'OF' 'TEXT';
+  'FOR' I := 1 'TO' COUNT(ANSWERS) 'DO' 'BEGIN'
+    'LET' A := ANSWERS[I];
+    'LET' AS_IT_IS := KEPT_AS(A.SUM, WHERE);
+    'LET' SORT := SPLIT(AS_IT_IS, "-")[1];
+    'LET' WHAT := READ_BYTES(A.FILE);
+    'LET' PLACE := "\(CACHE)/content-v2/\(SORT)/\(IN_TWOS(SLICE(AS_IT_IS, LENGTH(SORT) + 2, LENGTH(AS_IT_IS) - LENGTH(SORT) - 1)))";
+    FOLDER_FOR(PLACE);
+    WRITE_FILE(PLACE, WHAT);
+    'ADD' "{\"key\":\(JSON_TEXT(ASKED[I])),\"integrity\":\(JSON_TEXT(A.SUM)),\"time\":0,\"size\":\(LENGTH(WHAT)),\"metadata\":{\"url\":\(JSON_TEXT(A.ADDRESS)),\('IF' A.ACCEPT = "" 'THEN' "" 'ELSE' "\"reqHeaders\":{\"accept\":\(JSON_TEXT(A.ACCEPT))},")\"options\":{\"compress\":true}}}" 'TO' NOTES;
+  'END'
+  'LET' NOTE_SUMS := SUMS_OF(P, NOTES, "sha1");
+  -- Two answers to the same question are two lines of one note.
+  'LET' WHOLE := 'TABLE' 'OF' 'TEXT';
+  'FOR' I := 1 'TO' COUNT(NOTES) 'DO' WHOLE[PLACES_OF[I]] := ('IF' PLACES_OF[I] 'IN' WHOLE 'THEN' "\(WHOLE[PLACES_OF[I]])\n" 'ELSE' "") + "\(NOTE_SUMS[I])\t\(NOTES[I])";
+  'FOR' 'EACH' K 'IN' WHOLE 'DO' 'BEGIN' 'LET' PLACE := "\(CACHE)/index-v5/\(IN_TWOS(K))"; FOLDER_FOR(PLACE); WRITE_FILE(PLACE, WHOLE[K]); 'END'
+  'IF' MAKING = "2" 'THEN' WRITE_FILE("\(TOP)/.fetcher-version", "2");
+  WRITE_FILE("\(TOP)/package-lock.json", WORDS);
+
+  'LET' FOUND := TREE_SUM(TOP, "\(P.ROOT)/work/tree");
+  'IF' FOUND <> SUM 'THEN' 'REFUSE' "\(WHERE). Its libraries from npm, all together. Checksum. False. They come to \(FOUND), and nixpkgs has \(SUM)";
+  LOCK_CHANGED := 'FALSE';
+  'LET' OLD := J.NAMED["lockfileVersion"].N = 1;
+  J := LOCK_FITTED(J, SUMS, OLD);
+  'IF' LOCK_CHANGED 'THEN' 'BEGIN'
+    'IF' 'NOT' OLD 'AND' "dependencies" 'IN' J.NAMED 'THEN' 'TAKE' "dependencies" 'FROM' J.NAMED;
+    WRITE_FILE("\(ROOM)/package-lock.fitted", JSON_WRITTEN(J));
+  'END'
+'END'
+
+-- ---- yarn ----
+
+-- What a file is called in the folder that yarn looks in: its address, without the site if that is a .com, and with
+-- other signs as _.
+'FUNCTION' YARN_NAME(ADDRESS : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' P := SPLIT(ADDRESS, "/");
+  'IF' STARTS(ADDRESS, "git+") 'OR' (STARTS(ADDRESS, "https://codeload.github.com/") 'AND' FIND(ADDRESS, "/tar.gz/", 1) > 0) 'THEN' 'ANSWER' P[COUNT(P)];
+  'LET' OUT := ADDRESS;
+  -- Up to the last ".com/" that there is, and not the first.
+  'IF' STARTS(OUT, "https://") 'THEN' 'BEGIN'
+    'LET' C := SPLIT(OUT, "com/");
+    'LET' AT := 0;
+    'LET' SO_FAR := 0;
+    'FOR' I := 1 'TO' COUNT(C) - 1 'DO' 'BEGIN' SO_FAR := SO_FAR + LENGTH(C[I]) + 4; 'IF' SO_FAR >= 13 'THEN' AT := SO_FAR; 'END'
+    OUT := SLICE(OUT, AT + 1, LENGTH(OUT) - AT);
+  'END'
+  'FOR' 'EACH' S 'IN' ["@", "/", "%", ":", "-"] 'DO' OUT := JOINED(SPLIT(OUT, S), "_");
+  'ANSWER' OUT;
+'END'
+
+-- Every library in a yarn.lock, each address once. NAME is all that is said before the colon.
+'FUNCTION' YARN_LIBRARIES(WORDS : 'TEXT') : 'LIST' 'OF' SCRIPT_LIBRARY;
+'BEGIN'
+  'LET' OUT := 'LIST' 'OF' SCRIPT_LIBRARY;
+  'LET' SEEN := 'TABLE' 'OF' 'NUMBER';
+  'LET' L := SCRIPT_LIBRARY(ADDRESS := "", SUM := "", NAME := "", VERSION := "");
+  'FOR' 'EACH' RAW 'IN' SPLIT("\(WORDS)\nend:", "\n") 'DO' 'BEGIN'
+    'LET' LINE := 'IF' ENDS(RAW, CHARACTER(13)) 'THEN' SLICE(RAW, 1, LENGTH(RAW) - 1) 'ELSE' RAW;
+    'IF' LINE <> "" 'AND' 'NOT' STARTS(LINE, " ") 'AND' 'NOT' STARTS(LINE, "#") 'THEN' 'BEGIN'
+      'IF' L.ADDRESS <> "" 'THEN' 'BEGIN'
+        'IF' L.ADDRESS 'IN' SEEN 'THEN' OUT[SEEN[L.ADDRESS]] := L 'ELSE' 'BEGIN' 'ADD' L 'TO' OUT; SEEN[L.ADDRESS] := COUNT(OUT); 'END'
+      'END'
+      L := SCRIPT_LIBRARY(ADDRESS := "", SUM := "", NAME := LINE, VERSION := "");
+    'END'
+    'ELSE' 'IF' STARTS(LINE, "  resolved ") 'THEN' L.ADDRESS := JOINED(SPLIT(SLICE(LINE, 12, LENGTH(LINE) - 11), "\""), "")
+    'ELSE' 'IF' STARTS(LINE, "  integrity ") 'THEN' L.SUM := JOINED(SPLIT(SLICE(LINE, 13, LENGTH(LINE) - 12), "\""), "");
+  'END'
+  'ANSWER' OUT;
+'END'
+
+-- Whether yarn would take an address for a project in git.
+'FUNCTION' IS_GIT_FOR_YARN(ADDRESS : 'TEXT') : 'TRUTH';
+'BEGIN'
+  'IF' STARTS(ADDRESS, "git:") 'OR' STARTS(ADDRESS, "git+") 'OR' STARTS(ADDRESS, "ssh:") 'OR' ENDS(ADDRESS, ".git") 'THEN' 'ANSWER' 'TRUE';
+  'IF' STARTS(ADDRESS, "https://codeload.github.com/") 'AND' FIND(ADDRESS, "/tar.gz/", 1) > 0 'THEN' 'ANSWER' 'TRUE';
+  'LET' P := SPLIT(ADDRESS, "/");
+  'IF' STARTS(ADDRESS, "https://github.com/") 'AND' ENDS(ADDRESS, ".tar.gz") 'THEN' 'IF' COUNT(P) <= 5 'THEN' 'ANSWER' 'TRUE' 'ELSE' 'ANSWER' P[6] = "archive";
+  'ANSWER' COUNT(P) = 5 'AND' P['IF' COUNT(P) > 2 'THEN' 3 'ELSE' 1] 'IN' ["github.com", "gitlab.com", "bitbucket.com", "bitbucket.org"];
+'END'
+
+-- Where a project in git is and which commit of it, as FETCH_TREE takes that.
+'FUNCTION' PROJECT_FOR_YARN(ADDRESS : 'TEXT', WHERE : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' PARTS := SPLIT(ADDRESS, "#");
+  'LET' P := SPLIT(PARTS[1], "/");
+  'LET' AT := 'IF' STARTS(PARTS[1], "git+") 'THEN' SLICE(PARTS[1], 5, LENGTH(PARTS[1]) - 4) 'ELSE' PARTS[1];
+  'LET' REV := 'IF' COUNT(PARTS) > 1 'THEN' PARTS[2] 'ELSE' "";
+  -- An archive that GitHub makes of a commit has that at the end.
+  'IF' STARTS(AT, "https://codeload.github.com/") 'OR' (STARTS(AT, "https://github.com/") 'AND' ENDS(AT, ".tar.gz") 'AND' COUNT(P) > 5) 'THEN' 'BEGIN'
+    AT := "https://github.com/\(P[4])/\(P[5]).git";
+    REV := 'IF' ENDS(P[COUNT(P)], ".tar.gz") 'THEN' SLICE(P[COUNT(P)], 1, LENGTH(P[COUNT(P)]) - 7) 'ELSE' P[COUNT(P)];
+  'END'
+  'IF' 'NOT' (STARTS(AT, "https://") 'OR' STARTS(AT, "git://")) 'OR' 'NOT' IS_PLAIN(AT, ":/._-~@+") 'OR' 'NOT' IS_PLAIN(REV, "/._-+") 'THEN'
+    'REFUSE' "\(WHERE). One of its libraries comes from a project that can't be fetched here: \(ADDRESS)";
+  'ANSWER' "\(AT)#tree&git&rev=\(REV)";
+'END'
+-- Fetch that, and press it as nixpkgs does. Nothing here has a checksum of it but that of the whole.
+'PROCEDURE' PRESSED_FROM_GIT(P : PLACES, PROJECT : 'TEXT', FILE : 'TEXT');
+'BEGIN'
+  'LET' KEPT := "\(P.ROOT)/sources/npm/git-\(SLICE(OUTPUT_OF(["sh", "-c", "printf %s \"$1\" | sha256sum", "cybrpk", PROJECT]), 1, 64))";
+  'IF' 'NOT' EXISTS(KEPT) 'THEN' 'BEGIN'
+    READING("Fetching", "\(SPLIT(PROJECT, "#")[1]), with git");
+    FETCH_TREE(P, PROJECT, "\(KEPT).new");
+    'LET' ROOM := "\(P.ROOT)/work/unpacked";
+    CLEAR(ROOM);
+    MAKE_FOLDER(ROOM);
+    MOVE("\(KEPT).new", "\(ROOM)/archive");
+    MUST(["bwrap", "--unshare-all", "--die-with-parent", "--ro-bind", "/", "/", "--dev", "/dev", "--bind", ROOM, ROOM, "--chdir", ROOM, "--", "sh", "-c",
+      "tar -xf archive && tar --owner=0 --group=0 --numeric-owner --format=gnu --sort=name --mtime=@1 --mode u+w -C source -cf made ."], "\(PROJECT). Can't be unpacked");
+    MOVE("\(ROOM)/made", KEPT);
+    CLEAR(ROOM);
+  'END'
+  WRITE_FILE(FILE, READ_BYTES(KEPT));
+'END'
+
+-- A yarn.lock in which every library is where BRING_YARN puts it. One with something after its address goes by
+-- that, and has no other checksum.
+'FUNCTION' YARN_FITTED(WORDS : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' OUT := 'LIST' 'OF' 'TEXT';
+  'LET' BY_ADDRESS := 'FALSE';
+  'FOR' 'EACH' LINE 'IN' SPLIT(WORDS, "\n") 'DO' 'BEGIN'
+    'IF' 'NOT' STARTS(LINE, " ") 'THEN' BY_ADDRESS := 'FALSE';
+    'IF' STARTS(LINE, "  resolved ") 'THEN' 'BEGIN'
+      'LET' P := SPLIT(TRIM(JOINED(SPLIT(SLICE(LINE, 12, LENGTH(LINE) - 11), "\""), "")), "#");
+      BY_ADDRESS := COUNT(P) > 1 'OR' STARTS(P[1], "https://codeload.github.com/");
+      'ADD' "  resolved \"\(YARN_NAME(P[1]))\('IF' COUNT(P) > 1 'THEN' "#\(P[2])" 'ELSE' "")\"" 'TO' OUT;
+    'END'
+    -- The checksum comes after the address.
+    'ELSE' 'IF' 'NOT' (BY_ADDRESS 'AND' STARTS(LINE, "  integrity ")) 'THEN' 'ADD' LINE 'TO' OUT;
+  'END'
+  'ANSWER' JOINED(OUT, "\n");
+'END'
+
+-- The same for yarn, from the yarn.lock in ROOM: every file under its own name, with that file beside them.
+'PROCEDURE' BRING_YARN(P : PLACES, ROOM : 'TEXT', SUM : 'TEXT', WHERE : 'TEXT');
+'BEGIN'
+  'LET' WORDS := READ_FILE("\(ROOM)/yarn.lock");
+  'LET' KEPT := "\(P.ROOT)/sources/npm";
+  'IF' 'NOT' EXISTS(KEPT) 'THEN' MAKE_FOLDER(KEPT);
+  'LET' MISSING := 'LIST' 'OF' WANTED_FILE;
+  'LET' NAMES := 'LIST' 'OF' 'TEXT';
+  'LET' SEEN := 'TABLE' 'OF' 'TRUTH';
+  'LET' FILES := 'TABLE' 'OF' 'TEXT';           -- what each is called there, and which it is here
+  'LET' FROM_GIT := 'TABLE' 'OF' 'TEXT';        -- and where to get those that come from git
+  'FOR' 'EACH' L 'IN' YARN_LIBRARIES(WORDS) 'DO' 'IF' FIND(L.NAME, "@file:", 1) = 0 'AND' FIND(L.NAME, "@link:", 1) = 0 'AND' 'NOT' STARTS(L.ADDRESS, "file:") 'THEN' 'BEGIN'
+    'LET' PARTS := SPLIT(L.ADDRESS, "#");
+    'IF' IS_GIT_FOR_YARN(PARTS[1]) 'THEN' FROM_GIT[YARN_NAME(PARTS[1])] := PROJECT_FOR_YARN(L.ADDRESS, WHERE)
+    'ELSE' 'BEGIN'
+    'IF' 'NOT' STARTS(SAFE_ADDRESS(PARTS[1]), "https://") 'OR' 'NOT' IS_PLAIN(PARTS[1], ":/._-~%@+?=&!") 'THEN' 'REFUSE' "\(WHERE). One of its libraries has no address that can be used: \(PARTS[1])";
+    -- An older one has its checksum after the address.
+    'LET' AS_IT_IS := 'IF' L.SUM <> "" 'THEN' KEPT_AS(BEST_SUM(L.SUM), WHERE) 'ELSE' 'IF' COUNT(PARTS) = 2 'THEN' "sha1-\(PARTS[2])" 'ELSE' "";
+    'IF' AS_IT_IS = "" 'OR' (L.SUM = "" 'AND' 'NOT' IS_HEX(SLICE(AS_IT_IS, 6, LENGTH(AS_IT_IS) - 5), 40)) 'THEN' 'REFUSE' "\(WHERE). One of its libraries has no checksum: \(PARTS[1])";
+    'IF' 'NOT' (AS_IT_IS 'IN' SEEN) 'THEN' 'BEGIN'
+      SEEN[AS_IT_IS] := 'TRUE';
+      'ADD' AS_IT_IS 'TO' NAMES;
+      'IF' 'NOT' EXISTS("\(KEPT)/\(AS_IT_IS)") 'THEN' 'ADD' WANTED_FILE(ADDRESS := SAFE_ADDRESS(PARTS[1]), AS_FILE := "\(KEPT)/\(AS_IT_IS)") 'TO' MISSING;
+    'END'
+    FILES[YARN_NAME(PARTS[1])] := AS_IT_IS;
+    'END'
+  'END'
+  FETCH_ALL(P, MISSING);
+  PROVE_KEPT(P, KEPT, NAMES, WHERE);
+  'LET' TOP := "\(ROOM)/yarn";
+  CLEAR(TOP);
+  MAKE_FOLDER(TOP);
+  'FOR' 'EACH' F 'IN' FILES 'DO' 'BEGIN' 'IF' FIND(F, "/", 1) > 0 'THEN' 'REFUSE' "\(WHERE). Not a file's name: \(F)"; WRITE_FILE("\(TOP)/\(F)", READ_BYTES("\(KEPT)/\(FILES[F])")); 'END'
+  'FOR' 'EACH' F 'IN' FROM_GIT 'DO' 'BEGIN'
+    'IF' FIND(F, "/", 1) > 0 'OR' 'NOT' IS_UNIT_NAME(F) 'THEN' 'REFUSE' "\(WHERE). Not a file's name: \(F)";
+    PRESSED_FROM_GIT(P, FROM_GIT[F], "\(TOP)/\(F)");
+  'END'
+  WRITE_FILE("\(TOP)/yarn.lock", WORDS);
+  WRITE_FILE("\(ROOM)/yarn.fitted", YARN_FITTED(WORDS));
+  'LET' FOUND := TREE_SUM(TOP, "\(P.ROOT)/work/tree");
+  'IF' FOUND <> SUM 'THEN' 'REFUSE' "\(WHERE). Its libraries for yarn, all together. Checksum. False. They come to \(FOUND), and nixpkgs has \(SUM)";
+'END'

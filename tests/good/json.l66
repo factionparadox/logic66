@@ -4,6 +4,7 @@
 'PROGRAM' READING;
 'BEGIN'
   PRINT(BACK(SETTINGS));
+  PRINT(JSON_WRITTEN(SETTINGS));
   PRINT("\(SETTINGS.NAMED["font"].NAMED["size"].N) \(SETTINGS.NAMED["columns"].ITEMS[2].T)");
   'FOR' 'EACH' BAD 'IN' ["", "[1,]", "{\"a\" 1}", "[1\n2]", "{a:1}", "\"abc", "\"\\ud83dx\"", "01x", "1 2", "\"\\q\"", "1."] 'DO'
     'ATTEMPT' PRINT(BACK(JSON_FROM(BAD))) 'REFUSED' WHY 'DO' PRINT(WHY);

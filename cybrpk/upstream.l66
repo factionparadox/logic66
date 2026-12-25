@@ -38,6 +38,7 @@
   FILLED  : 'LIST' 'OF' UPSTREAM_FILLED;        -- or "filled " and which of these
   GROUPS  : 'LIST' 'OF' 'LIST' 'OF' 'TEXT';     -- or, for Python, "with " or "path " and which of these: libraries, after whose they are
   ENTRIES : 'LIST' 'OF' UPSTREAM_ENTRY;         -- or "desktop " and which of these
+  BESIDE  : 'LIST' 'OF' UPSTREAM;       -- or "made " and which of these: other programs that the recipe makes
   WHICH   : 'TEXT';             -- which of the programs in the recipe it is
   MAKER   : 'TEXT';             -- MADE_BY in full, such as python3Packages.buildPythonApplication
 'END'
@@ -45,11 +46,25 @@
 -- What of a recipe matters here.
 'LET' UPSTREAM_LISTS := ["srcs", "nativeBuildInputs", "buildInputs", "propagatedBuildInputs", "configureFlags", "cmakeFlags", "mesonFlags", "makeFlags", "buildFlags", "installFlags", "patches", "cargoBuildFlags",
   "build-system", "dependencies", "pythonPath", "makeWrapperArgs", "pythonRelaxDeps", "pythonRemoveDeps", "pythonImportsCheck", "pypaBuildFlags", "setupPyBuildFlags", "setupPyGlobalFlags",
-  "desktopItems", "qmakeFlags", "qtWrapperArgs", "buildFeatures", "cargoBuildFeatures", "ldflags", "tags", "subPackages", "excludedPackages", "installTargets", "patchFlags"];
+  "desktopItems", "qmakeFlags", "qtWrapperArgs", "buildFeatures", "cargoBuildFeatures", "ldflags", "tags", "npmFlags", "npmInstallFlags", "npmRebuildFlags", "npmBuildFlags", "npmPackFlags", "npmPruneFlags", "yarnBuildFlags", "yarnInstallFlags", "subPackages", "excludedPackages", "installTargets", "patchFlags", "cargoPatches",
+  "propagatedNativeBuildInputs", "autoreconfFlags", "ninjaFlags"];
 'LET' UPSTREAM_TEXTS := ["unpackPhase", "patchPhase", "configurePhase", "buildPhase", "installPhase", "fixupPhase", "prePatch", "postPatch", "preConfigure", "postConfigure", "preBuild", "postBuild", "preInstall", "postInstall",
   "preFixup", "postFixup", "postUnpack", "sourceRoot", "setSourceRoot", "buildAndTestSubdir", "cargoRoot", "modRoot", "buildNoDefaultFeatures", "dontConfigure", "dontBuild", "dontUnpack", "dontInstall", "configureScript",
   "dontCopyDesktopItems", "dontInstallFonts", "dontWrapPythonPrograms", "dontUsePypaBuild", "dontUsePypaInstall", "dontUseSetuptoolsBuild", "dontUsePythonImportsCheck", "dontCheckRuntimeDeps", "permitUserSite",
-  "dontWrapGApps", "dontWrapQtApps", "dontUseQmakeConfigure", "dontUseCmakeConfigure", "dontUseMesonConfigure", "mesonAutoFeatures", "makefile", "mesonBuildType", "cmakeBuildType", "cmakeDir", "NIX_CFLAGS_COMPILE", "NIX_LDFLAGS", "CGO_ENABLED"];
+  "npmBuildScript", "npmWorkspace", "npmRoot", "dontNpmBuild", "dontNpmInstall", "dontNpmPrune", "yarnBuildScript", "yarnKeepDevDeps", "dontYarnInstallDeps", "dontYarnBuild", "dontYarnInstall",
+  "buildCommand", "preUnpack", "unpackCmd", "dontPatch", "preAutoreconf", "postAutoreconf", "autoreconfPhase", "prefixKey", "dontAddPrefix", "dontUseCmakeBuildDir", "cmakeBuildDir", "dontUseNinjaBuild", "dontUseNinjaInstall",
+  "dontCargoBuild", "dontCargoInstall", "deleteVendor", "dontWrapGApps", "dontWrapQtApps", "dontUseQmakeConfigure", "dontUseCmakeConfigure", "dontUseMesonConfigure", "mesonAutoFeatures", "makefile", "mesonBuildType", "cmakeBuildType", "cmakeDir", "NIX_CFLAGS_COMPILE", "NIX_LDFLAGS", "CGO_ENABLED"];
+
+'LET' WAYS_UNKNOWN := ["phases", "prePhases", "postPhases", "preConfigurePhases", "preBuildPhases", "preInstallPhases", "preFixupPhases", "mitmCache", "pnpmDeps", "swiftpmDeps", "zigDeps",
+  "executableHaskellDepends", "libraryHaskellDepends", "pkgconfigItems", "gnFlags", "imakeFlags", "premakeFlags"];
+
+-- Nothing yet.
+'LET' NO_UPSTREAM := UPSTREAM(NAME := "", VERSION := "", MADE_BY := "", ADDRESSES := [], SUM := "", UNPACKED := 'FALSE', LISTS := 'TABLE' 'OF' 'LIST' 'OF' 'TEXT', SAYS := 'TABLE' 'OF' 'TEXT', AROUND := 'TABLE' 'OF' 'TEXT', LOST := 'TABLE' 'OF' 'TEXT', MORE := [], FILLED := [], GROUPS := [], ENTRIES := [], BESIDE := [], WHICH := "", MAKER := "");
+
+-- What a recipe makes besides the program that it is for, as far as that uses it: the places of those in HEAP. And
+-- the place of the one that it is for.
+'FACT' MADE_BESIDE := 'LIST' 'OF' 'TEXT';
+'FACT' MADE_FIRST := "";
 
 -- Read a recipe: WORDS is the file. Refuses if it isn't for a program at all.
 'FUNCTION' UPSTREAM_IN(WORDS : 'TEXT') : UPSTREAM;
@@ -59,7 +74,8 @@
   SCOPES := [];
   NIX_STEPS := 0;
   NIX_INSIDE := 0;
-  'LET' OUT := UPSTREAM(NAME := "", VERSION := "", MADE_BY := "", ADDRESSES := [], SUM := "", UNPACKED := 'FALSE', LISTS := 'TABLE' 'OF' 'LIST' 'OF' 'TEXT', SAYS := 'TABLE' 'OF' 'TEXT', AROUND := 'TABLE' 'OF' 'TEXT', LOST := 'TABLE' 'OF' 'TEXT', MORE := [], FILLED := [], GROUPS := [], ENTRIES := [], WHICH := "", MAKER := "");
+  NIX_FROM := ".";
+  'LET' OUT := NO_UPSTREAM;
   'LET' V := WORKS_OUT(READ_NIX(WORDS), 0);
   -- It asks for what it uses by name, and is given the names. What it has a usual value for is
   -- a choice that it leaves open, and that is what it chooses.
@@ -73,6 +89,22 @@
   'IF' V.SORT <> NIX_SORT.IS_SET 'THEN' 'REFUSE' "It isn't a program's";
   'IF' "__same" 'IN' V.SET 'THEN' 'BEGIN' OUT.MADE_BY := "toPythonApplication"; OUT.NAME := GOT(V.SET["__same"]).T; 'ANSWER' OUT; 'END'
   'IF' 'NOT' ("__made" 'IN' V.SET) 'THEN' 'REFUSE' "It isn't a program's";
+  MADE_BESIDE := [];
+  MADE_FIRST := GOT(V.SET["__which"]).T;
+  OUT := UPSTREAM_OF(V);
+  -- Each of the others can use more of them.
+  'LET' I := 1;
+  'WHILE' I <= COUNT(MADE_BESIDE) 'AND' I <= 30 'DO' 'BEGIN'
+    'ADD' UPSTREAM_OF(GOT(NUMBER_OF(MADE_BESIDE[I]))) 'TO' OUT.BESIDE;
+    I := I + 1;
+  'END'
+  'ANSWER' OUT;
+'END'
+
+-- What is said of one program.
+'FUNCTION' UPSTREAM_OF(V : NIX_VALUE_OF) : UPSTREAM;
+'BEGIN'
+  'LET' OUT := NO_UPSTREAM;
   OUT.MADE_BY := GOT(V.SET["__made"]).T;
   OUT.MAKER := GOT(V.SET["__maker"]).T;
   OUT.WHICH := GOT(V.SET["__which"]).T;
@@ -89,6 +121,13 @@
   'IF' W.SORT = NIX_SORT.IS_TEXT 'THEN' OUT.VERSION := W.T 'ELSE' OUT.LOST["version"] := W.T;
   W := NIX_ASKED(V, "pname");
   'IF' W.SORT = NIX_SORT.IS_TEXT 'THEN' OUT.NAME := W.T 'ELSE' OUT.LOST["pname"] := W.T;
+  -- Those that a recipe makes for itself often have only a name.
+  'IF' OUT.NAME = "" 'AND' OUT.WHICH <> MADE_FIRST 'THEN' 'BEGIN'
+    OUT.NAME := NIX_ASKED_TEXT(V, "name");
+    -- With its version in it: from the first - that a digit follows.
+    'FOR' I := 2 'TO' LENGTH(OUT.NAME) - 1 'DO' 'IF' OUT.VERSION = "" 'AND' BYTE_AT(OUT.NAME, I) = 45 'AND' IS_DIGIT(BYTE_AT(OUT.NAME, I + 1)) 'THEN' OUT.VERSION := SLICE(OUT.NAME, I + 1, LENGTH(OUT.NAME) - I);
+    'IF' OUT.VERSION <> "" 'AND' ENDS(OUT.NAME, "-\(OUT.VERSION)") 'THEN' OUT.NAME := SLICE(OUT.NAME, 1, LENGTH(OUT.NAME) - LENGTH(OUT.VERSION) - 1);
+  'END'
   'LET' SRC := NIX_ASKED(V, "src");
   'LET' SEVERAL := NIX_ASKED(V, "srcs");
   -- Of several, the first is taken for the one that it is built from. All of them are unpacked beside each other.
@@ -97,6 +136,7 @@
     OUT.LISTS["srcs_names"] := 'EACH' I 'IN' SEVERAL.ITEMS 'GIVES' ('IF' NIX_ASKED_TEXT(GOT(I), "name") = "" 'THEN' "source" 'ELSE' NIX_ASKED_TEXT(GOT(I), "name"));
   'END'
   OUT := WITH_SOURCE(OUT, SRC);
+  'IF' OUT.UNPACKED 'AND' 'NOT' ("src" 'IN' OUT.LOST) 'THEN' 'IF' IS_FOLDER_NAME(NIX_ASKED_TEXT(SRC, "name")) 'THEN' OUT.SAYS["src_name"] := NIX_ASKED_TEXT(SRC, "name");
 
   'FOR' 'EACH' NAME 'IN' UPSTREAM_LISTS 'DO' 'BEGIN'
     'LET' L := NIX_ASKED(V, NAME);
@@ -116,11 +156,41 @@
     'ELSE' 'IF' L.SORT = NIX_SORT.IS_TRUTH 'THEN' 'BEGIN' 'IF' L.N = 1 'THEN' OUT.LISTS[NAME] := ["1"]; 'END'
     'ELSE' 'IF' L.SORT <> NIX_SORT.IS_NOTHING 'THEN' OUT.LOST[NAME] := L.T;
   'END'
+  -- Two of these are only more of another.
+  'FOR' 'EACH' SAME 'IN' [["cargoPatches", "patches"], ["propagatedNativeBuildInputs", "nativeBuildInputs"]] 'DO' 'BEGIN'
+    'IF' SAME[1] 'IN' OUT.LISTS 'THEN' 'BEGIN' OUT.LISTS[SAME[2]] := OUT.LISTS[SAME[1]] + ('IF' SAME[2] 'IN' OUT.LISTS 'THEN' OUT.LISTS[SAME[2]] 'ELSE' 'LIST' 'OF' 'TEXT'); 'TAKE' SAME[1] 'FROM' OUT.LISTS; 'END'
+    'IF' SAME[1] 'IN' OUT.LOST 'AND' 'NOT' (SAME[2] 'IN' OUT.LOST) 'THEN' OUT.LOST[SAME[2]] := OUT.LOST[SAME[1]];
+  'END'
+  -- And some mean that it is built in a way that isn't known here. Nobody would see that anything was left out.
+  'FOR' 'EACH' NAME 'IN' WAYS_UNKNOWN 'DO' 'IF' IS_SAID(V, NAME) 'THEN' OUT.LOST[NAME] := "a way of building that isn't known here";
+  'IF' IS_SAID(V, "npmConfigHook") 'THEN' 'IF' LAST_NAME(NIX_ASKED(V, "npmConfigHook").T) <> "npmConfigHook" 'THEN' OUT.LOST["npmConfigHook"] := "a way of building that isn't known here";
   'FOR' 'EACH' NAME 'IN' UPSTREAM_TEXTS 'DO' 'BEGIN'
     'LET' T := NIX_ASKED(V, NAME);
     'IF' T.SORT <> NIX_SORT.IS_NOTHING 'THEN' 'BEGIN'
       T := AS_TEXT(T, 'TRUE');
       'IF' T.SORT = NIX_SORT.IS_UNKNOWN 'THEN' OUT.LOST[NAME] := T.T 'ELSE' 'IF' T.T <> "" 'THEN' 'BEGIN' OUT := WITH_MARKS(OUT, NAME, T.T); OUT.SAYS[NAME] := MARKS_SETTLED; 'END'
+    'END'
+  'END'
+  -- Libraries in JavaScript, which nixpkgs fetches all together. javascript.l66 makes the same of them.
+  OUT := WITH_LIBRARIES(OUT, NIX_ASKED(V, "npmDeps"), "npmDeps");
+  'FOR' 'EACH' NAME 'IN' ["offlineCache", "yarnOfflineCache"] 'DO' OUT := WITH_LIBRARIES(OUT, NIX_ASKED(V, NAME), NAME);
+  'IF' IS_SAID(V, "npmDepsHash") 'AND' 'NOT' ("npm_sum" 'IN' OUT.SAYS) 'THEN' 'BEGIN'
+    OUT.SAYS["npm_sum"] := NIX_ASKED_TEXT(V, "npmDepsHash");
+    OUT.SAYS["npm_making"] := 'IF' NIX_ASKED_TEXT(V, "npmDepsFetcherVersion") = "" 'THEN' "1" 'ELSE' NIX_ASKED_TEXT(V, "npmDepsFetcherVersion");
+  'END'
+  'LET' NODE := NIX_ASKED(V, "nodejs");
+  'IF' NODE.SORT = NIX_SORT.IS_THING 'THEN' OUT.SAYS["node_is"] := NODE.T;
+  -- What nixpkgs fetches in one go, with a network, whatever that is.
+  'IF' IS_SAID(V, "outputHash") 'THEN' OUT.LOST["outputHash"] := "the network";
+
+  -- Whatever else it says has a name that its own steps can use, and nobody else knows of. Those that they name go along.
+  'LET' STEPS := "";
+  'FOR' 'EACH' NAME 'IN' OUT.SAYS 'DO' STEPS := "\(STEPS)\n\(OUT.SAYS[NAME])";
+  'FOR' 'EACH' NAME 'IN' V.SET 'DO' 'IF' 'NOT' (NAME 'IN' KNOWN_HERE 'OR' NAME 'IN' UPSTREAM_LISTS 'OR' NAME 'IN' UPSTREAM_TEXTS 'OR' STARTS(NAME, "__")) 'THEN' 'IF' NAMED_BY_SHELL(STEPS, NAME) 'THEN' 'BEGIN'
+    'LET' T := GOT(V.SET[NAME]);
+    'IF' T.SORT <> NIX_SORT.IS_NOTHING 'THEN' 'BEGIN'
+      T := AS_TEXT(T, 'TRUE');
+      'IF' T.SORT = NIX_SORT.IS_UNKNOWN 'THEN' OUT.LOST[NAME] := T.T 'ELSE' 'BEGIN' OUT := WITH_MARKS(OUT, NAME, T.T); OUT.AROUND[NAME] := MARKS_SETTLED; 'END'
     'END'
   'END'
   'LET' E := NIX_ASKED(V, "env");
@@ -132,13 +202,50 @@
   'ANSWER' OUT;
 'END'
 
--- What another program in a recipe is called, if that is known.
-'FUNCTION' NAME_MADE(WHICH : 'TEXT') : 'TEXT';
+'FUNCTION' IS_FOLDER_NAME(T : 'TEXT') : 'TRUTH';
 'BEGIN'
-  'LET' V := GOT(NUMBER_OF(WHICH));
-  'LET' NAME := NIX_ASKED_TEXT(V, "pname");
-  'IF' NAME = "" 'THEN' NAME := NIX_ASKED_TEXT(V, "name");
-  'ANSWER' 'IF' NAME = "" 'OR' FIND(NAME, CHARACTER(1), 1) > 0 'THEN' "" 'ELSE' ": \(NAME)";
+  'FOR' I := 1 'TO' LENGTH(T) 'DO' 'IF' 'NOT' IS_IN_PATH(BYTE_AT(T, I)) 'THEN' 'ANSWER' 'FALSE';
+  'ANSWER' T <> "" 'AND' 'NOT' STARTS(T, ".") 'AND' 'NOT' STARTS(T, "-");
+'END'
+
+-- What build.sh has for itself, or has no use for.
+'LET' KNOWN_HERE := ["pname", "version", "name", "src", "env", "meta", "passthru", "outputs", "doCheck", "strictDeps", "enableParallelBuilding", "checkInputs", "nativeCheckInputs", "checkPhase", "npmDeps", "npmDepsHash", "offlineCache", "yarnOfflineCache"];
+-- Whether some steps use a name, as $NAME or ${NAME, without giving it a worth themselves.
+'FUNCTION' NAMED_BY_SHELL(STEPS : 'TEXT', NAME : 'TEXT') : 'TRUTH';
+'BEGIN'
+  'IF' FIND(STEPS, "\(NAME)=", 1) > 0 'THEN' 'ANSWER' 'FALSE';
+  'FOR' 'EACH' SIGN 'IN' ["$", "${"] 'DO' 'BEGIN'
+    'LET' AT := FIND(STEPS, SIGN + NAME, 1);
+    'WHILE' AT > 0 'DO' 'BEGIN'
+      'LET' B := BYTE_AT(STEPS + " ", AT + LENGTH(SIGN) + LENGTH(NAME));
+      'IF' 'NOT' (IS_ALPHA(B) 'OR' IS_DIGIT(B)) 'THEN' 'ANSWER' 'TRUE';
+      AT := FIND(STEPS, SIGN + NAME, AT + 1);
+    'END'
+  'END'
+  'ANSWER' 'FALSE';
+'END'
+
+-- All the libraries of a program in JavaScript, fetched in the way of npm or of yarn: V is what NAME is there.
+'FUNCTION' WITH_LIBRARIES(SO_FAR : UPSTREAM, V : NIX_VALUE_OF, NAME : 'TEXT') : UPSTREAM;
+'BEGIN'
+  'LET' OUT := SO_FAR;
+  'LET' BY := 'IF' V.SORT = NIX_SORT.IS_SET 'THEN' NIX_ASKED_TEXT(V, "__fetch") 'ELSE' "";
+  'IF' V.SORT = NIX_SORT.IS_NOTHING 'THEN' 'ANSWER' OUT;
+  'LET' SUM := 'IF' NIX_ASKED_TEXT(V, "hash") = "" 'THEN' NIX_ASKED_TEXT(V, "sha256") 'ELSE' NIX_ASKED_TEXT(V, "hash");
+  'IF' 'NOT' (BY 'IN' ["fetchNpmDeps", "fetchYarnDeps"]) 'OR' SUM = "" 'THEN' 'BEGIN' OUT.LOST[NAME] := 'IF' BY <> "" 'OR' V.T = "" 'THEN' "libraries that are fetched in another way" 'ELSE' V.T; 'ANSWER' OUT; 'END'
+  'LET' SORT := 'IF' BY = "fetchNpmDeps" 'THEN' "npm" 'ELSE' "yarn";
+  'IF' "\(SORT)_sum" 'IN' OUT.SAYS 'THEN' 'IF' OUT.SAYS["\(SORT)_sum"] <> SUM 'THEN' OUT.LOST[NAME] := "libraries of more than one part of it";
+  OUT.SAYS["\(SORT)_sum"] := SUM;
+  'IF' SORT = "npm" 'THEN' OUT.SAYS["npm_making"] := 'IF' NIX_ASKED_TEXT(V, "fetcherVersion") = "" 'THEN' "1" 'ELSE' NIX_ASKED_TEXT(V, "fetcherVersion")
+  'ELSE' 'BEGIN'
+    -- Which file names them, if it isn't the one at the top.
+    'LET' LOCK := NIX_ASKED(V, "yarnLock");
+    'IF' LOCK.SORT <> NIX_SORT.IS_NOTHING 'THEN' 'BEGIN'
+      LOCK := AS_TEXT(LOCK, 'FALSE');
+      'IF' LOCK.SORT = NIX_SORT.IS_TEXT 'THEN' 'BEGIN' OUT := WITH_MARKS(OUT, NAME, LOCK.T); OUT.SAYS["yarn_lock"] := MARKS_SETTLED; 'END' 'ELSE' OUT.LOST[NAME] := LOCK.T;
+    'END'
+  'END'
+  'ANSWER' OUT;
 'END'
 
 -- A text with sources and filled files in it, once those have places in OUT. NAME is where in the
@@ -152,11 +259,18 @@
   'FOR' I := 1 'TO' COUNT(P) / 2 'DO' 'BEGIN'
     'LET' IT := P[2 * I];
     'IF' STARTS(IT, "made ") 'THEN' 'BEGIN'
-      OUT.LOST[NAME] := "another program that is made in the same recipe\(NAME_MADE(SLICE(IT, 6, LENGTH(IT) - 5)))";
-      MARKS_SETTLED := "";
-      'ANSWER' OUT;
+      'LET' WHICH_IS := SLICE(IT, 6, LENGTH(IT) - 5);
+      'IF' WHICH_IS = MADE_FIRST 'THEN' 'BEGIN' OUT.LOST[NAME] := "the program that it is made for"; MARKS_SETTLED := ""; 'ANSWER' OUT; 'END'
+      'IF' 'NOT' (WHICH_IS 'IN' MADE_BESIDE) 'THEN' 'ADD' WHICH_IS 'TO' MADE_BESIDE;
+      'FOR' K := 1 'TO' COUNT(MADE_BESIDE) 'DO' 'IF' MADE_BESIDE[K] = WHICH_IS 'THEN' P[2 * I] := "made \(K)";
     'END'
-    'IF' STARTS(IT, "source ") 'THEN' 'BEGIN'
+    'LET' FETCHED_BY := 'IF' STARTS(IT, "source ") 'THEN' NIX_ASKED_TEXT(GOT(NUMBER_OF(SLICE(IT, 8, LENGTH(IT) - 7))), "__fetch") 'ELSE' "";
+    'IF' FETCHED_BY 'IN' ["fetchNpmDeps", "fetchYarnDeps"] 'THEN' 'BEGIN'
+      -- The folder that all of its libraries are in.
+      OUT := WITH_LIBRARIES(OUT, GOT(NUMBER_OF(SLICE(IT, 8, LENGTH(IT) - 7))), NAME);
+      P[2 * I] := 'IF' FETCHED_BY = "fetchNpmDeps" 'THEN' "libraries npm" 'ELSE' "libraries yarn";
+    'END'
+    'ELSE' 'IF' STARTS(IT, "source ") 'THEN' 'BEGIN'
       'LET' S := WITH_SOURCE(OUT 'WITH' (ADDRESSES := [], SUM := "", UNPACKED := 'FALSE', LOST := 'TABLE' 'OF' 'TEXT'), GOT(NUMBER_OF(SLICE(IT, 8, LENGTH(IT) - 7))));
       'IF' "src" 'IN' S.LOST 'OR' COUNT(S.ADDRESSES) = 0 'THEN' 'BEGIN'
         OUT.LOST[NAME] := "something else that is fetched: \('IF' "src" 'IN' S.LOST 'THEN' S.LOST["src"] 'ELSE' "its address")";
@@ -288,6 +402,15 @@
 'FUNCTION' WITH_SOURCE(SO_FAR : UPSTREAM, V : NIX_VALUE_OF) : UPSTREAM;
 'BEGIN'
   'LET' OUT := SO_FAR;
+  -- A folder in a source: "${src}/web".
+  'IF' V.SORT = NIX_SORT.IS_TEXT 'THEN' 'BEGIN'
+    'LET' P := SPLIT(V.T, CHARACTER(1));
+    'IF' COUNT(P) = 3 'THEN' 'IF' P[1] = "" 'AND' STARTS(P[2], "source ") 'AND' STARTS(P[3], "/") 'AND' LENGTH(P[3]) > 1 'THEN' 'BEGIN'
+      OUT := WITH_SOURCE(OUT, GOT(NUMBER_OF(SLICE(P[2], 8, LENGTH(P[2]) - 7))));
+      OUT.SAYS["src_part"] := SLICE(P[3], 2, LENGTH(P[3]) - 1);
+      'ANSWER' OUT;
+    'END'
+  'END'
   'IF' V.SORT <> NIX_SORT.IS_SET 'THEN' 'BEGIN' OUT.LOST["src"] := 'IF' V.SORT = NIX_SORT.IS_NOTHING 'THEN' "it has none" 'ELSE' V.T; 'ANSWER' OUT; 'END'
   'LET' BY := NIX_ASKED_TEXT(V, "__fetch");
   'LET' OWNER := NIX_ASKED_TEXT(V, "owner");

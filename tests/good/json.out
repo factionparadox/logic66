@@ -1,4 +1,5 @@
 {"columns": ["one", "£ £ 😀\n", -9223372036854775808, [], {}], "font": {"name": "Mondas \"Anchor\"", "scale": 1.5, "size": 12}, "off": null, "on": true}
+{"columns":["one","£ £ 😀\n",-9223372036854775808,[],{}],"font":{"name":"Mondas \"Anchor\"","scale":1.5,"size":12},"off":null,"on":true}
 12 £ £ 😀
 
 JSON. Expected a value on line 1

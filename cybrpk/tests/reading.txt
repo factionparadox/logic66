@@ -41,7 +41,8 @@ UPSTREAM(
     "installPhase" : "runHook preInstall\ninstall -D sample $out/bin/sample\nmakeWrapper <>exe jdk<> $out/bin/other --set HERE <>file ./data.txt<>\nrunHook postInstall\n",
     "postPatch" : "one ${kept} $$ ''quoted'' \t|\n  two some-one \"2\"\n\nthree \\\n    extra <>unit zlib<>/lib \n",
     "preConfigure" : "a \"b\" ${c} $d\nx-usual-true\nab",
-    "sourceRoot" : "source/part"
+    "sourceRoot" : "source/part",
+    "src_name" : "source"
   ],
   AROUND := ["NIX_CFLAGS_COMPILE" : "-O3"],
   LOST := ["postInstall" : "version of helper"],
@@ -49,6 +50,7 @@ UPSTREAM(
   FILLED := [],
   GROUPS := [],
   ENTRIES := [],
+  BESIDE := [],
   WHICH := "",
   MAKER := "stdenv.mkDerivation"
 )
@@ -84,7 +86,7 @@ UPSTREAM(
 toPythonApplication python3Packages.requests 
 buildPythonApplication x wheel
 refused. It can't be worked out: a Python with libraries of its own
-x. another program that is made in the same recipe: inner. ls <OUT>/a
+x. cp <>made 1<>/a ., which is inner 1. ls <OUT>/a
 {   Expected a name but found the end
 { a = 1; }   It isn't a program's
 x: y: z   It isn't a program's

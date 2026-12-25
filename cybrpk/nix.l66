@@ -10,6 +10,7 @@
 -- piece of the program and the names around it, in a place in HEAP.
 
 'USE' "../lib/text.l66";
+'USE' "../modules/formats.l66";
 
 -- ---- Words ----
 
@@ -246,6 +247,9 @@
   NIX_PLACE := NIX_PLACE + 1;
   'ANSWER' T.S;
 'END'
+
+-- The folder of the file that is being read, from the recipe's own.
+'FACT' NIX_FROM := ".";
 
 -- Read all of a file. Gives its node.
 'FUNCTION' READ_NIX(WORDS : 'TEXT') : 'NUMBER';
@@ -487,6 +491,9 @@
   'END'
   NIX_PLACE := NIX_PLACE + 1;
   'IF' SORT = "lines" 'THEN' WITHOUT_INDENT(KIDS, LOOSE);
+  -- A place is said from the file that says it, and here all of them are from the recipe.
+  'IF' SORT = "path" 'AND' NIX_FROM <> "." 'THEN' 'IF' COUNT(KIDS) > 0 'THEN' 'IF' NIX_NODES[KIDS[1]].DOES = NIX_DOES.A_PIECE 'THEN' 'IF' STARTS(NIX_NODES[KIDS[1]].S, ".") 'THEN'
+    NIX_NODES[KIDS[1]].S := "\(NIX_FROM)/\(NIX_NODES[KIDS[1]].S)";
   NIX_NODES[N].KIDS := KIDS;
   'ANSWER' N;
 'END'
@@ -598,6 +605,62 @@
   HEAP[PLACE].IT := V;
   HEAP[PLACE].STATE := 2;
   'ANSWER' V;
+'END'
+
+-- ---- Other files ----
+
+-- A recipe can bring in files that are beside it. Nothing is fetched while it is worked out: what isn't here yet is
+-- noted in NIX_WANTED, and whoever asked for the recipe gets it, puts it in NIX_FILES and has all of it
+-- worked out again. One that isn't anywhere is in NIX_NOWHERE. All are named by their places from the recipe.
+'FACT' NIX_FILES := 'TABLE' 'OF' 'TEXT';
+'FACT' NIX_WANTED := 'LIST' 'OF' 'TEXT';
+'FACT' NIX_NOWHERE := 'TABLE' 'OF' 'TRUTH';
+-- Whether it is here. If not, it is wanted from now on.
+'FUNCTION' NIX_HAS_FILE(PLACE : 'TEXT') : 'TRUTH';
+'BEGIN'
+  'IF' PLACE 'IN' NIX_FILES 'THEN' 'ANSWER' 'TRUE';
+  'IF' 'NOT' (PLACE 'IN' NIX_NOWHERE) 'AND' 'NOT' (PLACE 'IN' NIX_WANTED) 'THEN' 'ADD' PLACE 'TO' NIX_WANTED;
+  'ANSWER' 'FALSE';
+'END'
+
+-- What a file in the same language comes to. A folder has it in one called default.nix.
+'FUNCTION' NIX_BROUGHT_IN(PATH : NIX_VALUE_OF) : NIX_VALUE_OF;
+'BEGIN'
+  'IF' PATH.SORT <> NIX_SORT.IS_PATH 'THEN' 'ANSWER' UNKNOWN("a file that is brought in from somewhere else");
+  'LET' PLACE := 'IF' ENDS(PATH.T, ".nix") 'THEN' PATH.T 'ELSE' "\(PATH.T)/default.nix";
+  'IF' 'NOT' NIX_HAS_FILE(PLACE) 'THEN' 'ANSWER' UNKNOWN("the file \(PLACE)");
+  'LET' P := SPLIT(PLACE, "/");
+  NIX_FROM := JOINED(SLICE(P, 1, COUNT(P) - 1), "/");
+  'LET' NODE := 0;
+  'ATTEMPT' NODE := READ_NIX(NIX_FILES[PLACE]) 'REFUSED' WHY 'DO' 'BEGIN' NIX_FROM := "."; 'ANSWER' UNKNOWN("the file \(PLACE), which can't be read"); 'END'
+  NIX_FROM := ".";
+  'ANSWER' WORKS_OUT(NODE, 0);
+'END'
+
+-- A function that takes what it uses by name, given that: what is in GIVEN, and for the rest only names, as the
+-- recipe itself was. What it has a usual value for keeps that.
+'FUNCTION' NIX_CALLED_BY_NAME(F : NIX_VALUE_OF, GIVEN : 'TABLE' 'OF' 'NUMBER') : NIX_VALUE_OF;
+'BEGIN'
+  'IF' F.SORT <> NIX_SORT.IS_FUNCTION 'THEN' 'ANSWER' F;
+  'LET' N := NIX_NODES[F.N];
+  'LET' ALL := GIVEN;
+  'FOR' I := 1 'TO' COUNT(N.NAMES) 'DO' 'IF' 'NOT' (N.NAMES[I] 'IN' ALL) 'AND' N.KIDS[I + 1] = 0 'THEN'
+    ALL[N.NAMES[I]] := KNOWN_IS(NIX_THING('IF' N.NAMES[I] 'IN' NIX_OWN 'THEN' "python3Packages.\(N.NAMES[I])" 'ELSE' N.NAMES[I]));
+  'ANSWER' CALLED_WITH(F, KNOWN_IS(NIX_NOTHING 'WITH' (SORT := NIX_SORT.IS_SET, SET := ALL)));
+'END'
+
+-- JSON has the same sorts of things in it.
+'FUNCTION' NIX_FROM_JSON(J : JSON) : NIX_VALUE_OF;
+'BEGIN'
+  'CASE' J.SORT
+    'OF' JSON_SORT.IS_NOTHING 'THEN' 'ANSWER' NIX_NOTHING;
+    'OF' JSON_SORT.IS_TRUTH 'THEN' 'ANSWER' NIX_TRUTH(J.FLAG);
+    'OF' JSON_SORT.IS_NUMBER 'THEN' 'ANSWER' NIX_COUNT_OF(J.N);
+    'OF' JSON_SORT.IS_TEXT 'THEN' 'ANSWER' NIX_WORDS_OF(J.T);
+    'OF' JSON_SORT.IS_LIST 'THEN' 'ANSWER' NIX_ITEMS('EACH' I 'IN' J.ITEMS 'GIVES' KNOWN_IS(NIX_FROM_JSON(I)));
+    'OF' JSON_SORT.IS_TABLE 'THEN' 'ANSWER' NIX_NOTHING 'WITH' (SORT := NIX_SORT.IS_SET, SET := 'EACH' K 'IN' J.NAMED 'GIVES' K : KNOWN_IS(NIX_FROM_JSON(J.NAMED[K])));
+    'OTHERWISE' 'ANSWER' UNKNOWN("a number that isn't whole");
+  'END'
 'END'
 
 -- ---- Working out ----
@@ -751,7 +814,9 @@
   'END'
   'IF' V.SORT = NIX_SORT.IS_THING 'THEN' 'BEGIN'
     'FOR' 'EACH' M 'IN' ["stdenv.hostPlatform.", "stdenv.buildPlatform.", "stdenv.targetPlatform.", "stdenvNoCC.hostPlatform.", "stdenvNoCC.buildPlatform.", "stdenv."] 'DO' 'BEGIN'
-      'LET' FULL := "\(V.T).\(NAME)";
+      -- clangStdenv and the like are for the same machine.
+      'LET' WHOSE := SPLIT(V.T, ".")[1];
+      'LET' FULL := ('IF' ENDS(WHOSE, "Stdenv") 'THEN' "stdenv\(SLICE(V.T, LENGTH(WHOSE) + 1, LENGTH(V.T) - LENGTH(WHOSE)))" 'ELSE' V.T) + ".\(NAME)";
       'IF' STARTS(FULL, M) 'THEN' 'BEGIN'
         'LET' WHAT := SLICE(FULL, LENGTH(M) + 1, LENGTH(FULL) - LENGTH(M));
         'IF' WHAT 'IN' NIX_SYSTEM 'THEN' 'ANSWER' NIX_WORDS_OF(NIX_SYSTEM[WHAT]);
@@ -893,9 +958,11 @@
   "enableFeature" : 2, "enableFeatureAs" : 3, "withFeature" : 2, "withFeatureAs" : 3, "mesonBool" : 2, "mesonEnable" : 2, "mesonOption" : 2, "cmakeBool" : 2, "cmakeFeature" : 2, "cmakeOptionType" : 3, "boolToString" : 1, "boolToYesNo" : 1, "toString" : 1,
   "escapeShellArg" : 1, "escapeShellArgs" : 1, "toShellVar" : 2, "makeBinPath" : 1, "makeLibraryPath" : 1, "getExe" : 1, "getExe'" : 2, "getBin" : 1, "getLib" : 1, "getDev" : 1, "getInclude" : 1, "getMan" : 1, "getOutput" : 2, "id" : 1, "const" : 2,
   "placeholder" : 1, "stringLength" : 1, "substring" : 3, "isString" : 1, "isNull" : 1, "attrNames" : 1, "attrValues" : 1, "mapAttrsToList" : 2, "removeAttrs" : 2, "genAttrs" : 2, "recursiveUpdate" : 2, "warn" : 2, "throwIf" : 3, "throwIfNot" : 3, "trace" : 2, "baseNameOf" : 1,
-  "assertMsg" : 2, "fix" : 1, "recurseIntoAttrs" : 1, "dontDistribute" : 1, "lowPrio" : 1, "hiPrio" : 1, "teams" : 0, "concat" : 2, "foldl'" : 3, "range" : 2, "reverseList" : 1, "pipe" : 2, "remove" : 2, "unique" : 1, "importJSON" : 1, "fakeHash" : 0, "cleanSource" : 1, "availableOn" : 2];
+  "assertMsg" : 2, "fix" : 1, "recurseIntoAttrs" : 1, "dontDistribute" : 1, "lowPrio" : 1, "hiPrio" : 1, "teams" : 0, "concat" : 2, "foldl'" : 3, "range" : 2, "reverseList" : 1, "pipe" : 2, "remove" : 2, "unique" : 1, "importJSON" : 1, "import" : 1, "readFile" : 1, "fromJSON" : 1, "fakeHash" : 0, "cleanSource" : 1, "availableOn" : 2];
 'LET' NIX_FETCHES := ["fetchurl", "fetchzip", "fetchFromGitHub", "fetchFromGitLab", "fetchFromGitea", "fetchFromForgejo", "fetchFromCodeberg", "fetchFromSourcehut", "fetchFromBitbucket", "fetchFromSavannah", "fetchFromRepoOrCz", "fetchCrate",
-  "fetchgit", "fetchFromGitiles", "fetchpatch", "fetchpatch2", "fetchPypi", "fetchgit", "fetchsvn", "fetchhg", "fetchCargoVendor", "fetchNpmDeps", "fetchTarball", "fetchDebianPatch", "requireFile"];
+  "fetchgit", "fetchFromGitiles", "fetchpatch", "fetchpatch2", "fetchPypi", "fetchgit", "fetchsvn", "fetchhg", "fetchCargoVendor", "fetchNpmDeps", "fetchYarnDeps", "fetchTarball", "fetchDebianPatch", "requireFile"];
+-- What brings in another recipe from beside this one, and gives it what it uses.
+'LET' NIX_CALLS := ["callPackage", "pkgs.callPackage", "buildPackages.callPackage", "callPackages", "pkgs.callPackages"];
 -- What makes a package. The last part of the name says which way.
 'LET' NIX_MAKES := ["mkDerivation", "buildRustPackage", "buildGoModule", "buildGoLatestModule", "buildPythonApplication", "buildPythonPackage", "buildNpmPackage", "buildDotnetModule", "buildDunePackage", "buildPerlPackage", "buildRubyGem"];
 
@@ -915,6 +982,7 @@
   'IF' LAST 'IN' ["canExecute", "emulatorAvailable", "emulator"] 'THEN' 'ANSWER' 1;     -- of a platform: it is always this machine
   'IF' NAME 'IN' ["replaceVars", "pkgs.replaceVars"] 'THEN' 'ANSWER' 2;
   'IF' LAST = "makeDesktopItem" 'THEN' 'ANSWER' 1;
+  'IF' NAME 'IN' NIX_CALLS 'THEN' 'ANSWER' 2;
   'IF' LAST 'IN' ["withPackages", "makePythonPath", "toPythonApplication", "toPythonModule", "pythonOlder", "pythonAtLeast"] 'AND' (STARTS(NAME, "python") 'OR' FIND(NAME, ".python", 1) > 0 'OR' STARTS(NAME, "toPython")) 'THEN' 'ANSWER' 1;
   'IF' LAST = "override" 'OR' LAST = "overrideAttrs" 'THEN' 'ANSWER' 1;         -- buildGoModule.override { ... }
   'ANSWER' 0;
@@ -967,6 +1035,14 @@
   'LET' LAST := LAST_NAME(NAME);
   -- With other libraries than nixpkgs' own, a Python is one that nobody has made yet.
   'IF' LAST = "override" 'AND' FIND(NAME, "python", 1) > 0 'THEN' 'BEGIN' 'LET' ALTERED := GOT(G[1]); 'IF' ALTERED.SORT = NIX_SORT.IS_SET 'THEN' 'IF' "packageOverrides" 'IN' ALTERED.SET 'THEN' 'ANSWER' UNKNOWN("a Python with libraries of its own"); 'END'
+  -- Built with another Node.js than the usual one: that goes before the name, as if it were what the rest belongs to.
+  'IF' LAST = "override" 'AND' (ENDS(NAME, "buildNpmPackage.override") 'OR' FIND(NAME, "npmHooks", 1) > 0) 'THEN' 'BEGIN'
+    'LET' ALTERED := GOT(G[1]);
+    'IF' ALTERED.SORT = NIX_SORT.IS_SET 'THEN' 'FOR' 'EACH' K 'IN' ["nodejs", "nodejs-slim"] 'DO' 'IF' K 'IN' ALTERED.SET 'THEN' 'BEGIN'
+      'LET' NODE := GOT(ALTERED.SET[K]);
+      'IF' NODE.SORT = NIX_SORT.IS_THING 'THEN' 'ANSWER' NIX_THING("\(NODE.T).\(SLICE(NAME, 1, LENGTH(NAME) - LENGTH(".override")))");
+    'END'
+  'END'
   'IF' LAST = "override" 'OR' LAST = "overrideAttrs" 'THEN' 'ANSWER' NIX_THING(SLICE(NAME, 1, LENGTH(NAME) - LENGTH(LAST) - 1));
   'IF' LAST 'IN' ["canExecute", "emulatorAvailable"] 'THEN' 'ANSWER' NIX_TRUTH('TRUE');
   'IF' LAST = "availableOn" 'THEN' 'ANSWER' NIX_TRUTH('TRUE');
@@ -993,6 +1069,7 @@
     'ANSWER' A;
   'END'
   'LET' B := 'IF' COUNT(G) > 1 'THEN' GOT(G[2]) 'ELSE' NIX_NOTHING;
+  'IF' NAME 'IN' NIX_CALLS 'THEN' 'ANSWER' 'IF' B.SORT <> NIX_SORT.IS_SET 'THEN' UNKNOWN(B.T) 'ELSE' NIX_CALLED_BY_NAME('IF' A.SORT = NIX_SORT.IS_FUNCTION 'THEN' A 'ELSE' NIX_BROUGHT_IN(A), B.SET);
   -- What a program is called, and how it is started, for a list of programs.
   'IF' LAST = "makeDesktopItem" 'THEN' 'ANSWER' 'IF' A.SORT <> NIX_SORT.IS_SET 'THEN' UNKNOWN(A.T) 'ELSE' NIX_NOTHING 'WITH' (SORT := NIX_SORT.IS_SET, SET := ["__desktop" : G[1]]);
   -- Python, with some libraries: a place of its own, that has both.
@@ -1096,7 +1173,18 @@
       'ANSWER' A;
     'END'
     'OF' "boolToString", "boolToYesNo" 'THEN' 'ANSWER' 'IF' A.SORT <> NIX_SORT.IS_TRUTH 'THEN' UNKNOWN(A.T) 'ELSE' NIX_WORDS_OF('IF' LAST = "boolToYesNo" 'THEN' ('IF' A.N = 1 'THEN' "yes" 'ELSE' "no") 'ELSE' TRUTH_WORD(A));
-    'OF' "importJSON", "range", "foldl'", "pipe", "genAttrs", "recursiveUpdate", "fix", "concat", "remove", "unique", "toShellVar" 'THEN' 'ANSWER' UNKNOWN(NAME);
+    'OF' "import" 'THEN' 'ANSWER' NIX_BROUGHT_IN(A);
+    'OF' "importJSON", "readFile" 'THEN' 'BEGIN'
+      'IF' A.SORT <> NIX_SORT.IS_PATH 'THEN' 'ANSWER' UNKNOWN(NAME);
+      'IF' 'NOT' NIX_HAS_FILE(A.T) 'THEN' 'ANSWER' UNKNOWN("the file \(A.T)");
+      'IF' LAST = "readFile" 'THEN' 'ANSWER' NIX_WORDS_OF(NIX_FILES[A.T]);
+      'ATTEMPT' 'ANSWER' NIX_FROM_JSON(JSON_FROM(NIX_FILES[A.T])) 'REFUSED' WHY 'DO' 'ANSWER' UNKNOWN("the file \(A.T), which can't be read");
+    'END'
+    'OF' "fromJSON" 'THEN' 'BEGIN'
+      'IF' A.SORT <> NIX_SORT.IS_TEXT 'THEN' 'ANSWER' UNKNOWN(A.T);
+      'ATTEMPT' 'ANSWER' NIX_FROM_JSON(JSON_FROM(A.T)) 'REFUSED' WHY 'DO' 'ANSWER' UNKNOWN("JSON that can't be read");
+    'END'
+    'OF' "range", "foldl'", "pipe", "genAttrs", "recursiveUpdate", "fix", "concat", "remove", "unique", "toShellVar" 'THEN' 'ANSWER' UNKNOWN(NAME);
     'OTHERWISE' 'BEGIN' 'END'
   'END'
 

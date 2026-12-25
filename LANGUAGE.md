@@ -707,7 +707,7 @@ A module can set another's options. The system runs first, then the modules, wit
 | `mondas/bus.l66` | The bus that services and programs ask each other for things over, and an answer for those that ask systemd-logind |
 | `mondas/bluetooth.l66` | Bluetooth, by BlueZ, as its own unit describes it |
 | `mondas/power.l66` | Slower and cooler on the battery, faster on the mains, by a rule |
-| `mondas/formats.l66` | Functions for settings files: `INI`, `NAMES_AND_VALUES`, and `JSON_TABLE`, `JSON_LIST`, `JSON_TEXT` and `JSON_TRUTH`. `JSON_FROM` reads JSON |
+| `mondas/formats.l66` | Functions for settings files: `INI`, `NAMES_AND_VALUES`, and `JSON_TABLE`, `JSON_LIST`, `JSON_TEXT` and `JSON_TRUTH`. `JSON_FROM` reads JSON, and `JSON_WRITTEN` writes what that gives |
 | `mondas/lists.l66` | Functions for lists and tables of any kind: `FOLDED`, `REVERSED`, `WITHOUT`, `ONCE_EACH`, `ALL_ARE`, `ONE_IS`, `BOTH` and `FOUND_OR` |
 | `mondas/readout.l66` | A readout of the machine beside the mark of Mondas, printed by fastfetch |
 

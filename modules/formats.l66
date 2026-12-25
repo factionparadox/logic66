@@ -25,7 +25,7 @@
     'IF' B < 32 'OR' B = 34 'OR' B = 92 'THEN' 'BEGIN'
       -- What can't be seen goes in by its number, of four letters in hexadecimal.
       'LET' LOW := B 'MOD' 16;
-      OUT := OUT + SLICE(T, BEGINS, I - BEGINS) + 'CASE' B 'OF' 34 'THEN' "\\\"" 'OF' 92 'THEN' "\\\\" 'OF' 10 'THEN' "\\n" 'OF' 9 'THEN' "\\t"
+      OUT := OUT + SLICE(T, BEGINS, I - BEGINS) + 'CASE' B 'OF' 34 'THEN' "\\\"" 'OF' 92 'THEN' "\\\\" 'OF' 10 'THEN' "\\n" 'OF' 9 'THEN' "\\t" 'OF' 13 'THEN' "\\r" 'OF' 8 'THEN' "\\b" 'OF' 12 'THEN' "\\f"
         'OTHERWISE' "\\u00\(B / 16)\(CHARACTER('IF' LOW < 10 'THEN' 48 + LOW 'ELSE' 87 + LOW))" 'END';
       BEGINS := I + 1;
     'END'
@@ -37,6 +37,20 @@
 'BEGIN' 'ANSWER' "[\(IN_ONE(ITEMS, ", "))]"; 'END'
 'FUNCTION' JSON_TABLE(T : 'TABLE' 'OF' 'TEXT') : 'TEXT';
 'BEGIN' 'ANSWER' "{\(IN_ONE('EACH' N 'IN' T 'GIVES' "\(JSON_TEXT(N)): \(T[N])", ", "))}"; 'END'
+
+-- And some that was read, or put together as a JSON, as short as it can be written. The names in a table are in order.
+'FUNCTION' JSON_WRITTEN(J : JSON) : 'TEXT';
+'BEGIN'
+  'CASE' J.SORT
+    'OF' JSON_SORT.IS_TRUTH 'THEN' 'ANSWER' JSON_TRUTH(J.FLAG);
+    'OF' JSON_SORT.IS_NUMBER 'THEN' 'ANSWER' TEXT_OF(J.N);
+    'OF' JSON_SORT.IS_FRACTION 'THEN' 'ANSWER' J.T;
+    'OF' JSON_SORT.IS_TEXT 'THEN' 'ANSWER' JSON_TEXT(J.T);
+    'OF' JSON_SORT.IS_LIST 'THEN' 'ANSWER' "[\(IN_ONE('EACH' I 'IN' J.ITEMS 'GIVES' JSON_WRITTEN(I), ","))]";
+    'OF' JSON_SORT.IS_TABLE 'THEN' 'ANSWER' "{\(IN_ONE('EACH' N 'IN' J.NAMED 'GIVES' "\(JSON_TEXT(N)):\(JSON_WRITTEN(J.NAMED[N]))", ","))}";
+    'OTHERWISE' 'ANSWER' "null";
+  'END'
+'END'
 
 -- Some texts as one, with BETWEEN between them.
 'FUNCTION' IN_ONE(PARTS : 'LIST' 'OF' 'TEXT', BETWEEN : 'TEXT') : 'TEXT';

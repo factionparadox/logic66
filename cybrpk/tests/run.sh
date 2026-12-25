@@ -479,7 +479,7 @@ if grep -q "left out" "$unit/file"; then cp "$unit/file" "$work/out"; fail "with
 holds "a name filled in" "$unit/file"                   "-setter-2 @nothing@"
 holds "its source as it was" "$unit/run"                "echo ran"
 holds "another source"  "$unit/eight"                   "12345678"
-holds "beside its source" "$unit/root"                  "tree-1"
+holds "beside its source" "$unit/root"                  "source"
 holds "its settings"    "$unit/share/gsettings-schemas/windowed-4/glib-2.0/schemas/mine.xml" "mine"
 holds "are found"       "$unit/bin/windowed"            "-windowed-4/share/gsettings-schemas/windowed-4"
 says "what it is called" 0 "[Desktop Entry] Actions=new Categories=Utility;Game Exec=windowed %U Icon=/nix/store/" sh -c 'echo $(cat "$0")' "$unit/share/applications/windowed.desktop"
@@ -600,6 +600,30 @@ says "no source"        0 "Built.     twined-3"         "$cybrpk" switch yes
 holds "it is made"      "$(echo "$root"/nix/store/*-twined-3)/said" "by itself"
 describe "'CONTAINS' NEWER; 'PACKAGE' NEWER 'FROM' MISSING; 'END'"
 says "from nothing"     1 "missing isn't a 'PACKAGE' here, and nixpkgs has no recipe called that" "$cybrpk" switch yes
+# Ways of doing a step that few recipes have.
+mkdir -p "$work/rare/part"; echo 'echo "$@" > said' > "$work/rare/configure"; echo ours > "$work/rare/part/file"; tar -C "$work" -cf "$work/rare.tar" rare
+printf -- '--- a/part/file\n+++ b/part/file\n@@ -1 +1 @@\n-ours\n+theirs\n' > "$theirs/by-name/tw/twined/one.patch"
+cat > "$theirs/by-name/tw/twined/package.nix" <<S
+{ stdenv, fetchurl }:
+let all = stdenv.mkDerivation { name = "all-of-it"; ownFile = ./one.patch; src = fetchurl { url = "file://$work/rare.tar"; hash = "sha256-$(openssl dgst -sha256 -binary "$work/rare.tar" | openssl base64 -A)"; }; buildCommand = "mkdir \$out; ls -A > \$out/there; cp \$ownFile \$out/src"; };
+in stdenv.mkDerivation {
+  pname = "twined"; version = "4";
+  src = fetchurl { url = "file://$work/rare.tar"; hash = "sha256-$(openssl dgst -sha256 -binary "$work/rare.tar" | openssl base64 -A)"; };
+  preUnpack = "echo first > before"; unpackCmd = "tar -xf \$curSrc; mv rare other";
+  sourceRoot = "other";
+  cargoPatches = [ ./one.patch ];
+  prefixKey = "PREFIX="; configureFlags = [ "--more" ];
+  dontBuild = true;
+  installPhase = "mkdir \$out; cat said part/file ../before \${all}/src > \$out/all; cat \${all}/there > \$out/there";
+}
+S
+rm "$lock"; describe "'CONTAINS' TWINED; 'PACKAGE' TWINED 'FROM' TWINED; 'END'"
+says "rare ways"        0 "Built.     twined-4"         "$cybrpk" switch yes
+unit=$(echo "$root"/nix/store/*-twined-4)
+says "each as it says"  0 "PREFIX=$(echo "$unit" | sed "s|^$root||") --more theirs first --- a/part/file" sh -c 'echo $(cat "$0")' "$unit/all"
+says "nothing but that" 0 "none"                        sh -c 'test -s "$0" || echo none' "$unit/there"
+sed -i 's/dontBuild = true;/mitmCache = "x";/' "$theirs/by-name/tw/twined/package.nix"; rm "$lock"
+says "one that isn't known" 1 "mitmCache depends on a way of building that isn't known here" "$cybrpk" switch yes
 # Libraries that Rust and Go look for by themselves. This stands in for the network: it
 # reads the orders that curl would, and has only what is in the folder.
 mkdir -p "$work/net" "$work/pbin" "$work/pack/tiny-1.0.0+x" "$at/rusty" "$at/goes"
@@ -655,6 +679,90 @@ holds "its version"     "$unit/example.org/!big/thing/@v/v1.2.0.info" '{"Version
 holds "go is told"      "$unit/from"                    "file:///build/modules"
 printf 'example.org/other v9.0.0 h1:x=\n' > "$at/goes/go.sum"
 says "one that isn't there" 1 "Its libraries. Not all downloaded" wanted switch yes
+# Libraries for JavaScript, one with each sort of checksum. What the folder of them comes to is worked out
+# here once more, in another language.
+mkdir -p "$work/scripted/deep" "$theirs/by-name/sc/scripted"
+printf 'left' > "$work/net/left-1.0.0.tgz"; printf 'old' > "$work/net/old-2.0.0.tgz"
+echo 'one' > "$work/scripted/index.js"; echo 'more' > "$work/scripted/deep/more.js"; echo '{ "name": "@some/scripted" }' > "$work/scripted/package.json"
+ssri() { echo "$1-$(openssl dgst "-$1" -binary "$2" | openssl base64 -A)"; }
+left=$(ssri sha512 "$work/net/left-1.0.0.tgz") old=$(ssri sha1 "$work/net/old-2.0.0.tgz")
+cat > "$work/scripted/package-lock.json" <<S
+{ "name": "scripted", "lockfileVersion": 3, "packages": {
+  "": { "name": "scripted" }, "node_modules/here": { "resolved": "here", "link": true },
+  "node_modules/left": { "version": "1.0.0", "resolved": "http://registry.npmjs.org/left/-/left-1.0.0.tgz", "integrity": "$left" },
+  "node_modules/old": { "version": "2.0.0", "resolved": "https://registry.npmjs.org/old/-/old-2.0.0.tgz", "integrity": "$old" },
+  "node_modules/left/node_modules/left": { "version": "1.0.0", "resolved": "http://registry.npmjs.org/left/-/left-1.0.0.tgz", "integrity": "$(ssri sha1 "$work/net/left-1.0.0.tgz")" } } }
+S
+printf '# yarn lockfile v1\n\n"left@^1", left@1.0.0:\n  version "1.0.0"\n  resolved "https://registry.yarnpkg.com/left/-/left-1.0.0.tgz#%s"\n  integrity %s\n\nold@2:\n  version "2.0.0"\n  resolved "https://example.org/a@b/old-2.0.0.tgz"\n  integrity %s\n' \
+    "$(sha1sum < "$work/net/left-1.0.0.tgz" | cut -c1-40)" "$left" "$old" > "$work/scripted/yarn.lock"
+python3 - "$work" "$left" "$old" <<'P'
+import base64, hashlib, json, os, shutil, sys
+work, left, old = sys.argv[1:]
+def put(name, data):
+    os.makedirs(os.path.dirname(name), exist_ok=True)
+    open(name, "wb").write(data)
+for url, file, sri in [("http://registry.npmjs.org/left/-/left-1.0.0.tgz", "left-1.0.0.tgz", left), ("https://registry.npmjs.org/old/-/old-2.0.0.tgz", "old-2.0.0.tgz", old)]:
+    data, (sort, sum) = open(work + "/net/" + file, "rb").read(), sri.split("-", 1)
+    at = lambda h: h[:2] + "/" + h[2:4] + "/" + h[4:]
+    put(work + "/npm/_cacache/content-v2/" + sort + "/" + at(base64.b64decode(sum).hex()), data)
+    key = "make-fetch-happen:request-cache:" + url
+    note = json.dumps({"key": key, "integrity": sri, "time": 0, "size": len(data), "metadata": {"url": url, "options": {"compress": True}}}, separators=(",", ":"))
+    put(work + "/npm/_cacache/index-v5/" + at(hashlib.sha256(key.encode()).hexdigest()), (hashlib.sha1(note.encode()).hexdigest() + "\t" + note).encode())
+shutil.copy(work + "/scripted/package-lock.json", work + "/npm/package-lock.json")
+put(work + "/yarn/left___left_1.0.0.tgz", open(work + "/net/left-1.0.0.tgz", "rb").read())
+put(work + "/yarn/https___example.org_a_b_old_2.0.0.tgz", open(work + "/net/old-2.0.0.tgz", "rb").read())
+shutil.copy(work + "/scripted/yarn.lock", work + "/yarn/yarn.lock")
+P
+tar -C "$work" -cf "$work/scripted.tar" scripted
+cat > "$theirs/by-name/sc/scripted/package.nix" <<S
+{ lib, buildNpmPackage, stdenv, fetchzip, fetchYarnDeps, yarnConfigHook, yarnBuildHook, nodejs, callPackage }:
+let about = lib.importJSON ./about.json;
+    src = fetchzip { url = "file://$work/scripted.tar"; hash = "$(sum_of "$work/scripted")"; };
+    front = callPackage ./parts/front.nix { inherit src; word = about.word; };
+    yarned = stdenv.mkDerivation (own: {
+      name = "yarned-1"; inherit src;
+      yarnOfflineCache = fetchYarnDeps { yarnLock = "\${own.src}/yarn.lock"; hash = "$(sum_of "$work/yarn")"; };
+      nativeBuildInputs = [ yarnConfigHook yarnBuildHook nodejs ];
+      installPhase = "cp -r node_modules \$out; cp /build/tmp/asked \$out/asked";
+    });
+in buildNpmPackage {
+  pname = "scripted"; inherit (about) version; inherit src;
+  npmDepsHash = "$(sum_of "$work/npm")";
+  npmFlags = [ "--some-flag" ]; npmBuildScript = "make-it";
+  ownWord = "of its own";
+  postInstall = ''
+    cp \${front}/word \$out/front; echo "\$ownWord" > \$out/own; ln -s \${yarned} \$out/yarned
+  '';
+}
+S
+mkdir "$theirs/by-name/sc/scripted/parts"
+echo '{ "version": "4.2", "word": "from a file" }' > "$theirs/by-name/sc/scripted/about.json"
+echo '{ stdenv, src, word }: stdenv.mkDerivation { pname = "front"; version = "0"; src = "${src}/deep"; nativeBuildInputs = [ ]; patches = [ ./front.patch ]; installPhase = "mkdir $out; { echo ${word}; ls; cat more.js; } > $out/word"; }' > "$theirs/by-name/sc/scripted/parts/front.nix"
+printf -- '--- a/more.js\n+++ b/more.js\n@@ -1 +1 @@\n-more\n+less\n' > "$theirs/by-name/sc/scripted/parts/front.patch"
+rm -f "$lock"; describe "'CONTAINS' SCRIPTED; 'PACKAGE' SCRIPTED 'FROM' SCRIPTED; 'END'"
+says "JavaScript"       0 "Built.     scripted-4.2"     wanted switch yes
+unit=$(echo "$root"/nix/store/*-scripted-4.2)
+put="$unit/lib/node_modules/@some/scripted"
+says "its libraries"    0 "leftold"                     sh -c 'cat "$0" | fold -w1 | sort | tr -d "\n" | grep -q defllot && echo leftold' "$put/node_modules/all"
+holds "one checksum of each" "$put/node_modules/lock"   "\"node_modules/left/node_modules/left\":{\"integrity\":\"$left\""
+holds "in order"        "$put/node_modules/asked"       "ci --ignore-scripts --some-flag"
+holds "how it is built" "$put/node_modules/asked"       "run make-it --some-flag"
+holds "what is in it"   "$put/deep/more.js"             "more"
+holds "how it is run"   "$unit/bin/scripted"            "-nodejs-24.0.0/bin/node"
+holds "a script among them" "$put/node_modules/tool"    "-nodejs-24.0.0/bin/node"
+says "a part of it, by itself" 0 "from a file more.js less" sh -c 'echo $(cat "$0")' "$unit/front"
+holds "a name of its own" "$unit/own"                   "of its own"
+unit=$(echo "$root"/nix/store/*-scripted.yarned-1)
+holds "and with yarn"   "$unit/asked"            "install --frozen-lockfile --force --production=false"
+holds "where those are" "$unit/lock"                    'resolved "left___left_1.0.0.tgz#'
+says "yarn's libraries" 0 "oldleft"                     cat "$unit/all"
+rm "$root"/sources/npm/*; printf 'lift' > "$work/net/left-1.0.0.tgz"
+sed -i 's/make-it/make-it-2/' "$theirs/by-name/sc/scripted/package.nix"; rm -f "$lock"
+says "one that isn't it" 1 "One of its libraries isn't what it should be. Checksum. False" wanted switch yes
+holds "fetched safely"  "$work/net/asked"               "https://registry.npmjs.org/left/-/left-1.0.0.tgz"
+printf 'left' > "$work/net/left-1.0.0.tgz"
+sed -i "s|npmDepsHash = \"[^\"]*|npmDepsHash = \"$(sum_of "$work/yarn")|" "$theirs/by-name/sc/scripted/package.nix"; rm -f "$lock"
+says "not all of them"  1 "Its libraries from npm, all together. Checksum. False" wanted switch yes
 unset CYBRPK_TOOLS REAL_CURL NET
 else
     echo "Passed over: building packages (needs bash and busybox)"
