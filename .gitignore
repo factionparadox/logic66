@@ -1,6 +1,7 @@
 # What the compiler and the examples leave behind.
 /l66
 /l66-1
+/Example
 /examples/hello
 /examples/network
 *.tidy
