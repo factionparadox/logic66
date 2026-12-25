@@ -1,6 +1,0 @@
--- 4|'DISABLE' is for a package made 'FROM' one that has flags
-'PACKAGE' EXAMPLE;
-  'VERSION' "1"; 'SOURCE' "x.tar";
-  'DISABLE' X11;
-'END'
-'SYSTEM' TEST; 'CONTAINS' EXAMPLE; 'END'

@@ -46,7 +46,7 @@
 
 -- What of a recipe matters here.
 'LET' UPSTREAM_LISTS := ["srcs", "nativeBuildInputs", "buildInputs", "propagatedBuildInputs", "configureFlags", "cmakeFlags", "mesonFlags", "makeFlags", "buildFlags", "installFlags", "patches", "cargoBuildFlags",
-  "build-system", "dependencies", "pythonPath", "makeWrapperArgs", "projectFile", "executables", "runtimeDeps", "dotnetFlags", "dotnetRestoreFlags", "dotnetBuildFlags", "dotnetInstallFlags", "pythonRelaxDeps", "pythonRemoveDeps", "pythonImportsCheck", "pypaBuildFlags", "setupPyBuildFlags", "setupPyGlobalFlags",
+  "build-system", "dependencies", "pythonPath", "makeWrapperArgs", "projectFile", "executables", "fhsUnits", "runtimeDeps", "dotnetFlags", "dotnetRestoreFlags", "dotnetBuildFlags", "dotnetInstallFlags", "pythonRelaxDeps", "pythonRemoveDeps", "pythonImportsCheck", "pypaBuildFlags", "setupPyBuildFlags", "setupPyGlobalFlags",
   "desktopItems", "qmakeFlags", "qtWrapperArgs", "buildFeatures", "cargoBuildFeatures", "ldflags", "tags", "npmFlags", "npmInstallFlags", "npmRebuildFlags", "npmBuildFlags", "npmPackFlags", "npmPruneFlags", "yarnBuildFlags", "yarnInstallFlags", "pnpmWorkspaces", "pnpmInstallFlags", "pnpmBuildFlags", "pnpmFlags", "subPackages", "excludedPackages", "installTargets", "patchFlags", "cargoPatches",
   "propagatedNativeBuildInputs", "runtimeDependencies", "appendRunpaths", "autoPatchelfIgnoreMissingDeps", "patchelfFlags", "autoreconfFlags", "ninjaFlags"];
 'LET' UPSTREAM_TEXTS := ["unpackPhase", "patchPhase", "configurePhase", "buildPhase", "installPhase", "fixupPhase", "prePatch", "postPatch", "preConfigure", "postConfigure", "preBuild", "postBuild", "preInstall", "postInstall",
@@ -57,7 +57,7 @@
   "buildCommand", "preUnpack", "unpackCmd", "dontPatch", "preAutoreconf", "postAutoreconf", "autoreconfPhase", "prefixKey", "dontAddPrefix", "dontUseCmakeBuildDir", "cmakeBuildDir", "dontUseNinjaBuild", "dontUseNinjaInstall",
   "__structuredAttrs", "dontAutoPatchelf", "dontStrip", "dontPatchELF", "dontFixup", "dontPatchShebangs", "dontCargoBuild", "dontCargoInstall", "deleteVendor", "dontWrapGApps", "dontWrapQtApps", "dontUseQmakeConfigure", "dontUseCmakeConfigure", "dontUseMesonConfigure", "mesonAutoFeatures", "makefile", "mesonBuildType", "cmakeBuildType", "cmakeDir", "NIX_CFLAGS_COMPILE", "NIX_LDFLAGS", "CGO_ENABLED"];
 
-'LET' WAYS_UNKNOWN := ["phases", "prePhases", "postPhases", "preConfigurePhases", "preBuildPhases", "preInstallPhases", "preFixupPhases", "mitmCache", "packNupkg", "projectReferences", "keepNugetConfig", "mapNuGetDependencies", "runtimeId", "swiftpmDeps", "zigDeps",
+'LET' WAYS_UNKNOWN := ["phases", "prePhases", "postPhases", "preConfigurePhases", "preBuildPhases", "preInstallPhases", "preFixupPhases", "mitmCache", "packNupkg", "projectReferences", "keepNugetConfig", "mapNuGetDependencies", "runtimeId", "multiArch", "includeClosures", "swiftpmDeps", "zigDeps",
   "executableHaskellDepends", "libraryHaskellDepends", "pkgconfigItems", "gnFlags", "imakeFlags", "premakeFlags", "autoPatchelfFlags", "autoPatchelfLibs"];
 
 -- Nothing yet.
@@ -78,7 +78,6 @@
   NIX_STEPS := 0;
   NIX_INSIDE := 0;
   NIX_FROM := ".";
-  FLAGS_FOUND := 'TABLE' 'OF' 'TRUTH';
   'LET' OUT := NO_UPSTREAM;
   'LET' V := WORKS_OUT(READ_NIX(WORDS), 0);
   -- It asks for what it uses by name, and is given the names. What it has a usual value for is
@@ -87,7 +86,7 @@
     'LET' F := NIX_NODES[V.N];
     'LET' GIVEN := 'TABLE' 'OF' 'NUMBER';
     'FOR' I := 1 'TO' COUNT(F.NAMES) 'DO' 'IF' F.KIDS[I + 1] = 0 'THEN' GIVEN[F.NAMES[I]] := KNOWN_IS(NIX_NAMED_THING('IF' F.NAMES[I] 'IN' NIX_OWN 'THEN' "python3Packages.\(F.NAMES[I])" 'ELSE' F.NAMES[I]));
-    V := CALLED_WITH(V, KNOWN_IS(NIX_NOTHING 'WITH' (SORT := NIX_SORT.IS_SET, SET := WITH_FLAGS(V, GIVEN))));
+    V := CALLED_WITH(V, KNOWN_IS(NIX_NOTHING 'WITH' (SORT := NIX_SORT.IS_SET, SET := GIVEN)));
   'END'
   'IF' V.SORT = NIX_SORT.IS_UNKNOWN 'THEN' 'REFUSE' "It can't be worked out: \(V.T)";
   'IF' V.SORT <> NIX_SORT.IS_SET 'THEN' 'REFUSE' "It isn't a program's";

@@ -364,7 +364,7 @@
   -- There are two of everything in Qt, with the same names.
   'IF' COUNT(P) = 2 'AND' STARTS(LAST, "qt") 'AND' QT_OF(BARE) > 0 'THEN' 'ANSWER' "\(LAST)@\(QT_OF(BARE))";
   'IF' COUNT(P) > 1 'AND' LAST = "outPath" 'THEN' 'ANSWER' UNIT_FOR(SLICE(BARE, 1, LENGTH(BARE) - 8));
-  'IF' COUNT(P) > 1 'AND' LAST 'IN' ["dev", "out", "bin", "lib", "man", "doc", "data"] 'THEN' 'ANSWER' UNIT_FOR(SLICE(BARE, 1, LENGTH(BARE) - LENGTH(LAST) - 1)) + ('IF' LAST = "out" 'OR' LAST = "bin" 'THEN' "" 'ELSE' "=\(LAST)");
+  'IF' COUNT(P) > 1 'AND' LAST 'IN' ["dev", "out", "bin", "lib", "man", "doc", "data"] 'THEN' 'ANSWER' UNIT_FOR(SLICE(BARE, 1, LENGTH(BARE) - LENGTH(LAST) - 1)) + ('IF' LAST = "bin" 'THEN' "" 'ELSE' "=\(LAST)");
   -- What a library in Python can have besides is more libraries, and those aren't a unit.
   'IF' PYTHON_OF(P[1]) <> "" 'AND' COUNT(P) > 1 'THEN' 'ANSWER' 'IF' COUNT(P) = 2 'AND' ENDS(P[1], "Packages") 'THEN' PYTHON_UNIT(P[1], LAST) 'ELSE' "";
   -- xorg.libX11 is one of a collection. Anything else after a dot is something about a unit.
@@ -467,6 +467,9 @@
       'LET' PROGRAM_OF := STARTS(PIECE, "exe ");
       'LET' SKIPS := 'IF' PROGRAM_OF 'THEN' 4 'ELSE' 5;
       'LET' THEIRS := SLICE(PIECE, SKIPS + 1, LENGTH(PIECE) - SKIPS);
+      -- Some steps take in what makes scripts by its place. That is here already, so the file there is empty.
+      'IF' THEIRS 'IN' ["makeWrapper", "makeShellWrapper", "makeBinaryWrapper"] 'THEN' OUT := OUT + "/build/hook"
+      'ELSE' 'BEGIN'
       'LET' SHELL_IS := THEIRS = "runtimeShell" 'OR' THEIRS = "stdenv.shell" 'OR' THEIRS = "stdenvNoCC.shell";
       'LET' UNIT_IS := 'IF' SHELL_IS 'THEN' "bash" 'ELSE' 'IF' THEIRS = "stdenv.cc" 'THEN' "gcc-wrapper" 'ELSE' 'IF' THEIRS = "python3.interpreter" 'THEN' UNIT_NAME("python3") 'ELSE' UNIT_FOR(THEIRS);
       'LET' USUAL := USUAL_NAME(THEIRS);
@@ -484,6 +487,7 @@
       'ELSE' 'IF' PROGRAM_OF 'AND' UNIT_IS = "gcc-wrapper" 'THEN' OUT := OUT + MARK + "/bin/cc"
       'ELSE' 'IF' PROGRAM_OF 'THEN' OUT := OUT + "'\"$(program_of \(MARK))\"'"
       'ELSE' OUT := OUT + MARK + ('IF' SHELL_IS 'THEN' "/bin/bash" 'ELSE' 'IF' THEIRS = "python3.interpreter" 'THEN' "/bin/python3" 'ELSE' "");
+      'END'
     'END'
     'ELSE' OUT := OUT + JOINED(SPLIT(PIECE, "'"), "'\\''");
   'END'
@@ -595,12 +599,18 @@
 'BEGIN'
   LOANS_BESIDE := 'TABLE' 'OF' LOAN;
   NAMES_BESIDE := [];
-  -- Each is a package of its own, that is called after both.
-  'FOR' 'EACH' B 'IN' U.BESIDE 'DO' 'BEGIN'
+  -- Each is a package of its own, that is called after both. Two that are the same in all but which they are, are one.
+  'FOR' I := 1 'TO' COUNT(U.BESIDE) 'DO' 'BEGIN'
+    'LET' B := U.BESIDE[I];
+    'LET' SAME_AS := 0;
+    'FOR' J := 1 'TO' I - 1 'DO' 'IF' SAME_AS = 0 'THEN' 'IF' (U.BESIDE[J] 'WITH' (WHICH := "")) = (B 'WITH' (WHICH := "")) 'THEN' SAME_AS := J;
+    'IF' SAME_AS > 0 'THEN' 'ADD' NAMES_BESIDE[SAME_AS] 'TO' NAMES_BESIDE
+    'ELSE' 'BEGIN'
     'LET' NAME := "\(U.NAME).\(B.NAME)";
     'IF' B.NAME = "" 'OR' 'NOT' IS_UNIT_NAME(NAME) 'THEN' NAME := "\('IF' IS_UNIT_NAME(U.NAME) 'THEN' U.NAME 'ELSE' "it").part";
     'IF' NAME 'IN' NAMES_BESIDE 'THEN' NAME := "\(NAME)-\(COUNT(NAMES_BESIDE) + 1)";
     'ADD' NAME 'TO' NAMES_BESIDE;
+    'END'
   'END'
   'LET' LOST := 'LIST' 'OF' 'TEXT';
   'FOR' I := 1 'TO' COUNT(U.BESIDE) 'DO' 'BEGIN'
@@ -756,8 +766,27 @@
     'FOR' 'EACH' E 'IN' [".gz", ".xz", ".bz2"] 'DO' 'IF' ENDS(T, E + CHARACTER(1)) 'THEN' ALL_FILES := 'FALSE';
   'END'
   'ATTEMPT' 'BEGIN'
-    'FOR' 'EACH' K 'IN' U.LISTS 'DO' 'IF' 'NOT' (K 'IN' ["nativeBuildInputs", "buildInputs", "propagatedBuildInputs", "build-system", "dependencies", "pythonPath", "patches"]) 'OR' (K = "patches" 'AND' 'NOT' ALL_FILES) 'THEN'
+    'FOR' 'EACH' K 'IN' U.LISTS 'DO' 'IF' 'NOT' (K 'IN' ["nativeBuildInputs", "buildInputs", "propagatedBuildInputs", "build-system", "dependencies", "pythonPath", "patches", "fhsUnits"]) 'OR' (K = "patches" 'AND' 'NOT' ALL_FILES) 'THEN'
       S := S + "\(K)=(\(JOINED('EACH' T 'IN' U.LISTS[K] 'GIVES' FOR_SHELL(T, FOLDER), " ")))\n";
+    -- What is to be in the usual places for a program that looks there. It is a long list, and most make do without some of it.
+    'IF' "fhsUnits" 'IN' U.LISTS 'THEN' 'BEGIN'
+      'LET' PLACES_OF := 'LIST' 'OF' 'TEXT';
+      'FOR' 'EACH' T 'IN' U.LISTS["fhsUnits"] 'DO' 'BEGIN'
+        'LET' W := SPLIT(T, CHARACTER(1));
+        'LET' ONE := 'IF' COUNT(W) = 3 'THEN' W['IF' COUNT(W) = 3 'THEN' 2 'ELSE' 1] 'ELSE' "";
+        'IF' STARTS(ONE, "unit ") 'THEN' 'BEGIN'
+          'LET' ITS := UNIT_FOR(SLICE(ONE, 6, LENGTH(ONE) - 5));
+          'IF' ITS <> "" 'THEN' 'BEGIN'
+            'IF' 'NOT' (ITS 'IN' L.SOFT) 'THEN' 'ADD' ITS 'TO' L.SOFT;
+            'LET' ITS_PLACE := "\(CHARACTER(1))unit \(ITS)\(CHARACTER(1))";
+            'IF' 'NOT' (ITS_PLACE 'IN' PLACES_OF) 'THEN' 'ADD' ITS_PLACE 'TO' PLACES_OF;
+          'END'
+        'END'
+        'ELSE' 'BEGIN' 'LET' ITS_PLACE := FOR_SHELL(T, FOLDER); 'IF' 'NOT' (ITS_PLACE 'IN' PLACES_OF) 'THEN' 'ADD' ITS_PLACE 'TO' PLACES_OF; 'END'
+      'END'
+      S := S + "fhsUnits=(\(JOINED(PLACES_OF, " ")))\n";
+      'ADD' "glib=dev" 'TO' L.SOFT;             -- for the program that puts settings in order
+    'END'
     'FOR' 'EACH' K 'IN' U.SAYS 'DO' 'IF' 'NOT' (K 'IN' ["dotnet_sdk", "dotnet_runtime", "dotnet_come"]) 'THEN' S := S + "\(K)=\(FOR_SHELL(U.SAYS[K], FOLDER))\n";
     'FOR' 'EACH' K 'IN' U.AROUND 'DO' S := S + "export \(K)=\(FOR_SHELL(U.AROUND[K], FOLDER))\n";
     -- Each Python with libraries that something names is put in the program's own folder.

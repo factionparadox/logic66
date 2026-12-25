@@ -488,7 +488,7 @@
 -- first here too.
 'PROCEDURE' GEN_PACKAGE(N : NODE);
 'BEGIN'
-  NEEDS_SYSTEM(N.LINE, 'IF' N.S = "*" 'THEN' NODES[N.C].S 'ELSE' "PACKAGE");
+  NEEDS_SYSTEM(N.LINE, "PACKAGE");
   'LET' W := 'LIST' 'OF' 'TEXT';
   'LET' P := 'LIST' 'OF' 'NUMBER';
   'LET' K := 'LIST' 'OF' 'NUMBER';
@@ -496,10 +496,10 @@
   'WHILE' C > 0 'DO' 'BEGIN'
     'LET' H := NODES[C];
     'FOR' 'EACH' V 'IN' H.LIST_OF_IT 'DO' 'BEGIN'
-      'IF' H.S 'IN' ["NEEDS", "LIKE", "ENABLE", "DISABLE"] 'THEN' SETTLE_UNIT(V);
+      'IF' H.S = "NEEDS" 'OR' H.S = "LIKE" 'THEN' SETTLE_UNIT(V);
       'LET' KV := GEN_VALUE(V);
-      'IF' KV <> K_TEXT 'AND' ('NOT' (H.S 'IN' ["NEEDS", "LIKE", "BUILD", "WITH", "ENABLE", "DISABLE"]) 'OR' ITEM_OF(KV) <> K_TEXT) 'THEN'
-        'REFUSE' WRONG(H.LINE, "'" + H.S + "' takes text" + ('IF' H.S 'IN' ["NEEDS", "LIKE", "BUILD", "WITH", "ENABLE", "DISABLE"] 'THEN' " or a list of text" 'ELSE' "") + ", but this is " + SAYS(KV));
+      'IF' KV <> K_TEXT 'AND' ('NOT' (H.S 'IN' ["NEEDS", "LIKE", "BUILD", "WITH"]) 'OR' ITEM_OF(KV) <> K_TEXT) 'THEN'
+        'REFUSE' WRONG(H.LINE, "'" + H.S + "' takes text" + ('IF' H.S 'IN' ["NEEDS", "LIKE", "BUILD", "WITH"] 'THEN' " or a list of text" 'ELSE' "") + ", but this is " + SAYS(KV));
       'ADD' H.S 'TO' W;
       'ADD' KV 'TO' K;
       'ADD' KEEP(KV) 'TO' P;

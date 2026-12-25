@@ -697,44 +697,6 @@ S
     says "and theirs"   0 "/a/place"                    patchelf --print-rpath "$unit/bin/own/libown.so.1"
 else echo "Passed over: programs that come ready made, which takes patchelf and cc"
 fi
-# Flags: what a recipe leaves open, chosen for one program or for all of the system.
-mkdir -p "$theirs/by-name/ch/choosy" "$theirs/by-name/pl/plainly"
-cat > "$theirs/by-name/ch/choosy/package.nix" <<'S'
-{ lib, stdenv, x11Support ? true, withSound ? x11Support, enable_extra ? false, size ? 3, sayer }:
-stdenv.mkDerivation {
-  pname = "choosy"; version = "1"; dontUnpack = true; buildInputs = lib.optional x11Support sayer;
-  installPhase = "mkdir $out; echo ${lib.boolToString x11Support} ${lib.boolToString withSound} ${lib.boolToString enable_extra} > $out/chosen";
-}
-S
-echo '{ stdenv }: stdenv.mkDerivation { pname = "plainly"; version = "1"; dontUnpack = true; installPhase = "mkdir $out"; }' > "$theirs/by-name/pl/plainly/package.nix"
-chosen() { cat "$(ls -t -d "$root"/nix/store/*-choosy-1 | head -n 1)/chosen"; }
-rm -f "$lock"; describe "'CONTAINS' CHOOSY; 'PACKAGE' CHOOSY 'FROM' CHOOSY; 'END'"
-says "flags, as they are" 0 "Built.     choosy-1"       "$cybrpk" switch yes
-says "what they are"    0 "true true false"             chosen
-says "a list of them"   0 "On.        x11"              "$cybrpk" flags choosy
-says "and what is off"  0 "Off.       extra"            "$cybrpk" flags choosy
-says "none to speak of" 0 "plainly has no flags"        "$cybrpk" flags plainly
-says "flags of nothing" 1 "no recipe called that"       "$cybrpk" flags nowhere
-describe "'CONTAINS' CHOOSY; 'PACKAGE' CHOOSY 'FROM' CHOOSY; 'DISABLE' X11; 'ENABLE' EXTRA; 'END'"
-says "flags, changed"   0 "Flags.     extra on, x11 off" "$cybrpk" switch yes
-says "one follows another" 0 "false false true"         chosen
-says "by its own name"  0 "Off.       x11, as you said" "$cybrpk" flags choosy
-describe "'CONTAINS' CHOOSY; 'PACKAGE' CHOOSY 'FROM' CHOOSY; 'DISABLE' \"enable_extra\", \"x11Support\"; 'ENABLE' SOUND; 'END'"
-says "said in full"     0 "Built.     choosy-1"         "$cybrpk" switch yes
-says "one of its own"   0 "false true false"            chosen
-refuses "a flag it hasn't" "choosy has no flag called wings. It has these: " "'CONTAINS' CHOOSY; 'PACKAGE' CHOOSY 'FROM' CHOOSY; 'ENABLE' WINGS; 'END'"
-refuses "a flag both ways" "is both enabled and disabled" "'CONTAINS' HELLO; 'ENABLE' X11; 'DISABLE' \"withX11\";"
-describe "'CONTAINS' CHOOSY, HELLO; 'DISABLE' SOUND, WINGS; 'PACKAGE' CHOOSY 'FROM' CHOOSY; 'DISABLE' X11; 'END'"
-says "flags for all of it" 0 "Built.     choosy-1"      "$cybrpk" switch yes
-says "added to its own" 0 "false false false"           chosen
-describe "'CONTAINS' CHOOSY, HELLO; 'DISABLE' SOUND; 'PACKAGE' CHOOSY 'FROM' CHOOSY; 'ENABLE' SOUND; 'END'"
-says "its own go first" 0 "true true false"             sh -c '"$0" switch yes > /dev/null; cat "$(readlink -f "$1/current")/units" > /dev/null 2>&1; cat "$1"/nix/store/*-choosy-1/chosen' "$cybrpk" "$root"
-# Without a 'PACKAGE' it is built here only if the system has a flag that it has the other way round.
-rm -f "$lock"; describe "'CONTAINS' CHOOSY, HELLO; 'ENABLE' EXTRA;"
-says "without a word of it" 0 "Flags.     extra on"     "$cybrpk" switch yes
-says "and it is so"     0 "true true true"              chosen
-describe "'CONTAINS' HELLO; 'ENABLE' EXTRA;"
-says "the rest are nixpkgs'" 0 "Remove.    choosy-1"    "$cybrpk" switch yes
 # Libraries that Rust and Go look for by themselves. This stands in for the network: it
 # reads the orders that curl would, and has only what is in the folder.
 mkdir -p "$work/net" "$work/pbin" "$work/pack/tiny-1.0.0+x" "$at/rusty" "$at/goes"
@@ -863,6 +825,31 @@ mavened "$(sum_of "$work/repo")"
 says "Maven"            0 "Built.     mavened-1"        "$cybrpk" switch yes
 says "from what it fetched" 0 "-nsu -Dmaven.repo.local=/build/source/rare/.m2 -DskipTests -Dits=own library" sh -c 'echo $(cat "$0")' "$(ls -d "$root"/nix/store/*-mavened-1 | grep -v deps)"
 says "with its Java"    0 "-jdk_headless-21.0.1 package -o" cat "$(ls -d "$root"/nix/store/*-mavened-1 | grep -v deps)"
+# An AppImage: taken out of its file, and started where it finds what it expects. The size of the program in front of it is in
+# three numbers of its first 64 bytes.
+mkdir -p "$theirs/by-name/im/imaged"
+python3 -c 'import sys, struct
+h = bytearray(64); h[:4] = b"\x7fELF"; h[8:11] = b"AI\x02"; h[40:48] = struct.pack("<Q", 5000); h[58:60] = struct.pack("<H", 64); h[60:62] = struct.pack("<H", 3)
+open(sys.argv[1], "wb").write(bytes(h) + b"the rest")' "$work/it.AppImage"
+cat > "$theirs/by-name/im/imaged/package.nix" <<S
+{ appimageTools, fetchurl, makeWrapper }:
+appimageTools.wrapType2 (finalAttrs: {
+  pname = "imaged"; version = "4";
+  src = fetchurl { url = "file://$work/it.AppImage"; hash = "sha256-$(openssl dgst -sha256 -binary "$work/it.AppImage" | openssl base64 -A)"; };
+  extraPkgs = pkgs: [ pkgs.sayer ]; extraBwrapArgs = [ "--its own" ];
+  extraInstallCommands = "mkdir -p \$out/share; cp \${finalAttrs.contents}/it.desktop \$out/share; substituteInPlace \$out/share/it.desktop --replace-fail AppRun imaged";
+})
+S
+rm -f "$lock"; describe "'CONTAINS' IMAGED; 'PACKAGE' IMAGED 'FROM' IMAGED; 'END'"
+says "an AppImage"      0 "Built.     imaged-4"         "$cybrpk" switch yes
+inside=$(echo "$root"/nix/store/*-imaged.imaged-extracted-4) unit=$(echo "$root"/nix/store/*-imaged-4)
+holds "taken out of its file" "$inside/AppRun"          "from 5192"
+holds "called by its name" "$unit/share/it.desktop"     "Exec=imaged"
+holds "it is what starts" "$unit/fhs/start"             "/AppRun \"\$@\""
+says "libraries in the usual place" 0 "-sayer-1.0/lib/libsay.so.1" readlink "$unit/fhs/usr/lib64/libsay.so.1"
+says "and where it looks" 0 "/usr/lib64"                readlink "$unit/fhs/lib"
+says "shown to it"      0 "--symlink /usr/lib64 /lib "  "$cybrpk" try imaged word
+says "with its own"     0 "--its own --die-with-parent" "$cybrpk" try imaged word
 # A version by its beginning, and by what is said after it.
 echo '{ stdenv, openjdk8, webkitgtk_4_1 }: stdenv.mkDerivation { pname = "twined"; version = "7.7"; dontUnpack = true; buildInputs = [ openjdk8 webkitgtk_4_1 ]; installPhase = "echo ${openjdk8} ${webkitgtk_4_1} > $out"; }' > "$theirs/by-name/tw/twined/package.nix"
 rm -f "$lock"; describe "'CONTAINS' TWINED; 'PACKAGE' TWINED 'FROM' TWINED; 'END'"

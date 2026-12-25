@@ -747,7 +747,6 @@ From then on `EXAMPLE` is that unit, wherever a unit can be named, even if nixpk
 | `'LIKE'` unit, ... | Whatever nixpkgs' own unit of that name needs, this needs too |
 | `'BUILD'` text, ... | The steps, one after another, in one shell. Without any, the usual ones for its sort of source are taken |
 | `'WITH'` `"NAME=value"`, ... | Adds to the surroundings that it is built in |
-| `'ENABLE'` flag, ... and `'DISABLE'` flag, ... | Switches parts of a program that nixpkgs has. Only for a package made `'FROM'` one of those |
 
 - **Every download needs a checksum**, or it is rejected. `cybrpk` then says what the checksum of the download is.
 - **Only `'VERSION'` and `'SOURCE'` have to be there.** A program in LOGIC 66 needs nothing more: `'SOURCE' "hello.l66"`.
@@ -773,22 +772,6 @@ A `'VERSION'`, a `'SOURCE'` or a `'BUILD'` takes the place of the other's. A `'P
 ```
 
 `cybrpk` finds nixpkgs' own recipe for it, and takes from that where the source is, its checksum, what it is built with, its patches and its steps. With the same name, it takes the place of nixpkgs' own wherever that is asked for. Not every recipe can be followed: `cybrpk/README.md` says which can, and any clause given here is used in place of the recipe's.
-
-**Flags.** Many of those programs can be built with a part or without it, and the recipe says which it chooses. A flag is the other choice:
-
-```
-'PACKAGE' MPV_UNWRAPPED 'FROM' MPV_UNWRAPPED;
-  'ENABLE'  JACKAUDIO;
-  'DISABLE' X11, CACA;
-'END'
-
-'SYSTEM' MONDAS;
-  'DISABLE' X11;
-  'CONTAINS' MPV_UNWRAPPED;
-'END'
-```
-
-Inside a `'SYSTEM'` or a `'MODULE'` they are for every program that the system asks for, and one that a package says itself goes first. `cybrpk flags NAME` lists what a program has. Recipes write `withX11`, `enableX11` and `x11Support` for the same thing, and here all of them are `X11`. The recipe's own name for it will do too. A package can't ask for a flag that its program hasn't got, but a system can, as that is for whichever programs have it.
 
 `cybrpk/README.md` says what a package finds around it while it is built.
 

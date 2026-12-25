@@ -1,7 +1,7 @@
 # Small things that nixpkgs makes in passing, such as a script or a folder of links, and functions of its library that
 # are easily said with others. They are in the language of its recipes, since those are who asks for them.
 # nix.l66 has the names of all of them.
-{ stdenv, lib, runtimeShell, jdk_headless }:
+{ stdenv, lib, runtimeShell, jdk_headless, pkgs }:
 rec {
   # A command, and what comes of it.
   runCommand = name: around: command: stdenv.mkDerivation ({ inherit name; buildCommand = command; } // around);
@@ -121,6 +121,84 @@ rec {
         runHook postBuild
       '';
     });
+
+  # A program that expects a system with everything in the usual places. It is started in a view of the computer that has
+  # them: the units that it asks for, by links in /usr. build.sh makes both that and what starts it. The usual one also has
+  # libraries for programs of 32 bits, which isn't done here.
+  buildFHSEnv = said:
+    let args = if lib.isFunction said then said (args // { finalPackage = made; }) else said;
+        made = buildWithPlaces args;
+    in made;
+  buildFHSEnvBubblewrap = buildFHSEnv;
+  buildFHSUserEnv = buildFHSEnv;
+  buildWithPlaces = { runScript ? "bash", targetPkgs ? pkgs: [ ], multiPkgs ? pkgs: [ ], executableName ? args.pname or args.name, profile ? "", extraBuildCommands ? "", extraInstallCommands ? "", extraPreBwrapCmds ? "",
+      extraBwrapArgs ? [ ], unshareUser ? false, unshareIpc ? false, unsharePid ? false, unshareNet ? false, unshareUts ? false, unshareCgroup ? false, privateTmp ? false, chdirToPwd ? true, dieWithParent ? true, ... }@args:
+    let
+      units = builtins.filter (u: u != null) (with pkgs; [ glibcLocales glibc.out stdenv.cc.cc.lib bashInteractive bash coreutils less gawk diffutils findutils gnused gnugrep gnutar gzip bzip2 xz ]
+        ++ targetPkgs pkgs ++ (if multiPkgs == null then [ ] else multiPkgs pkgs));
+    in stdenv.mkDerivation ((removeAttrs args [ "targetPkgs" "multiPkgs" "runScript" "profile" "extraBuildCommands" "extraInstallCommands" "extraPreBwrapCmds" "extraBwrapArgs" "extraPkgs" "src" "contents" "executableName" ]) // {
+      # A unit can have its programs in one part and its libraries in another.
+      fhsUnits = lib.concatMap (u: [ u (lib.getLib u) ]) units;
+      fhsLibc = "${pkgs.glibc.out}";
+      fhsBwrap = "${pkgs.bubblewrap}";
+      fhsRun = "${runScript}";
+      fhsProfile = profile;
+      fhsBefore = extraPreBwrapCmds;
+      fhsArgs = lib.concatStringsSep " " (extraBwrapArgs
+        ++ lib.optional unshareUser "--unshare-user" ++ lib.optional unshareIpc "--unshare-ipc" ++ lib.optional unsharePid "--unshare-pid" ++ lib.optional unshareNet "--unshare-net"
+        ++ lib.optional unshareUts "--unshare-uts" ++ lib.optional unshareCgroup "--unshare-cgroup" ++ lib.optional dieWithParent "--die-with-parent"
+        ++ lib.optional chdirToPwd ''--chdir "$PWD"'' ++ lib.optional privateTmp "--tmpfs /tmp");
+      buildCommand = ''
+        fhs_make "$fhsLibc"
+        ( out=$out/fhs; cd "$out"
+        ${extraBuildCommands}
+        )
+        fhs_start ${lib.escapeShellArg executableName} "$fhsBwrap" "$fhsLibc" "$fhsRun" "$fhsProfile" "$fhsBefore" "$fhsArgs"
+        ${extraInstallCommands}
+      '';
+    });
+
+  # An AppImage: a program and all that it brings along, in one file. It is taken out of that, and started in such a view.
+  appimageTools = {
+    extract = { pname, version, src, postExtract ? "", ... }: stdenv.mkDerivation {
+      pname = "${pname}-extracted";
+      inherit version;
+      nativeBuildInputs = [ pkgs.squashfs-tools pkgs.libarchive ];
+      dontFixup = true;
+      buildCommand = ''
+        appimage_open ${src} "$out"
+        ${postExtract}
+      '';
+    };
+    extractType1 = appimageTools.extract;
+    extractType2 = appimageTools.extract;
+    wrapType1 = appimageTools.wrapType2;
+    wrapType2 = said:
+      let args = if lib.isFunction said then said (args // { finalPackage = made; inherit contents; }) else said;
+          contents = appimageTools.extract { inherit (args) pname version src; };
+          made = appimageTools.wrapAppImage (args // { src = contents; });
+      in made;
+    wrapAppImage = said:
+      let args = if lib.isFunction said then said (args // { contents = args.src; }) else said;
+      in buildFHSEnv (appimageTools.defaultFhsEnvArgs // {
+        targetPkgs = pkgs: appimageTools.defaultFhsEnvArgs.targetPkgs pkgs ++ (args.extraPkgs or (pkgs: [ ])) pkgs;
+        runScript = "env APPDIR=${args.src} APPIMAGE_SILENT_INSTALL=1 ${args.src}/AppRun";
+      } // args);
+    # What nixpkgs has found that these want.
+    defaultFhsEnvArgs = {
+      targetPkgs = pkgs: with pkgs; [ gtk3 bashInteractive zenity xrandr which perl xdg-user-dirs xdg-utils iana-etc krb5 gsettings-desktop-schemas hicolor-icon-theme libsecret ];
+      multiPkgs = pkgs: with pkgs; [
+        desktop-file-utils libxcomposite libxtst libxrandr libxext libx11 libxfixes libGL
+        gst_all_1.gstreamer gst_all_1.gst-plugins-ugly gst_all_1.gst-plugins-base libdrm xkeyboard-config libpciaccess
+        glib bzip2 zlib gdk-pixbuf
+        libxinerama libxdamage libxcursor libxrender libxscrnsaver libxxf86vm libxi libsm libice freetype curlWithGnuTls nspr nss fontconfig cairo pango expat dbus cups libcap SDL2 libusb1 udev dbus-glib atk at-spi2-atk libudev0-shim
+        libxt libxmu libxcb libxcb-util libxcb-wm libxcb-image libxcb-keysyms libxcb-render-util libGLU libuuid libogg libvorbis SDL2_image glew_1_10 openssl libidn onetbb wayland libgbm libxkbcommon vulkan-loader
+        flac libglut libjpeg libpulseaudio libsamplerate libmikmod libthai libtheora libtiff pixman speex SDL2_ttf SDL2_mixer libcaca libcanberra libvpx librsvg libxft libvdpau alsa-lib
+        harfbuzz e2fsprogs libgpg-error keyutils.lib libjack2 fribidi p11-kit gmp libtool.lib at-spi2-core pciutils pipewire libmpg123 brotli
+      ];
+    };
+  };
+  inherit (appimageTools) extract extractType1 extractType2 wrapType1 wrapType2 wrapAppImage defaultFhsEnvArgs;
 
   library = {
     makeSearchPath = part: units: lib.concatMapStringsSep ":" (u: "${u}/${part}") (builtins.filter (u: u != null) units);

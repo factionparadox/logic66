@@ -147,7 +147,7 @@ later = publish(store_name("later-2"), {"bin": {"later": ("file", b"2", True)}},
 # program that needs nothing else.
 try:
     busybox = read("/usr/bin/busybox" if os.path.exists("/usr/bin/busybox") else "/bin/busybox")
-    tools = {name: ("link", "busybox") for name in "unzip echo sort stat sh ls cat grep ps sleep uname mount touch dmesg stty id tty env mkdir cp chmod find head tail tr printf cat tar gzip xz readlink dirname wc ln mv rm test patch install sed realpath".split()}
+    tools = {name: ("link", "busybox") for name in "unzip od echo sort stat sh ls cat grep ps sleep uname mount touch dmesg stty id tty env mkdir cp chmod find head tail tr printf cat tar gzip xz readlink dirname wc ln mv rm test patch install sed realpath".split()}
     publish(store_name("busybox-1"), {"bin": {"busybox": ("file", busybox, True), **tools}})
 except OSError:
     pass
@@ -228,6 +228,13 @@ case " $* " in
 esac
 ''', True)}})
     publish(store_name("jdk_headless-21.0.1"), {"bin": {}})
+    # For an AppImage: what opens one, which puts down where it was told to begin, and what a program is shown another system by.
+    publish(store_name("squashfs-tools-4"), {"bin": {"unsquashfs": ("file", b'''#!/bin/sh
+while [ $# -gt 1 ]; do case "$1" in -d) to=$2;; -o) at=$2;; esac; shift; done
+mkdir "$to"; echo "from $at" > "$to/AppRun"; echo Exec=AppRun > "$to/it.desktop"
+''', True)}})
+    publish(store_name("libarchive-3"), {"bin": {}})
+    publish(store_name("bubblewrap-1"), {"bin": {"bwrap": ("file", ("#!/nix/store/%s/bin/bash\necho \"$@\"\n" % bash).encode(), True)}}, needs=[bash])
     # Two of one name, where the older is what is meant.
     for name in ("openjdk-8u5-b1", "openjdk-81.0", "webkitgtk-2.0+abi=4.1", "webkitgtk-2.0+abi=6.0"): publish(store_name(name), {})
     for name in ("icu-78.1", "openssl-3.5.0", "zlib-1.3", "unzip-6.0", "gcc-15.0.0", "gcc-15.0.0-lib"):

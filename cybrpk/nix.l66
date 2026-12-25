@@ -637,52 +637,6 @@
   'ANSWER' WORKS_OUT(NODE, 0);
 'END'
 
--- ---- Flags ----
---
--- A recipe can leave a choice open: x11Support ? true. Each of those that is yes or no is a flag here. Recipes don't agree on
--- how to write them, so withX11, enableX11 and x11Support are all known as x11.
-
-'FACT' FLAG_WISHES := 'TABLE' 'OF' 'TRUTH';     -- what is wanted, by those names
-'FACT' FLAGS_FOUND := 'TABLE' 'OF' 'TRUTH';     -- what the last recipe has, by its own names, and what nixpkgs chooses
-
--- Some go by two names.
-'LET' FLAG_ALIASES := ["x" : "x11", "xorg" : "x11", "pulse" : "pulseaudio", "documentation" : "docs", "doc" : "docs"];
-'FUNCTION' FLAG_WORD(NAME : 'TEXT') : 'TEXT';
-'BEGIN'
-  'LET' OUT := NAME;
-  'FOR' 'EACH' B 'IN' ["with", "enable", "use", "support"] 'DO' 'IF' OUT = NAME 'AND' STARTS(NAME, B) 'AND' LENGTH(NAME) > LENGTH(B) 'THEN' 'BEGIN'
-    -- A capital has to follow, or a - as people write it: "useful" isn't about "ful".
-    'LET' C := BYTE_AT(NAME, LENGTH(B) + 1);
-    'IF' (C >= 65 'AND' C <= 90) 'OR' C = 45 'OR' C = 95 'THEN' OUT := SLICE(NAME, LENGTH(B) + 1, LENGTH(NAME) - LENGTH(B));
-  'END'
-  'FOR' 'EACH' E 'IN' ["Support", "Enabled", "-support"] 'DO' 'IF' ENDS(OUT, E) 'AND' LENGTH(OUT) > LENGTH(E) 'THEN' OUT := SLICE(OUT, 1, LENGTH(OUT) - LENGTH(E));
-  OUT := SMALL_LETTERS(JOINED(SPLIT(JOINED(SPLIT(OUT, "-"), ""), "_"), ""));
-  'ANSWER' 'IF' OUT 'IN' FLAG_ALIASES 'THEN' FLAG_ALIASES[OUT] 'ELSE' OUT;
-'END'
-
--- What a recipe is given, with the flags that are wanted among it. F is the recipe.
-'FUNCTION' WITH_FLAGS(F : NIX_VALUE_OF, GIVEN : 'TABLE' 'OF' 'NUMBER') : 'TABLE' 'OF' 'NUMBER';
-'BEGIN'
-  'LET' N := NIX_NODES[F.N];
-  -- What it would choose by itself can depend on the rest, so that has to be there too.
-  'LET' USUAL := 'TABLE' 'OF' 'NUMBER';
-  'LET' S := SCOPE_IS(USUAL, F.AROUND);
-  'FOR' I := 1 'TO' COUNT(N.NAMES) 'DO' USUAL[N.NAMES[I]] := 'IF' N.NAMES[I] 'IN' GIVEN 'THEN' GIVEN[N.NAMES[I]] 'ELSE' 'IF' N.KIDS[I + 1] > 0 'THEN' LATER_IS(N.KIDS[I + 1], S) 'ELSE' KNOWN_IS(UNKNOWN("\(N.NAMES[I]) wasn't given"));
-  SCOPES[S].NAMES := USUAL;
-  'LET' OUT := GIVEN;
-  'FOR' I := 1 'TO' COUNT(N.NAMES) 'DO' 'BEGIN'
-    'LET' NAME := N.NAMES[I];
-    -- One with nothing usual is something that it needs, and not a choice.
-    'LET' V := 'IF' N.KIDS[I + 1] > 0 'THEN' GOT(USUAL[NAME]) 'ELSE' NIX_NOTHING;
-    'IF' V.SORT = NIX_SORT.IS_TRUTH 'THEN' 'BEGIN'
-      'IF' 'NOT' (NAME 'IN' FLAGS_FOUND) 'THEN' FLAGS_FOUND[NAME] := V.N = 1;
-      'LET' WORD := FLAG_WORD(NAME);
-      'IF' WORD 'IN' FLAG_WISHES 'THEN' OUT[NAME] := KNOWN_IS(NIX_TRUTH(FLAG_WISHES[WORD]));
-    'END'
-  'END'
-  'ANSWER' OUT;
-'END'
-
 -- A function that takes what it uses by name, given that: what is in GIVEN, and for the rest only names, as the
 -- recipe itself was. What it has a usual value for keeps that.
 'FUNCTION' NIX_CALLED_BY_NAME(F : NIX_VALUE_OF, GIVEN : 'TABLE' 'OF' 'NUMBER') : NIX_VALUE_OF;
@@ -692,17 +646,19 @@
   'LET' ALL := GIVEN;
   'FOR' I := 1 'TO' COUNT(N.NAMES) 'DO' 'IF' 'NOT' (N.NAMES[I] 'IN' ALL) 'AND' N.KIDS[I + 1] = 0 'THEN'
     ALL[N.NAMES[I]] := KNOWN_IS(NIX_NAMED_THING('IF' N.NAMES[I] 'IN' NIX_OWN 'THEN' "python3Packages.\(N.NAMES[I])" 'ELSE' N.NAMES[I]));
-  'ANSWER' CALLED_WITH(F, KNOWN_IS(NIX_NOTHING 'WITH' (SORT := NIX_SORT.IS_SET, SET := WITH_FLAGS(F, ALL))));
+  'ANSWER' CALLED_WITH(F, KNOWN_IS(NIX_NOTHING 'WITH' (SORT := NIX_SORT.IS_SET, SET := ALL)));
 'END'
 
 -- Some of what recipes ask for by name is so small that helpers.nix has it. The rest stays a name.
 'LET' NIX_HELPERS := ["runCommand", "runCommandLocal", "runCommandCC", "writeTextFile", "writeText", "writeTextDir", "writeScript", "writeScriptBin", "writeShellScript", "writeShellScriptBin", "writeShellApplication",
-  "symlinkJoin", "buildEnv", "linkFarm", "applyPatches", "maven.buildMavenPackage", "maven_4.buildMavenPackage"];
+  "symlinkJoin", "buildEnv", "linkFarm", "applyPatches", "maven.buildMavenPackage", "maven_4.buildMavenPackage",
+  "buildFHSEnv", "buildFHSEnvBubblewrap", "buildFHSUserEnv", "appimageTools.extract", "appimageTools.extractType1", "appimageTools.extractType2", "appimageTools.wrapType1", "appimageTools.wrapType2", "appimageTools.wrapAppImage", "appimageTools.defaultFhsEnvArgs"];
 -- One of those belongs to a tool, which there are two of.
 'LET' NIX_LIBRARY := ["makeSearchPath", "makeSearchPathOutput", "makeIncludePath", "singleton", "any", "all", "join", "flip", "remove", "subtractLists", "foldl'", "pipe", "concat", "concatMapAttrsStringSep", "checkListOfEnum", "addMetaAttrs", "optionalDrvAttr"];
 'FACT' HELPERS_AT := 0;                         -- the place of what that file comes to, once it is read
 'FUNCTION' NIX_NAMED_THING(NAME : 'TEXT') : NIX_VALUE_OF;
 'BEGIN'
+  'IF' NAME = "pkgs.lib" 'OR' STARTS(NAME, "pkgs.lib.") 'THEN' 'ANSWER' NIX_NAMED_THING(SLICE(NAME, 6, LENGTH(NAME) - 5));
   'LET' BARE := NAME;
   'FOR' 'EACH' B 'IN' ["pkgs.", "buildPackages.", "pkgsBuildHost."] 'DO' 'IF' STARTS(BARE, B) 'THEN' BARE := SLICE(BARE, LENGTH(B) + 1, LENGTH(BARE) - LENGTH(B));
   'LET' OF_LIB := STARTS(BARE, "lib.") 'AND' LAST_NAME(BARE) 'IN' NIX_LIBRARY;
@@ -712,7 +668,7 @@
     NIX_FROM := ".";
     'LET' F := WORKS_OUT(READ_NIX('FILE' "helpers.nix"), 0);
     NIX_FROM := BEFORE;
-    HELPERS_AT := KNOWN_IS(CALLED_WITH(F, KNOWN_IS(NIX_NOTHING 'WITH' (SORT := NIX_SORT.IS_SET, SET := ["stdenv" : KNOWN_IS(NIX_THING("stdenv")), "jdk_headless" : KNOWN_IS(NIX_THING("jdk_headless")), "lib" : KNOWN_IS(NIX_THING("lib")), "runtimeShell" : KNOWN_IS(NIX_THING("runtimeShell"))]))));
+    HELPERS_AT := KNOWN_IS(CALLED_WITH(F, KNOWN_IS(NIX_NOTHING 'WITH' (SORT := NIX_SORT.IS_SET, SET := ["stdenv" : KNOWN_IS(NIX_THING("stdenv")), "jdk_headless" : KNOWN_IS(NIX_THING("jdk_headless")), "pkgs" : KNOWN_IS(NIX_THING("pkgs")), "lib" : KNOWN_IS(NIX_THING("lib")), "runtimeShell" : KNOWN_IS(NIX_THING("runtimeShell"))]))));
   'END'
   'LET' ALL := HEAP[HELPERS_AT].IT;
   'IF' OF_LIB 'THEN' ALL := PART_OF(ALL, "library");
@@ -903,13 +859,21 @@
     'IF' NAME 'IN' V.SET 'THEN' 'ANSWER' GOT(V.SET[NAME]);
     'IF' "__made" 'IN' V.SET 'THEN' 'BEGIN'
       'IF' NAME = "finalPackage" 'THEN' 'ANSWER' V;
+      'IF' NAME = "outPath" 'THEN' 'ANSWER' NIX_FOLDER_OF(V);
+      'IF' NAME = "name" 'AND' "pname" 'IN' V.SET 'AND' "version" 'IN' V.SET 'THEN' 'BEGIN'
+        'LET' ITS := AS_TEXT(GOT(V.SET["pname"]), 'FALSE');
+        'LET' WHEN_IS := AS_TEXT(GOT(V.SET["version"]), 'FALSE');
+        'IF' ITS.SORT = NIX_SORT.IS_TEXT 'AND' WHEN_IS.SORT = NIX_SORT.IS_TEXT 'THEN' 'ANSWER' NIX_WORDS_OF("\(ITS.T)-\(WHEN_IS.T)");
+      'END'
+      -- The same program, said again with some of it changed. It waits for what that is.
+      'IF' NAME = "overrideAttrs" 'THEN' 'ANSWER' NIX_THING("__changed") 'WITH' (SORT := NIX_SORT.IS_WAITING, ITEMS := [KNOWN_IS(V)]);
       -- Everything goes in one folder here, and not in several as nixpkgs has it.
       'IF' NAME 'IN' ["out", "bin", "dev", "lib", "man", "doc", "data"] 'THEN' 'ANSWER' NIX_FOLDER_OF(V);
     'END'
     'ANSWER' UNKNOWN("nothing here is called \(NAME)");
   'END'
   'IF' V.SORT = NIX_SORT.IS_THING 'THEN' 'BEGIN'
-    'FOR' 'EACH' M 'IN' ["stdenv.hostPlatform.", "stdenv.buildPlatform.", "stdenv.targetPlatform.", "stdenvNoCC.hostPlatform.", "stdenvNoCC.buildPlatform.", "stdenv."] 'DO' 'BEGIN'
+    'FOR' 'EACH' M 'IN' ["stdenv.hostPlatform.", "stdenv.buildPlatform.", "stdenv.targetPlatform.", "stdenvNoCC.hostPlatform.", "stdenvNoCC.buildPlatform.", "stdenvNoCC.", "stdenv."] 'DO' 'BEGIN'
       -- clangStdenv and the like are for the same machine.
       'LET' WHOSE := SPLIT(V.T, ".")[1];
       'LET' FULL := ('IF' ENDS(WHOSE, "Stdenv") 'THEN' "stdenv\(SLICE(V.T, LENGTH(WHOSE) + 1, LENGTH(V.T) - LENGTH(WHOSE)))" 'ELSE' V.T) + ".\(NAME)";
@@ -1084,6 +1048,7 @@
   'IF' NAME 'IN' ["replaceVars", "pkgs.replaceVars"] 'THEN' 'ANSWER' 2;
   'IF' LAST = "makeDesktopItem" 'THEN' 'ANSWER' 1;
   'IF' NAME 'IN' NIX_CALLS 'THEN' 'ANSWER' 2;
+  'IF' NAME = "__changed" 'THEN' 'ANSWER' 2;
   'IF' LAST = "combinePackages" 'OR' LAST = "systemToDotnetRid" 'THEN' 'ANSWER' 1;
   'IF' LAST 'IN' ["withPackages", "makePythonPath", "toPythonApplication", "toPythonModule", "pythonOlder", "pythonAtLeast"] 'AND' (STARTS(NAME, "python") 'OR' FIND(NAME, ".python", 1) > 0 'OR' STARTS(NAME, "toPython")) 'THEN' 'ANSWER' 1;
   'IF' LAST = "override" 'OR' LAST = "overrideAttrs" 'THEN' 'ANSWER' 1;         -- buildGoModule.override { ... }
@@ -1159,6 +1124,22 @@
     -- What others may ask of a source.
     'IF' 'NOT' ("name" 'IN' A.SET) 'AND' LAST <> "fetchurl" 'THEN' A.SET["name"] := KNOWN_IS(NIX_WORDS_OF("source"));
     'IF' "tag" 'IN' A.SET 'AND' 'NOT' ("rev" 'IN' A.SET) 'THEN' 'BEGIN' 'LET' TAG := GOT(A.SET["tag"]); 'IF' TAG.SORT = NIX_SORT.IS_TEXT 'THEN' A.SET["rev"] := KNOWN_IS(NIX_WORDS_OF("refs/tags/\(TAG.T)")); 'END'
+    'ANSWER' A;
+  'END'
+  'IF' NAME = "__changed" 'THEN' 'BEGIN'
+    -- A is what it was. The change can be a function of that, or of what comes of it and that.
+    'LET' WHOLE := KNOWN_IS(UNKNOWN("the package itself"));
+    HEAP[WHOLE].STATE := 1;
+    'LET' MORE := GOT(G[2]);
+    'IF' MORE.SORT = NIX_SORT.IS_FUNCTION 'THEN' 'BEGIN'
+      'LET' FIRST := CALLED_WITH(MORE, G[1]);
+      MORE := 'IF' FIRST.SORT = NIX_SORT.IS_FUNCTION 'THEN' CALLED_WITH(CALLED_WITH(MORE, WHOLE), G[1]) 'ELSE' FIRST;
+    'END'
+    'IF' MORE.SORT <> NIX_SORT.IS_SET 'THEN' 'ANSWER' UNKNOWN(MORE.T);
+    'FOR' 'EACH' K 'IN' MORE.SET 'DO' A.SET[K] := MORE.SET[K];
+    A.SET["__which"] := KNOWN_IS(NIX_WORDS_OF(TEXT_OF(WHOLE)));
+    HEAP[WHOLE].IT := A;
+    HEAP[WHOLE].STATE := 2;
     'ANSWER' A;
   'END'
   'IF' MAKER(LAST) <> "" 'THEN' 'BEGIN'

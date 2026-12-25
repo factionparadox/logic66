@@ -105,6 +105,118 @@ python_with() {
     for u in "$@"; do for f in "$u"/bin/*; do [ -e "$at/bin/${f##*/}" ] || ln -s "$f" "$at/bin/"; done; done
 }
 
+# ---- The usual places ----
+
+# In $OUT/fhs, a system as other programs expect it: what is in each unit, by links in /usr. $1 is where glibc is.
+fhs_make() {
+    local root=$OUT/fhs u d i
+    mkdir -p "$root"/{etc,usr/{bin,sbin,lib64,lib32,libexec,share/glib-2.0/schemas}}
+    # This computer's fonts go here, if it has them in the usual place.
+    mkdir -p "$root/usr/share/fonts"
+    # The first that has something of a name is the one that is seen.
+    for u in "${fhsUnits[@]}"; do
+        [ -n "$u" ] || continue
+        for d in bin sbin libexec share etc include; do
+            [ -d "$u/$d" ] && [ ! -h "$u/$d" ] || continue
+            case $d in etc) i=$root/etc;; *) i=$root/usr/$d;; esac
+            link_all "$u/$d" "$i"
+        done
+        for d in lib lib64; do [ ! -d "$u/$d" ] || [ -h "$u/$d" ] || link_all "$u/$d" "$root/usr/lib64"; done
+    done
+    for d in bin sbin lib32 lib64 libexec; do ln -s "/usr/$d" "$root/$d"; done
+    ln -s /usr/lib64 "$root/lib"; ln -s /usr/lib64 "$root/usr/lib"
+    ln -sf /proc/mounts "$root/etc/mtab"
+    rm -f "$root/etc/ld.so.cache" "$root/etc/ld.so.conf" "$root/etc/profile"
+    printf '%s\n' /lib /lib/x86_64-linux-gnu /lib64 /usr/lib /usr/lib/x86_64-linux-gnu /usr/lib64 /run/opengl-driver/lib > "$root/etc/ld.so.conf"
+    for d in "$root"/usr/share/gsettings-schemas/*; do
+        for i in "$d"/glib-2.0/schemas/*.xml "$d"/glib-2.0/schemas/*.gschema.override; do ln -sf "$(readlink -f "$i")" "$root/usr/share/glib-2.0/schemas/"; done
+    done
+    rm -f "$root/usr/share/glib-2.0/schemas/gschemas.compiled"
+    ! has glib-compile-schemas || glib-compile-schemas "$root/usr/share/glib-2.0/schemas" || true
+}
+# fhs_start NAME BWRAP LIBC RUN PROFILE BEFORE MORE: the program that shows such a system and starts RUN in it. What of this
+# computer isn't in there is seen as it is, so that files are where they were.
+fhs_start() {
+    local name=$1 bwrap=$2 libc=$3 u ldconfig=
+    for u in $INPUTS "$libc"; do for f in "$u"/bin/ldconfig "$u"/sbin/ldconfig; do [ ! -x "$f" ] || [ -n "$ldconfig" ] || ldconfig=$f; done; done
+    mkdir -p "$OUT/bin"
+    # Inside: the list of where libraries are is made first, since the loader doesn't look in /usr by itself.
+    {
+        echo "#!$SHELL"
+        [ -z "$ldconfig" ] || echo "$ldconfig -f /etc/ld.so.conf -C /etc/ld.so.cache 2> /dev/null || true"
+        cat <<'IN'
+[ -z "${FHS_PRELOAD:-}" ] || export LD_PRELOAD=$FHS_PRELOAD
+unset FHS_PRELOAD
+export LOCALE_ARCHIVE="${LOCALE_ARCHIVE:-/usr/lib/locale/locale-archive}"
+export PATH="/run/wrappers/bin:/usr/bin:/usr/sbin:$PATH"
+export XDG_DATA_DIRS="${XDG_DATA_DIRS:+$XDG_DATA_DIRS:}/run/opengl-driver/share:/usr/local/share:/usr/share"
+export GST_PLUGIN_SYSTEM_PATH_1_0="/usr/lib/gstreamer-1.0${GST_PLUGIN_SYSTEM_PATH_1_0:+:$GST_PLUGIN_SYSTEM_PATH_1_0}"
+IN
+        printf '%s\nexec %s "$@"\n' "$5" "$4"
+    } > "$OUT/fhs/start"
+    {
+        printf '#!%s\nroot=%s libc=%s leads=%s\n%s\n' "$SHELL" "$OUT/fhs" "$libc" "$(command -v readlink)" "$6"
+        cat <<'START'
+see=() own=' /nix /dev /proc /etc '
+for i in "$root"/*; do
+    n=/${i##*/}
+    if [ "$n" = /etc ] || [ "$n" = /start ]; then continue
+    elif [ -L "$i" ]; then see+=(--symlink "$("$leads" "$i")" "$n")
+    else see+=(--ro-bind "$i" "$n"); fi
+    own="$own$n "
+done
+for i in "$root"/etc/*; do
+    n=${i##*/}
+    case "$n" in fonts|ssl) continue;; esac
+    if [ -L "$i" ]; then see+=(--symlink "$("$leads" "$i")" "/etc/$n"); else see+=(--ro-bind "$i" "/etc/$n"); fi
+done
+# Of this computer's settings, those that programs can't do without. They are the same as outside.
+if [ -e /.host-etc ]; then see+=(--ro-bind /.host-etc /.host-etc); elif [ -d /etc ]; then see+=(--ro-bind /etc /.host-etc); fi
+for n in static nix shells bashrc zshenv zshrc zprofile passwd group shadow hosts resolv.conf nsswitch.conf profiles login.defs localtime zoneinfo machine-id os-release pam.d fonts alsa asound.conf ssl/certs ca-certificates pki dconf egl; do
+    [ -e "/etc/$n" ] && [ ! -e "$root/etc/$n" ] && [ ! -L "$root/etc/$n" ] || case "$n" in fonts|ssl/*) [ -e "/etc/$n" ];; *) false;; esac || continue
+    see+=(--symlink "/.host-etc/$n" "/etc/$n")
+done
+for i in /*; do case "$own" in *" $i "*) ;; *) [ ! -d "$i" ] || [ "$i" = /.host-etc ] || see+=(--bind "$i" "$i");; esac; done
+# Letters to write with, if this computer has them where most do.
+[ ! -d /usr/share/fonts ] || see+=(--ro-bind /usr/share/fonts /usr/share/fonts)
+# The way to windows of X11, and to no others that may be there.
+if [ -d /tmp ]; then
+    see+=(--tmpfs /tmp/.X11-unix)
+    case "${DISPLAY:-}" in *:*) n=${DISPLAY#*:}; n=/tmp/.X11-unix/X${n%%.*}; see+=(--ro-bind-try "$n" "$n");; esac
+fi
+# The loader looks for that list in a folder of its own.
+look=()
+if [ -d "$libc/etc" ]; then
+    look=(--tmpfs "$libc/etc" --symlink /etc/ld.so.conf "$libc/etc/ld.so.conf" --symlink /etc/ld.so.cache "$libc/etc/ld.so.cache")
+    [ ! -e "$libc/etc/rpc" ] || look+=(--ro-bind "$libc/etc/rpc" "$libc/etc/rpc")
+    look+=(--remount-ro "$libc/etc")
+fi
+[ -z "${LD_PRELOAD:-}" ] || export FHS_PRELOAD=$LD_PRELOAD; unset LD_PRELOAD
+START
+        printf 'exec %s/bin/bwrap --dev-bind /dev /dev --proc /proc --bind /nix /nix "${look[@]}" --tmpfs /etc "${see[@]}" %s "$root/start" "$@"\n' "$bwrap" "$7"
+    } > "$OUT/bin/$name"
+    chmod +x "$OUT/fhs/start" "$OUT/bin/$name"
+}
+# appimage_open FILE TO: what is in one of those. The last part of the file is a whole folder, after the program that
+# would show it. There are two sorts, and the file says which it is.
+appimage_open() {
+    local sort at
+    sort=$(LC_ALL=C od -An -tx1 -j8 -N3 "$1" | tr -d ' \n')
+    case "$sort" in
+        414901) needs bsdtar LIBARCHIVE; mkdir -p "$2"; bsdtar -x -C "$2" -f "$1";;
+        414902)
+            needs unsquashfs SQUASHFS_TOOLS
+            # Where the program ends is where its table of parts does.
+            # at_is FILE PLACE SIZE: a number in it, of so many bytes, the smallest first.
+            at_is() { local n=0 b by=1; for b in $(LC_ALL=C od -An -tu1 -j"$2" -N"$3" "$1"); do n=$((n + b * by)); by=$((by * 256)); done; echo $n; }
+            at=$(($(at_is "$1" 40 8) + $(at_is "$1" 58 2) * $(at_is "$1" 60 2)))
+            [ ! -d "$2" ] || rmdir "$2"
+            unsquashfs -q -no-progress -no-xattrs -d "$2" -o "$at" "$1"
+            chmod -R go-w,u+w "$2";;
+        *) echo "${1##*/} isn't an AppImage"; return 1;;
+    esac
+}
+
 # ---- Java ----
 
 # Before Maven fetches: it doesn't go by what others do for a network that is reached through another computer, or for
@@ -273,7 +385,7 @@ dotnet_put() {
 
 # The name of a file in the store without the letters before it, for steps that ask for that.
 stripHash() { local n=${1%/}; n=${n##*/}; [[ ! "$n" =~ ^[a-z0-9]{32}- ]] || n=${n:33}; printf '%s\n' "$n"; }
-[ ! -f /build/upstream ] || { theirs=1; . /build/upstream; [ -z "${src_part:-}" ] || src=$src/$src_part; [ -z "${src_made:-}" ] || { src=$src_made; [ -d "$src" ] || SOURCE_1=$src; }; }
+[ ! -f /build/upstream ] || { theirs=1; mkdir -p /build/hook/nix-support; : > /build/hook/nix-support/setup-hook; . /build/upstream; [ -z "${src_part:-}" ] || src=$src/$src_part; [ -z "${src_made:-}" ] || { src=$src_made; [ -d "$src" ] || SOURCE_1=$src; }; }
 # Steps read several sources as one line of words, so that is what they are given.
 all_srcs=("${srcs[@]}")
 [ ${#all_srcs[@]} -eq 0 ] || [ -n "${__structuredAttrs:-}" ] || { unset srcs; srcs="${all_srcs[*]}"; }
