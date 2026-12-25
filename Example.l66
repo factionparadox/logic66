@@ -3,50 +3,80 @@
 'SWITCH' ALERT := CALM, WATCHFUL, GRAVE;
 
 'RECORD' MACHINE;
-  NAME   : 'TEXT';
-  DRAWS  : 'NUMBER';
-  WORTH  : 'NUMBER';
-  DOES   : 'TEXT';
+  NAME  : 'TEXT';
+  DRAWS : 'NUMBER';
+  WORTH : 'NUMBER';
+'END'
+
+'FUNCTION' BUILT(
+  N : 'TEXT', D : 'NUMBER', W : 'NUMBER'
+) : MACHINE;
+'BEGIN'
+  'ANSWER' MACHINE(
+    NAME := N, DRAWS := D, WORTH := W
+  );
 'END'
 
 'LET' MACHINES := [
-  MACHINE(NAME := "Kettle",         DRAWS := 9,  WORTH := 3, DOES := "makes the tea"),
-  MACHINE(NAME := "Air and heat",   DRAWS := 30, WORTH := 1, DOES := "keeps everyone alive"),
-  MACHINE(NAME := "Tracking dish",  DRAWS := 22, WORTH := 2, DOES := "watches the other planet"),
-  MACHINE(NAME := "Radio",          DRAWS := 12, WORTH := 2, DOES := "speaks to Geneva"),
-  MACHINE(NAME := "Lights",         DRAWS := 14, WORTH := 3, DOES := "shows people where they are"),
-  MACHINE(NAME := "Gramophone",     DRAWS := 5,  WORTH := 4, DOES := "plays the one record they have")
+  BUILT("Kettle",     9,  3),
+  BUILT("Air",        30, 1),
+  BUILT("Dish",       22, 2),
+  BUILT("Radio",      12, 2),
+  BUILT("Lights",     14, 3),
+  BUILT("Gramophone", 5,  4)
 ];
 
-'LET' CREW := ["Barclay" : "looks after the reactor", "Cutler" : "gives the orders", "Dyson" : "reads the instruments"];
+'LET' CREW := [
+  "Barclay" : "The reactor",
+  "Cutler"  : "The orders",
+  "Dyson"   : "The instruments"
+];
 
 'FACT' DISTANCE := 900;
 'FACT' REACTOR  := 100;
 
-'RULE' STATE   := 'IF' DISTANCE < 200 'THEN' ALERT.GRAVE 'ELSE' 'IF' DISTANCE < 600 'THEN' ALERT.WATCHFUL 'ELSE' ALERT.CALM;
+'RULE' STATE :=
+  'IF' DISTANCE < 200 'THEN' ALERT.GRAVE
+  'ELSE' 'IF' DISTANCE < 600
+    'THEN' ALERT.WATCHFUL
+    'ELSE' ALERT.CALM;
+
 'RULE' RUNNING := AFFORDABLE(REACTOR);
-'RULE' IN_THE_DARK := 'NOT' ("Lights" 'IN' RUNNING);
 
-'WHEN' 'CHANGED' STATE         'DO' PRINT("            >> The alert is now \(STATE).");
-'WHEN' IN_THE_DARK             'DO' PRINT("            >> The lights go out. Somebody finds a torch.");
-'WHEN' REACTOR < 45            'DO' PRINT("            >> Barclay says that this can't go on.");
+'RULE' DARK := 'NOT' ("Lights" 'IN' RUNNING);
 
-'FUNCTION' AFFORDABLE(POWER : 'NUMBER') : 'LIST' 'OF' 'TEXT';
+'WHEN' 'CHANGED' STATE 'DO'
+  PRINT("  >> Alert. \(STATE)");
+
+'WHEN' DARK 'DO'
+  PRINT("  >> The lights go out.");
+
+'WHEN' REACTOR < 45 'DO'
+  PRINT("  >> This can't go on.");
+
+'FUNCTION' BEFORE(A : MACHINE, B : MACHINE)
+  : 'TRUTH';
+'BEGIN'
+  'IF' A.WORTH = B.WORTH 'THEN'
+    'ANSWER' A.DRAWS < B.DRAWS;
+  'ANSWER' A.WORTH < B.WORTH;
+'END'
+
+'FUNCTION' AFFORDABLE(POWER : 'NUMBER')
+  : 'LIST' 'OF' 'TEXT';
 'BEGIN'
   'LET' KEPT := 'LIST' 'OF' 'TEXT';
   'LET' LEFT := POWER;
-  'FOR' 'EACH' M 'IN' SORTED(MACHINES, MATTERS_MORE) 'DO'
-    'IF' M.DRAWS <= LEFT 'THEN' 'BEGIN'
-      'ADD' M.NAME 'TO' KEPT;
-      LEFT := LEFT - M.DRAWS;
-    'END'
+  'FOR' 'EACH' M 'IN' SORTED(MACHINES, BEFORE)
+  'DO' 'IF' M.DRAWS <= LEFT 'THEN' 'BEGIN'
+    'ADD' M.NAME 'TO' KEPT;
+    LEFT := LEFT - M.DRAWS;
+  'END'
   'ANSWER' KEPT;
 'END'
 
-'FUNCTION' MATTERS_MORE(A : MACHINE, B : MACHINE) : 'TRUTH';
-'BEGIN' 'ANSWER' A.WORTH < B.WORTH 'OR' (A.WORTH = B.WORTH 'AND' A.DRAWS < B.DRAWS); 'END'
-
-'FUNCTION' DRAINED(MILES : 'NUMBER') : 'NUMBER';
+'FUNCTION' DRAINED(MILES : 'NUMBER')
+  : 'NUMBER';
 'BEGIN'
   'IF' MILES = 0 'THEN' 'REFUSE' "It is here";
   'ANSWER' 3000 / MILES + 2;
@@ -55,105 +85,120 @@
 'FUNCTION' BAR(N : 'NUMBER') : 'TEXT';
 'BEGIN'
   'LET' OUT := "";
-  'FOR' I := 1 'TO' 20 'DO' OUT := OUT + ('IF' I * 5 <= N 'THEN' "█" 'ELSE' "░");
+  'FOR' I := 1 'TO' 10 'DO'
+    'IF' I * 10 <= N
+      'THEN' OUT := OUT + "█"
+      'ELSE' OUT := OUT + "░";
   'ANSWER' OUT;
 'END'
 
-'FUNCTION' PADDED(WORDS : 'TEXT', WIDTH : 'NUMBER') : 'TEXT';
+'FUNCTION' PADDED(WORDS : 'TEXT') : 'TEXT';
 'BEGIN'
   'LET' OUT := WORDS;
-  'WHILE' LENGTH(OUT) < WIDTH 'DO' OUT := OUT + " ";
+  'WHILE' LENGTH(OUT) < 14 'DO'
+    OUT := OUT + " ";
   'ANSWER' OUT;
 'END'
 
 'PROCEDURE' HEADING(WORDS : 'TEXT');
 'BEGIN'
-  'LET' LINE := "";
-  'FOR' I := 1 'TO' LENGTH(WORDS) 'DO' LINE := LINE + "-";
   PRINT("");
-  PRINT(" \(CAPITALS(WORDS))");
-  PRINT(" \(LINE)");
+  PRINT(CAPITALS(WORDS));
   PRINT("");
 'END'
 
 'PROCEDURE' SHOW_THE_BASE;
 'BEGIN'
   HEADING("The base");
-  'FOR' 'EACH' WHO 'IN' CREW 'DO' PRINT("    \(PADDED(WHO + ".", 16))\(CAPITALS(SLICE(CREW[WHO], 1, 1)))\(SLICE(CREW[WHO], 2, LENGTH(CREW[WHO]) - 1))");
+  'FOR' 'EACH' WHO 'IN' CREW 'DO'
+    PRINT("  \(PADDED(WHO))\(CREW[WHO])");
   PRINT("");
-  'FOR' 'EACH' M 'IN' SORTED(MACHINES, MATTERS_MORE) 'DO' PRINT("    \(PADDED(M.NAME + ".", 16))\(M.DOES), for \(M.DRAWS)");
-
-  'LET' TOTAL := 0;
-  'FOR' 'EACH' D 'IN' ('EACH' M 'IN' MACHINES 'GIVES' M.DRAWS) 'DO' TOTAL := TOTAL + D;
-  PRINT("");
-  PRINT("    All of it together needs \(TOTAL), and the reactor gives \(REACTOR).");
+  'FOR' 'EACH' M 'IN' SORTED(MACHINES, BEFORE)
+  'DO'
+    PRINT("  \(PADDED(M.NAME))\(M.DRAWS)");
 'END'
 
 'PROCEDURE' PASS_A_DAY(DAY : 'NUMBER');
 'BEGIN'
-  'LET' BEFORE := RUNNING;
-  'LET' MILES  := DISTANCE - 120;
-  'LET' POWER  := REACTOR - DRAINED(MILES);
+  'LET' WAS   := RUNNING;
+  'LET' MILES := DISTANCE - 120;
+  'LET' POWER := REACTOR - DRAINED(MILES);
   'IF' POWER < 0 'THEN' POWER := 0;
-  PRINT("    Day \(DAY).  \(BAR(POWER))  \(POWER)");
+  PRINT("Day \(DAY)  \(BAR(POWER))  \(POWER)");
 
   DISTANCE := MILES;
   REACTOR  := POWER;
 
-  'LET' LOST   := 'EACH' NAME 'IN' BEFORE 'WHERE' 'NOT' (NAME 'IN' RUNNING);
-  'LET' GAINED := 'EACH' NAME 'IN' RUNNING 'WHERE' 'NOT' (NAME 'IN' BEFORE);
-  'IF' COUNT(LOST) > 0   'THEN' PRINT("            Turned off: \(JOINED(LOST, ", ")).");
-  'IF' COUNT(GAINED) > 0 'THEN' PRINT("            There is enough again for: \(JOINED(GAINED, ", ")).");
+  'FOR' 'EACH' NAME 'IN' WAS 'DO'
+    'IF' 'NOT' (NAME 'IN' RUNNING) 'THEN'
+      PRINT("  Off. \(NAME)");
+  'FOR' 'EACH' NAME 'IN' RUNNING 'DO'
+    'IF' 'NOT' (NAME 'IN' WAS) 'THEN'
+      PRINT("  On.  \(NAME)");
 'END'
 
 'FUNCTION' VERDICT : 'TEXT';
 'BEGIN'
   'ANSWER' 'CASE' STATE
-    'OF' ALERT.CALM     'THEN' "There is nothing to be concerned about."
-    'OF' ALERT.WATCHFUL 'THEN' "There is something to be concerned about."
-    'OF' ALERT.GRAVE    'THEN' "Concern is an emotion. It will not help."
+    'OF' ALERT.CALM 'THEN'
+      "There is no concern."
+    'OF' ALERT.WATCHFUL 'THEN'
+      "There is some concern."
+    'OF' ALERT.GRAVE 'THEN'
+      "Concern is an emotion."
   'END';
 'END'
 
-'PROCEDURE' ASK_THE_VISITOR;
+'FUNCTION' ASKED(WORDS : 'TEXT') : 'TRUTH';
+'BEGIN'
+  SAY("  \(WORDS) Y or N? ");
+  'LET' K := 0;
+  'WHILE' 'NOT' (K 'IN' [89, 121, 78, 110])
+    'DO' K := KEY();
+  'LET' YES := K 'IN' [89, 121];
+  PRINT('IF' YES 'THEN' "Yes" 'ELSE' "No");
+  'ANSWER' YES;
+'END'
+
+'PROCEDURE' MEET_THE_VISITOR;
 'BEGIN'
   HEADING("A visitor");
-  'LET' QUESTIONS := ["Do you feel the cold?", "Do you ever get tired?", "Would you miss the kettle?"];
   'LET' WEAKNESSES := 0;
-  'FOR' 'EACH' Q 'IN' QUESTIONS 'DO' 'BEGIN'
-    SAY("    \(PADDED(Q, 30))Y or N?  ");
-    'LET' PRESSED := 0;
-    'WHILE' 'NOT' (PRESSED 'IN' [89, 121, 78, 110]) 'DO' PRESSED := KEY();
-    'LET' YES := PRESSED = 89 'OR' PRESSED = 121;
-    PRINT('IF' YES 'THEN' "Yes" 'ELSE' "No");
-    'IF' YES 'THEN' WEAKNESSES := WEAKNESSES + 1;
-  'END'
+  'FOR' 'EACH' Q 'IN' [
+    "Do you feel the cold?",
+    "Do you ever get tired?",
+    "Would you miss tea?"
+  ] 'DO'
+    'IF' ASKED(Q) 'THEN'
+      WEAKNESSES := WEAKNESSES + 1;
   PRINT("");
-  PRINT("    " + 'CASE' WEAKNESSES
-    'OF' 0 'THEN' "No weaknesses. You are one of us already."
-    'OF' 3 'THEN' "Three weaknesses out of three. You are human. Stay that way."
-    'OTHERWISE' "Weaknesses: \(WEAKNESSES). They can be removed."
-  'END');
+  'CASE' WEAKNESSES
+    'OF' 0 'THEN' PRINT("  You are like us.");
+    'OF' 3 'THEN' PRINT("  You are human.");
+    'OTHERWISE' 'BEGIN'
+      PRINT("  Weaknesses. \(WEAKNESSES)");
+      PRINT("  They can be removed.");
+    'END'
+  'END'
 'END'
 
 'PROGRAM' EXAMPLE;
 'BEGIN'
   SHOW_THE_BASE();
 
-  HEADING("The planet comes nearer");
+  HEADING("Mondas comes nearer");
   'FOR' DAY := 1 'TO' 7 'DO' PASS_A_DAY(DAY);
 
   HEADING("Report");
-  PRINT("    Distance.  \(DISTANCE) thousand miles");
-  PRINT("    Alert.     \(STATE)");
-  PRINT("    Running.   \('IF' COUNT(RUNNING) = 0 'THEN' "Nothing" 'ELSE' JOINED(RUNNING, ", "))");
-  PRINT("    Analysis.  \(VERDICT())");
+  PRINT("  Distance.  \(DISTANCE)");
+  PRINT("  Alert.     \(STATE)");
+  PRINT("  Running.   \(COUNT(RUNNING))");
+  PRINT("  Analysis.  \(VERDICT())");
 
-  PRINT("");
-  'ATTEMPT' PRINT("    When it arrives it will take \(DRAINED(0)) a day.")
-  'REFUSED' WHY 'DO' PRINT("    When it arrives: no answer. \(WHY).");
+  'ATTEMPT' PRINT("  \(DRAINED(0))")
+  'REFUSED' WHY 'DO'
+    PRINT("  Arrival.   \(WHY).");
 
-  'ATTEMPT' ASK_THE_VISITOR()
-  'REFUSED' WHY 'DO' PRINT("nobody answers.");
-  PRINT("");
+  'ATTEMPT' MEET_THE_VISITOR()
+  'REFUSED' WHY 'DO' PRINT("No answer.");
 'END'
