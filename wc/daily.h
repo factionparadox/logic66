@@ -307,6 +307,62 @@ static bool hear_notices(struct wl_display *d)
     return true;
 }
 
+/* ---- Orders from programs ---- */
+
+/* A program that this person runs can give an order, as Gern does: a line for each, written
+   into a pipe that has a name. Nobody else can open it. It is held open for writing here as
+   well, so that it doesn't end when a program that wrote to it does. */
+static char orders_name[108];
+static int orders = -1;
+
+static int order_ready(int fd, uint32_t mask, void *data)
+{
+    static char line[400];
+    static size_t have;
+    static bool too_long;
+    char got[1024];
+    ssize_t n;
+    (void)mask;
+    (void)data;
+    while ((n = read(fd, got, sizeof got)) > 0)
+        for (ssize_t i = 0; i < n; i++)
+            if (got[i] == '\n') {
+                struct happening *h = have && !too_long ? note(l66_HAPPENING_ORDERED, NULL) : NULL;
+                if (h) {
+                    memcpy(h->words, line, have);       /* the rest of it is 0 */
+                }
+                have = 0;
+                too_long = false;
+            } else if (have < sizeof line - 1)
+                line[have++] = got[i];
+            else
+                too_long = true;
+    return 0;
+}
+
+static void orders_end(void)
+{
+    char listed[120];
+    if (orders < 0)
+        return;
+    unlink(orders_name);
+    snprintf(listed, sizeof listed, "%s.windows", orders_name);
+    unlink(listed);
+}
+
+static const char *hear_orders(struct wl_display *d)
+{
+    const char *folder = getenv("XDG_RUNTIME_DIR"), *name = getenv("WAYLAND_DISPLAY");
+    if (!folder || !name || (size_t)snprintf(orders_name, sizeof orders_name, "%s/mondas-%s", folder, name) >= sizeof orders_name)
+        return "";
+    unlink(orders_name);                /* one that was left behind */
+    if (mkfifo(orders_name, 0600) || (orders = open(orders_name, O_RDWR | O_NONBLOCK | O_CLOEXEC)) < 0)
+        return "";
+    setenv("MONDAS_ORDERS", orders_name, 1);
+    wl_event_loop_add_fd(wl_display_get_event_loop(d), orders, WL_EVENT_READABLE, order_ready, NULL);
+    return orders_name;
+}
+
 /* ---- The smaller things ---- */
 
 /* A program would like the pointer to look like something. */

@@ -5,9 +5,9 @@
 -- read, with boot/start.efi, the kernel and the archive on it; and the disk itself,
 -- laid out as cybrpk's own folder is, so that cybrpk works on it from the inside.
 --
--- The kernel is this computer's, with all its parts, and so is what the hardware here
--- is sent when it is started: a wireless card and a graphics card are of no use
--- without. So a disk made here is sure to have what this computer needs, and may not
+-- The kernel is the system's own, or else this computer's, with all its parts. What the
+-- hardware is sent when it is started comes from this computer: a wireless card and a
+-- graphics card are of no use without. So a disk made here is sure to have what this computer needs, and may not
 -- have what another does.
 --
 -- An ISO is the same system for any computer: it has what every piece of hardware that
@@ -94,9 +94,18 @@
     'IF' LINE <> "" 'THEN' 'ADD' SPLIT(LINE, " ")[1] 'TO' IN_USE;
   'LET' SOUND := ALL;
   'LET' LINES := 'LIST' 'OF' 'TEXT';
+  -- modinfo only knows this computer's own kernel by the names of its parts, so for
+  -- another they are looked for by hand.
+  'LET' FILES_OF := 'TABLE' 'OF' 'TEXT';
+  'IF' K.OURS 'THEN' 'FOR' 'EACH' LINE 'IN' SPLIT(READ_FILE(K.MODULES + "/modules.dep"), "\n") 'DO' 'IF' LINE <> "" 'THEN' 'BEGIN'
+    'LET' FILE := SPLIT(LINE, ":")[1];
+    'LET' PIECES := SPLIT(FILE, "/");
+    FILES_OF[JOINED(SPLIT(SPLIT(PIECES[COUNT(PIECES)], ".ko")[1], "-"), "_")] := K.MODULES + "/" + FILE;
+  'END'
   'FOR' 'EACH' NAME 'IN' IN_USE 'DO' 'IF' NAME <> "" 'THEN' 'BEGIN'
     'IF' STARTS(NAME, "snd_sof") 'THEN' SOUND := 'TRUE';
-    LINES := LINES + ASKED_FOR(K, [NAME]);
+    'IF' 'NOT' K.OURS 'THEN' LINES := LINES + ASKED_FOR(K, [NAME])
+    'ELSE' 'IF' JOINED(SPLIT(NAME, "-"), "_") 'IN' FILES_OF 'THEN' LINES := LINES + ASKED_FOR(K, [FILES_OF[JOINED(SPLIT(NAME, "-"), "_")]]);
   'END'
   'IF' ALL 'THEN' 'BEGIN'
     'LET' SOME := 'LIST' 'OF' 'TEXT';
@@ -152,7 +161,8 @@
   'IF' EXISTS(P.ROOT + "/names") 'THEN' COPY_TO(P.ROOT + "/names", TREE + "/names");
 
   READING("Copying", "the kernel's parts");
-  MUST(["cp", "-r", "--no-preserve=ownership", "--", K.MODULES + "/.", TREE + "/kernel/modules"], K.MODULES + ". Can't be copied");
+  -- Mondas's own are in the store already, so they are only linked to.
+  MUST(["cp", 'IF' K.OURS 'THEN' "-al" 'ELSE' "-r", "--no-preserve=ownership", "--", K.MODULES + "/.", TREE + "/kernel/modules"], K.MODULES + ". Can't be copied");
   -- Links to where the kernel was built, which isn't on the disk.
   'FOR' 'EACH' L 'IN' ["build", "source"] 'DO' CLEAR(TREE + "/kernel/modules/" + L);
   READING("Hardware", TEXT_OF(COPY_SENT(K, TREE + "/kernel/firmware", FOR_ALL)) + " files that it is sent");
@@ -224,10 +234,10 @@
 'PROCEDURE' MAKE_IMAGE(P : PLACES, IMAGE : 'TEXT', FREE : 'NUMBER');
 'BEGIN'
   'LET' N := READY_FOR(P, IMAGE, ["mformat", "sfdisk", "mke2fs", "modinfo"]);
-  'LET' K := FIND_KERNEL();
+  'LET' K := FIND_KERNEL(P, N);
   HEADING("IMAGE");
   READING("System", TEXT_OF(N));
-  READING("Kernel", K.RELEASE + ", borrowed from this computer");
+  READING("Kernel", KERNEL_WORDS(K));
   'LET' TREE := P.ROOT + "/work/disk";
   LAY_OUT(P, K, N, TREE, 'FALSE');
   'LET' DISK := TRIM(READ_FILE("/proc/sys/kernel/random/uuid"));
@@ -269,10 +279,10 @@
 'PROCEDURE' MAKE_ISO(P : PLACES, IMAGE : 'TEXT');
 'BEGIN'
   'LET' N := READY_FOR(P, IMAGE, ["mformat", "mksquashfs", "xorriso", "modinfo"]);
-  'LET' K := FIND_KERNEL();
+  'LET' K := FIND_KERNEL(P, N);
   HEADING("ISO");
   READING("System", TEXT_OF(N));
-  READING("Kernel", K.RELEASE + ", borrowed from this computer");
+  READING("Kernel", KERNEL_WORDS(K));
   'LET' TREE := P.ROOT + "/work/disk";
   LAY_OUT(P, K, N, TREE, 'TRUE');
 

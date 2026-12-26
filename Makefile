@@ -4,6 +4,7 @@
 #   make needs    install what the compositor is built with, on Debian and MX
 #   make wc       build the compositor, which needs wlroots 0.18, and Krail, music and view
 #   make desktop  build all of that, ready for cybrpk to put in a system
+#   make kernel   make Mondas's own kernel, which takes from ten minutes to an hour or two
 #   make qt       build the look for Qt programs
 #   make test     build both and run every test
 #   make clean    remove what was built
@@ -11,7 +12,7 @@ CC     ?= cc
 CFLAGS ?= -O2 -Wall -Wextra
 
 # Programs that fill a terminal, and those that only print.
-APPS = files edit link shav readout talon tool sound guide player light ask
+APPS = gern files edit link shav readout talon tool sound guide player light ask
 # What looks after devices and seats.
 KEEPERS = keepers/seats keepers/devices keepers/enclose keepers/envoy keepers/scribe
 # These use libraries, so they are made with the desktop.
@@ -107,6 +108,20 @@ apps/krail: apps/krail.l66 apps/cells.l66 apps/pictures.l66 apps/pictures.h apps
 		$(TALKS:%=apps/made/%.h) $(wildcard lib/*.l66)
 	./l66 build $<
 
+# Mondas's own kernel. It only has to be made once, and again when kernel/parts.l66 changes.
+KERNEL_NEEDS = build-essential flex bison bc libelf-dev libssl-dev kmod zstd xz-utils curl
+kernel-needs:
+	sudo apt-get install -y $(KERNEL_NEEDS)
+
+kernel/kernel: kernel/kernel.l66 kernel/parts.l66 l66 $(wildcard lib/*.l66)
+	./l66 build $<
+
+kernel: kernel/kernel
+	@missing=; for p in $(KERNEL_NEEDS); do dpkg-query -W -f '$${db:Status-Abbrev}' $$p 2>/dev/null | grep -q '^.i' || missing="$$missing $$p"; done; \
+	if [ -n "$$missing" ] && command -v dpkg >/dev/null; then \
+		echo; echo " REFUSED"; echo " -------"; echo; echo "    Missing.  $$missing"; echo "    Remedy.    make kernel-needs"; echo; exit 1; fi
+	kernel/kernel make
+
 # The look for Qt programs. Each half needs that version's files for building with.
 qt: wc/share/qt5/styles/mondas.so wc/share/qt6/styles/mondas.so
 
@@ -129,6 +144,6 @@ test: all
 	cybrpk/tests/run.sh
 
 clean:
-	rm -f l66 l66-1 cybrpk/cybrpk init/init $(APPS:%=apps/%) $(LINKED:%=apps/%) net/tunnel $(KEEPERS) apps/made/*.[ch] wc/mondas-wc wc/*-protocol.h wc/share/qt?/styles/mondas.so boot/*.o boot/start.efi
+	rm -f l66 l66-1 cybrpk/cybrpk init/init $(APPS:%=apps/%) $(LINKED:%=apps/%) net/tunnel $(KEEPERS) apps/made/*.[ch] wc/mondas-wc wc/*-protocol.h wc/share/qt?/styles/mondas.so boot/*.o boot/start.efi kernel/kernel
 
-.PHONY: all needs wc desktop qt test clean have-needs
+.PHONY: all needs wc desktop qt test clean have-needs kernel kernel-needs

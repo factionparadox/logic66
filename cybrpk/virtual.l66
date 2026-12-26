@@ -1,7 +1,7 @@
 -- Starting a system in a virtual machine.
 --
--- QEMU stands in for the hardware. It is given three things: a kernel, which
--- for now is borrowed from the computer this runs on; a small archive that
+-- QEMU stands in for the hardware. It is given three things: a kernel, which is Mondas's
+-- own or borrowed from the computer this runs on; a small archive that
 -- holds init and the parts of the kernel init has to load; and the store and
 -- the system, as folders that can be read but not changed. Nothing is written
 -- outside cybrpk's own folder, and nothing about how the computer starts is
@@ -51,14 +51,26 @@
   RELEASE : 'TEXT';
   FILE    : 'TEXT';
   MODULES : 'TEXT';     -- the folder they are in
+  OURS    : 'TRUTH';    -- is it Mondas's own?
 'END'
 
-'FUNCTION' FIND_KERNEL : KERNEL;
+'FUNCTION' KERNEL_WORDS(K : KERNEL) : 'TEXT';
+'BEGIN' 'ANSWER' K.RELEASE + ('IF' K.OURS 'THEN' "" 'ELSE' ", borrowed from this computer"); 'END'
+
+-- The kernel of system N: the unit that it says its kernel is in, or this computer's.
+'FUNCTION' FIND_KERNEL(P : PLACES, N : 'NUMBER') : KERNEL;
 'BEGIN'
+  'LET' SAID := SYSTEM_FOLDER(P, N) + "/config/mondas/kernel";
+  'IF' EXISTS(SAID) 'THEN' 'BEGIN'
+    'LET' UNIT := P.ROOT + TRIM(READ_FILE(SAID));
+    'IF' 'NOT' EXISTS(UNIT + "/release") 'THEN' 'REFUSE' UNIT + ". Isn't a kernel";
+    'ANSWER' KERNEL(RELEASE := TRIM(READ_FILE(UNIT + "/release")), FILE := UNIT + "/kernel", MODULES := UNIT + "/modules", OURS := 'TRUE');
+  'END'
   'LET' RELEASE := TRIM(OUTPUT_OF(["uname", "-r"]));
   'LET' K := KERNEL(RELEASE := RELEASE,
                   FILE    := SETTING_OR("CYBRPK_KERNEL", "/boot/vmlinuz-" + RELEASE),
-                  MODULES := SETTING_OR("CYBRPK_MODULES", "/lib/modules/" + RELEASE));
+                  MODULES := SETTING_OR("CYBRPK_MODULES", "/lib/modules/" + RELEASE),
+                  OURS    := 'FALSE');
   'IF' 'NOT' EXISTS(K.FILE) 'THEN' 'REFUSE' K.FILE + ". Not found";
   'IF' COMMAND(["test", "-r", K.FILE]) <> 0 'THEN' 'REFUSE' K.FILE + ". Only the administrator can read it";
   'ANSWER' K;
@@ -191,10 +203,10 @@
   'IF' NOW = 0 'THEN' 'REFUSE' "No system yet; cybrpk switch makes one";
   'IF' 'NOT' EXISTS(P.ROOT + "/current/config/mondas/machine") 'THEN'
     'REFUSE' "System " + TEXT_OF(NOW) + " isn't for a machine of its own; see MACHINE.ENABLE in mondas/machine.l66";
-  'LET' K := FIND_KERNEL();
+  'LET' K := FIND_KERNEL(P, NOW);
   HEADING("MACHINE");
   READING("System", TEXT_OF(NOW));
-  READING("Kernel", K.RELEASE + ", borrowed from this computer");
+  READING("Kernel", KERNEL_WORDS(K));
   'LET' ARCHIVE := MAKE_ARCHIVE(P, K, ["virtio_pci", "9pnet_virtio", "9p", "virtio_net", "af_packet"], 'TRUE');
   -- "none" keeps people's files in memory only.
   'LET' HOMES := SETTING_OR("CYBRPK_HOME", P.ROOT + "/home");

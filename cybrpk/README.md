@@ -138,7 +138,7 @@ Sound goes to this computer's PipeWire or PulseAudio, if one of them is running.
 
 - **It only ever makes a new file.** It refuses a device, and a file that is already there. Nothing on this computer's own disk is changed.
 - **It starts by UEFI,** with `boot/start.efi`, which is part of Mondas. It isn't signed, so Secure Boot has to be off.
-- **It carries this computer's kernel,** all its modules, and the firmware that the hardware here asks for. `CYBRPK_ALSO` names more modules, for a computer with other hardware.
+- **It carries this computer's kernel,** or [Mondas's own](../kernel/README.md) if the system asks for that, all its modules, and the firmware that the hardware here asks for. `CYBRPK_ALSO` names more modules, for a computer with other hardware.
 - **Files on it are kept,** the ones in `/home` and the system itself. It begins with an empty home, but for a copy of `~/mondas`.
 - **It can change itself.** With `CYBRPK.ENABLE`, from `mondas/cybrpk.l66`, edit `~/mondas/system.l66` there, run `cybrpk switch`, and then `mondas restart`. `mondas-wc`, `mondas-mesa` and `mondas-cybrpk` stay as they are, since they are made from this folder.
 - **Every system can be started.** If there is more than one, a menu lists them, and goes on with the one in use after 3 seconds.
@@ -165,6 +165,8 @@ It needs `squashfs-tools` and `xorriso` as well.
 Its 32 letters stand for everything it was made from, so changing any of that and running `cybrpk switch` makes a new one. It doesn't follow the lock, and another computer may make a slightly different one.
 
 `mondas-cybrpk` is cybrpk itself, with `l66` and the modules. `mondas-keepers` is `enclose`, `scribe` and `envoy`, and comes along when a service needs them.
+
+`mondas-kernel` is the [kernel](../kernel/README.md) that `make kernel` made, for a system with `KERNEL.ENABLE`. `cybrpk vm`, `image` and `iso` all use the kernel of the system they start.
 
 `mondas-mesa` is made in the same way, from this computer's Mesa: the graphics drivers that Mondas WC draws with. Programs from nixpkgs use the Mesa of nixpkgs, which suits their libraries. Both are only for graphics that Mesa drives, such as Intel's and AMD's, and not NVIDIA's own driver.
 
@@ -277,6 +279,7 @@ Units from nixpkgs expect to live in `/nix/store`. `cybrpk try` uses `bwrap` to 
 | `CYBRPK_HOME` | `home` in that folder; `none` keeps people's files in memory |
 | `CYBRPK_KERNEL` | The running kernel, in `/boot` |
 | `CYBRPK_MODULES` | Its folder in `/lib/modules` |
+| `CYBRPK_OWN_KERNEL` | `kernel/made`, where `make kernel` puts Mondas's own |
 | `CYBRPK_ALSO` | More kernel modules for `cybrpk vm`, such as `test_power`, a pretend battery |
 | `CYBRPK_SOUND` | How `cybrpk vm` plays sound, in QEMU's words; `none` for not at all |
 | `CYBRPK_CACHE` | `https://cache.nixos.org` |
@@ -297,5 +300,4 @@ With `CYBRPK_TEST_KERNEL` and `CYBRPK_TEST_MODULES` naming a kernel and its modu
 - Graphics drivers for programs run in the shell.
 - What programs in other languages fetch for themselves, such as Ruby and OCaml, and those in Java that are made with Gradle.
 - Recipes of nixpkgs for programs in JavaScript whose libraries yarn fetches, from its second version on.
-- A kernel of Mondas's own, in place of the one borrowed from the computer that makes the disk.
 - Installing it on a computer from the ISO.

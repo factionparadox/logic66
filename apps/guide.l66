@@ -1,6 +1,6 @@
 -- GUIDE: the manuals, in columns.
 --
--- Usage: guide [name]
+-- Usage: guide [name [heading]]
 --
 -- It has what is written about Mondas, and the manual pages that programs come with. A
 -- name can be either, or a file.
@@ -18,6 +18,7 @@
 'LET' OWN_BOOKS := ["language" , "LANGUAGE.md", "LOGIC 66, the language", "programs", "apps/README.md", "Krail, Talon, Shav and the rest",
   "desktop", "wc/README.md", "Mondas WC: columns, orders and settings", "cybrpk", "cybrpk/README.md", "The package manager, and describing a system",
   "keepers", "keepers/README.md", "What finds devices, and who may have the screen",
+  "kernel", "kernel/README.md", "Linux, and what Mondas has in it",
   "mondas", "README.md", "What all of it is"];
 
 'FACT' TOPICS := 'LIST' 'OF' TOPIC;             -- those that are listed
@@ -318,6 +319,14 @@
   MESSAGE := "Not found. " + WANTED;
 'END'
 
+-- To the heading that says this, as it was laid out, or stay.
+'PROCEDURE' GO_TO_HEADING(WORDS : 'TEXT');
+'BEGIN'
+  'LET' SMALL := SMALL_LETTERS(WORDS);
+  'IF' SMALL <> "" 'THEN' 'FOR' I := 1 'TO' COUNT(LINES_OF_BOOK) 'DO'
+    'IF' LOOKS_OF_BOOK[I] = 1 'THEN' 'IF' SMALL_LETTERS(TRIM(LINES_OF_BOOK[I])) = SMALL 'THEN' 'BEGIN' FIRST := I; 'LEAVE'; 'END'
+'END'
+
 'PROCEDURE' HEADING_ON(STEP : 'NUMBER');
 'BEGIN'
   'LET' I := FIRST + STEP;
@@ -373,7 +382,7 @@
 'PROGRAM' GUIDE;
 'BEGIN'
   'LET' W := ARGUMENTS();
-  'IF' COUNT(W) > 1 'THEN' 'REFUSE' "Usage. guide [name]";
+  'IF' COUNT(W) > 2 'THEN' 'REFUSE' "Usage. guide [name [heading]]";
   LIST_TOPICS();
   'IF' COUNT(W) = 1 'THEN' 'BEGIN'
     'FOR' 'EACH' T 'IN' TOPICS 'DO' 'IF' T.NAME = SMALL_LETTERS(W[1]) 'THEN' OPEN_BOOK(T);
@@ -381,6 +390,8 @@
     'IF' 'NOT' READING 'THEN' OPEN_BOOK(TOPIC(NAME := W[1], ABOUT_IT := "", FILE_OF := ""));
   'END'
   TAKE_TERMINAL();
+  -- It has to be laid out before a heading can be gone to.
+  'IF' COUNT(W) = 2 'AND' READING 'THEN' 'BEGIN' DRAW(); GO_TO_HEADING(W[2]); 'END'
   TITLED('IF' READING 'THEN' "Guide. " + BOOK 'ELSE' "Guide");
   'WHILE' OPEN 'DO' 'BEGIN'
     'IF' 'NOT' MORE_PRESSED() 'THEN' DRAW();

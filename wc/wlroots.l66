@@ -30,7 +30,8 @@
                   -- screen: THE_CONTROL is 1 for the left button and 2 for the right
   DRAGGED,        -- the pointer has moved since, to POINTER_X and POINTER_Y
   DROPPED,        -- and the button has come up
-  KEYS_FREE;      -- something that took the keys for a moment has gone
+  KEYS_FREE,      -- something that took the keys for a moment has gone
+  ORDERED;        -- a program gives an order: THE_NOTICE
 
 'EXTERNAL' "wlroots-0.18", "dbus-1", "libcrypt", "xcb", "wayland-server", "xkbcommon", "freetype2", "libdrm", "libinput";
   'HEADER' "wlroots.h";
@@ -180,6 +181,8 @@
   'FUNCTION' CODE_MATCHES(CODE : 'TEXT', KEPT_AS : 'TEXT') : 'TRUTH';
   -- Show what programs have to say, if nobody else does.
   'FUNCTION' HEAR_NOTICES(D : DISPLAY) : 'TRUTH';
+  -- Hear orders from programs. Gives where they are to be written, or "" if that can't be had.
+  'FUNCTION' HEAR_ORDERS(D : DISPLAY) : 'TEXT';
   'FUNCTION' THE_NOTICE : 'TEXT' 'AS' "clean(current.words)";
   -- After windows have moved: what is under the pointer may be different.
   'PROCEDURE' LOOK_AGAIN 'AS' "pointer_look(milliseconds())";

@@ -4,6 +4,7 @@
 --   mondas-wc      the compositor and what goes with it
 --   mondas-mesa    this computer's graphics drivers, for the compositor
 --   mondas-cybrpk  cybrpk and the compiler, so that Mondas can change itself
+--   mondas-kernel  the kernel that kernel/kernel.l66 made, if a system asks for it
 --   mondas-keepers what services are started with, and what they find in systemd's place
 --
 -- The first is built by this computer's own compiler, and takes every library it needs
@@ -16,14 +17,14 @@
 'USE' "names.l66";
 
 -- The programs in apps that go with the compositor, besides Krail.
-'LET' APPS_OF_IT := ["files", "edit", "link", "shav", "readout", "talon", "tool", "sound", "guide", "player", "light", "ask"];
+'LET' APPS_OF_IT := ["gern", "files", "edit", "link", "shav", "readout", "talon", "tool", "sound", "guide", "player", "light", "ask"];
 -- And those that use libraries, so they are linked again, as Krail is.
 'LET' LINKED_APPS := ["apps/krail", "apps/music", "apps/view", "net/tunnel"];
 -- What looks after devices and seats, if a system asks for Mondas's own.
 'LET' KEEPERS_OF_IT := ["seats", "devices"];
 -- What the guide shows.
-'LET' BOOKS_OF_IT := ["README.md", "LANGUAGE.md", "apps/README.md", "wc/README.md", "cybrpk/README.md", "keepers/README.md"];
-'LET' OWN_UNITS := ["mondas-wc", "mondas-mesa", "mondas-cybrpk", "mondas-keepers"];
+'LET' BOOKS_OF_IT := ["README.md", "LANGUAGE.md", "apps/README.md", "wc/README.md", "cybrpk/README.md", "keepers/README.md", "kernel/README.md"];
+'LET' OWN_UNITS := ["mondas-wc", "mondas-mesa", "mondas-cybrpk", "mondas-keepers", "mondas-kernel"];
 -- What starts services, and stands in for systemd where they ask it something.
 'LET' FOR_SERVICES := ["enclose", "envoy", "scribe"];
 
@@ -94,6 +95,7 @@
     'OF' "mondas-mesa"   'THEN' MADE_MESA(P)
     'OF' "mondas-cybrpk" 'THEN' MADE_CYBRPK(P)
     'OF' "mondas-keepers" 'THEN' MADE_KEEPERS(P)
+    'OF' "mondas-kernel" 'THEN' MADE_KERNEL(P)
     'OTHERWISE' MADE_WC(P)
   'END';
 'END'
@@ -126,6 +128,24 @@
   COPY_TO(HERE + "/modules", ASIDE + "/modules");
   MAKE_LINK(ASIDE + "/bin/l66", "../l66");
   MAKE_LINK(ASIDE + "/bin/cybrpk", "../cybrpk/cybrpk");
+  MOVE(ASIDE, P.ROOT + "/nix/store/" + STORE_NAME);
+  MARK_COMPLETE(P, STORE_NAME);
+  'ANSWER' STORE_NAME;
+'END'
+
+-- The kernel, all its parts, and what it was made with. Making it takes far too long to be
+-- done on the way to something else, so that is asked for by itself.
+'FUNCTION' MADE_KERNEL(P : PLACES) : 'TEXT';
+'BEGIN'
+  'LET' MADE := SETTING_OR("CYBRPK_OWN_KERNEL", MONDAS_FOLDER() + "/kernel/made");
+  'IF' 'NOT' EXISTS(MADE + "/release") 'THEN' 'REFUSE' "mondas-kernel. Not made yet; make kernel does that, once";
+  'LET' RELEASE := TRIM(READ_FILE(MADE + "/release"));
+  'LET' STORE_NAME := MARK_OF([MADE]) + "-mondas-kernel-" + RELEASE;
+  'IF' STORED(P, STORE_NAME) 'THEN' 'ANSWER' STORE_NAME;
+  READING("Taking in", "mondas-kernel " + RELEASE);
+  'LET' ASIDE := P.ROOT + "/work/made";
+  CLEAR(ASIDE);
+  COPY_TO(MADE, ASIDE);
   MOVE(ASIDE, P.ROOT + "/nix/store/" + STORE_NAME);
   MARK_COMPLETE(P, STORE_NAME);
   'ANSWER' STORE_NAME;
@@ -220,7 +240,7 @@
   READING("Making", NAME);
   'LET' ASIDE := P.ROOT + "/work/made";
   CLEAR(ASIDE);
-  'FOR' 'EACH' FOLDER 'IN' ["", "/bin", "/lib", "/wc", "/apps", "/fonts", "/share", "/share/X11", "/share/terminfo", "/cybrpk", "/net", "/keepers"] 'DO'
+  'FOR' 'EACH' FOLDER 'IN' ["", "/bin", "/lib", "/wc", "/apps", "/fonts", "/share", "/share/X11", "/share/terminfo", "/cybrpk", "/net", "/keepers", "/kernel"] 'DO'
     MAKE_FOLDER(ASIDE + FOLDER);
   'FOR' 'EACH' L 'IN' LIBRARIES 'DO' COPY_TO(LIBRARIES[L], ASIDE + "/lib/" + L);
   MAKE_RUNNABLE(ASIDE + "/lib/ld.so");

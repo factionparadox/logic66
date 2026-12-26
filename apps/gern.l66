@@ -1,0 +1,798 @@
+-- GERN: looks everywhere at once, and goes to what it finds.
+--
+-- Usage: gern [words]
+--
+-- Windows that are open, programs, orders to the desktop, settings of the system, files, what
+-- those say, the guide, everything in nixpkgs, sums and the web. What is in memory answers
+-- as each key is pressed. Files are gone through while nothing is, so nothing has to be kept
+-- up to date behind anyone's back, and nothing runs once this is closed.
+
+'USE' "../lib/screen.l66";
+'USE' "../lib/folders.l66";
+'USE' "../lib/machine.l66";
+
+-- In the order that they are shown.
+'SWITCH' SORT := SUM, WINDOWS, PROGRAMS, ORDERS, SETTINGS, FILES, INSIDE, GUIDE, UNITS, WEB;
+'LET' SORTS := [SORT.SUM, SORT.WINDOWS, SORT.PROGRAMS, SORT.ORDERS, SORT.SETTINGS, SORT.FILES, SORT.INSIDE, SORT.GUIDE, SORT.UNITS, SORT.WEB];
+'LET' TITLES := ["SUM", "WINDOWS", "PROGRAMS", "ORDERS", "SETTINGS", "FILES", "INSIDE FILES", "GUIDE", "NIXPKGS", "WEB"];
+
+-- Something that can be found.
+'RECORD' THING;
+  OF_SORT : SORT;
+  NAME    : 'TEXT';
+  SAID    : 'TEXT';             -- the rest of its line
+  SMALL   : 'TEXT';             -- the name in small letters
+  SMALLER : 'TEXT';             -- and all that is said of it, as well
+  DOES    : 'LIST' 'OF' 'TEXT'; -- what it takes to go to it: see GO_TO
+'END'
+
+-- The same once it is found, and how well it fits, 1 being best.
+'RECORD' RESULT;
+  IS   : THING;
+  RANK : 'NUMBER';
+'END'
+
+-- ---- What is known ----
+
+'FACT' THINGS := 'LIST' 'OF' THING;             -- all but files and nixpkgs
+'FACT' PLACES := 'LIST' 'OF' 'TEXT';            -- every file and folder at home, as far as it has looked
+'FACT' WAITING := 'LIST' 'OF' 'TEXT';           -- folders it hasn't looked in
+'FACT' UNIT_NAMES := "";                        -- a line for each unit in nixpkgs, in small letters
+'FACT' HAS_UNITS := 'FALSE';                    -- has that been read?
+'FACT' HAS_SETTINGS := 'FALSE';
+
+'FACT' QUERY := "";
+'FACT' WANTED := 'LIST' 'OF' 'TEXT';            -- its words, in small letters
+'FACT' FOUND := 'LIST' 'OF' RESULT;
+'FACT' ONLY := 0;                               -- the place in SORTS of the only sort shown, or 0
+'FACT' AT := 1;                                 -- which is chosen, as they are shown
+'FACT' SHOWN := 'LIST' 'OF' RESULT;             -- those that are shown, in order
+'FACT' TOP := 1;                                -- the first line that can be seen
+'FACT' READ_SO_FAR := 0;                        -- how many of PLACES it has looked inside
+'FACT' UNITS_DONE := 'TRUE';                    -- for this query
+'FACT' INSIDE_FOUND := 0;
+'FACT' MESSAGE := "";
+'FACT' OPEN := 'TRUE';
+
+'LET' MOST_PLACES := 300_000;
+'LET' MOST_INSIDE := 100;                       -- enough lines to have found in files
+'LET' LARGEST := 1_048_576;                     -- a file of more than that isn't read through
+
+'FUNCTION' SETTING_OR(NAME : 'TEXT', USUAL : 'TEXT') : 'TEXT';
+'BEGIN'
+  'ATTEMPT' 'IF' SETTING(NAME) <> "" 'THEN' 'ANSWER' SETTING(NAME) 'REFUSED' WHY 'DO' 'ANSWER' USUAL;
+  'ANSWER' USUAL;
+'END'
+
+'LET' HOME := SETTING_OR("HOME", "/");
+'LET' UNITS_IN := SETTING_OR("CYBRPK_ROOT", HOME + "/cybrpk");  -- cybrpk's own folder
+'LET' ORDERS_TO := SETTING_OR("MONDAS_ORDERS", "");     -- where the desktop hears orders, if it is ours
+
+'FUNCTION' THING_OF(S : SORT, NAME : 'TEXT', SAID : 'TEXT', DOES : 'LIST' 'OF' 'TEXT') : THING;
+'BEGIN'
+  'ANSWER' THING(OF_SORT := S, NAME := SHOWABLE(NAME), SAID := SHOWABLE(SAID), SMALL := SMALL_LETTERS(NAME), SMALLER := SMALL_LETTERS(NAME + " " + SAID), DOES := DOES);
+'END'
+
+-- The folder above the one this program is in: where all of Mondas is.
+'FUNCTION' MONDAS_FOLDER : 'TEXT';
+'BEGIN' 'ANSWER' OUTSIDE(OUTSIDE(PROGRAM_PLACE())); 'END'
+
+-- One of the programs beside this one, or "" if it hasn't been built.
+'FUNCTION' BESIDE(NAME : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' WHERE := OUTSIDE(PROGRAM_PLACE()) + "/" + NAME;
+  'ANSWER' 'IF' EXISTS(WHERE) 'THEN' WHERE 'ELSE' "";
+'END'
+
+-- Where a program is, or "".
+'FUNCTION' IN_PATH(NAME : 'TEXT') : 'TEXT';
+'BEGIN'
+  'FOR' 'EACH' F 'IN' SPLIT(SETTING_OR("PATH", "/usr/bin:/bin"), ":") 'DO' 'IF' F <> "" 'THEN' 'IF' EXISTS(F + "/" + NAME) 'THEN' 'ANSWER' F + "/" + NAME;
+  'ANSWER' "";
+'END'
+
+'FUNCTION' LINES_IN(FILE : 'TEXT') : 'LIST' 'OF' 'TEXT';
+'BEGIN' 'ATTEMPT' 'ANSWER' SPLIT(READ_FILE(FILE), "\n") 'REFUSED' WHY 'DO' 'ANSWER' []; 'END'
+
+-- ---- Windows and orders ----
+
+-- Tell the desktop something. sh writes it, since what listens there isn't a file.
+'PROCEDURE' TELL(ORDER : 'TEXT');
+'BEGIN'
+  'IF' ORDERS_TO = "" 'THEN' 'REFUSE' "Mondas WC isn't here to do that";
+  'IF' COMMAND(["sh", "-c", "[ -p \"$1\" ] && printf '%s\\n' \"$2\" > \"$1\"", "gern", ORDERS_TO, ORDER]) <> 0 'THEN' 'REFUSE' "Mondas WC doesn't answer";
+'END'
+
+-- It writes down what windows there are when it is asked to, and that takes it a moment.
+'PROCEDURE' LEARN_WINDOWS;
+'BEGIN'
+  'IF' ORDERS_TO = "" 'THEN' 'LEAVE';
+  'LET' LISTED := ORDERS_TO + ".windows";
+  'ATTEMPT' 'BEGIN'
+    'IF' EXISTS(LISTED) 'THEN' REMOVE(LISTED);
+    TELL("WINDOWS");
+    'FOR' GO := 1 'TO' 25 'DO' 'IF' 'NOT' EXISTS(LISTED) 'THEN' 'IF' COMMAND(["sleep", "0.02"]) <> 0 'THEN' 'LEAVE';
+    'FOR' 'EACH' L 'IN' LINES_IN(LISTED) 'DO' 'BEGIN'
+      'LET' W := SPLIT(L, "\t");                -- its number, the column it is at, and its name
+      'IF' COUNT(W) = 3 'THEN' 'ADD' THING_OF(SORT.WINDOWS, W[3], 'IF' W[2] = "0" 'THEN' "Suspended" 'ELSE' "Column " + W[2], ["ORDER", "SHOW " + W[1]]) 'TO' THINGS;
+    'END'
+  'END'
+  'REFUSED' WHY 'DO' MESSAGE := WHY;
+'END'
+
+-- The words of [words](address), and no quotes.
+'FUNCTION' UNMARKED(T : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' OUT := JOINED(SPLIT(JOINED(SPLIT(T, "`"), ""), "**"), "");
+  'WHILE' 'TRUE' 'DO' 'BEGIN'
+    'LET' MIDDLE := 'IF' OUT = "" 'THEN' 0 'ELSE' FIND(OUT, "](", 1);
+    'IF' MIDDLE = 0 'THEN' 'ANSWER' OUT;
+    'LET' BEGINS := MIDDLE;
+    'WHILE' BEGINS > 0 'AND' BYTE_AT(OUT, 'IF' BEGINS = 0 'THEN' 1 'ELSE' BEGINS) <> 91 'DO' BEGINS := BEGINS - 1;
+    'LET' ENDS_AT := FIND(OUT, ")", MIDDLE);
+    'IF' BEGINS = 0 'OR' ENDS_AT = 0 'THEN' 'ANSWER' OUT;
+    OUT := SLICE(OUT, 1, BEGINS - 1) + SLICE(OUT, BEGINS + 1, MIDDLE - BEGINS - 1) + SLICE(OUT, ENDS_AT + 1, LENGTH(OUT) - ENDS_AT);
+  'END'
+  'ANSWER' OUT;
+'END'
+
+-- Every order is in the desktop's own manual: "| E | `FILES` | Opens the files |".
+'PROCEDURE' LEARN_ORDERS;
+'BEGIN'
+  'IF' ORDERS_TO = "" 'THEN' 'LEAVE';
+  'LET' THERE := 'FALSE';
+  'FOR' 'EACH' L 'IN' LINES_IN(MONDAS_FOLDER() + "/wc/README.md") 'DO' 'BEGIN'
+    'IF' STARTS(L, "## ") 'THEN' THERE := L = "## Orders";
+    'IF' THERE 'AND' STARTS(L, "| ") 'THEN' 'BEGIN'
+      'LET' C := SPLIT(L, " | ");
+      'IF' COUNT(C) >= 3 'AND' FIND(C[2], "`", 1) > 0 'THEN' 'BEGIN'
+        'LET' KEYS_OF_IT := SPLIT(SLICE(C[1], 3, LENGTH(C[1]) - 2), ", ");
+        'LET' NAMES := SPLIT(UNMARKED(C[2]), ", ");
+        'LET' SAID := UNMARKED(JOINED(SLICE(C, 3, COUNT(C) - 2), " | "));
+        'IF' ENDS(SAID, " |") 'THEN' SAID := SLICE(SAID, 1, LENGTH(SAID) - 2);
+        -- Those that want a number, and the programs, are no use as they stand.
+        'IF' FIND(C[2], "14", 1) = 0 'AND' FIND(C[2], "firefox", 1) = 0 'AND' NAMES[1] <> "SEARCH" 'THEN' 'FOR' I := 1 'TO' COUNT(NAMES) 'DO'
+          'ADD' THING_OF(SORT.ORDERS, NAMES[I], ('IF' COUNT(KEYS_OF_IT) = COUNT(NAMES) 'THEN' "Alt, " + KEYS_OF_IT[I] + ".  " 'ELSE' "") + SAID, ["ORDER", NAMES[I]]) 'TO' THINGS;
+      'END'
+    'END'
+  'END'
+  'FOR' 'EACH' O 'IN' ["OFF", "RESTART"] 'DO'
+    'ADD' THING_OF(SORT.ORDERS, O, 'IF' O = "OFF" 'THEN' "Turns the machine off" 'ELSE' "Starts the machine again", ["ORDER", O]) 'TO' THINGS;
+'END'
+
+-- ---- Programs ----
+
+-- What programs with windows say of themselves, then every program there is.
+'PROCEDURE' LEARN_PROGRAMS;
+'BEGIN'
+  'LET' SEEN := 'TABLE' 'OF' 'TRUTH';           -- by the name of the file that says it
+  'LET' NAMED := 'TABLE' 'OF' 'TRUTH';          -- by the program
+  'LET' FOLDERS := [SETTING_OR("XDG_DATA_HOME", HOME + "/.local/share")] + SPLIT(SETTING_OR("XDG_DATA_DIRS", "/usr/local/share:/usr/share"), ":");
+  -- What a system of ours has, by the units that its programs are links to.
+  'LET' UNITS := 'TABLE' 'OF' 'TRUTH';
+  'IF' EXISTS("/system/bin") 'THEN' 'ATTEMPT' 'FOR' 'EACH' P 'IN' SPLIT(OUTPUT_OF(["sh", "-c", "readlink -f /system/bin/* 2>/dev/null || :"]), "\n") 'DO' 'BEGIN'
+    'LET' W := SPLIT(P, "/");
+    'IF' COUNT(W) > 4 'THEN' UNITS["/" + W[2] + "/" + W[3] + "/" + W[4] + "/share"] := 'TRUE';
+  'END' 'REFUSED' WHY 'DO' MESSAGE := "";
+  'FOR' 'EACH' U 'IN' UNITS 'DO' 'ADD' U 'TO' FOLDERS;
+  'FOR' 'EACH' F 'IN' FOLDERS 'DO' 'FOR' 'EACH' N 'IN' FOLDER_NAMES(F + "/applications") 'DO' 'IF' ENDS(N, ".desktop") 'AND' 'NOT' (N 'IN' SEEN) 'THEN' 'BEGIN'
+    SEEN[N] := 'TRUE';
+    'LET' SAYS := 'TABLE' 'OF' 'TEXT';
+    'LET' OURS := 'FALSE';                      -- only the first part is about the program itself
+    'FOR' 'EACH' L 'IN' LINES_IN(F + "/applications/" + N) 'DO' 'BEGIN'
+      'IF' STARTS(L, "[") 'THEN' OURS := L = "[Desktop Entry]";
+      'LET' I := 'IF' OURS 'AND' L <> "" 'THEN' FIND(L, "=", 1) 'ELSE' 0;
+      'IF' I > 1 'THEN' SAYS[TRIM(SLICE(L, 1, I - 1))] := TRIM(SLICE(L, I + 1, LENGTH(L) - I));
+    'END'
+    'IF' "Name" 'IN' SAYS 'AND' "Exec" 'IN' SAYS 'AND' 'NOT' HAS_TRUE(SAYS, "NoDisplay") 'AND' 'NOT' HAS_TRUE(SAYS, "Hidden") 'THEN' 'BEGIN'
+      'LET' WORDS := WORDS_OF(SAYS["Exec"]);
+      'LET' SAID := 'IF' "Comment" 'IN' SAYS 'THEN' SAYS["Comment"] 'ELSE' 'IF' "GenericName" 'IN' SAYS 'THEN' SAYS["GenericName"] 'ELSE' "";
+      'IF' COUNT(WORDS) > 0 'THEN' 'BEGIN'
+        NAMED[LAST_PART(WORDS[1])] := 'TRUE';
+        'LET' T := THING_OF(SORT.PROGRAMS, SAYS["Name"], SAID, ['IF' HAS_TRUE(SAYS, "Terminal") 'THEN' "TERMINAL" 'ELSE' "RUN"] + WORDS);
+        -- Other words for it can be typed too, and aren't shown.
+        'IF' "Keywords" 'IN' SAYS 'THEN' T.SMALLER := T.SMALLER + " " + SMALL_LETTERS(SAYS["Keywords"]);
+        T.SMALLER := T.SMALLER + " " + LAST_PART(WORDS[1]);
+        'ADD' T 'TO' THINGS;
+      'END'
+    'END'
+  'END'
+  'FOR' 'EACH' F 'IN' SPLIT(SETTING_OR("PATH", "/usr/bin:/bin"), ":") 'DO' 'IF' F <> "" 'THEN' 'FOR' 'EACH' N 'IN' FOLDER_NAMES(F) 'DO'
+    'IF' 'NOT' (N 'IN' NAMED) 'AND' 'NOT' STARTS(N, ".") 'THEN' 'BEGIN'
+      NAMED[N] := 'TRUE';
+      'ADD' THING_OF(SORT.PROGRAMS, N, "In a terminal", ["TERMINAL", N]) 'TO' THINGS;
+    'END'
+'END'
+
+'FUNCTION' HAS_TRUE(SAYS : 'TABLE' 'OF' 'TEXT', NAME : 'TEXT') : 'TRUTH';
+'BEGIN' 'ANSWER' NAME 'IN' SAYS 'AND' ('IF' NAME 'IN' SAYS 'THEN' SAYS[NAME] 'ELSE' "") = "true"; 'END'
+
+-- The words of a command as those files have it: "..." is one word, a backslash has the next
+-- letter mean itself, and %U and the like are where a file would go.
+'FUNCTION' WORDS_OF(COMMAND_OF_IT : 'TEXT') : 'LIST' 'OF' 'TEXT';
+'BEGIN'
+  'LET' OUT := 'LIST' 'OF' 'TEXT';
+  'LET' WORD := "";
+  'LET' QUOTED := 'FALSE';
+  'LET' BEGUN := 'FALSE';
+  'LET' I := 1;
+  'WHILE' I <= LENGTH(COMMAND_OF_IT) + 1 'DO' 'BEGIN'
+    'LET' B := 'IF' I > LENGTH(COMMAND_OF_IT) 'THEN' 32 'ELSE' BYTE_AT(COMMAND_OF_IT, I);
+    'IF' B = 34 'THEN' 'BEGIN' QUOTED := 'NOT' QUOTED; BEGUN := 'TRUE'; 'END'
+    'ELSE' 'IF' (B = 32 'AND' 'NOT' QUOTED) 'OR' I > LENGTH(COMMAND_OF_IT) 'THEN' 'BEGIN'
+      'IF' BEGUN 'AND' 'NOT' (LENGTH(WORD) = 2 'AND' STARTS(WORD, "%") 'AND' WORD <> "%%") 'THEN' 'ADD' WORD 'TO' OUT;
+      WORD := "";
+      BEGUN := 'FALSE';
+    'END'
+    'ELSE' 'BEGIN'
+      'IF' B = 92 'AND' I < LENGTH(COMMAND_OF_IT) 'THEN' I := I + 1;
+      -- All of a letter at once, since some are several bytes.
+      'LET' MANY := 1;
+      'WHILE' I + MANY <= LENGTH(COMMAND_OF_IT) 'AND' BYTE_AT(COMMAND_OF_IT, 'IF' I + MANY > LENGTH(COMMAND_OF_IT) 'THEN' 1 'ELSE' I + MANY) 'IN' CONTINUING 'DO' MANY := MANY + 1;
+      WORD := WORD + SLICE(COMMAND_OF_IT, I, MANY);
+      BEGUN := 'TRUE';
+      I := I + MANY - 1;
+    'END'
+    I := I + 1;
+  'END'
+  'ANSWER' OUT;
+'END'
+-- The bytes that are never the first of a letter: 128 to 191.
+'LET' CONTINUING := ALL_CONTINUING();
+'FUNCTION' ALL_CONTINUING : 'LIST' 'OF' 'NUMBER';
+'BEGIN' 'LET' L := 'LIST' 'OF' 'NUMBER'; 'FOR' I := 128 'TO' 191 'DO' 'ADD' I 'TO' L; 'ANSWER' L; 'END'
+
+-- ---- Settings ----
+
+-- With its first letter a capital.
+'FUNCTION' UPPER_FIRST(T : 'TEXT') : 'TEXT';
+'BEGIN' 'ANSWER' 'IF' T = "" 'THEN' "" 'ELSE' 'IF' BYTE_AT(T, 1) > 127 'THEN' T 'ELSE' CAPITALS(SLICE(T, 1, 1)) + SLICE(T, 2, LENGTH(T) - 1); 'END'
+
+'FUNCTION' SYSTEM_FILE : 'TEXT';
+'BEGIN' 'ANSWER' SETTING_OR("CYBRPK_SYSTEM", HOME + "/mondas/system.l66"); 'END'
+
+-- The compiler lists what the system's file can set, with what is said of each:
+--
+--     HOST_NAME.     text, usually "mondas"
+--                    What the machine is called.
+'PROCEDURE' LEARN_SETTINGS;
+'BEGIN'
+  HAS_SETTINGS := 'TRUE';
+  'IF' 'NOT' EXISTS(SYSTEM_FILE()) 'THEN' 'LEAVE';
+  'LET' COMPILER := 'IF' EXISTS(MONDAS_FOLDER() + "/l66") 'THEN' MONDAS_FOLDER() + "/l66" 'ELSE' IN_PATH("l66");
+  'IF' COMPILER = "" 'THEN' 'LEAVE';
+  'LET' SAID := "";
+  'ATTEMPT' SAID := OUTPUT_OF(["sh", "-c", "\"$1\" options \"$2\" 2>/dev/null || :", "gern", COMPILER, SYSTEM_FILE()]) 'REFUSED' WHY 'DO' 'LEAVE';
+  'LET' NOW := LINES_IN(SYSTEM_FILE());
+  'LET' PART_OF := "";
+  'LET' NAME := "";
+  'LET' KIND := "";
+  'LET' MORE := "";
+  'FOR' 'EACH' L 'IN' SPLIT(SAID, "\n") + [" END"] 'DO' 'BEGIN'
+    'LET' DEEP := 0;
+    'WHILE' DEEP < LENGTH(L) 'AND' BYTE_AT(L, 'IF' DEEP < LENGTH(L) 'THEN' DEEP + 1 'ELSE' 1) = 32 'DO' DEEP := DEEP + 1;
+    'IF' DEEP > 4 'THEN' MORE := MORE + ('IF' MORE = "" 'THEN' "" 'ELSE' " ") + TRIM(L);
+    'IF' DEEP 'IN' [1, 4] 'AND' NAME <> "" 'THEN' 'BEGIN'            -- the one before is over
+      -- What it is set to now, and where, or what it is otherwise.
+      'LET' WHERE := 0;
+      'FOR' I := 1 'TO' COUNT(NOW) 'DO' 'IF' STARTS(TRIM(NOW[I]), NAME + " ") 'OR' STARTS(TRIM(NOW[I]), NAME + ":") 'THEN' WHERE := I;
+      'LET' VALUE := KIND;
+      'IF' WHERE > 0 'THEN' 'BEGIN' 'LET' I := FIND(NOW[WHERE], ":=", 1); 'IF' I > 0 'THEN' VALUE := "Now " + TRIM(SPLIT(SLICE(NOW[WHERE], I + 2, LENGTH(NOW[WHERE]) - I - 1), ";")[1]); 'END'
+      'ADD' THING_OF(SORT.SETTINGS, NAME, UPPER_FIRST(VALUE) + ".  " + MORE, ["EDIT", SYSTEM_FILE(), TEXT_OF('IF' WHERE = 0 'THEN' 1 'ELSE' WHERE)]) 'TO' THINGS;
+      NAME := "";
+    'END'
+    'IF' DEEP = 1 'AND' 'NOT' STARTS(L, " -") 'THEN' PART_OF := TRIM(L);
+    'IF' DEEP = 4 'THEN' 'BEGIN'
+      'LET' I := FIND(L, ". ", 1);
+      'IF' I > 0 'THEN' 'BEGIN'
+        NAME := PART_OF + "." + SLICE(L, 5, I - 5);
+        KIND := TRIM(SLICE(L, I + 1, LENGTH(L) - I));
+        MORE := "";
+      'END'
+    'END'
+  'END'
+'END'
+
+-- ---- The guide ----
+
+-- Every paragraph of the manuals, by the heading it is under.
+'PROCEDURE' LEARN_GUIDE;
+'BEGIN'
+  'LET' BOOKS := ["language", "LANGUAGE.md", "programs", "apps/README.md", "desktop", "wc/README.md", "cybrpk", "cybrpk/README.md", "keepers", "keepers/README.md", "kernel", "kernel/README.md", "mondas", "README.md"];
+  'FOR' B := 1 'TO' COUNT(BOOKS) / 2 'DO' 'BEGIN'
+    'LET' HEAD := "";
+    'LET' CODE := 'FALSE';
+    'FOR' 'EACH' L 'IN' LINES_IN(MONDAS_FOLDER() + "/" + BOOKS[2 * B]) 'DO' 'BEGIN'
+      'IF' STARTS(L, "```") 'THEN' CODE := 'NOT' CODE
+      'ELSE' 'IF' STARTS(L, "#") 'AND' 'NOT' CODE 'THEN' 'BEGIN'
+        'LET' I := FIND(L, " ", 1);
+        HEAD := UNMARKED(TRIM(SLICE(L, I, LENGTH(L) - I + 1)));
+        'ADD' THING_OF(SORT.GUIDE, HEAD, BOOKS[2 * B - 1], ["GUIDE", BOOKS[2 * B - 1], HEAD]) 'TO' THINGS;
+      'END'
+      'ELSE' 'IF' LENGTH(L) > 8 'AND' 'NOT' STARTS(L, "|---") 'AND' 'NOT' STARTS(L, "<") 'THEN' 'BEGIN'
+        -- A line of a table reads as one line, without what divides it.
+        'LET' WORDS := 'IF' STARTS(L, "| ") 'AND' ENDS(L, "|") 'THEN' JOINED(SPLIT(TRIM(SLICE(L, 3, LENGTH(L) - 3)), " | "), "   ") 'ELSE' TRIM(L);
+        'LET' T := THING_OF(SORT.GUIDE, HEAD, UNMARKED(WORDS), ["GUIDE", BOOKS[2 * B - 1], HEAD]);
+        T.SMALL := "";                          -- found by what it says, and not once more by the heading
+        T.SMALLER := SMALL_LETTERS(T.SAID);
+        'ADD' T 'TO' THINGS;
+      'END'
+    'END'
+  'END'
+'END'
+
+-- ---- How well something fits ----
+
+-- 0 if it doesn't: every word that was typed has to be somewhere in it.
+'FUNCTION' FITS(SMALL : 'TEXT', SMALLER : 'TEXT') : 'NUMBER';
+'BEGIN'
+  'LET' IN_NAME := 'TRUE';
+  'FOR' 'EACH' W 'IN' WANTED 'DO' 'BEGIN'
+    'IF' FIND(SMALL, W, 1) = 0 'THEN' 'BEGIN'
+      IN_NAME := 'FALSE';
+      'IF' FIND(SMALLER, W, 1) = 0 'THEN' 'ANSWER' 0;
+    'END'
+  'END'
+  'IF' 'NOT' IN_NAME 'THEN' 'ANSWER' 5;
+  'IF' SMALL = JOINED(WANTED, " ") 'THEN' 'ANSWER' 1;
+  'IF' STARTS(SMALL, WANTED[1]) 'THEN' 'ANSWER' 2;
+  -- The beginning of some word in it, whatever is before that.
+  'LET' I := FIND(SMALL, WANTED[1], 1);
+  'LET' B := BYTE_AT(SMALL, I - 1);
+  'ANSWER' 'IF' (B >= 97 'AND' B <= 122) 'OR' (B >= 48 'AND' B <= 57) 'THEN' 4 'ELSE' 3;
+'END'
+
+-- ---- Sums ----
+
+-- A sum is worked out in millionths, so that it can have a point in it. READ_AT is how far
+-- along it is.
+'LET' ONE := 1_000_000;
+'FACT' SUM_READ := "";
+'FACT' READ_AT := 1;
+
+'FUNCTION' SUM_BYTE : 'NUMBER';
+'BEGIN'
+  'WHILE' READ_AT <= LENGTH(SUM_READ) 'DO' 'BEGIN'
+    'IF' BYTE_AT(SUM_READ, READ_AT) <> 32 'THEN' 'ANSWER' BYTE_AT(SUM_READ, READ_AT);
+    READ_AT := READ_AT + 1;
+  'END'
+  'ANSWER' 0;
+'END'
+
+'FUNCTION' SUM_ADDED : 'NUMBER';
+'BEGIN'
+  'LET' N := SUM_TIMES();
+  'WHILE' SUM_BYTE() 'IN' [43, 45] 'DO' 'BEGIN'
+    'LET' PLUS := SUM_BYTE() = 43;
+    READ_AT := READ_AT + 1;
+    'LET' M := SUM_TIMES();
+    N := 'IF' PLUS 'THEN' N + M 'ELSE' N - M;
+  'END'
+  'ANSWER' N;
+'END'
+
+'FUNCTION' SUM_TIMES : 'NUMBER';
+'BEGIN'
+  'LET' N := SUM_ONE();
+  'WHILE' SUM_BYTE() 'IN' [42, 47, 120] 'DO' 'BEGIN'               -- * / x
+    'LET' OVER := SUM_BYTE() = 47;
+    READ_AT := READ_AT + 1;
+    'LET' M := SUM_ONE();
+    -- Whole numbers and what is left of them apart, so that large ones still fit.
+    N := 'IF' OVER 'THEN' N / M * ONE + (N 'MOD' M) * ONE / M 'ELSE' N / ONE * M + (N 'MOD' ONE) * (M / ONE) + (N 'MOD' ONE) * (M 'MOD' ONE) / ONE;
+  'END'
+  'ANSWER' N;
+'END'
+
+'FUNCTION' SUM_ONE : 'NUMBER';
+'BEGIN'
+  'LET' B := SUM_BYTE();
+  'IF' B = 45 'THEN' 'BEGIN' READ_AT := READ_AT + 1; 'ANSWER' -SUM_ONE(); 'END'
+  'IF' B = 40 'THEN' 'BEGIN'
+    READ_AT := READ_AT + 1;
+    'LET' N := SUM_ADDED();
+    'IF' SUM_BYTE() <> 41 'THEN' 'REFUSE' "Not a sum";
+    READ_AT := READ_AT + 1;
+    'ANSWER' N;
+  'END'
+  'LET' N := 0;
+  'LET' PLACE := 0;                             -- what a digit after the point counts for
+  'LET' ANY_THERE := 'FALSE';
+  'WHILE' (B >= 48 'AND' B <= 57) 'OR' (B = 46 'AND' PLACE = 0) 'DO' 'BEGIN'
+    'IF' B = 46 'THEN' PLACE := ONE / 10
+    'ELSE' 'IF' PLACE = 0 'THEN' 'BEGIN' N := N * 10 + (B - 48) * ONE; ANY_THERE := 'TRUE'; 'END'
+    'ELSE' 'BEGIN' N := N + (B - 48) * PLACE; PLACE := 'IF' PLACE > 1 'THEN' PLACE / 10 'ELSE' 1; ANY_THERE := 'TRUE'; 'END'
+    READ_AT := READ_AT + 1;
+    B := 'IF' READ_AT <= LENGTH(SUM_READ) 'THEN' BYTE_AT(SUM_READ, READ_AT) 'ELSE' 0;
+  'END'
+  'IF' 'NOT' ANY_THERE 'THEN' 'REFUSE' "Not a sum";
+  'ANSWER' N;
+'END'
+
+-- What a sum comes to, or "" if that isn't one.
+'FUNCTION' SUM_OF(WORDS : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' HAS_MARK := 'FALSE';
+  'FOR' I := 1 'TO' LENGTH(WORDS) 'DO' 'BEGIN'
+    'LET' B := BYTE_AT(WORDS, I);
+    'IF' 'NOT' ((B >= 48 'AND' B <= 57) 'OR' B 'IN' [32, 40, 41, 42, 43, 45, 46, 47, 120]) 'THEN' 'ANSWER' "";
+    'IF' I > 1 'AND' B 'IN' [42, 43, 45, 47, 120] 'THEN' HAS_MARK := 'TRUE';
+  'END'
+  'IF' 'NOT' HAS_MARK 'THEN' 'ANSWER' "";
+  SUM_READ := WORDS;
+  READ_AT := 1;
+  'ATTEMPT' 'BEGIN'
+    'LET' N := SUM_ADDED();
+    'IF' SUM_BYTE() <> 0 'THEN' 'ANSWER' "";
+    'LET' M := 'IF' N < 0 'THEN' -N 'ELSE' N;
+    'LET' OUT := ('IF' N < 0 'THEN' "-" 'ELSE' "") + TEXT_OF(M / ONE);
+    'LET' REST := TEXT_OF(ONE + M 'MOD' ONE);           -- 1 and then the six digits
+    'LET' MANY := 7;
+    'WHILE' MANY > 1 'AND' BYTE_AT(REST, MANY) = 48 'DO' MANY := MANY - 1;
+    'ANSWER' OUT + ('IF' MANY > 1 'THEN' "." + SLICE(REST, 2, MANY - 1) 'ELSE' "");
+  'END'
+  'REFUSED' WHY 'DO' 'ANSWER' "";               -- unfinished, or divided by nothing
+'END'
+
+-- ---- Looking ----
+
+'PROCEDURE' KEEP(T : THING, RANK : 'NUMBER');
+'BEGIN' 'ADD' RESULT(IS := T, RANK := RANK) 'TO' FOUND; 'END'
+
+-- A file or folder as something found, by where it is from home.
+'PROCEDURE' LOOK_AT_PLACE(WHOLE : 'TEXT');
+'BEGIN'
+  'LET' SHORT := FROM_HOME(WHOLE);
+  'LET' SMALL := SMALL_LETTERS(LAST_PART(WHOLE));
+  'LET' RANK := FITS(SMALL, 'IF' COUNT(WANTED) > 1 'OR' FIND(QUERY, "/", 1) > 0 'THEN' SMALL_LETTERS(SHORT) 'ELSE' SMALL);
+  'IF' RANK > 0 'THEN' KEEP(THING(OF_SORT := SORT.FILES, NAME := SHOWABLE(LAST_PART(WHOLE)), SAID := SHOWABLE(FROM_HOME(OUTSIDE(WHOLE))), SMALL := SMALL, SMALLER := "", DOES := ["OPEN", WHOLE, "0"]), RANK);
+'END'
+
+'FUNCTION' FROM_HOME(WHOLE : 'TEXT') : 'TEXT';
+'BEGIN'
+  'IF' WHOLE = HOME 'THEN' 'ANSWER' "~";
+  'ANSWER' 'IF' STARTS(WHOLE, HOME + "/") 'THEN' "~" + SLICE(WHOLE, LENGTH(HOME) + 1, LENGTH(WHOLE) - LENGTH(HOME)) 'ELSE' WHOLE;
+'END'
+
+-- Something else was typed, so begin again with it.
+'PROCEDURE' LOOK_FOR(WORDS : 'TEXT');
+'BEGIN'
+  QUERY := WORDS;
+  WANTED := 'LIST' 'OF' 'TEXT';
+  'FOR' 'EACH' W 'IN' SPLIT(SMALL_LETTERS(WORDS), " ") 'DO' 'IF' W <> "" 'THEN' 'ADD' W 'TO' WANTED;
+  FOUND := 'LIST' 'OF' RESULT;
+  READ_SO_FAR := 0;
+  INSIDE_FOUND := 0;
+  UNITS_DONE := 'FALSE';
+  AT := 1;
+  TOP := 1;
+  'IF' COUNT(WANTED) > 0 'THEN' 'BEGIN'
+    'LET' SUM := SUM_OF(SMALL_LETTERS(WORDS));
+    'IF' SUM <> "" 'THEN' KEEP(THING_OF(SORT.SUM, SUM, "Enter copies it", ["COPY", SUM]), 1);
+    'FOR' 'EACH' T 'IN' THINGS 'DO' 'BEGIN'
+      'LET' RANK := FITS(T.SMALL, T.SMALLER);
+      'IF' RANK > 0 'THEN' KEEP(T, RANK);
+    'END'
+    'FOR' 'EACH' P 'IN' PLACES 'DO' LOOK_AT_PLACE(P);
+    KEEP(THING_OF(SORT.WEB, "Look on the web", "DuckDuckGo", ["WEB", TRIM(WORDS)]), 1);
+  'END'
+  ARRANGE();
+'END'
+
+-- Put what was found in order: by sort, and the best of each first. Only a few of each are
+-- shown at first, and all of one sort once it is asked for.
+'PROCEDURE' ARRANGE;
+'BEGIN'
+  'LET' CHOSEN := 'IF' AT > 1 'AND' AT <= COUNT(SHOWN) 'THEN' SHOWN[AT].IS.DOES 'ELSE' 'LIST' 'OF' 'TEXT';
+  SHOWN := 'LIST' 'OF' RESULT;
+  'FOR' I := 1 'TO' COUNT(SORTS) 'DO' 'IF' ONLY 'IN' [0, I] 'THEN' 'BEGIN'
+    'LET' MOST := 'IF' ONLY = I 'THEN' 500 'ELSE' 5;
+    'LET' MANY := 0;
+    'FOR' RANK := 1 'TO' 5 'DO' 'FOR' 'EACH' R 'IN' FOUND 'DO' 'IF' MANY < MOST 'AND' R.RANK = RANK 'AND' R.IS.OF_SORT = SORTS[I] 'THEN' 'BEGIN'
+      'ADD' R 'TO' SHOWN;
+      MANY := MANY + 1;
+    'END'
+  'END'
+  -- What was chosen stays chosen, though more has come in above it.
+  'IF' COUNT(CHOSEN) > 0 'THEN' 'FOR' I := 1 'TO' COUNT(SHOWN) 'DO' 'IF' SHOWN[I].IS.DOES = CHOSEN 'THEN' AT := I;
+  'IF' AT > COUNT(SHOWN) 'THEN' AT := 'IF' COUNT(SHOWN) = 0 'THEN' 1 'ELSE' COUNT(SHOWN);
+'END'
+
+'FUNCTION' HOW_MANY(S : SORT) : 'NUMBER';
+'BEGIN' 'LET' N := 0; 'FOR' 'EACH' R 'IN' FOUND 'DO' 'IF' R.IS.OF_SORT = S 'THEN' N := N + 1; 'ANSWER' N; 'END'
+
+-- ---- Work for while nothing is pressed ----
+
+-- What is a great many files that nobody wrote.
+'LET' PASSED_OVER := ["node_modules", "__pycache__", "target", "lost+found"];
+
+-- Look in one more folder at home.
+'PROCEDURE' WALK;
+'BEGIN'
+  'LET' FOLDER := WAITING[1];
+  'TAKE' 1 'FROM' WAITING;
+  'LET' NAMES := FOLDER_NAMES(FOLDER);
+  'FOR' 'EACH' N 'IN' NAMES 'DO' 'IF' 'NOT' STARTS(N, ".") 'AND' COUNT(PLACES) < MOST_PLACES 'THEN' 'BEGIN'
+    'LET' WHOLE := INSIDE(FOLDER, N);
+    'ADD' WHOLE 'TO' PLACES;
+    'IF' COUNT(WANTED) > 0 'THEN' LOOK_AT_PLACE(WHOLE);
+    'ATTEMPT' 'BEGIN'
+      'LET' A := ABOUT(WHOLE);
+      'IF' A[1] = 2 'AND' A[5] = 0 'AND' 'NOT' (N 'IN' PASSED_OVER) 'AND' WHOLE <> UNITS_IN 'THEN' 'ADD' WHOLE 'TO' WAITING;
+    'END'
+    'REFUSED' WHY 'DO' MESSAGE := MESSAGE;      -- gone already
+  'END'
+'END'
+
+-- What isn't text, by how its name ends, so that it needn't be read to find out.
+'LET' NOT_TEXT := ["png", "jpg", "jpeg", "gif", "webp", "pdf", "zip", "gz", "xz", "zst", "bz2", "7z", "rar", "tar", "mp3", "flac", "ogg", "opus", "wav",
+  "mp4", "mkv", "webm", "avi", "mov", "iso", "img", "qcow2", "ttf", "otf", "woff2", "so", "o", "a", "exe", "jar", "docx", "xlsx", "pptx", "odt", "ods", "db", "sqlite"];
+
+-- Look inside one more file. The first line with all the words in it is what counts.
+'PROCEDURE' READ_THROUGH;
+'BEGIN'
+  READ_SO_FAR := READ_SO_FAR + 1;
+  'LET' WHOLE := PLACES[READ_SO_FAR];
+  'LET' DOTS := SPLIT(SMALL_LETTERS(LAST_PART(WHOLE)), ".");
+  'IF' COUNT(DOTS) > 1 'AND' DOTS[COUNT(DOTS)] 'IN' NOT_TEXT 'THEN' 'LEAVE';
+  'LET' SAID := "";
+  'ATTEMPT' 'BEGIN'
+    'LET' A := ABOUT(WHOLE);
+    'IF' A[1] <> 1 'OR' A[2] = 0 'OR' A[2] > LARGEST 'THEN' 'LEAVE';
+    SAID := READ_FILE(WHOLE);                   -- refuses if it isn't text
+  'END'
+  'REFUSED' WHY 'DO' 'LEAVE';
+  'LET' SMALL := SMALL_LETTERS(SAID);
+  'FOR' 'EACH' W 'IN' WANTED 'DO' 'IF' FIND(SMALL, W, 1) = 0 'THEN' 'LEAVE';
+  'IF' FIND(SMALL, CHARACTER(0), 1) > 0 'THEN' 'LEAVE';
+  'LET' LINES := SPLIT(SMALL, "\n");
+  'FOR' I := 1 'TO' COUNT(LINES) 'DO' 'BEGIN'
+    'LET' ALL_THERE := 'TRUE';
+    'FOR' 'EACH' W 'IN' WANTED 'DO' 'IF' ALL_THERE 'THEN' ALL_THERE := FIND(LINES[I], W, 1) > 0;
+    'IF' ALL_THERE 'THEN' 'BEGIN'
+      'LET' LINE := LETTERS_FROM(TRIM(SPLIT(SAID, "\n")[I]), 1, 300);
+      KEEP(THING(OF_SORT := SORT.INSIDE, NAME := SHOWABLE(LAST_PART(WHOLE)) + ", " + TEXT_OF(I), SAID := SHOWABLE(LINE), SMALL := "", SMALLER := "", DOES := ["OPEN", WHOLE, TEXT_OF(I)]), 1);
+      INSIDE_FOUND := INSIDE_FOUND + 1;
+      'LEAVE';
+    'END'
+  'END'
+'END'
+
+-- Everything in nixpkgs, from the list that cybrpk keeps: "/nix/store/...-hello-2.12.2".
+'PROCEDURE' LOOK_IN_UNITS;
+'BEGIN'
+  UNITS_DONE := 'TRUE';
+  'IF' 'NOT' HAS_UNITS 'THEN' 'BEGIN'
+    HAS_UNITS := 'TRUE';
+    'ATTEMPT' UNIT_NAMES := SMALL_LETTERS(READ_FILE(UNITS_IN + "/names")) 'REFUSED' WHY 'DO' UNIT_NAMES := "";
+  'END'
+  'LET' SEEN := 'TABLE' 'OF' 'TRUTH';
+  'LET' I := 'IF' UNIT_NAMES = "" 'THEN' 0 'ELSE' FIND(UNIT_NAMES, WANTED[1], 1);
+  'WHILE' I > 0 'AND' COUNT(SEEN) < 200 'DO' 'BEGIN'
+    'LET' BEGINS := I;
+    'WHILE' BEGINS > 1 'AND' BYTE_AT(UNIT_NAMES, 'IF' BEGINS > 1 'THEN' BEGINS - 1 'ELSE' 1) <> 10 'DO' BEGINS := BEGINS - 1;
+    'LET' ENDS_AT := FIND(UNIT_NAMES, "\n", I);
+    'IF' ENDS_AT = 0 'THEN' ENDS_AT := LENGTH(UNIT_NAMES) + 1;
+    'LET' WHOLE := LAST_PART(SLICE(UNIT_NAMES, BEGINS, ENDS_AT - BEGINS));
+    'LET' NAME := 'IF' LENGTH(WHOLE) > 33 'THEN' SLICE(WHOLE, 34, LENGTH(WHOLE) - 33) 'ELSE' "";
+    -- The letters before the name can have the word in them, and parts of units have names too.
+    'LET' PART := 'FALSE';
+    'FOR' 'EACH' E 'IN' ["-man", "-doc", "-dev", "-lib", "-info", "-debug", "-devdoc", "-data", "-bin", "-static"] 'DO' PART := PART 'OR' ENDS(NAME, E);
+    'IF' NAME <> "" 'AND' 'NOT' PART 'AND' 'NOT' (NAME 'IN' SEEN) 'THEN' 'BEGIN'
+      'LET' RANK := FITS(UNIT_ONLY(NAME), NAME);
+      'IF' RANK 'IN' [1, 2, 3, 4] 'THEN' 'BEGIN'
+        SEEN[NAME] := 'TRUE';
+        KEEP(THING_OF(SORT.UNITS, NAME, "Enter fetches it, and runs it shut off from your files", ["TRY", UNIT_ONLY(NAME)]), RANK);
+      'END'
+    'END'
+    I := 'IF' ENDS_AT >= LENGTH(UNIT_NAMES) 'THEN' 0 'ELSE' FIND(UNIT_NAMES, WANTED[1], ENDS_AT);
+  'END'
+'END'
+
+-- The name without its version: what is before the first - that a digit follows.
+'FUNCTION' UNIT_ONLY(NAME : 'TEXT') : 'TEXT';
+'BEGIN'
+  'FOR' I := 2 'TO' LENGTH(NAME) - 1 'DO' 'IF' BYTE_AT(NAME, I) = 45 'AND' BYTE_AT(NAME, I + 1) >= 48 'AND' BYTE_AT(NAME, I + 1) <= 57 'THEN' 'ANSWER' SLICE(NAME, 1, I - 1);
+  'ANSWER' NAME;
+'END'
+
+-- Is there anything left to do? Looking inside files waits until enough is typed to mean something.
+'FUNCTION' HAS_WORK : 'TRUTH';
+'BEGIN' 'ANSWER' COUNT(WAITING) > 0 'OR' 'NOT' HAS_SETTINGS 'OR' UNITS_LEFT() 'OR' READS_LEFT(); 'END'
+'FUNCTION' UNITS_LEFT : 'TRUTH';
+'BEGIN' 'ANSWER' 'NOT' UNITS_DONE 'AND' LENGTH(TRIM(QUERY)) >= 2; 'END'
+'FUNCTION' READS_LEFT : 'TRUTH';
+'BEGIN' 'ANSWER' LENGTH(TRIM(QUERY)) >= 3 'AND' READ_SO_FAR < COUNT(PLACES) 'AND' INSIDE_FOUND < MOST_INSIDE; 'END'
+
+-- A little of it, so that a key is never kept waiting.
+'PROCEDURE' WORK;
+'BEGIN'
+  'LET' BEFORE := COUNT(FOUND);
+  'IF' 'NOT' HAS_SETTINGS 'THEN' 'BEGIN'
+    LEARN_SETTINGS();
+    LOOK_FOR(QUERY);
+    'LEAVE';
+  'END'
+  'IF' UNITS_LEFT() 'THEN' LOOK_IN_UNITS()
+  'ELSE' 'IF' COUNT(WAITING) > 0 'THEN' 'BEGIN' 'FOR' I := 1 'TO' 20 'DO' 'IF' COUNT(WAITING) > 0 'THEN' WALK(); 'END'
+  'ELSE' 'FOR' I := 1 'TO' 20 'DO' 'IF' READS_LEFT() 'THEN' READ_THROUGH();
+  'IF' COUNT(FOUND) <> BEFORE 'THEN' ARRANGE();
+'END'
+
+-- ---- Drawing ----
+
+'PROCEDURE' DRAW;
+'BEGIN'
+  'LET' SIZE := TERMINAL_SIZE();
+  'LET' WIDE := SIZE[2];
+  'LET' ROOM := 'IF' SIZE[1] < 8 'THEN' 1 'ELSE' SIZE[1] - 5;
+  'LET' FOR_NAME := 'IF' WIDE < 70 'THEN' WIDE / 2 'ELSE' 'IF' WIDE / 3 > 40 'THEN' 40 'ELSE' WIDE / 3;
+  -- What was found, with a heading over each sort.
+  'LET' BODY := 'LIST' 'OF' 'TEXT';
+  'LET' CHOSEN_LINE := 1;
+  'LET' LAST := 0;
+  'FOR' I := 1 'TO' COUNT(SHOWN) 'DO' 'BEGIN'
+    'LET' T := SHOWN[I].IS;
+    'LET' S := 0;
+    'FOR' J := 1 'TO' COUNT(SORTS) 'DO' 'IF' SORTS[J] = T.OF_SORT 'THEN' S := J;
+    'IF' S <> LAST 'THEN' 'BEGIN'
+      'IF' LAST > 0 'THEN' 'ADD' "" 'TO' BODY;
+      'LET' MANY := HOW_MANY(T.OF_SORT);
+      'ADD' " " + STRONG + TITLES[S] + ('IF' ONLY = 0 'AND' MANY > 5 'THEN' FAINT + "  5 of " + TEXT_OF(MANY) 'ELSE' "") 'TO' BODY;
+      LAST := S;
+    'END'
+    'LET' LINE := FITTED("   " + T.NAME, FOR_NAME) + " ";
+    'LET' SAID := FITTED(T.SAID, WIDE - FOR_NAME - 2) + " ";
+    'ADD' 'IF' I = AT 'THEN' FILLED + LINE + SAID + PLAIN 'ELSE' PLAIN + LINE + FAINT + SAID + PLAIN 'TO' BODY;
+    'IF' I = AT 'THEN' CHOSEN_LINE := COUNT(BODY);
+  'END'
+  -- With the first one chosen, its heading should be there as well.
+  'IF' AT = 1 'THEN' TOP := 1;
+  'IF' CHOSEN_LINE < TOP 'THEN' TOP := CHOSEN_LINE;
+  'IF' CHOSEN_LINE >= TOP + ROOM 'THEN' TOP := CHOSEN_LINE - ROOM + 1;
+
+  'LET' HEAD := " Search. " + QUERY;
+  'IF' LETTERS(HEAD) > WIDE - 2 'THEN' HEAD := LETTERS_FROM(HEAD, LETTERS(HEAD) - WIDE + 3, WIDE);
+  'LET' LINES := [STRONG + HEAD, FAINT + REPEATED("─", WIDE)];
+  'IF' COUNT(BODY) = 0 'THEN' BODY := 'IF' COUNT(WANTED) = 0
+    'THEN' ["", PLAIN + "   Windows, programs, orders, settings, files and what they say,", "   the guide, nixpkgs, sums and the web."]
+    'ELSE' ["", PLAIN + "   Nothing" + ('IF' HAS_WORK() 'THEN' " yet" 'ELSE' "")];
+  'FOR' I := TOP 'TO' TOP + ROOM - 1 'DO' 'ADD' 'IF' I <= COUNT(BODY) 'THEN' BODY[I] 'ELSE' "" 'TO' LINES;
+  'ADD' FAINT + REPEATED("─", WIDE) 'TO' LINES;
+  'LET' STATE := 'IF' MESSAGE <> "" 'THEN' MESSAGE
+    'ELSE' "Files. " + TEXT_OF(COUNT(PLACES)) + ('IF' COUNT(WAITING) > 0 'THEN' " so far" 'ELSE' 'IF' READS_LEFT() 'THEN' "   Read. " + TEXT_OF(READ_SO_FAR) 'ELSE' "")
+      + ('IF' ONLY > 0 'THEN' "   Only. " + CAPITALS(SLICE(TITLES[ONLY], 1, 1)) + SMALL_LETTERS(SLICE(TITLES[ONLY], 2, LENGTH(TITLES[ONLY]) - 1)) 'ELSE' "");
+  'ADD' PLAIN + FITTED(" " + STATE, WIDE) 'TO' LINES;
+  'ADD' " " + KEY_STRIP(["Enter", "Go to it", "Tab", 'IF' ONLY = 0 'THEN' "Only one sort" 'ELSE' "The next sort", "Ctrl F", "Show it in Files", "Ctrl U", "Clear", "Escape", "Off"], WIDE - 1) 'TO' LINES;
+  DRAW_LINES(LINES, 1, LETTERS(HEAD) + 1);
+'END'
+
+-- ---- Going there ----
+
+-- Start something, with a window of its own if there is a desktop to have one on, and otherwise
+-- here. NAME is what a terminal window for it is called, or "" if it makes its own window.
+'PROCEDURE' BEGIN_IT(NAME : 'TEXT', WORDS : 'LIST' 'OF' 'TEXT');
+'BEGIN'
+  'LET' HAS_DESKTOP := SETTING_OR("WAYLAND_DISPLAY", "") <> "";
+  'LET' ALL_OF := WORDS;
+  'IF' NAME <> "" 'AND' 'NOT' (HAS_DESKTOP 'AND' BESIDE("krail") <> "") 'THEN' 'BEGIN'
+    -- In this terminal, and then back to looking.
+    GIVE_TERMINAL_BACK();
+    'LET' WHY_NOT := "";
+    'ATTEMPT' 'BEGIN' 'LET' CODE := COMMAND(WORDS); 'IF' CODE <> 0 'THEN' WHY_NOT := LAST_PART(WORDS[1]) + ". Ended with " + TEXT_OF(CODE); 'END'
+    'REFUSED' WHY 'DO' WHY_NOT := WHY;
+    TAKE_TERMINAL();
+    TITLED("Search");
+    MESSAGE := WHY_NOT;
+    'LEAVE';
+  'END'
+  'IF' NAME <> "" 'THEN' ALL_OF := [BESIDE("krail"), "--name=" + NAME, "--title=" + NAME, "--folder=" + HOME] + WORDS;
+  'IF' COMMAND(["sh", "-c", "command -v \"$1\" > /dev/null || exit 1; cd \"$HOME\"; exec setsid -f \"$@\" > /dev/null 2>&1 < /dev/null", "gern"] + ALL_OF) <> 0 'THEN'
+    'REFUSE' LAST_PART(ALL_OF[1]) + ". Isn't here";
+  OPEN := 'FALSE';
+'END'
+
+-- One of our own programs that fill a terminal.
+'PROCEDURE' BEGIN_OURS(NAME : 'TEXT', WORDS : 'LIST' 'OF' 'TEXT');
+'BEGIN' 'IF' BESIDE(NAME) = "" 'THEN' 'REFUSE' NAME + ". Isn't here"; BEGIN_IT(NAME, [BESIDE(NAME)] + WORDS); 'END'
+
+-- What a file is for, by how its name ends: one of ours, or "" for whatever else opens it.
+'PROCEDURE' OPEN_FILE(NAME : 'TEXT', LINE : 'TEXT');
+'BEGIN'
+  'LET' A := ABOUT(NAME);
+  'IF' A[1] = 2 'THEN' 'BEGIN' BEGIN_OURS("files", [NAME]); 'LEAVE'; 'END'
+  'LET' DOTS := SPLIT(SMALL_LETTERS(NAME), ".");
+  'LET' LAST := DOTS[COUNT(DOTS)];
+  'IF' LAST 'IN' ["png", "jpg", "jpeg", "webp", "pdf", "svg"] 'AND' BESIDE("view") <> "" 'THEN' 'BEGIN' BEGIN_OURS("view", [NAME]); 'LEAVE'; 'END'
+  'IF' LAST 'IN' ["flac", "ogg", "oga", "opus", "mp3", "wav", "aiff", "aif"] 'AND' BESIDE("music") <> "" 'THEN' 'BEGIN' BEGIN_OURS("music", [NAME]); 'LEAVE'; 'END'
+  'LET' IS_TEXT := A[2] < 4 * LARGEST;
+  'IF' IS_TEXT 'THEN' 'ATTEMPT' IS_TEXT := FIND(READ_FILE(NAME), CHARACTER(0), 1) = 0 'REFUSED' WHY 'DO' IS_TEXT := 'FALSE';
+  'IF' IS_TEXT 'THEN' BEGIN_OURS("edit", [NAME] + ('IF' LINE = "0" 'THEN' 'LIST' 'OF' 'TEXT' 'ELSE' [LINE]))
+  'ELSE' BEGIN_IT("", ["xdg-open", NAME]);
+'END'
+
+-- Text as an address has it: a % and two digits for each byte but letters and digits.
+'FUNCTION' IN_ADDRESS(T : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' OUT := "";
+  'FOR' I := 1 'TO' LENGTH(T) 'DO' 'BEGIN'
+    'LET' B := BYTE_AT(T, I);
+    OUT := OUT + ('IF' (B >= 48 'AND' B <= 57) 'OR' (B >= 65 'AND' B <= 90) 'OR' (B >= 97 'AND' B <= 122) 'THEN' CHARACTER(B)
+      'ELSE' "%" + SLICE("0123456789ABCDEF", B / 16 + 1, 1) + SLICE("0123456789ABCDEF", B 'MOD' 16 + 1, 1));
+  'END'
+  'ANSWER' OUT;
+'END'
+
+'PROCEDURE' GO_TO(T : THING);
+'BEGIN'
+  'LET' D := T.DOES;
+  'LET' REST := SLICE(D, 2, COUNT(D) - 1);
+  'CASE' D[1]
+    'OF' "ORDER"    'THEN' 'BEGIN' TELL(D[2]); OPEN := 'FALSE'; 'END'
+    'OF' "RUN"      'THEN' BEGIN_IT("", REST);
+    'OF' "TERMINAL" 'THEN' BEGIN_IT(LAST_PART(D[2]), REST);
+    'OF' "EDIT"     'THEN' BEGIN_OURS("edit", REST);
+    'OF' "GUIDE"    'THEN' BEGIN_OURS("guide", REST);
+    'OF' "OPEN"     'THEN' OPEN_FILE(D[2], D[3]);
+    -- It would be gone before it could be read, so it waits for a key.
+    'OF' "TRY"      'THEN' BEGIN_IT("cybrpk", ["sh", "-c", "cybrpk try \"$1\"; printf '\\n Enter ends this. '; read -r x", "try", D[2]]);
+    'OF' "WEB"      'THEN' 'BEGIN'
+      'LET' ADDRESS := "https://duckduckgo.com/?q=" + IN_ADDRESS(D[2]);
+      BEGIN_IT("", ['IF' IN_PATH("firefox") <> "" 'THEN' "firefox" 'ELSE' "xdg-open", ADDRESS]);
+    'END'
+    'OF' "COPY"     'THEN' 'BEGIN'
+      'IF' COMMAND(["sh", "-c", "command -v wl-copy > /dev/null && wl-copy -- \"$1\" > /dev/null 2>&1", "gern", D[2]]) <> 0 'THEN' 'REFUSE' "There is nothing here to copy with";
+      MESSAGE := "Copied. " + D[2];
+    'END'
+    'OTHERWISE' MESSAGE := "";
+  'END'
+'END'
+
+'PROCEDURE' ACT_ON(P : PRESS);
+'BEGIN'
+  MESSAGE := "";
+  'CASE' P.NAME
+    'OF' "Escape", "Ctrl C", "F10" 'THEN' OPEN := 'FALSE';
+    'OF' "Up", "Wheel Up"     'THEN' 'IF' AT > 1 'THEN' AT := AT - 1;
+    'OF' "Down", "Wheel Down" 'THEN' 'IF' AT < COUNT(SHOWN) 'THEN' AT := AT + 1;
+    'OF' "Page Up"   'THEN' AT := 'IF' AT > 10 'THEN' AT - 10 'ELSE' 1;
+    'OF' "Page Down" 'THEN' AT := 'IF' AT + 10 < COUNT(SHOWN) 'THEN' AT + 10 'ELSE' 'IF' COUNT(SHOWN) = 0 'THEN' 1 'ELSE' COUNT(SHOWN);
+    'OF' "Home"      'THEN' AT := 1;
+    'OF' "End"       'THEN' AT := 'IF' COUNT(SHOWN) = 0 'THEN' 1 'ELSE' COUNT(SHOWN);
+    -- On to the next sort that has anything in it, and after the last, all of them again.
+    'OF' "Tab"       'THEN' 'BEGIN'
+      'LET' NEXT := ONLY + 1;
+      'WHILE' NEXT <= COUNT(SORTS) 'AND' HOW_MANY(SORTS['IF' NEXT > COUNT(SORTS) 'THEN' 1 'ELSE' NEXT]) = 0 'DO' NEXT := NEXT + 1;
+      ONLY := 'IF' NEXT > COUNT(SORTS) 'THEN' 0 'ELSE' NEXT;
+      AT := 1;
+      TOP := 1;
+      ARRANGE();
+    'END'
+    'OF' "Enter"     'THEN' 'IF' AT <= COUNT(SHOWN) 'THEN' GO_TO(SHOWN[AT].IS);
+    'OF' "Ctrl F"    'THEN' 'IF' AT <= COUNT(SHOWN) 'THEN' 'IF' SHOWN[AT].IS.DOES[1] = "OPEN" 'THEN' BEGIN_OURS("files", [OUTSIDE(SHOWN[AT].IS.DOES[2])]);
+    'OTHERWISE' 'BEGIN'
+      'LET' NOW := TYPED_INTO(QUERY, P);
+      'IF' NOW <> QUERY 'THEN' LOOK_FOR(NOW);
+    'END'
+  'END'
+'END'
+
+'PROGRAM' GERN;
+'BEGIN'
+  WAITING := [HOME];
+  LEARN_WINDOWS();
+  LEARN_PROGRAMS();
+  LEARN_ORDERS();
+  LEARN_GUIDE();
+  LOOK_FOR(JOINED(ARGUMENTS(), " "));
+  TAKE_TERMINAL();
+  TITLED("Search");
+  'WHILE' OPEN 'DO' 'BEGIN'
+    'IF' 'NOT' MORE_PRESSED() 'THEN' DRAW();
+    'LET' PRESSED := NEXT_PRESS('IF' HAS_WORK() 'THEN' 0 'ELSE' -1);
+    -- With nothing pressed there is time for some work, and what comes of it is drawn.
+    'IF' COUNT(PRESSED) = 0 'THEN' 'BEGIN' 'IF' HAS_WORK() 'THEN' WORK(); 'END'
+    'ELSE' 'FOR' 'EACH' P 'IN' PRESSED 'DO' 'IF' OPEN 'THEN' 'ATTEMPT' ACT_ON(P) 'REFUSED' WHY 'DO' MESSAGE := "Refused. " + WHY;
+  'END'
+  GIVE_TERMINAL_BACK();
+'END'

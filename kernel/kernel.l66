@@ -1,0 +1,194 @@
+-- kernel: makes Mondas's own kernel, which is Linux with what parts.l66 says in it.
+--
+--   kernel describe     what is in it, and what isn't
+--   kernel options      only see whether Linux takes all of that
+--   kernel make         make it
+--
+-- It works in kernel/work, and what comes of it is in kernel/made: the kernel, its parts,
+-- what it is called, and every option it was made with. cybrpk takes it from there, once
+-- KERNEL.ENABLE is set. Nothing else on this computer is changed.
+--
+-- Linux settles its options by rules of its own, and quietly drops any that can't be had. So
+-- each that is asked for here is looked for afterwards, and one that isn't there refuses.
+
+'USE' "parts.l66";
+'USE' "../lib/text.l66";
+'USE' "../lib/report.l66";
+
+-- The folder this is in.
+'FUNCTION' HERE : 'TEXT';
+'BEGIN'
+  'LET' PARTS := SPLIT(PROGRAM_PLACE(), "/");
+  'ANSWER' JOINED(SLICE(PARTS, 1, COUNT(PARTS) - 1), "/");
+'END'
+'FUNCTION' WORK : 'TEXT'; 'BEGIN' 'ANSWER' SETTING_OF("KERNEL_WORK", HERE() + "/work"); 'END'
+'FUNCTION' SOURCE : 'TEXT'; 'BEGIN' 'ANSWER' WORK() + "/linux-" + LINUX; 'END'
+
+'FUNCTION' SETTING_OF(NAME : 'TEXT', USUAL : 'TEXT') : 'TEXT';
+'BEGIN' 'ATTEMPT' 'ANSWER' SETTING(NAME) 'REFUSED' WHY 'DO' 'ANSWER' USUAL; 'END'
+
+-- The words in some lines of them.
+'FUNCTION' WORDS_IN(LINES_OF_IT : 'TEXT') : 'LIST' 'OF' 'TEXT';
+'BEGIN'
+  'LET' FOUND := 'LIST' 'OF' 'TEXT';
+  'FOR' 'EACH' L 'IN' SPLIT(LINES_OF_IT, "\n") 'DO' 'FOR' 'EACH' W 'IN' SPLIT(TRIM(L), " ") 'DO' 'IF' W <> "" 'THEN' 'ADD' W 'TO' FOUND;
+  'ANSWER' FOUND;
+'END'
+
+-- Run a command, and refuse if it fails.
+'PROCEDURE' MUST(WORDS : 'LIST' 'OF' 'TEXT', REASON : 'TEXT');
+'BEGIN' 'IF' COMMAND(WORDS) <> 0 'THEN' 'REFUSE' REASON; 'END'
+
+-- Linux's own way of making itself. What it says is kept in a file, and shown if it fails.
+'PROCEDURE' MAKE(WHAT : 'LIST' 'OF' 'TEXT');
+'BEGIN'
+  'LET' SAID := WORK() + "/said";
+  MUST(["sh", "-c", "said=$1; shift; make -C \"$@\" > \"$said\" 2>&1 || { grep -n -m 5 -A 5 'error\\|Error\\|not found' \"$said\" || tail -20 \"$said\"; exit 1; } >&2",
+        "kernel", SAID, SOURCE()] + WHAT, "Linux. Can't be made; " + SAID + " has all it said");
+'END'
+
+-- ---- Its source ----
+
+'PROCEDURE' FETCH_SOURCE;
+'BEGIN'
+  'IF' EXISTS(SOURCE() + "/Makefile") 'THEN' 'LEAVE';
+  'IF' 'NOT' EXISTS(WORK()) 'THEN' MAKE_FOLDER(WORK());
+  'LET' NAME := "linux-" + LINUX + ".tar.xz";
+  'LET' FILE := WORK() + "/" + NAME;
+  'IF' 'NOT' EXISTS(FILE) 'THEN' 'BEGIN'
+    READING("Fetching", "Linux " + LINUX);
+    MUST(["curl", "-fL", "--progress-bar", "-o", FILE + ".part", "https://cdn.kernel.org/pub/linux/kernel/v" + SPLIT(LINUX, ".")[1] + ".x/" + NAME],
+         NAME + ". Can't be fetched");
+    MOVE(FILE + ".part", FILE);
+  'END'
+  'LET' SUM := SPLIT(OUTPUT_OF(["sha256sum", FILE]), " ")[1];
+  'IF' SUM <> CHECKSUM 'THEN' 'REFUSE' FILE + ". Not what kernel.org says it is. Remove it, and try again";
+  READING("Proved", NAME);
+  READING("Unpacking", NAME);
+  -- Under another name until it is whole.
+  'LET' ASIDE := WORK() + "/unpacking";
+  MUST(["rm", "-rf", "--", ASIDE], ASIDE + ". Can't be removed");
+  MAKE_FOLDER(ASIDE);
+  MUST(["tar", "-xf", FILE, "-C", ASIDE], NAME + ". Can't be unpacked");
+  MOVE(ASIDE + "/linux-" + LINUX, SOURCE());
+  REMOVE(ASIDE);
+'END'
+
+-- ---- Its options ----
+
+-- What each option came to: "y" inside, "m" apart, a value, or nothing at all.
+'FUNCTION' OPTIONS_NOW : 'TABLE' 'OF' 'TEXT';
+'BEGIN'
+  'LET' NOW := 'TABLE' 'OF' 'TEXT';
+  'FOR' 'EACH' L 'IN' SPLIT(READ_FILE(SOURCE() + "/.config"), "\n") 'DO' 'IF' STARTS(L, "CONFIG_") 'THEN' 'BEGIN'
+    'LET' I := FIND(L, "=", 1);
+    NOW[SLICE(L, 8, I - 8)] := SLICE(L, I + 1, LENGTH(L) - I);
+  'END'
+  'ANSWER' NOW;
+'END'
+
+-- Give Linux the options, have it settle the rest, and see that it took them all.
+'PROCEDURE' SETTLE_OPTIONS;
+'BEGIN'
+  READING("Settling", "the options");
+  MAKE(["x86_64_defconfig"]);
+  'LET' ASKED := "";
+  'FOR' 'EACH' G 'IN' GROUPS_OF_IT 'DO' 'FOR' 'EACH' O 'IN' WORDS_IN(G.OPTIONS) 'DO'
+    ASKED := ASKED + 'CASE' G.HOW
+      'OF' PLACED.INSIDE 'THEN' "CONFIG_" + O + "=y\n"
+      'OF' PLACED.APART  'THEN' "CONFIG_" + O + "=m\n"
+      'OF' PLACED.ABSENT 'THEN' "# CONFIG_" + O + " is not set\n"
+    'END';
+  'FOR' 'EACH' V 'IN' VALUES 'DO' ASKED := ASKED + "CONFIG_" + V + "=" + VALUES[V] + "\n";
+  -- The last that is said of an option is what counts.
+  WRITE_FILE(SOURCE() + "/.config", READ_FILE(SOURCE() + "/.config") + ASKED);
+  MAKE(["olddefconfig"]);
+
+  'LET' NOW := OPTIONS_NOW();
+  'LET' WRONG := 0;
+  'LET' INSIDE := 0;
+  'LET' APART := 0;
+  'FOR' 'EACH' G 'IN' GROUPS_OF_IT 'DO' 'FOR' 'EACH' O 'IN' WORDS_IN(G.OPTIONS) 'DO' 'BEGIN'
+    'LET' IS := 'IF' O 'IN' NOW 'THEN' NOW[O] 'ELSE' "";
+    -- What was to be apart may be inside, if something inside needs it.
+    'LET' RIGHT := 'CASE' G.HOW
+      'OF' PLACED.INSIDE 'THEN' IS = "y"
+      'OF' PLACED.APART  'THEN' IS <> ""
+      'OF' PLACED.ABSENT 'THEN' IS = ""
+    'END';
+    'IF' 'NOT' RIGHT 'THEN' 'BEGIN'
+      WRONG := WRONG + 1;
+      READING(O, TEXT_OF(G.HOW) + " was asked, in \"" + G.ABOUT_IT + "\", and it is " + ('CASE' IS 'OF' "" 'THEN' "ABSENT" 'OF' "y" 'THEN' "INSIDE" 'OTHERWISE' "APART" 'END'));
+    'END'
+  'END'
+  'FOR' 'EACH' V 'IN' VALUES 'DO' 'IF' ('IF' V 'IN' NOW 'THEN' NOW[V] 'ELSE' "") <> VALUES[V] 'THEN' 'BEGIN'
+    WRONG := WRONG + 1;
+    READING(V, "Isn't " + VALUES[V]);
+  'END'
+  'IF' WRONG > 0 'THEN' 'REFUSE' TEXT_OF(WRONG) + " options. Not taken by Linux " + LINUX + "; see parts.l66";
+  'FOR' 'EACH' O 'IN' NOW 'DO' 'BEGIN'
+    'IF' NOW[O] = "y" 'THEN' INSIDE := INSIDE + 1;
+    'IF' NOW[O] = "m" 'THEN' APART := APART + 1;
+  'END'
+  READING("Inside", TEXT_OF(INSIDE) + " options");
+  READING("Apart", TEXT_OF(APART) + ", brought in only for hardware that is there");
+'END'
+
+-- ---- Making it ----
+
+'PROCEDURE' MAKE_KERNEL;
+'BEGIN'
+  'LET' CORES := TRIM(OUTPUT_OF(["nproc"]));
+  READING("Making", "the kernel, on " + CORES + " cores. It takes from ten minutes to an hour or two");
+  MAKE(["-j" + CORES, "bzImage", "modules"]);
+  'LET' RELEASE := TRIM(READ_FILE(SOURCE() + "/include/config/kernel.release"));
+  'LET' ASIDE := WORK() + "/made";
+  MUST(["rm", "-rf", "--", ASIDE], ASIDE + ". Can't be removed");
+  MAKE_FOLDER(ASIDE);
+  READING("Gathering", RELEASE);
+  MAKE(["-j" + CORES, "modules_install", "INSTALL_MOD_PATH=" + ASIDE + "/tree", "INSTALL_MOD_STRIP=1", "DEPMOD=/bin/true"]);
+  'LET' PARTS := ASIDE + "/tree/lib/modules/" + RELEASE;
+  MUST(["sh", "-c", "PATH=$PATH:/usr/sbin:/sbin exec depmod -b \"$1\" \"$2\"", "kernel", ASIDE + "/tree", RELEASE], "depmod. Failed");
+  -- Links to where it was made, which means nothing anywhere else.
+  MUST(["rm", "-f", "--", PARTS + "/build", PARTS + "/source"], PARTS + ". Can't be tidied");
+  MOVE(PARTS, ASIDE + "/modules");
+  MUST(["rm", "-rf", "--", ASIDE + "/tree"], ASIDE + "/tree. Can't be removed");
+  MUST(["cp", "--", SOURCE() + "/arch/x86/boot/bzImage", ASIDE + "/kernel"], "The kernel. Can't be copied");
+  MUST(["cp", "--", SOURCE() + "/.config", ASIDE + "/options"], "Its options. Can't be copied");
+  WRITE_FILE(ASIDE + "/release", RELEASE + "\n");
+  -- The one before is only given up once this is whole.
+  'LET' MADE := HERE() + "/made";
+  MUST(["rm", "-rf", "--", MADE], MADE + ". Can't be removed");
+  MUST(["mv", "--", ASIDE, MADE], MADE + ". Can't be put there");
+  READING("Kernel", RELEASE);
+  READING("Size", TRIM(SPLIT(OUTPUT_OF(["du", "-sh", MADE]), "\t")[1]) + ", with all its parts");
+  ANALYSIS("Done. With KERNEL.ENABLE := 'TRUE' in the system's file, cybrpk uses it");
+'END'
+
+'PROCEDURE' DESCRIBE;
+'BEGIN'
+  READING("Linux", LINUX + ", called " + LINUX + NAMED);
+  'FOR' 'EACH' HOW 'IN' [PLACED.INSIDE, PLACED.APART, PLACED.ABSENT] 'DO' 'BEGIN'
+    HEADING(TEXT_OF(HOW));
+    'FOR' 'EACH' G 'IN' GROUPS_OF_IT 'DO' 'IF' G.HOW = HOW 'THEN' PRINT("    " + G.ABOUT_IT + ". " + TEXT_OF(COUNT(WORDS_IN(G.OPTIONS))));
+  'END'
+  PRINT("");
+'END'
+
+'PROGRAM' KERNEL;
+'BEGIN'
+  'LET' WORDS := ARGUMENTS();
+  'LET' ORDER := 'IF' COUNT(WORDS) = 1 'THEN' WORDS[1] 'ELSE' "";
+  'ATTEMPT' 'CASE' ORDER
+    'OF' "describe" 'THEN' 'BEGIN' HEADING("KERNEL"); DESCRIBE(); 'END'
+    'OF' "options"  'THEN' 'BEGIN' HEADING("KERNEL"); FETCH_SOURCE(); SETTLE_OPTIONS(); PRINT(""); 'END'
+    'OF' "make"     'THEN' 'BEGIN' HEADING("KERNEL"); FETCH_SOURCE(); SETTLE_OPTIONS(); MAKE_KERNEL(); 'END'
+    'OTHERWISE' PRINT("kernel describe    what is in Mondas's own kernel\nkernel options     see whether Linux takes all of that\nkernel make        make it");
+  'END'
+  'REFUSED' WHY 'DO' 'BEGIN'
+    HEADING("REFUSED");
+    READING("Reason", WHY);
+    PRINT("");
+    STOP(1);
+  'END'
+'END'

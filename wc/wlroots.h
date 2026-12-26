@@ -1904,6 +1904,7 @@ static bool run_words(const char *words, const char *share)
 
 static void finish(struct wl_display *d, struct wlr_backend *b)
 {
+    orders_end();
 #if WLR_HAS_XWAYLAND
     if (xwayland)
         wlr_xwayland_destroy(xwayland);

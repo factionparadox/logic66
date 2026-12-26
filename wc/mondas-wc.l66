@@ -67,6 +67,7 @@
 'FACT' LINGERS := 'FALSE';              -- is it waiting for another key only for a moment?
 'FACT' CHORDS := FIRST_CHORDS();        -- what each key stands for
 'FACT' LETTERS := "";                   -- the layout of the keyboard, unless it is the first
+'FACT' ORDERS_AT := "";                  -- where programs write orders to
 'FACT' HEARS := 'FALSE';                 -- do programs' notices come here?
 'FACT' NOTICE := "";                    -- what a program has just said
 'FACT' NOTICE_AGE := 0;                 -- and for how many minutes it has been there
@@ -375,6 +376,7 @@
         "",
         "Terminal.  " + KEY_FOR(CHORDS, "TERMINAL"),
         "Run.       " + KEY_FOR(CHORDS, "RUN"),
+        "Search.    " + KEY_FOR(CHORDS, "SEARCH"),
         "Files.     " + KEY_FOR(CHORDS, "FILES"),
         "Link.      " + KEY_FOR(CHORDS, "LINK"),
         "Status.    " + KEY_FOR(CHORDS, "STATUS"),
@@ -841,6 +843,7 @@
     'END'
     'OF' "ORDER"    'THEN' 'BEGIN' TYPED := ""; ASKED := QUESTION.WHAT_ORDER; 'END'
     'OF' "KEYS"     'THEN' PAGE_NOW := PAGE.KEYS;
+    'OF' "SEARCH"   'THEN' START_PROGRAM(IN_TERMINAL("gern", "Search"));
     'OF' "FILES"    'THEN' START_PROGRAM(IN_TERMINAL("files", "Files"));
     'OF' "EDIT"     'THEN' START_PROGRAM(IN_TERMINAL("edit", "Edit"));
     'OF' "LINK"     'THEN' START_PROGRAM(IN_TERMINAL("link", "Link"));
@@ -856,6 +859,9 @@
     'END'
     'ELSE' START_PROGRAM(["protonvpn-app"]);
     'OF' "REGISTER" 'THEN' OPEN_REGISTER();
+    -- For programs that ask what there is, and then for one of those by its number.
+    'OF' "WINDOWS"  'THEN' WRITE_WINDOWS();
+    'OF' "SHOW"     'THEN' SHOW_ONE(COLUMN_FROM(WHAT));
 
     -- The window that is active.
     'OF' "CLOSE"    'THEN' 'IF' FRONT = 0 'THEN' 'REFUSE' "No window" 'ELSE' CLOSE_WINDOW(WINDOW_WITH(FRONT));
@@ -914,6 +920,28 @@
     'OTHERWISE' 'REFUSE' "No such order. " + ORDER;
   'END'
   'REFUSED' WHY 'DO' MESSAGE := "Refused. " + WHY;
+'END'
+
+-- Write down every window there is: its number, the column it is at, or 0, and its name.
+-- Whoever asked is waiting for the file, so it is put there whole.
+'PROCEDURE' WRITE_WINDOWS;
+'BEGIN'
+  'IF' ORDERS_AT = "" 'THEN' 'LEAVE';
+  'LET' LISTED := "";
+  'FOR' 'EACH' P 'IN' IN_ORDER(BOARD_NOW) 'DO'
+    LISTED := LISTED + TEXT_OF(P.ID) + "\t" + TEXT_OF(P.FIRST) + "\t" + JOINED(SPLIT(WINDOW_NAME(WINDOW_WITH(P.ID)), "\t"), " ") + "\n";
+  WRITE_FILE(ORDERS_AT + ".part", LISTED);
+  MOVE(ORDERS_AT + ".part", ORDERS_AT + ".windows");
+'END'
+
+'PROCEDURE' SHOW_ONE(ID : 'NUMBER');
+'BEGIN'
+  'FOR' 'EACH' P 'IN' IN_ORDER(BOARD_NOW) 'DO' 'IF' P.ID = ID 'THEN' 'BEGIN'
+    BOARD_NOW := 'IF' P.FIRST = 0 'THEN' RESUMED_ONE(BOARD_NOW, ID) 'ELSE' CHOSEN(BOARD_NOW, ID);
+    PAGE_NOW := PAGE.WINDOWS_OF_IT;
+    'LEAVE';
+  'END'
+  'REFUSE' "That window has gone";
 'END'
 
 -- The active window, or a refusal.
@@ -1236,6 +1264,7 @@
   'LET' PICTURE := NEW_SCENE();
   MAKE_PARTS(PICTURE);
   'LET' NAME := OFFER(WC, BACK, DRAWER, PICTURE);
+  ORDERS_AT := HEAR_ORDERS(WC);
   LISTEN_FOR_SCREENS(BACK);
   'IF' 'NOT' START_BACKEND(BACK) 'THEN' 'REFUSE' "Display. Would not start";
   COUNT_MINUTES(WC);
@@ -1293,6 +1322,10 @@
       'OF' HAPPENING.DRAGGED 'THEN' DRAG_ON();
       'OF' HAPPENING.DROPPED 'THEN' LET_LOOSE();
       'OF' HAPPENING.ALONG 'THEN' 'IF' PAGE_NOW = PAGE.WINDOWS_OF_IT 'THEN' BOARD_NOW := MOVED_ALONG(BOARD_NOW, THE_CONTROL());
+      -- An order from a program does what the same order from the keys would, but for while it
+      -- is locked: nothing that is running can open it.
+      'OF' HAPPENING.ORDERED 'THEN' 'IF' PAGE_NOW <> PAGE.LOCKED 'THEN' OBEY(THE_NOTICE());
+
       'OF' HAPPENING.NOTICE 'THEN' 'BEGIN'
         NOTICE := THE_NOTICE();
         NOTICE_AGE := 0;

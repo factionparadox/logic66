@@ -15,7 +15,7 @@
 'LET' ORDER_WORDS := [
   "BACK", "CLOSE", "EDIT", "END", "FILES", "FIRST", "GO", "GUIDE", "HOLD", "KEYS", "LANGUAGE", "LAST", "LEFT", "LINK",
   "LOCK", "MOVE", "MUSIC", "NARROWER", "OFF", "ON", "ORDER", "PICTURE", "REGISTER", "RESTART", "RESUME", "RIGHT", "RUN",
-  "SEE", "SLEEP", "SOUND", "STATUS", "TERMINAL", "TUNNEL", "WHOLE", "WIDER", "WIDTH"];
+  "SEARCH", "SEE", "SHOW", "SLEEP", "SOUND", "STATUS", "TERMINAL", "TUNNEL", "WHOLE", "WIDER", "WIDTH", "WINDOWS"];
 
 -- What each key stands for until someone says otherwise. Digits aren't among them: they
 -- always go to a column.
@@ -24,7 +24,7 @@
   'LET' ALL_OF := 'LIST' 'OF' CHORD;
   'FOR' 'EACH' LINE 'IN' [
     -- Programs.
-    "t TERMINAL", "space RUN", "e FILES", "i EDIT", "n LINK", "c STATUS", "o SOUND", "m MUSIC", "g GUIDE",
+    "/ SEARCH", "t TERMINAL", "space RUN", "e FILES", "i EDIT", "n LINK", "c STATUS", "o SOUND", "m MUSIC", "g GUIDE",
     "w RUN firefox", "d RUN firefox --new-window https://discord.com/app", "v RUN vlc",
     "a TERMINAL ani-cli", "p TUNNEL",
     -- The window that is active.
@@ -93,7 +93,7 @@
 -- and others don't go by what the key writes, and not by which key it is.
 'FUNCTION' KEY_CALLED(NAME : 'TEXT', WRITES : 'TEXT', SHIFT : 'TRUTH') : 'TEXT';
 'BEGIN'
-  'IF' WRITES 'IN' [":", "?"] 'THEN' 'ANSWER' WRITES;
+  'IF' WRITES 'IN' [":", "?", "/"] 'THEN' 'ANSWER' WRITES;
   'LET' KEY := 'CASE' NAME
     'OF' "Return", "KP_Enter" 'THEN' "return"
     'OF' "equal", "plus", "KP_Add" 'THEN' "="

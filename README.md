@@ -25,7 +25,8 @@ An operating system in which one file says what the computer is, and everything 
 | [start](boot/start.c) | What the computer's firmware runs. It loads the kernel, and nothing else |
 | [init](init/init.l66) | The first program. It starts services when what they wait for is true, and stops them when it isn't |
 | [Mondas WC](wc/README.md) | The desktop: a Wayland compositor on wlroots, with one endless line of numbered columns |
-| [Programs](apps/README.md) | Krail, the terminal; Talon, the shell; Shav, what the machine is doing; files, an editor and networks |
+| [Programs](apps/README.md) | Krail, the terminal; Talon, the shell; Shav, what the machine is doing; Gern, which finds anything; files, an editor and networks |
+| [kernel](kernel/README.md) | Linux, made with what one file in LOGIC 66 says |
 | [keepers](keepers/README.md) | What starts services with only what they need in reach, and answers programs that ask for systemd. Also what finds out what is plugged in, and who may have the screen and the keys, if a system asks for those |
 | [tunnel](net/tunnel.l66) | A private network by WireGuard, from the file that Proton VPN and others give |
 | [modules](modules) | Ready parts of a system: the desktop, sound, networks, power |

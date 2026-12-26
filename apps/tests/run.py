@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Drives files, edit and link through a terminal, as somebody at the keys would, and
 looks at what that did to the files. Needs nothing but Python itself."""
-import os, pty, select, shutil, signal, struct, fcntl, tempfile, termios, time
+import os, pty, re, select, shutil, signal, struct, fcntl, tempfile, termios, time
 
 APPS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ROOT = tempfile.mkdtemp(prefix="l66-apps-")         # everything happens in here
@@ -338,6 +338,53 @@ if os.path.exists(os.path.join(APPS, "../net/tunnel")):
     check("no keys shown", key not in tunnel(good)[1])
     check("runs nothing", "won't" in tunnel(good + "PostUp = touch /tmp/x\n")[1])
     check("what is missing", "Endpoint. Missing" in tunnel(good.replace("Endpoint", "Other"))[1])
+
+# ---- gern ----
+
+put("home/Letters/to dalek.txt", "one\nWe will survive the snow.\n")
+put("home/.hidden/dalek.txt", "no\n")
+put("home/cybrpk/names", "/nix/store/" + "a" * 32 + "-dalektool-2.1\n/nix/store/" + "b" * 32 + "-dalektool-2.1-man\n")
+os.makedirs(os.path.join(HOME, ".local/share/applications"), exist_ok=True)
+put("home/.local/share/applications/d.desktop", "[Desktop Entry]\nName=Dalekpaint\nExec=sh -c \"echo it ran > '%s'\" %%U\n[Desktop Action a]\nName=Wrong\n" % path("ran"))
+t = Terminal("gern")
+t.press("dalek")
+t.wait(longest=2)
+t.press("\x0c")
+check("gern finds files", b"to dalek.txt" in t.seen or b"to dalek.txt" in t.wait(b"to dalek", 3))
+t.kill()
+
+
+def gern(words, wanted):
+    """What gern shows for some words, once WANTED is there or it is too late."""
+    t = Terminal("gern", *words.split())
+    seen, end = t.seen, time.time() + 6
+    while wanted.encode() not in seen and time.time() < end and not t.ended:
+        seen += t.wait(longest=0.5)
+    return t, re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", seen.decode(errors="replace"))
+
+
+t, said = gern("dalek", "dalektool-2.1")
+check("a program", "Dalekpaint" in said and "Wrong" not in said)
+check("nixpkgs", "dalektool-2.1" in said and "-man" not in said)
+check("nothing hidden", "~/.hidden" not in said)
+t.press("\r")
+for _ in range(30):
+    if os.path.exists(path("ran")):
+        break
+    time.sleep(0.1)
+check("starts it, and ends", os.path.exists(path("ran")) and t.ended)
+t, said = gern("snow survive", "to dalek.txt, 2")
+check("inside files, in any order", "to dalek.txt, 2" in said and "We will survive the snow." in said)
+t.press("\x1b")
+t.wait(longest=1)
+check("gern off", t.ended)
+for sum_, is_ in (("12.5*(3+1)", "50"), ("7/8", "0.875"), ("2-5", "-3"), ("1/0", None), ("0.1+0.2", "0.3"), ("1000000*1000000", "1000000000000")):
+    t, said = gern(sum_, "SUM" if is_ else "WEB")
+    check("sum " + sum_, (" SUM" in said and re.search(r"   " + re.escape(is_) + " ", said) is not None) if is_ else " SUM" not in said)
+    t.kill()
+t, said = gern("landlock seccomp", "GUIDE")
+check("the guide", "GUIDE" in said)
+t.kill()
 
 # ---- guide ----
 put("doc.md", "# One\n\nSome *plain* `words` here, [a link](x) and\nmore.\n\n- first\n- second\n\n| Key | Does |\n|---|---|\n| `a|b` | Something |\n\n```\ncode *stays*\n```\n")

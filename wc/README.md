@@ -26,6 +26,7 @@ The board is a register: a line of columns, numbered from 1, that has no end. Th
 | A number | `GO 14` | Goes to that column: 1 and then 4 goes to 14. If nothing holds it, the next window opens there |
 | Shift and a number | `MOVE 14` | Sends the active window there |
 | T | `TERMINAL` | Opens Krail, the terminal, which is in `apps/krail.l66`. With a program after it, runs that in one |
+| / | `SEARCH` | Opens [Gern](../apps/README.md#gern), which finds windows, programs, settings, files and the rest |
 | Space | `RUN` | Asks what to run. Tab completes the name. With a program after it, runs that |
 | E | `FILES` | Opens the files, in `apps/files.l66` |
 | I | `EDIT` | Opens the editor, in `apps/edit.l66` |
@@ -58,6 +59,16 @@ After a number, an arrow or a change of width it waits a little over a second fo
 The pointer can do some of it. Drag a window by its name to move it, or with the right button to change how wide it is. An outline and the strip say what will come of it.
 
 A new window opens at the column that was gone to, or in the most room there is on the screen, up to half a screen. If there is less than two columns, it gets the next free half screen further along. A program can also have an address or a width of its own.
+
+## Orders from programs
+
+A program can give any order too. Mondas WC tells those it starts where to write them, in `MONDAS_ORDERS`:
+
+```
+echo "GO 14" > $MONDAS_ORDERS
+```
+
+`WINDOWS` has it write down every window, in that name with `.windows` after it: a number, the column it is at, or 0 if it is suspended, and its name, with a tab between. `SHOW 3` goes to the one with that number. Only the person whose desktop it is can write there, and nothing is obeyed while it is locked.
 
 ## Settings
 

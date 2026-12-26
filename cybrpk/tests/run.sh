@@ -1048,6 +1048,19 @@ if [ -e ../boot/start.efi ] && command -v mformat mksquashfs unsquashfs xorriso 
     then pass; else fail "what is on the disc"; fi
     rm "$work/m.iso" "$work/first" "$work/whole"
 fi
+# Mondas's own kernel: a unit that a system has, or hasn't, and that goes back with it.
+own="$work/own"; mkdir "$own"; cp -r "$modules" "$own/modules"; echo ours > "$own/kernel"; echo options > "$own/options"
+cp "$CYBRPK_SYSTEM" "$work/without"; before=$(cat "$root/current/number")
+sed -i "1s/^/'USE' \"mondas\/kernel.l66\"; /; s/MACHINE.HOST_NAME/KERNEL.ENABLE := 'TRUE'; MACHINE.HOST_NAME/" "$CYBRPK_SYSTEM"
+export CYBRPK_OWN_KERNEL="$own"
+says "own kernel not made" 1 "make kernel does that"    "$cybrpk" switch yes
+echo 9.9-mondas > "$own/release"
+says "own kernel"       0 "Add.       mondas-kernel-9.9-mondas" "$cybrpk" switch yes
+says "starts with it"   0 "Kernel.    9.9-mondas"       env PATH="$work/bin:$PATH" "$cybrpk" vm
+holds "and no other"    "$root$(cat "$root/current/config/mondas/kernel")/kernel" "ours"
+says "goes back"        0 ""                            "$cybrpk" back "$before"
+says "to the one before" 0 "borrowed from this computer" env PATH="$work/bin:$PATH" "$cybrpk" vm
+cp "$work/without" "$CYBRPK_SYSTEM"; unset CYBRPK_OWN_KERNEL
 echo > "$modules/modules.builtin"
 says "kernel lacks a part" 1 "Has no virtio_pci"        "$cybrpk" vm
 unset CYBRPK_KERNEL CYBRPK_MODULES

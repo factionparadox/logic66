@@ -1,0 +1,21 @@
+-- Mondas's own kernel: Linux, with what kernel/parts.l66 says in it. Without this, a system
+-- borrows the kernel of the computer that it is made on.
+--
+-- Use it with:  'USE' "mondas/kernel.l66";
+--
+-- The kernel has to be made once, with "make kernel". After that it is a unit like any other,
+-- so each system keeps the one it was made with, and going back to an earlier system goes
+-- back to its kernel as well.
+
+'MODULE' KERNEL;
+  -- Whether to use it.
+  'OPTION' ENABLE := 'FALSE';
+  -- The unit that it is in.
+  'OPTION' SOURCE := "mondas-kernel";
+
+  'IF' ENABLE 'THEN' 'BEGIN'
+    'PROGRAM' MONDAS;
+      'FILE' "kernel" := PLACE_OF(SOURCE) + "\n";       -- cybrpk reads this
+    'END'
+  'END'
+'END'

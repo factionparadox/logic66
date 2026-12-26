@@ -7,6 +7,7 @@ Programs written in LOGIC 66. `make` builds all but Krail, music and view, and `
 | Krail | The terminal | T |
 | Talon | The shell | It is what Krail opens |
 | Shav | What the machine is doing, and what that costs | C |
+| Gern | Finds anything: windows, programs, orders, settings, files and what they say | / |
 | files | Files, side by side | E |
 | edit | An editor | I |
 | link | Networks | N |
@@ -161,7 +162,7 @@ Shows PNG, JPEG and WebP, and PDF and SVG if `pdftoppm` and `rsvg-convert` are t
 
 ## Guide
 
-`apps/guide [name]`
+`apps/guide [name [heading]]`
 
 Has these manuals and every manual page on the machine, laid out in as many columns as fit. Typing looks for one. While reading, `/` finds words, N the next place, and Tab goes to the next heading. A name can also be a file in Markdown.
 
@@ -172,6 +173,31 @@ Has these manuals and every manual page on the machine, laid out in as many colu
 The keys along the bottom put the list in order, stop programs, pause them, and show only some. The watts are the battery's own figure, so there are none without a battery.
 
 **Drain** is a guess at who is using the power, as a share of what all programs do. Nothing can measure one program's watts from outside, so it counts the time each had the processor, and how often each woke it, which costs even if nothing is done.
+
+## Gern
+
+`apps/gern [words]`
+
+The search, for all of the machine at once. Type some of what is wanted, in any order. Enter goes to it.
+
+| What it finds | Where it looks | Enter |
+|---|---|---|
+| Windows | What is open in Mondas WC, or suspended | Goes to it |
+| Programs | Their names, what they say they are, and every command | Starts it |
+| Orders | Everything that Mondas WC can be told, with its keys | Does it |
+| Settings | Everything the system's file can set, and what it is now | Opens the file at that line |
+| Files | Names, from home down | Opens it, in edit, view, music or files |
+| Inside files | Every line of text in those | Opens it at that line |
+| Guide | All of these manuals | Opens it at that heading |
+| nixpkgs | The list that cybrpk keeps | Fetches it, and runs it shut off from your files |
+| A sum | `12.5*(3+1)` | Copies what it comes to |
+| The web | DuckDuckGo, and only if that line is chosen | Opens it in Firefox |
+
+- Five of each sort are shown. Tab goes to one sort at a time, with all that there is of it.
+- Ctrl F shows a file where it is, in files.
+- It keeps no index. Names are gathered while nothing is pressed, and files are read through once three letters are typed. Nothing runs when it is closed.
+- Names that begin with a dot are passed over, as are links, cybrpk's own folder, and folders of what programs made, such as `node_modules`. A file of more than 1 MB isn't read through.
+- Outside Mondas WC it works in any terminal, without windows and orders.
 
 ## Files
 

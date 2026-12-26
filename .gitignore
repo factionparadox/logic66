@@ -13,6 +13,10 @@ tidy-?.l66
 /wc/*-protocol.h
 /wc/share/qt?/
 /apps/files
+/apps/gern
+/kernel/kernel
+/kernel/work/
+/kernel/made/
 /apps/edit
 /apps/link
 /apps/shav
