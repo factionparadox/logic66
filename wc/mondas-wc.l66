@@ -685,7 +685,8 @@
   'ATTEMPT' 'BEGIN'
     'LET' KEPT := CODE_KEPT_AS(CODE);
     'LET' FOLDER := SETTING("HOME") + "/.config/mondas";
-    'IF' KEPT = "" 'OR' COMMAND(["mkdir", "-p", FOLDER]) <> 0 'THEN' 'REFUSE' "The code can't be kept";
+    'IF' KEPT = "" 'THEN' 'REFUSE' "The code can't be kept";
+    HAVE_FOLDER(FOLDER);
     WRITE_FILE(CODE_FILE() + ".new", "");
     ALLOW(CODE_FILE() + ".new", 384);           -- 600: nobody else's to read
     WRITE_FILE(CODE_FILE() + ".new", KEPT + "\n");
@@ -706,6 +707,16 @@
   LETTERS := "";
   'IF' KEPT_CODE() = "" 'THEN' ASKED := QUESTION.NEW_CODE
   'ELSE' PAGE_NOW := PAGE.LOCKED;
+'END'
+
+-- Have a folder be there, and all those it is in. FOLDER begins with a /.
+'PROCEDURE' HAVE_FOLDER(FOLDER : 'TEXT');
+'BEGIN'
+  'LET' SO_FAR := "";
+  'FOR' 'EACH' NAME 'IN' SPLIT(FOLDER, "/") 'DO' 'IF' NAME <> "" 'THEN' 'BEGIN'
+    SO_FAR := SO_FAR + "/" + NAME;
+    'IF' 'NOT' EXISTS(SO_FAR) 'THEN' MAKE_FOLDER(SO_FAR);
+  'END'
 'END'
 
 -- A key while it is locked.
@@ -1074,7 +1085,7 @@
 'BEGIN'
   'ATTEMPT' 'BEGIN'
     'LET' FOLDER := SETTING("HOME") + "/Pictures";
-    'IF' COMMAND(["mkdir", "-p", FOLDER]) <> 0 'THEN' 'REFUSE' "No folder for it";
+    HAVE_FOLDER(FOLDER);
     'LET' NAME := FOLDER + "/" + TRIM(OUTPUT_OF(["date", "+%Y-%m-%d %H.%M.%S"])) + ".png";
     START_PROGRAM(["grim"] + ('IF' PART = "" 'THEN' [NAME] 'ELSE' ["-g", PART, NAME]));
     'IF' MESSAGE = "" 'THEN' NOTICE := "Picture kept as " + NAME;

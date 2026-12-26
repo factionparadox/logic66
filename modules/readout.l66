@@ -19,7 +19,9 @@
     'CONTAINS' FASTFETCH;
     'LET' SHOWN := "";
     'FOR' 'EACH' PART 'IN' PARTS 'DO'
-      SHOWN := SHOWN + ('IF' SHOWN = "" 'THEN' "" 'ELSE' ", ") + READOUT_QUOTED(PART);
+      -- With its speed as well, the processor's line is too long for a window of half the screen.
+      SHOWN := SHOWN + ('IF' SHOWN = "" 'THEN' "" 'ELSE' ", ")
+        + ('IF' PART = "cpu" 'THEN' "{ \"type\": \"cpu\", \"format\": \"{name}\" }" 'ELSE' READOUT_QUOTED(PART));
     'PROGRAM' FASTFETCH;
       'FILE' "config.jsonc" := "{\n"
         + "  \"logo\": { \"type\": "
