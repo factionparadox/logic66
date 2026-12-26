@@ -1,0 +1,125 @@
+-- Seeing that a system is whole: that everything it needs is in the store, and that each
+-- of its programs is there and can be started. What isn't is fetched again.
+--
+-- A unit is proved when it arrives, but a disk can lose things afterwards, and so can a
+-- person. A program that lacks one library, or what starts it, says no more than "not
+-- found", which is no help to anyone.
+
+-- Something the matter with a unit.
+'RECORD' FAULT;
+  STORE_NAME : 'TEXT';          -- the unit to fetch again
+  SAID       : 'TEXT';          -- what is wrong
+'END'
+
+-- A number of so many bytes, the lowest first, as programs have them. AT counts from 1.
+'FUNCTION' NUMBER_FROM(DATA : 'BYTES', AT : 'NUMBER', MANY : 'NUMBER') : 'NUMBER';
+'BEGIN'
+  'LET' N := 0;
+  'FOR' I := 0 'TO' MANY - 1 'DO' N := N * 256 + BYTE_AT(DATA, AT + MANY - 1 - I);
+  'ANSWER' N;
+'END'
+
+-- What has to be there for a program to start: the loader that an ELF program names, or
+-- what a script says it is for after #!. "" if it names nothing.
+'FUNCTION' STARTED_BY(FILE : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' HEAD := READ_PART(FILE, 1, 4096);
+  'IF' LENGTH(HEAD) < 64 'AND' 'NOT' (LENGTH(HEAD) > 2) 'THEN' 'ANSWER' "";
+  'IF' SLICE(HEAD, 1, 2) = BYTES_OF("#!") 'THEN' 'BEGIN'
+    'LET' STOP := 3;
+    'WHILE' STOP <= LENGTH(HEAD) 'AND' 'NOT' (BYTE_AT(HEAD, 'IF' STOP > LENGTH(HEAD) 'THEN' 1 'ELSE' STOP) = 10) 'DO' STOP := STOP + 1;
+    'ATTEMPT' 'ANSWER' SPLIT(TRIM(TEXT_OF(SLICE(HEAD, 3, STOP - 3))), " ")[1] 'REFUSED' WHY 'DO' 'ANSWER' "";
+  'END'
+  'IF' LENGTH(HEAD) < 64 'THEN' 'ANSWER' "";
+  -- 127, "ELF", and then 2 for a program of 64 bits.
+  'IF' BYTE_AT(HEAD, 1) <> 127 'OR' SLICE(HEAD, 2, 3) <> BYTES_OF("ELF") 'OR' BYTE_AT(HEAD, 5) <> 2 'THEN' 'ANSWER' "";
+  'LET' LIST_AT := NUMBER_FROM(HEAD, 33, 4);
+  'LET' EACH_ONE := NUMBER_FROM(HEAD, 55, 2);
+  'FOR' I := 0 'TO' NUMBER_FROM(HEAD, 57, 2) - 1 'DO' 'BEGIN'
+    'LET' AT := LIST_AT + I * EACH_ONE + 1;
+    'IF' AT + 55 > LENGTH(HEAD) 'THEN' 'ANSWER' "";
+    'IF' NUMBER_FROM(HEAD, AT, 4) = 3 'THEN'              -- the part that names its loader, with a 0 after it
+      'ATTEMPT' 'ANSWER' TEXT_OF(READ_PART(FILE, NUMBER_FROM(HEAD, AT + 8, 4) + 1, NUMBER_FROM(HEAD, AT + 32, 4) - 1)) 'REFUSED' WHY 'DO' 'ANSWER' "";
+  'END'
+  'ANSWER' "";
+'END'
+
+-- The unit that something in the store is in, or "".
+'FUNCTION' UNIT_WITH(FILE : 'TEXT') : 'TEXT';
+'BEGIN'
+  'IF' 'NOT' STARTS(FILE, "/nix/store/") 'THEN' 'ANSWER' "";
+  'LET' NAME := SPLIT(FILE, "/")[4];
+  'ANSWER' 'IF' IS_STORE_NAME(NAME) 'THEN' NAME 'ELSE' "";
+'END'
+
+-- Everything the matter with what these units hold and need. Units made here aren't in the
+-- cache, so of those only their programs are looked at.
+'FUNCTION' FAULTS_IN(P : PLACES, UNITS : 'LIST' 'OF' 'TEXT') : 'LIST' 'OF' FAULT;
+'BEGIN'
+  'LET' FOUND := 'LIST' 'OF' FAULT;
+  'LET' FETCHED := 'LIST' 'OF' 'TEXT';
+  'FOR' 'EACH' U 'IN' UNITS 'DO' 'IF' 'NOT' IS_OWN(U) 'AND' 'NOT' EXISTS(P.ROOT + "/made/" + U) 'THEN' 'ADD' U 'TO' FETCHED;
+  'LET' ALL := WITH_ALL_NEEDS(P, FETCHED, 'TABLE' 'OF' 'TRUTH');
+  'FOR' 'EACH' U 'IN' ALL 'DO' 'IF' 'NOT' STORED(P, U) 'THEN' 'ADD' FAULT(STORE_NAME := U, SAID := PLAIN_NAME(U) + ". Isn't in the store") 'TO' FOUND;
+
+  -- Links in the store say /nix/store, which is only there in a view of its own. In that,
+  -- have every program's name, and then, in the same order, where each one leads. A name can
+  -- be any bytes at all; one that isn't plain letters is passed over.
+  'LET' BINS := 'LIST' 'OF' 'TEXT';
+  'FOR' 'EACH' U 'IN' UNITS 'DO' 'IF' EXISTS(P.ROOT + "/nix/store/" + U + "/bin") 'THEN' 'ADD' "/nix/store/" + U + "/bin" 'TO' BINS;
+  'IF' COUNT(BINS) = 0 'THEN' 'ANSWER' FOUND;
+  'ADD' "/system/bin" 'TO' BINS;                -- the system's own list of them
+  'LET' VIEW := ["bwrap", "--unshare-all", "--dev", "/dev"];
+  'FOR' 'EACH' F 'IN' ["/usr", "/bin", "/lib", "/lib64"] 'DO' 'IF' EXISTS(F) 'THEN' VIEW := VIEW + ["--ro-bind", F, F];
+  'LET' SAID := SPLIT(OUTPUT_OF(VIEW + ["--ro-bind", P.ROOT + "/nix", "/nix", "--ro-bind", P.ROOT + "/current", "/system", "sh", "-c",
+    "find \"$@\" -mindepth 1 -maxdepth 1 -print 2> /dev/null | LC_ALL=C grep '^[ -~]*$' > /dev/shm/all; cat /dev/shm/all; echo; xargs -d '\\n' readlink -m -- < /dev/shm/all | LC_ALL=C tr -c '\\n -~' '?'", "cybrpk"] + BINS), "\n");
+  'LET' MANY := 0;
+  'WHILE' MANY < COUNT(SAID) 'AND' SAID['IF' MANY < COUNT(SAID) 'THEN' MANY + 1 'ELSE' 1] <> "" 'DO' MANY := MANY + 1;
+  'LET' LOOKED_AT := 'TABLE' 'OF' 'TRUTH';
+  'FOR' I := 1 'TO' MANY 'DO' 'IF' MANY + 1 + I <= COUNT(SAID) 'THEN' 'BEGIN'
+    'LET' NAME := SAID[I];
+    'LET' REAL := SAID[MANY + 1 + I];
+    'LET' ITS := 'IF' UNIT_WITH(NAME) = "" 'THEN' UNIT_WITH(REAL) 'ELSE' UNIT_WITH(NAME);
+    'IF' STARTS(REAL, "/nix/store/") 'AND' FIND(REAL, "?", 1) = 0 'THEN'
+      'IF' 'NOT' EXISTS(P.ROOT + REAL) 'THEN' 'BEGIN'
+        'LET' OWNER := 'IF' UNIT_WITH(REAL) = "" 'THEN' ITS 'ELSE' UNIT_WITH(REAL);
+        'ADD' FAULT(STORE_NAME := OWNER, SAID := LAST_OF(NAME) + ", in " + PLAIN_NAME(ITS) + ". Leads to nothing") 'TO' FOUND;
+      'END'
+      'ELSE' 'IF' 'NOT' (REAL 'IN' LOOKED_AT) 'THEN' 'BEGIN'
+        LOOKED_AT[REAL] := 'TRUE';
+        -- A folder can't be read so, and isn't a program.
+        'LET' BY := "";
+        'ATTEMPT' BY := STARTED_BY(P.ROOT + REAL) 'REFUSED' WHY 'DO' BY := "";
+        'IF' STARTS(BY, "/nix/store/") 'AND' 'NOT' EXISTS(P.ROOT + BY) 'THEN'
+          'ADD' FAULT(STORE_NAME := 'IF' UNIT_WITH(BY) = "" 'THEN' ITS 'ELSE' UNIT_WITH(BY), SAID := LAST_OF(NAME) + ", in " + PLAIN_NAME(ITS) + ". What starts it isn't there") 'TO' FOUND;
+      'END'
+  'END'
+  'ANSWER' FOUND;
+'END'
+
+'FUNCTION' LAST_OF(WHOLE : 'TEXT') : 'TEXT';
+'BEGIN' 'LET' W := SPLIT(WHOLE, "/"); 'ANSWER' W[COUNT(W)]; 'END'
+
+-- Look a system's units over, and put right whatever is wrong with them. Says nothing if all
+-- is well, but for how it was, with ALOUD.
+'PROCEDURE' MAKE_WHOLE(P : PLACES, UNITS : 'LIST' 'OF' 'TEXT', ALOUD : 'TRUTH');
+'BEGIN'
+  'LET' WRONG := FAULTS_IN(P, UNITS);
+  'IF' COUNT(WRONG) = 0 'THEN' 'BEGIN' 'IF' ALOUD 'THEN' ANALYSIS("Everything is there, and can be started"); 'LEAVE'; 'END'
+  'FOR' I := 1 'TO' COUNT(WRONG) 'DO' 'IF' I <= 8 'THEN' READING("Fault", WRONG[I].SAID);
+  'IF' COUNT(WRONG) > 8 'THEN' READING("And", TEXT_OF(COUNT(WRONG) - 8) + " more");
+  'LET' AGAIN := 'TABLE' 'OF' 'TRUTH';
+  'FOR' 'EACH' F 'IN' WRONG 'DO'
+    'IF' IS_OWN(F.STORE_NAME) 'OR' EXISTS(P.ROOT + "/made/" + F.STORE_NAME) 'THEN' 'REFUSE' PLAIN_NAME(F.STORE_NAME) + ". Damaged, and made here; remove " + P.ROOT + "/nix/store/" + F.STORE_NAME + ", and switch again"
+    'ELSE' AGAIN[F.STORE_NAME] := 'TRUE';
+  'FOR' 'EACH' NAME 'IN' AGAIN 'DO' 'BEGIN'
+    'LET' U := LOOK_UP(P, NAME);
+    'LET' WHOLE := ARCHIVE_OF(P, U);            -- proved, before the old one is given up
+    CLEAR(P.ROOT + "/nix/store/" + NAME);
+    STORE(P, U, WHOLE);
+    READING("Mended", PLAIN_NAME(NAME));
+  'END'
+  WRONG := FAULTS_IN(P, UNITS);
+  'IF' COUNT(WRONG) > 0 'THEN' 'REFUSE' WRONG[1].SAID + ", though its unit was fetched again";
+  ANALYSIS("Everything is there now, and can be started");
+'END'

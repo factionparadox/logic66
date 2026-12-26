@@ -155,6 +155,16 @@ says "not a number"     1 "System ../1. Unknown"        "$cybrpk" back ../1
 
 # Clearing: what any system needs stays, and what was only fetched goes.
 "$cybrpk" fetch two > /dev/null; mkdir "$root/nix/store/$(cat "$root/units/two" | sed s/two/half/)"
+# What a system has is looked over, and what is wrong with it is mended from the cache.
+says "all there"        0 "Everything is there, and can be" "$cybrpk" check
+unit=$(sed -n 's/^hello //p' "$root/current/units"); its="$root/nix/store/$unit"
+cp -r "$its" "$work/as-it-was"; one=$(ls "$its/bin" | head -1); chmod -R u+w "$its"
+rm "$its/bin/$one"; ln -s nowhere "$its/bin/$one"
+says "a dead link"      0 "Fault.     $one, in "        "$cybrpk" check
+if diff -r "$its" "$work/as-it-was" > /dev/null; then pass; else fail "mended"; fi
+rm -r "${its:?}"
+says "a lost unit"      0 "Isn't in the store"          "$cybrpk" switch yes
+if diff -r "$its" "$work/as-it-was" > /dev/null; then pass; else fail "fetched again"; fi
 says "clear, press n"   0 "Nothing was removed"         press n "$cybrpk" clear
 says "clear"            0 "2 units removed"             press y "$cybrpk" clear
 says "clear again"      0 "Nothing to remove"           "$cybrpk" clear

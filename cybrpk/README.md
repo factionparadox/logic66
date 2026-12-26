@@ -50,6 +50,8 @@ If any of this fails, the system in use stays exactly as it was.
 
 **Which unit a name means.** The list from nixpkgs has only names, and many things share one. cybrpk takes a program over a module for some language, then the newest version, and always the build for this processor and the usual C library. Where nixpkgs made the same version several times, it passes by any that would bring more than twice what the smallest does, such as Firefox with AMD's libraries for machine learning in it. To say more exactly, give the version (`two-2.0`), the part (`tzdata=out`) or the whole store name.
 
+**Checking.** Every `switch` ends by seeing that all that the system needs is in the store, and that each of its programs is there and has what starts it. Whatever isn't is named, and its unit is fetched and proved again. `cybrpk check` does only that.
+
 **Clearing.** `cybrpk clear` removes the units that no system needs, after asking. `cybrpk clear old` removes the earlier systems first, so there is then nothing to go back to.
 
 If two units have a program of the same name, the one asked for first is used, and cybrpk says so.

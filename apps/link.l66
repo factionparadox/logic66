@@ -35,7 +35,8 @@
     'LET' STOP := FIND(SAID, "\n", 1);
     SAID := 'IF' STOP = 0 'THEN' "" 'ELSE' SLICE(SAID, STOP + 1, LENGTH(SAID) - STOP);
   'END'
-  'IF' FIND(SAID + " ", "Failed to connect", 1) > 0 'THEN' 'REFUSE' "No wireless card here, or nothing looks after it";
+  'IF' FIND(SAID + " ", "Failed to connect", 1) > 0 'THEN'
+    'REFUSE' 'IF' HAS_WIRELESS() 'THEN' "Nothing looks after the wireless card; see mondas why wireless" 'ELSE' "No wireless card here. A cable needs nothing done";
   'ANSWER' SAID;
 'END'
 
@@ -132,6 +133,23 @@
 
 -- ---- Drawing ----
 
+-- Is there any card for this at all?
+'FUNCTION' HAS_WIRELESS : 'TRUTH';
+'BEGIN'
+  'ATTEMPT' 'FOR' 'EACH' N 'IN' NAMES_IN("/sys/class/net") 'DO' 'IF' EXISTS("/sys/class/net/" + TEXT_OF(N) + "/wireless") 'THEN' 'ANSWER' 'TRUE'
+  'REFUSED' WHY 'DO' 'ANSWER' 'FALSE';
+  'ANSWER' 'FALSE';
+'END'
+
+-- How it is with a cable, for when there is nothing to say of the wireless.
+'FUNCTION' CABLE_WORDS : 'TEXT';
+'BEGIN'
+  'IF' 'NOT' EXISTS("/sys/class/net/eth0") 'THEN' 'ANSWER' "No card";
+  -- One that is off refuses to say.
+  'ATTEMPT' 'IF' TRIM(READ_FILE("/sys/class/net/eth0/carrier")) = "1" 'THEN' 'ANSWER' "Cable. Joined" 'REFUSED' WHY 'DO' 'ANSWER' "Cable. Off; see mondas why network";
+  'ANSWER' "Cable. Not joined";
+'END'
+
 'FUNCTION' STATE_WORDS : 'TEXT';
 'BEGIN'
   'ANSWER' 'CASE' STATE
@@ -139,7 +157,7 @@
     'OF' "SCANNING"     'THEN' "Looking"
     'OF' "ASSOCIATING", "ASSOCIATED", "AUTHENTICATING", "4WAY_HANDSHAKE", "GROUP_HANDSHAKE" 'THEN' "Joining. " + UNMARKED(JOINED_TO)
     'OF' "INTERFACE_DISABLED" 'THEN' "The card is off"
-    'OF' ""             'THEN' "Not known"
+    'OF' ""             'THEN' CABLE_WORDS()
     'OTHERWISE' "Not joined" 'END';
 'END'
 

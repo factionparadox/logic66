@@ -20,6 +20,7 @@
 'USE' "own.l66";
 'USE' "recipes.l66";
 'USE' "assimilate.l66";
+'USE' "checking.l66";
 
 -- One thing a description asks for, and where it asks.
 'RECORD' WISH;
@@ -824,6 +825,24 @@
       SAY_IN_USE(P, N);
     'END'
   'END'
+  -- Whatever was decided, what is in use should work.
+  'IF' CURRENT(P) > 0 'THEN' MAKE_WHOLE(P, UNITS_IN_USE(P), 'FALSE');
+'END'
+
+-- The units of the system in use, by their store names.
+'FUNCTION' UNITS_IN_USE(P : PLACES) : 'LIST' 'OF' 'TEXT';
+'BEGIN'
+  'LET' OUT := 'LIST' 'OF' 'TEXT';
+  'FOR' 'EACH' C 'IN' READ_CHOICES(P.ROOT + "/current/units") 'DO' 'ADD' C.STORE_NAME 'TO' OUT;
+  'ANSWER' OUT;
+'END'
+
+'PROCEDURE' CHECK_SYSTEM(P : PLACES);
+'BEGIN'
+  'IF' CURRENT(P) = 0 'THEN' 'REFUSE' "No system yet; cybrpk switch makes one";
+  HEADING("CHECK");
+  READING("System", TEXT_OF(CURRENT(P)));
+  MAKE_WHOLE(P, UNITS_IN_USE(P), 'TRUE');
 'END'
 
 -- On Mondas's own disk, what is running stays as it is until the next start.

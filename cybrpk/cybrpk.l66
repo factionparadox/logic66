@@ -17,6 +17,7 @@
   PRINT("cybrpk back [NUMBER]     return to the system before, or to that one");
   PRINT("cybrpk options           list what can be set in the modules the file uses");
   PRINT("cybrpk systems           list every system there is");
+  PRINT("cybrpk check             see that every program is there and can start, and mend what isn't");
   PRINT("cybrpk clear [old]       remove units no system needs, and with old, earlier systems");
   PRINT("cybrpk vm [here]         start the system in a virtual machine, in a window or here");
   PRINT("cybrpk image FILE [GIB]  make a disk that starts a computer, with that much free");
@@ -48,6 +49,7 @@
       'ELSE' 'IF' COUNT(REST) = 2 'THEN' MAKE_IMAGE(FIND_PLACES(), REST[1], NUMBER_OF(REST[2])) 'ELSE' KNOWN := 'FALSE';
     'OF' "options" 'THEN' 'IF' ALONE 'THEN' LIST_OPTIONS() 'ELSE' KNOWN := 'FALSE';
     'OF' "systems" 'THEN' 'IF' ALONE 'THEN' LIST_SYSTEMS(FIND_PLACES()) 'ELSE' KNOWN := 'FALSE';
+    'OF' "check"   'THEN' 'IF' ALONE 'THEN' CHECK_SYSTEM(FIND_PLACES()) 'ELSE' KNOWN := 'FALSE';
     'OF' "clear"   'THEN' 'IF' ALONE 'OR' SURE 'THEN' CLEAR_STORE(FIND_PLACES(), 'FALSE', SURE)
       'ELSE' 'IF' REST = ["old"] 'OR' REST = ["old", "yes"] 'THEN' CLEAR_STORE(FIND_PLACES(), 'TRUE', COUNT(REST) = 2) 'ELSE' KNOWN := 'FALSE';
     'OF' "build"   'THEN' 'IF' COUNT(REST) = 1 'THEN' BUILD_PACKAGE(FIND_PLACES(), REST[1]) 'ELSE' KNOWN := 'FALSE';

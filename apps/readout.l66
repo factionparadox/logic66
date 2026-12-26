@@ -1,6 +1,7 @@
 -- READOUT: what this machine is, beside the mark of Mondas.
 --
--- Usage: readout
+-- Usage: readout              all of it
+--        readout said NAME    one thing, for fastfetch to put among its own
 
 'USE' "../lib/machine.l66";
 'USE' "../lib/mark.l66";
@@ -16,28 +17,174 @@
 'FUNCTION' MODEL_NAME : 'TEXT';
 'BEGIN'
   'LET' ITS := "/sys/class/dmi/id/";
-  'ANSWER' TRIM(TRIM(SAID_BY(ITS + "sys_vendor")) + " " + TRIM(SAID_BY(ITS + "product_name")));
+  -- Some add what is inside it, after a bracket, which is said elsewhere.
+  'ANSWER' TRIM(SPLIT(TRIM(SAID_BY(ITS + "sys_vendor")) + " " + TRIM(SAID_BY(ITS + "product_name")), "(")[1]);
 'END'
 
-'PROGRAM' READOUT;
+'FUNCTION' SETTING_OR(NAME : 'TEXT', USUAL : 'TEXT') : 'TEXT';
+'BEGIN' 'ATTEMPT' 'ANSWER' SETTING(NAME) 'REFUSED' WHY 'DO' 'ANSWER' USUAL; 'END'
+
+-- 1204 as "1,204".
+'FUNCTION' WITH_COMMAS(N : 'NUMBER') : 'TEXT';
+'BEGIN' 'ANSWER' 'IF' N < 1000 'THEN' TEXT_OF(N) 'ELSE' WITH_COMMAS(N / 1000) + "," + SLICE(TEXT_OF(1000 + N 'MOD' 1000), 2, 3); 'END'
+
+-- The system in use, and how many units it has, with all that there are.
+'FUNCTION' SYSTEM_SAID : 'TEXT';
+'BEGIN' 'LET' N := TRIM(SAID_BY("/system/number")); 'ANSWER' 'IF' N = "" 'THEN' "" 'ELSE' "Number " + N; 'END'
+
+'FUNCTION' UNITS_SAID : 'TEXT';
+'BEGIN'
+  'LET' N := COUNT(SPLIT(TRIM(SAID_BY("/system/units")), "\n"));
+  'IF' SAID_BY("/system/units") = "" 'THEN' 'ANSWER' "";
+  'ANSWER' WITH_COMMAS(N) + " of " + WITH_COMMAS(COUNT(FOLDER_NAMES("/nix/store"))) + " in the store";
+'END'
+
+'FUNCTION' PROGRAMS_SAID : 'TEXT';
+'BEGIN' 'LET' N := COUNT(FOLDER_NAMES("/system/bin")); 'ANSWER' 'IF' N = 0 'THEN' "" 'ELSE' WITH_COMMAS(N); 'END'
+
+-- What is in trouble: services that init has given up on for now, and programs that only
+-- seem to be there.
+'FUNCTION' FAULTS_SAID : 'TEXT';
+'BEGIN'
+  'LET' ALL := FOLDER_NAMES("/system/bin");
+  'LET' GONE := 'LIST' 'OF' 'TEXT';
+  'FOR' 'EACH' N 'IN' ALL 'DO' 'IF' 'NOT' EXISTS("/system/bin/" + N) 'THEN' 'ADD' N 'TO' GONE;
+  'LET' BAD := SERVICES_THAT("fault");
+  'IF' COUNT(GONE) > 0 'THEN' 'ADD' WITH_COMMAS(COUNT(GONE)) + " programs, as " + GONE[1] 'TO' BAD;
+  'ANSWER' 'IF' COUNT(ALL) = 0 'THEN' "" 'ELSE' 'IF' COUNT(BAD) = 0 'THEN' "None" 'ELSE' JOINED(BAD, ", ");
+'END'
+
+-- The services that are in some state. init writes a line for each: its name, how it is, and
+-- more. Without a wireless card there is nothing for that one to do, which is no fault.
+'FUNCTION' SERVICES_THAT(STATE : 'TEXT') : 'LIST' 'OF' 'TEXT';
+'BEGIN'
+  'LET' OUT := 'LIST' 'OF' 'TEXT';
+  'FOR' 'EACH' L 'IN' SPLIT(SAID_BY("/run/services"), "\n") 'DO' 'BEGIN'
+    'LET' W := SPLIT(L, "\t");
+    'IF' COUNT(W) > 2 'THEN' 'IF' W[2] = STATE 'AND' (W[1] <> "wireless" 'OR' HAS_WIRELESS()) 'THEN' 'ADD' W[1] 'TO' OUT;
+  'END'
+  'ANSWER' OUT;
+'END'
+
+'FUNCTION' SERVICES_SAID : 'TEXT';
+'BEGIN' 'LET' N := COUNT(SERVICES_THAT("running")); 'ANSWER' 'IF' N = 0 'THEN' "" 'ELSE' TEXT_OF(N) + " running"; 'END'
+
+'FUNCTION' HAS_WIRELESS : 'TRUTH';
+'BEGIN'
+  'FOR' 'EACH' N 'IN' FOLDER_NAMES("/sys/class/net") 'DO' 'IF' EXISTS("/sys/class/net/" + N + "/wireless") 'THEN' 'ANSWER' 'TRUE';
+  'ANSWER' 'FALSE';
+'END'
+
+-- The shell this was started from, however far back. SHELL only says which one is usual.
+'LET' SHELLS := ["talon", "bash", "fish", "zsh", "dash"];
+'FUNCTION' SHELL_SAID : 'TEXT';
+'BEGIN'
+  'LET' PARENTS := 'TABLE' 'OF' 'TEXT';
+  'LET' NAMES := 'TABLE' 'OF' 'TEXT';
+  'FOR' 'EACH' R 'IN' ALL_RUNNING() 'DO' 'BEGIN' PARENTS[TEXT_OF(R.NUMBERED)] := TEXT_OF(R.PARENT); NAMES[TEXT_OF(R.NUMBERED)] := R.NAME; 'END'
+  'LET' N := SPLIT(SAID_BY("/proc/self/stat"), " ")[1];
+  'WHILE' N 'IN' PARENTS 'DO' 'BEGIN'
+    'IF' NAMES[N] 'IN' SHELLS 'THEN' 'ANSWER' NAMED(NAMES[N]);
+    N := PARENTS[N];
+  'END'
+  'ANSWER' NAMED(SETTING_OR("SHELL", ""));
+'END'
+
+-- This machine's address, from the kernel's list of ways: one that is its own has
+-- "/32 host LOCAL" on the line after it.
+'FUNCTION' ADDRESS_SAID : 'TEXT';
+'BEGIN'
+  'LET' BEFORE := "";
+  'FOR' 'EACH' L 'IN' SPLIT(SAID_BY("/proc/net/fib_trie"), "\n") 'DO' 'BEGIN'
+    'IF' FIND(L + " ", "/32 host LOCAL", 1) > 0 'AND' 'NOT' STARTS(BEFORE, "127.") 'THEN' 'ANSWER' BEFORE;
+    'LET' I := 'IF' L = "" 'THEN' 0 'ELSE' FIND(L, "|-- ", 1);
+    'IF' I > 0 'THEN' BEFORE := TRIM(SLICE(L, I + 4, LENGTH(L) - I - 3));
+  'END'
+  'ANSWER' "";
+'END'
+
+'FUNCTION' NETWORK_SAID : 'TEXT';
+'BEGIN'
+  'LET' CARDS := 'LIST' 'OF' 'TEXT';
+  'LET' JOINED_BY := "";
+  'FOR' 'EACH' N 'IN' FOLDER_NAMES("/sys/class/net") 'DO' 'IF' N <> "lo" 'THEN' 'BEGIN'
+    'ADD' N 'TO' CARDS;
+    -- A card that is off refuses to say.
+    'IF' TRIM(SAID_BY("/sys/class/net/" + N + "/carrier")) = "1" 'AND' JOINED_BY = "" 'THEN'
+      JOINED_BY := 'IF' EXISTS("/sys/class/net/" + N + "/wireless") 'THEN' "Wireless" 'ELSE' "Cable";
+  'END'
+  'IF' COUNT(CARDS) = 0 'THEN' 'ANSWER' "No card";
+  'IF' JOINED_BY = "" 'THEN' 'ANSWER' "Not joined. " + JOINED(CARDS, ", ");
+  'ANSWER' JOINED_BY + ", " + ('IF' ADDRESS_SAID() = "" 'THEN' "with no address" 'ELSE' ADDRESS_SAID());
+'END'
+
+-- Our programs by their names, and any other by its own.
+'FUNCTION' NAMED(NAME : 'TEXT') : 'TEXT';
+'BEGIN'
+  'LET' W := SPLIT(NAME, "/");
+  'LET' LAST := W[COUNT(W)];
+  'ANSWER' 'IF' LAST = "" 'THEN' "" 'ELSE' CAPITALS(SLICE(LAST, 1, 1)) + SLICE(LAST, 2, LENGTH(LAST) - 1);
+'END'
+
+'FUNCTION' DESKTOP_SAID : 'TEXT';
+'BEGIN' 'ANSWER' 'IF' SETTING_OR("MONDAS_ORDERS", "") <> "" 'THEN' "Mondas WC" 'ELSE' NAMED(SETTING_OR("XDG_CURRENT_DESKTOP", "")); 'END'
+
+-- One thing by its name, or "" if there is nothing to say of it here.
+'FUNCTION' SAID_OF(NAME : 'TEXT') : 'TEXT';
 'BEGIN'
   'LET' MEMORY := MEMORY_THERE();
   'LET' POWER := POWER_THERE();
-  'LET' PAIRS := ["Name", TRIM(SAID_BY("/proc/sys/kernel/hostname")), "System", SYSTEM_NAME(), "Kernel", TRIM(SAID_BY("/proc/sys/kernel/osrelease")),
-    "Machine", MODEL_NAME(), "Processor", PROCESSOR_NAME(), "Memory", SIZE_SAID(MEMORY[2]) + " of " + SIZE_SAID(MEMORY[1]),
-    "Battery", BATTERY_SAID(POWER), "Power", 'IF' POWER.MILLIWATTS > 0 'THEN' TENTHS(POWER.MILLIWATTS / 100) + " W" 'ELSE' "",
-    "On", MINUTES_SAID(SECONDS_ON() / 60)];
+  'ANSWER' 'CASE' NAME
+    'OF' "name"      'THEN' TRIM(SAID_BY("/proc/sys/kernel/hostname"))
+    'OF' "os"        'THEN' SYSTEM_NAME()
+    'OF' "kernel"    'THEN' "Linux " + TRIM(SAID_BY("/proc/sys/kernel/osrelease"))
+    'OF' "machine"   'THEN' MODEL_NAME()
+    'OF' "uptime"    'THEN' MINUTES_SAID(SECONDS_ON() / 60)
+    'OF' "system"    'THEN' SYSTEM_SAID()
+    'OF' "units"     'THEN' UNITS_SAID()
+    'OF' "programs"  'THEN' PROGRAMS_SAID()
+    'OF' "services"  'THEN' SERVICES_SAID()
+    'OF' "faults"    'THEN' FAULTS_SAID()
+    'OF' "running"   'THEN' WITH_COMMAS(COUNT(ALL_RUNNING()))
+    'OF' "shell"     'THEN' SHELL_SAID()
+    'OF' "terminal"  'THEN' NAMED(SETTING_OR("TERM_PROGRAM", SETTING_OR("TERM", "")))
+    'OF' "desktop"   'THEN' DESKTOP_SAID()
+    'OF' "letters"   'THEN' 'IF' DESKTOP_SAID() = "Mondas WC" 'THEN' "Mondas Anchor" 'ELSE' ""
+    'OF' "language"  'THEN' "LOGIC 66"
+    'OF' "processor" 'THEN' PROCESSOR_NAME()
+    'OF' "cores"     'THEN' TEXT_OF(COUNT(CORES_THERE()))
+    'OF' "memory"    'THEN' SIZE_SAID(MEMORY[2]) + " of " + SIZE_SAID(MEMORY[1])
+    'OF' "network"   'THEN' NETWORK_SAID()
+    'OF' "battery"   'THEN' BATTERY_SAID(POWER)
+    'OF' "power"     'THEN' ('IF' POWER.MILLIWATTS > 0 'THEN' TENTHS(POWER.MILLIWATTS / 100) + " W" 'ELSE' "")
+    'OTHERWISE' "" 'END';
+'END'
+
+-- What is shown without being asked for one thing, and what each is called.
+'LET' SHOWN := ["name", "Name", "os", "OS", "machine", "Machine", "kernel", "Kernel", "uptime", "On", "", "",
+  "system", "System", "units", "Units", "programs", "Programs", "services", "Services", "faults", "Faults", "running", "Running", "", "",
+  "shell", "Shell", "terminal", "Terminal", "desktop", "Desktop", "letters", "Letters", "language", "Language", "", "",
+  "processor", "Processor", "cores", "Cores", "memory", "Memory", "network", "Network", "battery", "Battery", "power", "Power"];
+
+'PROGRAM' READOUT;
+'BEGIN'
+  'LET' WORDS := ARGUMENTS();
+  'IF' COUNT(WORDS) = 2 'THEN' 'IF' WORDS[1] = "said" 'THEN' 'BEGIN' PRINT(SAID_OF(WORDS[2])); 'LEAVE'; 'END'
   'LET' SAID := 'LIST' 'OF' 'TEXT';
-  'FOR' I := 1 'TO' COUNT(PAIRS) / 2 'DO' 'IF' PAIRS[2 * I] <> "" 'THEN' 'BEGIN'
-    'LET' NAME := PAIRS[2 * I - 1] + ".";
-    'WHILE' LENGTH(NAME) < 12 'DO' NAME := NAME + " ";
-    'ADD' NAME + PAIRS[2 * I] 'TO' SAID;
+  'FOR' I := 1 'TO' COUNT(SHOWN) / 2 'DO' 'BEGIN'
+    'LET' VALUE := 'IF' SHOWN[2 * I - 1] = "" 'THEN' "" 'ELSE' SAID_OF(SHOWN[2 * I - 1]);
+    'IF' SHOWN[2 * I] = "" 'THEN' 'ADD' "" 'TO' SAID
+    'ELSE' 'IF' VALUE <> "" 'THEN' 'BEGIN'
+      'LET' NAME := SHOWN[2 * I] + ".";
+      'WHILE' LENGTH(NAME) < 12 'DO' NAME := NAME + " ";
+      'ADD' NAME + VALUE 'TO' SAID;
+    'END'
   'END'
-  'ADD' "" 'TO' SAID;
-  'ADD' "Analysis.   Operational" 'TO' SAID;
   'LET' ESC := CHARACTER(27);
   'LET' CHIP := CHIP_LINES(CHIP_BITS(8, 0), "", ESC + "[34m", ESC + "[39m");
   -- A line that is too long would go on under the mark.
   'LET' ROOM := TERMINAL_SIZE()[2] - 35;
-  'FOR' I := 1 'TO' COUNT(CHIP) 'DO' PRINT(CHIP[I] + "  " + ('IF' I <= COUNT(SAID) 'THEN' ('IF' LETTERS(SAID[I]) > ROOM 'THEN' FITTED(SAID[I], ROOM) 'ELSE' SAID[I]) 'ELSE' ""));
+  'LET' MANY := 'IF' COUNT(CHIP) > COUNT(SAID) 'THEN' COUNT(CHIP) 'ELSE' COUNT(SAID);
+  'FOR' I := 1 'TO' MANY 'DO' PRINT(('IF' I <= COUNT(CHIP) 'THEN' CHIP[I] 'ELSE' REPEATED(" ", 32)) + "  "
+    + ('IF' I <= COUNT(SAID) 'THEN' ('IF' LETTERS(SAID[I]) > ROOM 'THEN' FITTED(SAID[I], ROOM) 'ELSE' SAID[I]) 'ELSE' ""));
 'END'
