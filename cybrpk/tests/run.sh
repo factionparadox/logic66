@@ -43,6 +43,8 @@ says "plain part"       0 "noon"                   cat "$CYBRPK_ROOT/nix/store/$
 says "no such part"     1 "zones-1. Has no part called doc" "$cybrpk" fetch zones=doc
 says "too heavy"        0 "twice the baggage: 1 of 3" "$cybrpk" fetch fox
 says "the usual one"    0 "echo usual"             cat "$CYBRPK_ROOT/nix/store/$(cat "$CYBRPK_ROOT/units/fox")/bin/fox"
+says "by what it has"   0 "2 of 3 called playerctl-2.4, without playerctl" "$cybrpk" fetch playerctl
+says "the one meant"    0 "echo meant"             cat "$CYBRPK_ROOT/nix/store/$(cat "$CYBRPK_ROOT/units/playerctl")/bin/playerctl"
 says "unknown"          1 "nothing. Unknown"       "$cybrpk" fetch nothing
 says "try outside"      1 "and not fetched"        "$cybrpk" try ../names
 if command -v bwrap > /dev/null && bwrap --ro-bind / / true 2> /dev/null; then
@@ -165,6 +167,16 @@ if diff -r "$its" "$work/as-it-was" > /dev/null; then pass; else fail "mended"; 
 rm -r "${its:?}"
 says "a lost unit"      0 "Isn't in the store"          "$cybrpk" switch yes
 if diff -r "$its" "$work/as-it-was" > /dev/null; then pass; else fail "fetched again"; fi
+# A lock from before it looked inside, with the wrong one of those in it. This has a root
+# of its own, so as not to be in the way of what comes after.
+wrong=$(cat "$work/cache/mistaken")
+mkdir "$work/mistaken"
+in_other() { env CYBRPK_ROOT="$work/mistaken/root" CYBRPK_SYSTEM="$work/mistaken/system.l66" "$@"; }
+printf "'SYSTEM' TEST;\n'CONTAINS' PLAYERCTL;\n'END'\n" > "$work/mistaken/system.l66"
+in_other "$cybrpk" fetch "$wrong" > /dev/null; echo "playerctl $wrong" > "$work/mistaken/system.lock"
+says "a mistaken lock"  0 "Mistaken.  playerctl-2.4, which has no playerctl" in_other "$cybrpk" switch yes
+holds "put right"       "$work/mistaken/root$(readlink "$work/mistaken/root/current/bin/playerctl")" "echo meant"
+says "and only once"    0 "Nothing to change"           in_other "$cybrpk" switch
 says "clear, press n"   0 "Nothing was removed"         press n "$cybrpk" clear
 says "clear"            0 "2 units removed"             press y "$cybrpk" clear
 says "clear again"      0 "Nothing to remove"           "$cybrpk" clear

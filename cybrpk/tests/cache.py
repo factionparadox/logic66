@@ -137,6 +137,14 @@ publish(store_name("two-2.0"), {})
 publish(store_name("two-3.0-unstable-2026-01-01"), {})
 publish(store_name("two-unstable-3"), {})
 
+# Three with one name, as nixpkgs has: with a g before each program, standing alone with
+# hardly anything in it, and the one that is meant.
+for salt, has, needs in (("g", ["gplayerctl"], [glibc]), ("alone", ["play"], []), ("meant", ["playerctl"], [glibc])):
+    unit = publish(store_name("playerctl-2.4", salt), {"bin": {n: ("file", b"#!/bin/sh\necho " + salt.encode() + b"\n", True) for n in has}}, needs=needs)
+    if salt == "g":
+        with open(os.path.join(out, "mistaken"), "w") as f:
+            f.write(unit)
+
 # For systems: one with a program that hello has too, and one that is replaced
 # by a newer version in the second list of names.
 publish(store_name("clash-1"), {"bin": {"hi": ("file", b"another", True), b"\xe5": ("file", b"", True)}})

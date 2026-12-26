@@ -747,6 +747,22 @@
   'ANSWER' CHANGES;
 'END'
 
+-- Was a unit chosen that isn't the one its name means? The lock keeps to a choice once it is
+-- made, so one that was wrong would stay so. If there is no better one, it is kept.
+'FUNCTION' IS_MISTAKEN(P : PLACES, C : CHOICE) : 'TRUTH';
+'BEGIN'
+  'LET' BIN := P.ROOT + "/nix/store/" + C.STORE_NAME + "/bin/";
+  'IF' 'NOT' STORED(P, C.STORE_NAME) 'THEN' 'ANSWER' 'FALSE';
+  'LET' LACKS := 'LIST' 'OF' 'TEXT';
+  'FOR' 'EACH' M 'IN' MARKS_OF(C.NAME) 'DO' 'IF' 'NOT' EXISTS(BIN + M) 'THEN' 'ADD' M 'TO' LACKS;
+  'IF' COUNT(LACKS) = 0 'THEN' 'ANSWER' 'FALSE';
+  'LET' OTHER := "";
+  'ATTEMPT' OTHER := SETTLE(P, C.NAME).STORE_NAME 'REFUSED' WHY 'DO' 'ANSWER' 'FALSE';
+  'IF' OTHER = C.STORE_NAME 'THEN' 'ANSWER' 'FALSE';
+  READING("Mistaken", PLAIN_NAME(C.STORE_NAME) + ", which has no " + JOINED(LACKS, " or "));
+  'ANSWER' 'TRUE';
+'END'
+
 -- Make the machine match its description. With FRESH, the lock is set aside and
 -- everything is looked up again. With SURE, nothing is asked.
 'PROCEDURE' CHANGE_SYSTEM(P : PLACES, FRESH : 'TRUTH', SURE : 'TRUTH');
@@ -758,6 +774,7 @@
   'IF' 'NOT' FRESH 'THEN' LOCKED := READ_CHOICES(LOCK_FILE());
   -- One that was built here is there as long as its 'PACKAGE' is. After that the name is nixpkgs' again.
   LOCKED := 'EACH' C 'IN' LOCKED 'WHERE' 'NOT' EXISTS("\(P.ROOT)/made/\(C.STORE_NAME)") 'GIVES' C;
+  LOCKED := 'EACH' C 'IN' LOCKED 'WHERE' 'NOT' IS_MISTAKEN(P, C) 'GIVES' C;
   READ_LOCK(LOCK_FILE());
   'IF' FRESH 'THEN' 'BEGIN' BUILDING_BEFORE := 'TABLE' 'OF' 'TEXT'; BORROWED_BEFORE := 'TABLE' 'OF' 'TEXT'; 'END'
   'IF' FRESH 'THEN' GET_NAMES(P);

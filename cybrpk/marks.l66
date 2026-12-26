@@ -1,0 +1,79 @@
+-- What a unit is known by.
+--
+-- nixpkgs makes some programs more than once and calls every one the same: coreutils again
+-- with a g before each name, so there is a gdate and no date, and busybox again with hardly
+-- anything in it. A name can't tell those apart, and neither can their size. What is in
+-- them can: these are programs that each has to have to be the one that was meant.
+
+'LET' KNOWN_BY := [
+  "bash"             : ["bash", "sh"],
+  "bash-interactive" : ["bash", "sh"],
+  "binutils"         : ["ar", "ld"],
+  "bluez"            : ["bluetoothctl"],
+  "brightnessctl"    : ["brightnessctl"],
+  "bubblewrap"       : ["bwrap"],
+  "busybox"          : ["busybox", "udhcpc", "ip"],
+  "coreutils"        : ["date", "mkdir", "ls"],
+  "curl"             : ["curl"],
+  "dbus"             : ["dbus-daemon"],
+  "diffutils"        : ["diff"],
+  "eudev"            : ["udevadm"],
+  "file"             : ["file"],
+  "findutils"        : ["find", "xargs"],
+  "gawk"             : ["awk"],
+  "gnugrep"          : ["grep"],
+  "gnused"           : ["sed"],
+  "gnutar"           : ["tar"],
+  "grim"             : ["grim"],
+  "gzip"             : ["gzip"],
+  "kmod"             : ["modprobe"],
+  "less"             : ["less"],
+  "nano"             : ["nano"],
+  "ncurses"          : ["tput"],
+  "openssl"          : ["openssl"],
+  "pipewire"         : ["pipewire"],
+  "playerctl"        : ["playerctl"],
+  "procps"           : ["ps", "free"],
+  "seatd"            : ["seatd"],
+  "util-linux"       : ["lsblk", "mount"],
+  "which"            : ["which"],
+  "wireplumber"      : ["wireplumber"],
+  "wl-clipboard"     : ["wl-copy"],
+  "wpa_supplicant"   : ["wpa_supplicant", "wpa_cli"],
+  "xz"               : ["xz"],
+  "zstd"             : ["zstd"]
+];
+
+-- The programs that WANTED is known by, or none if nothing is said of it. Someone who asks
+-- for a version or a part of it is asking for something else than usual, and gets that.
+'FUNCTION' MARKS_OF(WANTED : 'TEXT') : 'LIST' 'OF' 'TEXT';
+'BEGIN' 'ANSWER' 'IF' WANTED 'IN' KNOWN_BY 'THEN' KNOWN_BY[WANTED] 'ELSE' 'LIST' 'OF' 'TEXT'; 'END'
+
+-- A word as an archive has it: how long it is in 8 bytes, itself, and zeros up to the next
+-- multiple of 8. None of those here is as long as 256.
+'FUNCTION' AS_WORD(T : 'TEXT') : 'BYTES';
+'BEGIN'
+  'LET' OUT := BYTE(LENGTH(T));
+  'FOR' I := 1 'TO' 7 'DO' OUT := OUT + BYTE(0);
+  OUT := OUT + BYTES_OF(T);
+  'WHILE' LENGTH(OUT) 'MOD' 8 <> 0 'DO' OUT := OUT + BYTE(0);
+  'ANSWER' OUT;
+'END'
+
+-- Does an archive hold things with all of these names? Each is there as "name", what it is
+-- called, and "node".
+'FUNCTION' HOLDS_ALL(WHOLE : 'BYTES', NAMES : 'LIST' 'OF' 'TEXT') : 'TRUTH';
+'BEGIN'
+  'LET' LOOKED_FOR := 'LIST' 'OF' 'BYTES';
+  'FOR' 'EACH' N 'IN' NAMES 'DO' 'ADD' AS_WORD("name") + AS_WORD(N) + AS_WORD("node") 'TO' LOOKED_FOR;
+  'LET' FOUND := 'TABLE' 'OF' 'TRUTH';
+  'LET' AT := 1;
+  -- Every word begins on a multiple of 8, and "name" on a 4 for its length.
+  'WHILE' AT + 40 <= LENGTH(WHOLE) 'DO' 'BEGIN'
+    'IF' BYTE_AT(WHOLE, AT) = 4 'THEN' 'IF' BYTE_AT(WHOLE, AT + 8) = 110 'THEN' 'FOR' I := 1 'TO' COUNT(NAMES) 'DO'
+      'IF' AT + LENGTH(LOOKED_FOR[I]) - 1 <= LENGTH(WHOLE) 'THEN'
+        'IF' SLICE(WHOLE, AT, LENGTH(LOOKED_FOR[I])) = LOOKED_FOR[I] 'THEN' FOUND[NAMES[I]] := 'TRUE';
+    AT := AT + 8;
+  'END'
+  'ANSWER' COUNT(FOUND) = COUNT(NAMES);
+'END'

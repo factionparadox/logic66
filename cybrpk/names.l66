@@ -2,6 +2,7 @@
 
 'USE' "cache.l66";
 'USE' "../lib/report.l66";
+'USE' "marks.l66";
 
 'FUNCTION' SIZE_TEXT(SIZE : 'NUMBER') : 'TEXT';
 'BEGIN'
@@ -177,6 +178,12 @@
   'END'
   'IF' COUNT(FIT) = 0 'THEN' 'REFUSE' WANTED + ". Nothing for this processor";
   'IF' COUNT(FIT) = 1 'THEN' 'ANSWER' FIT[1];
+  FIT := WITH_ITS_MARKS(P, FIT, WANTED);
+  -- One that needs no C library was made to stand alone, with things left out for that. It is
+  -- also so small beside the others that all of those would seem too heavy below.
+  'LET' USUAL := 'EACH' U 'IN' FIT 'WHERE' C_LIBRARY_OF(P, U) <> "" 'GIVES' U;
+  'IF' COUNT(USUAL) > 0 'THEN' FIT := USUAL;
+  'IF' COUNT(FIT) = 1 'THEN' 'ANSWER' FIT[1];
   -- nixpkgs makes some again with a card maker's libraries for machine learning in them.
   -- Firefox is one: made so, it brings gigabytes along. So nothing over twice the size of
   -- the smallest is taken. Of the rest it's the fullest, since the smallest may be one
@@ -194,6 +201,20 @@
   'IF' HEAVY > 0 'THEN'
     READING("Passed by", PLAIN_NAME(FIT[BEST].STORE_NAME) + ", with more than twice the baggage: " + TEXT_OF(HEAVY) + " of " + TEXT_OF(COUNT(FIT)));
   'ANSWER' FIT[BEST];
+'END'
+
+-- Of units with the same name, those that have in them what the one that is meant has to
+-- have. All of them, if nothing is known of that or none has it.
+'FUNCTION' WITH_ITS_MARKS(P : PLACES, UNITS : 'LIST' 'OF' UNIT, WANTED : 'TEXT') : 'LIST' 'OF' UNIT;
+'BEGIN'
+  'LET' MARKS := MARKS_OF(WANTED);
+  'IF' COUNT(MARKS) = 0 'THEN' 'ANSWER' UNITS;
+  'LET' GOOD := 'LIST' 'OF' UNIT;
+  'FOR' 'EACH' U 'IN' UNITS 'DO' 'IF' HOLDS_ALL(ARCHIVE_OF(P, U), MARKS) 'THEN' 'ADD' U 'TO' GOOD;
+  'IF' COUNT(GOOD) = 0 'THEN' 'ANSWER' UNITS;
+  'IF' COUNT(GOOD) < COUNT(UNITS) 'THEN'
+    READING("Passed by", TEXT_OF(COUNT(UNITS) - COUNT(GOOD)) + " of " + TEXT_OF(COUNT(UNITS)) + " called " + PLAIN_NAME(GOOD[1].STORE_NAME) + ", without " + JOINED(MARKS, ", "));
+  'ANSWER' GOOD;
 'END'
 
 -- Of several names and versions, those that a person would mean. A program of its own is

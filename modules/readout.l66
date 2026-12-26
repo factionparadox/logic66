@@ -47,7 +47,7 @@
     "uptime"  : "\"key\": \"On\"",
     "cpu"     : "\"key\": \"Processor\", \"format\": \"{name}\"",
     "gpu"     : "\"key\": \"Graphics\", \"format\": \"{name}\"",
-    "display" : "\"key\": \"Screen\", \"format\": \"{width} by {height}, {refresh-rate} Hz\"",
+    "display" : "\"key\": \"Screen\", \"format\": \"{1} by {2}{?3}, {3} Hz{?}\"",
     "memory"  : "\"key\": \"Memory\", \"format\": \"{used} of {total}\"",
     "disk"    : "\"key\": \"Disk\", \"folders\": \"/home\", \"format\": \"{size-used} of {size-total}\"",
     "battery" : "\"key\": \"Battery\""];
